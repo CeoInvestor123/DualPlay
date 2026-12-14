@@ -16,6 +16,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install native protobuf compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+          protoc --version
       - name: Install Python protobuf
         run: python3 -m pip install protobuf grpcio-tools
       - name: Install Android SDK components
