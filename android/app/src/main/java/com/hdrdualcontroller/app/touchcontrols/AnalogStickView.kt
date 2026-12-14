@@ -119,4 +119,20 @@ class AnalogStickView @JvmOverloads constructor(
 		touchTracker.touchEvent(event)
 		return true
 	}
+
+	/** NIXANI v26: let go of the finger (detach, pause, focus loss, hidden); the stick returns to centre. */
+	fun releaseTouch() = touchTracker.cancel()
+
+	override fun onDetachedFromWindow()
+	{
+		releaseTouch()
+		super.onDetachedFromWindow()
+	}
+
+	override fun onWindowFocusChanged(hasWindowFocus: Boolean)
+	{
+		super.onWindowFocusChanged(hasWindowFocus)
+		if(!hasWindowFocus)
+			releaseTouch()
+	}
 }

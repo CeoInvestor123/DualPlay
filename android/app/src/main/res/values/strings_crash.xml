@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="crash_last_title">Last crash</string>
+    <string name="crash_share">Share crash report</string>
+    <string name="crash_clear">Clear</string>
+</resources>

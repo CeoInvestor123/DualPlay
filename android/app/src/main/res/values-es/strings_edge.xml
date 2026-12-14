@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dualsense_edge_card_title">DualSense Edge</string>
+    <string name="map_header">Asignación de botones: qué hace en la PlayStation cada botón de tu mando. Cada tipo de mando guarda su propia asignación. Los cambios se aplican al instante, también en plena partida.</string>
+    <string name="map_controller_label">Mando</string>
+    <string name="map_controller_none">Ningún mando conectado: elige un diseño para configurarlo de antemano</string>
+    <string name="map_controller_layout">%1$s (diseño %2$s)</string>
+    <string name="map_layout_playstation">PlayStation</string>
+    <string name="map_layout_xbox">Xbox</string>
+    <string name="map_layout_switch">Switch</string>
+    <string name="map_layout_other">Otro</string>
+    <string name="map_group_face">BOTONES DE ACCIÓN</string>
+    <string name="map_group_shoulders">HOMBROS Y GATILLOS</string>
+    <string name="map_group_sticks">PALANCAS Y CRUCETA</string>
+    <string name="map_group_system">BOTONES DE SISTEMA</string>
+    <string name="map_group_edge">BOTONES TRASEROS (DUALSENSE EDGE)</string>
+    <string name="map_group_options">PALANCAS Y PANEL TÁCTIL</string>
+    <string name="map_edge_note">Los botones traseros y los Fn se leen del informe de entrada del mando mientras juegas (Bluetooth, o USB con permiso). El botón de silencio funciona con cualquier DualSense.</string>
+    <string name="map_nothing">Nada</string>
+    <string name="map_opt_swap_title">Intercambiar las palancas</string>
+    <string name="map_opt_swap_summary">La palanca izquierda mueve la cámara y la derecha te mueve a ti.</string>
+    <string name="map_opt_flip_left_title">Palanca izquierda: invertir arriba y abajo</string>
+    <string name="map_opt_flip_right_title">Palanca derecha: invertir arriba y abajo</string>
+    <string name="map_opt_flip_summary">Cámara invertida, para juegos que no tienen esa opción.</string>
+    <string name="map_opt_dz_left_title">Zona muerta de la palanca izquierda</string>
+    <string name="map_opt_dz_right_title">Zona muerta de la palanca derecha</string>
+    <string name="map_opt_dz_summary">Cuánto se mueve la palanca antes de contar; súbela si una palanca gastada se mueve sola.</string>
+    <string name="map_opt_dz_value">%1$d%%</string>
+    <string name="map_opt_touchpad_title">Panel táctil: solo pulsar</string>
+    <string name="map_opt_touchpad_summary">Tocar o deslizar el panel táctil no hace nada; solo cuenta pulsarlo.</string>
+    <string name="map_reset_title">Restablecer la asignación de PlayStation</string>
+    <string name="map_reset_summary">Devuelve el diseño %1$s a los valores por defecto</string>
+    <string name="map_advanced_keys_title">Avanzado: asignar teclas extra del mando</string>
+    <string name="map_advanced_keys_summary">Para mandos con botones extra que Android entrega como teclas sin nombre.</string>
+    <string name="map_only_physical">Solo afecta al mando físico, nunca a los controles en pantalla.</string>
+    <string name="haptics_test_title">Probar la vibración</string>
+    <string name="haptics_test_summary">Una vibración corta a la izquierda y luego a la derecha; funciona sin una partida.</string>
+    <string name="haptics_test_none">No hay ningún mando con vibración conectado.</string>
+    <string name="map_live_hint">Pulsa un botón de tu mando y se ilumina su fila. Los valores de palancas y gatillos se ven en directo.</string>
+    <string name="map_live_value">%1$d%% ahora</string>
+    <string name="stream_mapping_toggle">Asignación</string>
+    <string name="stream_mapping_title">Asignación de botones</string>
+</resources>

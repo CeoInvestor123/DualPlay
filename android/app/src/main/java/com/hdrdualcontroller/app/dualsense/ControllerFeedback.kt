@@ -1,0 +1,571 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+
+package com.hdrdualcontroller.app.dualsense
+
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.hdrdualcontroller.app.R
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * NIXANI: DualSense feedback router for a stream session (replaces the direct use of TriggerFeedback).
+ *
+ * Routes, in order:
+ *  1. BLUETOOTH: output reports through BluetoothHidHost.sendData (existing DualPlay path): adaptive triggers, rumble
+ *     from the PS5 haptics, and HD haptics (0x32/0x39) when enabled.
+ *  2. USB: if the controller is on a cable, output report 0x02 by SET_REPORT without claiming the interface
+ *     (triggers + rumble). Asks for USB permission once. Only used if the probe is accepted.
+ *  3. VIBRATOR: controller motors via InputDevice VibratorManager (or the phone if "Rumble" is on): rumble and haptics
+ *     as amplitude only; trigger effects can't be expressed and are dropped.
+ * 2 and 3 only run when the fallback setting is on. Every decision goes to the session log with a "DualSense:" prefix.
+ */
+class ControllerFeedback(
+    context: Context,
+    private val hdHaptics: Boolean,
+    private val hdGain: Float,
+    private val hdControllerBuffer: Int,
+    private val hdSingleBlock: Boolean,
+    private val fallbackEnabled: Boolean,
+    private val allowPhoneVibration: Boolean,
+    private val intensity: FeedbackIntensity,
+    /** "Rumble from haptics" amount, 0..1 (0 = off). */
+    private val hapticsBoost: Float,
+    /** Read at every trigger event and whenever the setting changes, so the Settings screen applies live. */
+    private val triggerSettings: () -> TriggerSettings,
+    private val sessionLog: (String) -> Unit,
+    /** NIXANI lightbar: false when the DualSense features are off in Settings: only lightbar colours are sent, triggers/rumble/haptics are ignored. */
+    private val effectsEnabled: Boolean = true
+)
+{
+    private enum class Route { NONE, BLUETOOTH, USB, VIBRATOR }
+
+    /** rumble = heavy (left) motor, rumbleLight = light (right) motor; both 0..255 before shaping. */
+    private class Pending(val triggers: TriggerEffects?, val rumble: Int?, val rumbleLight: Int?)
+
+    private val appContext = context.applicationContext
+    private val sender = DualSenseBluetoothSender(appContext)
+    private val usbOut = DualSenseUsbOutput(appContext) { log(it) }
+    private val executor = Executors.newSingleThreadExecutor { Thread(it, "DualSenseOutput").also { t -> t.isDaemon = true } }
+    private val pending = AtomicReference<Pending?>(null)
+    @Volatile private var route = Route.NONE
+    @Volatile private var closed = false
+    private var hdStreamer: HdHapticsStreamer? = null
+    private var vibrator: ControllerVibrator? = null
+    private var usbFailures = 0
+
+    // counters for the summary line
+    private var triggerEvents = 0
+    private var triggerSent = 0
+    private var triggerFailed = 0
+    private var triggerDropped = 0
+    private var rumbleUpdates = 0
+    private var hapticFrames = 0L
+    private var firstTriggerLogged = false
+    private var firstRumbleLogged = false
+    private var firstFrameLogged = false
+    private var droppedLogged = false
+    private var btGoneLogged = false
+    private var hapticAvgCount = 0
+    private var hapticAvgSum = 0L
+    private var classicRumbleEvents = 0
+    private var classicRumbleLogged = 0
+    @Volatile private var synthLeft = 0
+    @Volatile private var synthRight = 0
+    private var synthThread: Thread? = null
+    private var rumblePeakIn = 0
+    private var rumblePeakOut = 0
+    private var rumbleStatsAt = 0L
+
+    // adaptive trigger tuning (TriggerTuning): the PS5's own Trigger / Vibration Intensity and the last effect the game asked for
+    @Volatile private var ps5Trigger = Ps5Intensity.STRONG
+    @Volatile private var ps5Haptic = Ps5Intensity.STRONG
+    private val lastTriggers = AtomicReference<TriggerEffects?>(null)
+    private var triggerLogs = 0
+    private val prefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == appContext.getString(R.string.preferences_trigger_strength_key) || key == appContext.getString(R.string.preferences_trigger_follow_ps5_key))
+        {
+            log("DualSense: trigger setting changed: strength " + triggerSettings().strengthPercent + "%, follow PS5 intensity " + triggerSettings().followPs5)
+            applyVibrationScale()
+            reapplyTriggers()
+        }
+    }
+
+    init
+    {
+        sender.logger = { log("DualSense: Bluetooth output: " + it) }
+        androidx.preference.PreferenceManager.getDefaultSharedPreferences(appContext).registerOnSharedPreferenceChangeListener(prefsListener)
+        executor.execute { setup() }
+    }
+
+    /** PS5 vibration factor (Settings: follow the PS5's intensity). 1 = unchanged. */
+    private fun vibrationFactor(): Float = if (triggerSettings().followPs5) ps5Haptic.factor else 1f
+
+    private fun applyVibrationScale() { hdStreamer?.gainScale = vibrationFactor() }
+
+    /** Sends the last effect the game asked for again, with the current settings (a held resistance stays until the game changes it). */
+    private fun reapplyTriggers()
+    {
+        val last = lastTriggers.get() ?: return
+        pending.updateAndGet { Pending(last, it?.rumble, it?.rumbleLight) }
+        submit()
+    }
+
+    /**
+     * The console reports its own Vibration (trigger = false) and Adaptive Trigger (true) Intensity settings: 0 Off, 1 Strong, 2 Medium,
+     * 3 Weak. With "follow the PS5" on, triggers and vibration are scaled the same way (Off = nothing).
+     */
+    fun onPs5Intensity(trigger: Boolean, level: Int)
+    {
+        val value = Ps5Intensity.fromChiaki(level)
+        log("DualSense: PS5 " + (if (trigger) "adaptive trigger" else "vibration") + " intensity = " + value.name.lowercase() +
+            " (factor x" + value.factor + ", " + (if (triggerSettings().followPs5) "followed" else "ignored: follow-PS5 setting is off") + ")")
+        if (trigger) { ps5Trigger = value; reapplyTriggers() } else { ps5Haptic = value; applyVibrationScale() }
+    }
+
+    private fun log(text: String)
+    {
+        Log.i(TAG, text)
+        try { sessionLog(text) } catch (_: Throwable) {}
+    }
+
+    private fun setup()
+    {
+        log("DualSense: feedback starting (device " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " / SDK " + Build.VERSION.SDK_INT +
+            ", hdHaptics=" + hdHaptics + ", fallback=" + fallbackEnabled + ", phoneVibration=" + allowPhoneVibration + ")")
+        log("DualSense: intensity=" + intensity.label() + " (rumble gain x" + intensity.rumbleGain + ", curve ^" + intensity.exponent + ", floor " + intensity.floor +
+            "/255, HD haptics gain x" + intensity.hdGain + " on top of the " + "%.0f".format(hdGain * 100) + "% setting with soft clipping, motor power reduction off, " +
+            "rumble = 2 bands: heavy left motor / light right motor, update every 20 ms)")
+        log("DualSense: HD haptics processing: gain x" + (hdGain * intensity.hdGain) + ", weak-signal compression ^" + intensity.hdExponent +
+            ", rumble from haptics (transient-emphasis tone, noise-gated) " + (if (hapticsBoost > 0f) "%.0f%%".format(hapticsBoost * 100) else "off") + "; classic PS5 rumble events are routed to the controller")
+        val opened = sender.open()
+        val bt = if (opened) sender.connectedController() else null
+        if (bt != null)
+        {
+            route = Route.BLUETOOTH
+            if (hdHaptics)
+                hdStreamer = HdHapticsStreamer(sender, sender::nextSequence, hdGain * intensity.hdGain, hdControllerBuffer, hdSingleBlock,
+                    intensity.hdExponent, hapticsBoost) { log(it) }.also { it.gainScale = vibrationFactor() }
+            log("DualSense: route=BLUETOOTH (controller '" + safeName(bt) + "' connected as HID input; triggers + " + (if (hdHaptics) "HD haptics" else "rumble from haptics") + ")")
+            return
+        }
+        log(if (opened) "DualSense: Bluetooth HID host proxy OK, but no DualSense is connected over Bluetooth as an input device"
+            else "DualSense: Bluetooth output unavailable (reason logged above)")
+        fallback("no Bluetooth output")
+    }
+
+    private fun safeName(d: android.bluetooth.BluetoothDevice): String =
+        try { d.name ?: "?" } catch (_: SecurityException) { "?" }
+
+    /** Executor thread. Tries USB, then the vibrator; leaves route=NONE if nothing works. */
+    private fun fallback(why: String)
+    {
+        route = Route.NONE
+        if (!fallbackEnabled)
+        {
+            log("DualSense: route=NONE (" + why + "; fallback is off in Settings), effects are ignored")
+            return
+        }
+        val dev = usbOut.findDevice()
+        if (dev == null)
+            log("DualSense: no DualSense on USB")
+        else if (usbOut.hasPermission(dev))
+        {
+            if (usbOut.probe(dev)) { useUsb(); return }
+            log("DualSense: USB output not accepted by this phone (the kernel driver owns the interface); using the vibrator fallback")
+        }
+        else
+        {
+            log("DualSense: DualSense on USB (pid 0x" + Integer.toHexString(dev.productId) + "), asking for USB permission")
+            Handler(Looper.getMainLooper()).post {
+                if (closed) return@post
+                try {
+                    usbOut.requestPermission(dev) { granted ->
+                        // NIXANI: this runs on the main thread when the user answers the dialog, possibly after the session was closed
+                        // and the executor shut down: executor.execute() then threw RejectedExecutionException inside a BroadcastReceiver (crash).
+                        if (closed) return@requestPermission
+                        try {
+                            executor.execute {
+                                if (closed) return@execute
+                                log("DualSense: USB permission " + (if (granted) "granted" else "denied"))
+                                if (granted && route != Route.BLUETOOTH && usbOut.probe(dev)) useUsb()
+                            }
+                        } catch (_: java.util.concurrent.RejectedExecutionException) {}
+                    }
+                } catch (e: Exception) { log("DualSense: USB permission request failed: " + e.javaClass.simpleName + ": " + e.message) }
+            }
+        }
+        useVibrator()
+    }
+
+    private fun useUsb()
+    {
+        vibrator?.stop()
+        vibrator = null
+        usbFailures = 0
+        route = Route.USB
+        log("DualSense: route=USB (triggers + rumble by SET_REPORT; HD haptics are not available on this route)")
+    }
+
+    private fun useVibrator()
+    {
+        val v = ControllerVibrator.find(appContext, allowPhoneVibration)
+        if (v == null)
+        {
+            route = Route.NONE
+            log("DualSense: route=NONE (no controller motors found and phone vibration is off), effects are ignored")
+            return
+        }
+        vibrator = v
+        route = Route.VIBRATOR
+        log("DualSense: route=VIBRATOR via " + v.description + "; rumble/haptics as vibration, adaptive triggers can't be sent on this route")
+    }
+
+    /** Any thread; never blocks. */
+    fun onTriggerEffects(effects: TriggerEffects)
+    {
+        lastTriggers.set(effects)
+        pending.updateAndGet { Pending(effects, it?.rumble, it?.rumbleLight) }
+        submit()
+    }
+
+    /** heavy (left) and light (right) motor strength 0..255, before the intensity shaping. */
+    fun onRumble(heavy: Int, light: Int = heavy)
+    {
+        pending.updateAndGet { Pending(it?.triggers, heavy, light) }
+        submit()
+    }
+
+    /** True when PS5 rumble is delivered by this class (controller or its fallback), so the phone should not vibrate too. */
+    val handlesRumble: Boolean get() = route != Route.NONE
+
+    /**
+     * NIXANI: classic PS5 rumble event (left = heavy motor, right = light motor, 0..255). Games (and the PS5 for legacy titles) send
+     * these instead of / besides haptics audio; before v27 they only reached the phone vibrator. On Bluetooth with HD haptics on, the
+     * motors can't be driven by a 0x31 rumble report without muting the haptics stream, so a synthetic waveform (60 Hz heavy, 150 Hz
+     * light) goes through the haptics path instead. Otherwise it is a normal (shaped) rumble report.
+     */
+    fun onClassicRumble(left: Int, right: Int)
+    {
+        classicRumbleEvents++
+        if (classicRumbleLogged < 8 && (left > 0 || right > 0))
+        {
+            classicRumbleLogged++
+            log("DualSense: classic PS5 rumble event L=" + left + " R=" + right + " (#" + classicRumbleEvents + ", route " + route +
+                (if (route == Route.BLUETOOTH && hdStreamer != null) ", played as synthetic haptics" else ", sent as rumble report") + ")")
+        }
+        val streamer = hdStreamer
+        if (route == Route.BLUETOOTH && streamer != null)
+        {
+            val f = vibrationFactor()
+            synthLeft = (intensity.shape(left) * f).toInt()
+            synthRight = (intensity.shape(right) * f).toInt()
+            if (synthLeft > 0 || synthRight > 0) startSynth(streamer)
+        }
+        else
+            onRumble(left, right)
+    }
+
+    private fun startSynth(streamer: HdHapticsStreamer)
+    {
+        synchronized(this)
+        {
+            if (synthThread?.isAlive == true) return
+            synthThread = Thread({
+                val synth = RumbleSynth()
+                var next = System.nanoTime()
+                val frame = ByteArray(60) // 30 stereo int8 samples = 10 ms at 3 kHz
+                while (!closed)
+                {
+                    val l = synthLeft
+                    val r = synthRight
+                    if (l == 0 && r == 0 && !synth.active) { java.util.concurrent.locks.LockSupport.parkNanos(20_000_000); if (synthLeft == 0 && synthRight == 0) break else continue }
+                    next += 10_000_000L
+                    // The waveform follows the game's motor values (smoothed ~15 ms, RumbleSynth), and stops when the game says 0.
+                    synth.fill(frame, l / 2, r / 2)
+                    // Real haptics win: the synthetic waveform only plays while no PS5 haptics frame arrived in the last 60 ms.
+                    if (streamer.realFrameAgeMs() > 60) streamer.onSynthFrame(frame)
+                    val wait = next - System.nanoTime()
+                    if (wait > 0) java.util.concurrent.locks.LockSupport.parkNanos(wait) else next = System.nanoTime()
+                }
+            }, "DualSenseRumbleSynth").also { it.isDaemon = true; it.start() }
+        }
+    }
+
+    /** Raw PS5 haptics (stereo int16, 3 kHz); only arrives in HD haptics mode. */
+    fun onHapticFrame(pcm: ByteArray)
+    {
+        val streamer = hdStreamer
+        if (route == Route.BLUETOOTH && streamer != null)
+        {
+            hapticFrames++
+            if (!firstFrameLogged) { firstFrameLogged = true; log("DualSense: first PS5 haptics frame (" + pcm.size + " bytes) -> HD haptics over Bluetooth") }
+            streamer.onFrame(pcm)
+            return
+        }
+        // Not on Bluetooth: turn the frame into a rumble strength like the native code does (mean |sample| * 2, 3 frames).
+        hapticFrames++
+        var sum = 0L
+        var n = 0
+        var i = 0
+        while (i + 1 < pcm.size)
+        {
+            val s = ((pcm[i].toInt() and 0xff) or (pcm[i + 1].toInt() shl 8)).toShort().toInt()
+            sum += Math.abs(s) * 2L
+            n++
+            i += 2
+        }
+        val strength = if (n == 0) 0 else (sum / n).let { if (it > 100) it else 0 }.coerceAtMost(65535)
+        hapticAvgSum += strength
+        if (++hapticAvgCount < 3) return
+        val avg = (hapticAvgSum / 3).toInt()
+        hapticAvgSum = 0
+        hapticAvgCount = 0
+        if (!firstFrameLogged) { firstFrameLogged = true; log("DualSense: PS5 HD haptics frames converted to rumble strength (route " + route + ")") }
+        onRumble(avg shr 8)
+    }
+
+    private fun shapedRumble(raw: Int?): Int? = raw?.let {
+        val out = (intensity.shape(it) * vibrationFactor()).toInt()
+        if (it > rumblePeakIn) rumblePeakIn = it
+        if (out > rumblePeakOut) rumblePeakOut = out
+        out
+    }
+
+    private fun logRumbleStats()
+    {
+        val now = System.currentTimeMillis()
+        if (rumbleStatsAt == 0L) { rumbleStatsAt = now; return }
+        if (now - rumbleStatsAt < 5000 || rumblePeakIn == 0) return
+        log("DualSense: rumble [5 s] peak in=" + rumblePeakIn + "/255 -> out=" + rumblePeakOut + "/255 (intensity " + intensity.label() + ", updates=" + rumbleUpdates + ")")
+        rumblePeakIn = 0; rumblePeakOut = 0; rumbleStatsAt = now
+    }
+
+    private fun submit()
+    {
+        if (closed) return
+        try { executor.execute { drain() } } catch (_: Exception) {}
+    }
+
+    // ---- NIXANI lightbar ----
+    /** Colour (0xRRGGBB) that must be on the controller, or null when nothing was written yet. Added to every trigger/rumble report too. */
+    @Volatile private var lightbar: Int? = null
+    private val lightbarDirty = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var lightbarSent: Int? = null
+    private var lightbarRouteLogged = ""
+    private var lightbarLastProbe = 0L
+
+    /** Sets the colour to write and sends it (merged into the output report state, so trigger and rumble reports keep it). */
+    fun setLightbar(rgb: Int?)
+    {
+        if (rgb == null || closed) return
+        lightbar = rgb and 0xFFFFFF
+        lightbarDirty.set(true)
+        submitLightbar()
+    }
+
+    private fun submitLightbar()
+    {
+        if (closed) return
+        try { executor.execute { drainLightbar() } } catch (_: Exception) {}
+    }
+
+    /** Executor thread. Sends the lightbar-only report on the current route; retries the route detection at most every 3 s. */
+    private fun drainLightbar()
+    {
+        if (!lightbarDirty.get()) return
+        val rgb = lightbar ?: return
+        if (route == Route.NONE || route == Route.VIBRATOR)
+        {
+            val now = System.currentTimeMillis()
+            if (now - lightbarLastProbe > 3000)
+            {
+                lightbarLastProbe = now
+                // a controller may have connected since the session started
+                if (sender.available || sender.open())
+                {
+                    val bt = sender.connectedController()
+                    if (bt != null) { route = Route.BLUETOOTH; log("Lightbar: Bluetooth controller found ('" + safeName(bt) + "')") }
+                }
+                if (route != Route.BLUETOOTH && fallbackEnabled)
+                {
+                    val dev = usbOut.findDevice()
+                    if (dev != null && usbOut.hasPermission(dev) && usbOut.probe(dev)) { route = Route.USB; log("Lightbar: USB controller found") }
+                }
+            }
+        }
+        val ok: Boolean
+        val via: String
+        when (route)
+        {
+            Route.BLUETOOTH ->
+            {
+                val device = sender.connectedController()
+                if (device == null) { retryLightbar(); return }
+                ok = sender.send(device, OutputReportBuilder.lightbarBluetooth(rgb, sender.nextSequence()))
+                via = "Bluetooth 0x31"
+            }
+            Route.USB -> { ok = usbOut.send(OutputReportBuilder.lightbarUsb(rgb)); via = "USB 0x02" }
+            else ->
+            {
+                val key = "none" + route
+                if (lightbarRouteLogged != key) { lightbarRouteLogged = key; log("Lightbar: no controller output route (" + route + "), colour " + LightbarLogic.hex(rgb) + " not written; will retry") }
+                retryLightbar()
+                return
+            }
+        }
+        if (ok)
+        {
+            lightbarDirty.set(false)
+            if (lightbarSent != rgb) { lightbarSent = rgb; log("Lightbar: wrote " + LightbarLogic.hex(rgb) + " via " + via) }
+        }
+        else
+        {
+            log("Lightbar: write of " + LightbarLogic.hex(rgb) + " via " + via + " failed; will retry")
+            retryLightbar()
+        }
+    }
+
+    private fun retryLightbar()
+    {
+        if (closed) return
+        try { executor.execute { try { Thread.sleep(1500) } catch (_: InterruptedException) {}; drainLightbar() } } catch (_: Exception) {}
+    }
+
+    private fun drain()
+    {
+        if (!effectsEnabled) { pending.set(null); drainLightbar(); return }
+        val raw = pending.getAndSet(null) ?: return
+        // NIXANI: intensity curve applied once here, so Bluetooth, USB and the vibrator all get the same shaped strength.
+        val change = Pending(raw.triggers?.let { tuneTriggers(it) }, shapedRumble(raw.rumble), shapedRumble(raw.rumbleLight))
+        logRumbleStats()
+        if (change.triggers != null) triggerEvents++
+        if (change.rumble != null)
+        {
+            rumbleUpdates++
+            if (!firstRumbleLogged && change.rumble > 0) { firstRumbleLogged = true; log("DualSense: first rumble from PS5 haptics, strength " + change.rumble + "/255, route " + route) }
+        }
+        when (route)
+        {
+            Route.BLUETOOTH ->
+            {
+                val device = sender.connectedController()
+                if (device == null)
+                {
+                    if (!btGoneLogged) { btGoneLogged = true; log("DualSense: Bluetooth controller not connected any more") }
+                    if (!sender.available) { hdStreamer?.close(); hdStreamer = null; fallback("Bluetooth output stopped") }
+                    return
+                }
+                val lb = lightbar
+                var report = OutputReportBuilder.outputBluetooth(change.triggers?.left, change.triggers?.right, change.rumble, sender.nextSequence(), change.rumbleLight)
+                if (lb != null) report = OutputReportBuilder.withLightbarBluetooth(report, lb) // NIXANI lightbar: keep the colour in the same output state
+                val ok = sender.send(device, report)
+                countTrigger(change, ok)
+                if (!ok && !sender.available)
+                {
+                    log("DualSense: Bluetooth send failed, switching to the fallback")
+                    hdStreamer?.close()
+                    hdStreamer = null
+                    fallback("Bluetooth send failed")
+                }
+            }
+            Route.USB ->
+            {
+                val ok = usbOut.send(DualSenseFeedbackReports.usbWithLightbar(change.triggers?.left, change.triggers?.right, change.rumble, change.rumbleLight, lightbar))
+                countTrigger(change, ok)
+                usbFailures = if (ok) 0 else usbFailures + 1
+                if (usbFailures >= 5)
+                {
+                    log("DualSense: 5 USB sends failed in a row (cable unplugged?), switching to the vibrator fallback")
+                    usbOut.close()
+                    useVibrator()
+                }
+            }
+            Route.VIBRATOR ->
+            {
+                if (change.rumble != null || change.rumbleLight != null) vibrator?.set(maxOf(change.rumble ?: 0, change.rumbleLight ?: 0))
+                dropTrigger(change)
+            }
+            Route.NONE -> dropTrigger(change)
+        }
+        // New events overwrite pending while we sleep: only the latest state is sent.
+        try { Thread.sleep(MIN_INTERVAL_MS) } catch (_: InterruptedException) {}
+    }
+
+    /** Scales the force of the game's effect by the strength setting and the PS5's trigger intensity; logs the first few. */
+    private fun tuneTriggers(raw: TriggerEffects): TriggerEffects
+    {
+        val settings = triggerSettings()
+        val f = TriggerTuning.factor(settings, ps5Trigger)
+        val out = TriggerTuning.scale(raw, f)
+        if (triggerLogs < MAX_TRIGGER_LOGS)
+        {
+            triggerLogs++
+            log("DualSense: trigger #" + triggerLogs + " L " + TriggerTuning.describe(raw.left) + " -> " + TriggerTuning.describe(out.left) +
+                " | R " + TriggerTuning.describe(raw.right) + " -> " + TriggerTuning.describe(out.right) +
+                " (x" + "%.2f".format(f) + " = strength " + settings.strengthPercent + "%" + (if (settings.followPs5) " * PS5 " + ps5Trigger.name.lowercase() + " " + ps5Trigger.factor else "") +
+                (if (f > 0.999f && f < 1.001f) ", unchanged" else if (!TriggerTuning.isScalable(raw.left.mode) && !TriggerTuning.isScalable(raw.right.mode)) ", mode not scalable" else "") + ")")
+        }
+        return out
+    }
+
+    private fun countTrigger(change: Pending, ok: Boolean)
+    {
+        val t = change.triggers ?: return
+        if (ok) triggerSent++ else triggerFailed++
+        if (!firstTriggerLogged)
+        {
+            firstTriggerLogged = true
+            log("DualSense: first trigger effect L=0x%02x R=0x%02x sent via %s ok=%b".format(t.left.mode, t.right.mode, route, ok))
+        }
+    }
+
+    private fun dropTrigger(change: Pending)
+    {
+        if (change.triggers == null) return
+        triggerDropped++
+        if (!droppedLogged) { droppedLogged = true; log("DualSense: trigger effects received but route " + route + " can't send them (dropped)") }
+    }
+
+    /** Turns triggers and motors off, logs a summary and releases everything. Blocks at most ~1 s. */
+    fun clearAndClose()
+    {
+        closed = true
+        try { androidx.preference.PreferenceManager.getDefaultSharedPreferences(appContext).unregisterOnSharedPreferenceChangeListener(prefsListener) } catch (_: Throwable) {}
+        synthLeft = 0
+        synthRight = 0
+        pending.set(null)
+        try {
+            executor.execute {
+                hdStreamer?.close()
+                hdStreamer = null
+                when (route)
+                {
+                    Route.BLUETOOTH -> if (sender.available) sender.connectedController()?.let {
+                        sender.send(it, OutputReportBuilder.outputBluetooth(TriggerEffect.CLEAR, TriggerEffect.CLEAR, rumble = 0, sequence = sender.nextSequence()))
+                    }
+                    Route.USB -> usbOut.send(DualSenseFeedbackReports.usb(TriggerEffect.CLEAR, TriggerEffect.CLEAR, 0))
+                    else -> {}
+                }
+                vibrator?.stop()
+                log("DualSense: session summary: route=" + route + ", trigger events=" + triggerEvents + " (sent " + triggerSent + ", failed " + triggerFailed +
+                    ", dropped " + triggerDropped + "), rumble updates=" + rumbleUpdates + ", classic rumble events=" + classicRumbleEvents + ", haptics frames=" + hapticFrames)
+                usbOut.close()
+                sender.close()
+            }
+        } catch (_: Exception) {}
+        executor.shutdown()
+        try { executor.awaitTermination(1, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+    }
+
+    private companion object
+    {
+        const val TAG = "DualPlay"
+        const val MIN_INTERVAL_MS = 8L
+        const val MAX_TRIGGER_LOGS = 8
+    }
+}

@@ -3,7 +3,11 @@
 package com.hdrdualcontroller.app.ui.stream
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +20,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import com.hdrdualcontroller.app.common.Preferences
+import com.hdrdualcontroller.app.input.ControllerLayout
+import com.hdrdualcontroller.app.input.ControllerProfile
+import com.hdrdualcontroller.app.input.LiveSnapshot
+import com.hdrdualcontroller.app.ui.settings.ControllerMappingContent
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -44,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -52,16 +68,19 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.lib.QuitReason
 import com.hdrdualcontroller.app.session.StreamState
 import com.hdrdualcontroller.app.session.StreamStateConnected
 import com.hdrdualcontroller.app.session.StreamStateConnecting
 import com.hdrdualcontroller.app.session.StreamStateCreateError
+import com.hdrdualcontroller.app.session.StreamStatePsnError
 import com.hdrdualcontroller.app.session.StreamStateIdle
 import com.hdrdualcontroller.app.session.StreamStateLoginPinRequest
 import com.hdrdualcontroller.app.session.StreamStateQuit
@@ -91,11 +110,29 @@ fun StreamOverlay(
 	options: StreamOptions,
 	onReconnect: () -> Unit,
 	onQuit: () -> Unit,
-	onSubmitPin: (String) -> Unit
+	onSubmitPin: (String) -> Unit,
+	status: StreamStatusInfo? = null, // NIXANI: status overlay
+	mapping: StreamMappingInfo? = null, // NIXANI v29: button mapping sheet
+	pip: StreamPipInfo? = null, // NIXANI v34: picture-in-picture button
+	autoPause: StreamAutoPauseInfo? = null, // NIXANI v37: Paused screen
+	lightbar: StreamLightbarInfo? = null, // NIXANI lightbar
 )
 {
 	Box(Modifier.fillMaxSize())
 	{
+		// NIXANI: status overlay; drawn under the options panel. Only the box itself takes touches (tap = next size,
+		// long-press = next corner); everything around it still reaches the on-screen controls.
+		if(status != null && status.visible && state is StreamStateConnected)
+			StreamStatusPanel(
+				lines = if(status.size == 0) status.compactLines else status.lines,
+				size = status.size,
+				onTap = status.onCycleSize,
+				onLongPress = status.onMoveCorner,
+				modifier = Modifier
+					.align(when(status.corner) { 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; 3 -> Alignment.BottomStart; else -> Alignment.TopStart })
+					.windowInsetsPadding(WindowInsets.safeDrawing)
+					.padding(if(status.size == 0) 8.dp else 16.dp))
+
 		// Botón fijo de arriba: abre el panel sin depender del gesto de borde.
 		if(state is StreamStateConnected && !panelOpen)
 			IconButton(
@@ -116,7 +153,19 @@ fun StreamOverlay(
 			ConnectingScreen(consoleName, onCancel = onQuit)
 
 		if(panelOpen)
-			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit)
+			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit, status = status, mapping = mapping, pip = pip, lightbar = lightbar)
+
+		// NIXANI v29: the button mapping opens over the stream (the stream keeps running underneath).
+		if(mapping != null && mapping.visible && state is StreamStateConnected)
+			MappingSheet(mapping)
+
+		// NIXANI lightbar: the lightbar colour sheet, over the stream like the mapping sheet.
+		if(lightbar != null && lightbar.visible && state is StreamStateConnected)
+			LightbarSheet(lightbar)
+
+		// NIXANI v37: auto-pause screen; over the stream and the panels, under the error dialogs
+		if(autoPause != null && state is StreamStateConnected)
+			AutoPauseScreen(autoPause)
 
 		when(state)
 		{
@@ -130,6 +179,11 @@ fun StreamOverlay(
 					kind = StreamErrorKind.GENERIC,
 					detail = state.error.errorCode.toString(),
 					onReconnect = null, onQuit = onQuit)
+			is StreamStatePsnError -> // NIXANI
+				ErrorDialog(
+					kind = StreamErrorKind.GENERIC,
+					detail = state.message,
+					onReconnect = onReconnect, onQuit = onQuit)
 			is StreamStateLoginPinRequest -> PinDialog(state.pinIncorrect, onSubmitPin, onQuit)
 			else -> {}
 		}
@@ -168,7 +222,7 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit)
 }
 
 @Composable
-private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit)
+private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null)
 {
 	// Toque fuera del panel = cerrar.
 	Box(
@@ -205,12 +259,12 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 					Row(horizontalArrangement = Arrangement.spacedBy(32.dp))
 					{
 						Column(Modifier.weight(1f)) { PanelToggles(options) }
-						Column(Modifier.weight(1f)) { PanelPicture(options, onQuit) }
+						Column(Modifier.weight(1f)) { PanelPicture(options, onQuit, status, mapping, pip, lightbar) }
 					}
 				else
 				{
 					PanelToggles(options)
-					PanelPicture(options, onQuit)
+					PanelPicture(options, onQuit, status, mapping, pip, lightbar)
 				}
 			}
 		}
@@ -226,7 +280,7 @@ private fun PanelToggles(options: StreamOptions)
 }
 
 @Composable
-private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit)
+private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null)
 {
 	Text(
 		stringResource(R.string.stream_display_mode),
@@ -247,6 +301,38 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit)
 			modifier = Modifier.weight(1f))
 		Text("${options.controlsOpacityPercent}%", style = MaterialTheme.typography.labelLarge)
 	}
+	// NIXANI: STATUS button, next to the picture size choices; the status panel stays after the stream panel closes.
+	if(status != null || mapping != null || pip != null || lightbar != null)
+		Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			if(status != null)
+				FilterChip(
+					selected = status.visible,
+					onClick = status.onToggle,
+					label = { Text(stringResource(R.string.stream_status_toggle).uppercase()) },
+					modifier = Modifier.heightIn(min = 48.dp))
+			// NIXANI v29: MAPPING, next to STATUS: opens the button mapping over the stream.
+			if(mapping != null)
+				FilterChip(
+					selected = mapping.visible,
+					onClick = mapping.onOpen,
+					label = { Text(stringResource(R.string.stream_mapping_toggle).uppercase()) },
+					modifier = Modifier.heightIn(min = 48.dp))
+			// NIXANI lightbar: opens the lightbar colour sheet.
+			if(lightbar != null)
+				FilterChip(
+					selected = lightbar.visible,
+					onClick = lightbar.onOpen,
+					label = { Text(stringResource(R.string.stream_lightbar_toggle).uppercase()) },
+					modifier = Modifier.heightIn(min = 48.dp))
+			// NIXANI v34: PIP, next to STATUS and MAPPING: shrinks the stream into a floating window.
+			if(pip != null)
+				FilterChip(
+					selected = false,
+					onClick = pip.onEnter,
+					label = { Text(stringResource(R.string.stream_pip_toggle).uppercase()) },
+					modifier = Modifier.heightIn(min = 48.dp))
+		}
+
 	Slider(
 		value = options.controlsOpacityPercent.toFloat(),
 		onValueChange = { options.onControlsOpacity(it.toInt()) },
@@ -334,4 +420,258 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 		dismissButton = {
 			TextButton(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_quit_session)) }
 		})
+}
+
+/**
+ * NIXANI: status overlay. Everything the "Stream status" panel shows, already formatted by the activity.
+ * [size]: 0 small (only [compactLines]), 1 medium, 2 large. [corner]: 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left.
+ */
+class StreamStatusInfo(
+	val visible: Boolean,
+	val lines: List<String>,
+	val compactLines: List<String>,
+	val size: Int,
+	val corner: Int,
+	val onToggle: () -> Unit,
+	val onCycleSize: () -> Unit,
+	val onMoveCorner: () -> Unit,
+)
+
+/**
+ * NIXANI: translucent "Stream status" panel, ported from the Senshi stream screen. Tap on the box cycles Small / Medium /
+ * Large (text, padding and width scale; Small shows only bitrate, latency, loss and fps); long-press moves it to the next
+ * corner. It is the only part that handles pointer input.
+ */
+@Composable
+private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit, onLongPress: () -> Unit, modifier: Modifier = Modifier)
+{
+	val textSize = when(size) { 0 -> 11.sp; 2 -> 17.sp; else -> 13.sp }
+	val titleSize = when(size) { 2 -> 19.sp; else -> 14.sp }
+	val pad = when(size) { 0 -> 6.dp; 2 -> 18.dp; else -> 12.dp }
+	val maxWidth = when(size) { 0 -> 210.dp; 2 -> 440.dp; else -> 320.dp }
+	val shape = RoundedCornerShape(if(size == 0) 8.dp else 12.dp)
+	val hint = stringResource(R.string.stream_status_hint)
+	Column(
+		modifier
+			.background(Color(0xB3000000), shape)
+			.border(1.dp, Color(0x55FFFFFF), shape)
+			.pointerInput(Unit) { detectTapGestures(onTap = { onTap() }, onLongPress = { onLongPress() }) }
+			.semantics { contentDescription = hint }
+			.padding(pad)
+			.widthIn(max = maxWidth)
+	) {
+		if(size != 0)
+		{
+			Text(stringResource(R.string.stream_status_title), color = Color.White, fontWeight = FontWeight.Bold, fontSize = titleSize)
+			Spacer(Modifier.height(if(size == 2) 12.dp else 8.dp))
+		}
+		for(line in lines)
+			Text(line, color = Color.White, fontSize = textSize)
+	}
+}
+
+/** NIXANI v34: picture-in-picture button of the options panel. */
+class StreamPipInfo(val onEnter: () -> Unit)
+
+/** NIXANI v37: the stream is auto-paused (phone call / controller disconnected). [reasonRes] and [hintRes] are string resources. */
+class StreamAutoPauseInfo(val reasonRes: Int, val hintRes: Int, val onResume: () -> Unit)
+
+/** Covers the stream, absorbs touches, says why it is paused and offers Resume. */
+@Composable
+private fun AutoPauseScreen(info: StreamAutoPauseInfo)
+{
+	Box(
+		Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.82f))
+			.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+		contentAlignment = Alignment.Center)
+	{
+		Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp))
+		{
+			Text(stringResource(R.string.auto_pause_title), color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+			Text(stringResource(info.reasonRes), color = Color.White, fontSize = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+			Text(stringResource(info.hintRes), color = Color.White.copy(alpha = 0.8f), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
+			Button(onClick = info.onResume, modifier = Modifier.padding(top = 24.dp)) { Text(stringResource(R.string.auto_pause_resume)) }
+		}
+	}
+}
+
+/** NIXANI v29: the in-stream button mapping. [live] gives the physical controller's current state, [onChanged] reports saved changes. */
+class StreamMappingInfo(
+	val visible: Boolean,
+	val onOpen: () -> Unit,
+	val onClose: () -> Unit,
+	/** The sheet entered / left the screen, however that happened (Done, back, tap outside, state change): game input is off in between. */
+	val onShown: () -> Unit,
+	val onHidden: () -> Unit,
+	val live: () -> LiveSnapshot,
+	val onChanged: (ControllerLayout, ControllerProfile, String) -> Unit,
+)
+
+/**
+ * NIXANI v29: full-height sheet with the same content as Settings > Button mapping (layout chips, groups, dropdowns, stick options, live
+ * highlights). It is scrollable, wide in landscape, absorbs its own touches so nothing reaches the on-screen controls underneath, and
+ * closes with Done or Back. Changes are saved and applied at once.
+ */
+@Composable
+private fun MappingSheet(mapping: StreamMappingInfo)
+{
+	BackHandler(onBack = mapping.onClose)
+	DisposableEffect(Unit) {
+		mapping.onShown()
+		onDispose { mapping.onHidden() }
+	}
+	val context = LocalContext.current
+	val prefs = remember { Preferences(context) }
+	val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+	Box(
+		Modifier
+			.fillMaxSize()
+			.background(Color(0x99000000))
+			.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = mapping.onClose))
+	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center)
+	{
+		Surface(
+			modifier = Modifier
+				.widthIn(max = if(landscape) 880.dp else 640.dp)
+				.fillMaxWidth()
+				.fillMaxHeight(if(landscape) 1f else 0.92f)
+				.padding(8.dp)
+				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+			shape = RoundedCornerShape(24.dp),
+			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.97f),
+			contentColor = MaterialTheme.colorScheme.onSurface,
+			tonalElevation = 6.dp
+		) {
+			Column(Modifier.fillMaxSize())
+			{
+				Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically)
+				{
+					Text(stringResource(R.string.stream_mapping_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+					TextButton(onClick = mapping.onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_done)) }
+				}
+				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()))
+				{
+					ControllerMappingContent(prefs, live = mapping.live, onChanged = mapping.onChanged)
+				}
+			}
+		}
+	}
+}
+
+/** NIXANI lightbar: the in-stream lightbar sheet. */
+class StreamLightbarInfo(
+	val visible: Boolean,
+	val onOpen: () -> Unit,
+	val onClose: () -> Unit,
+	val onShown: () -> Unit,
+	val onHidden: () -> Unit,
+)
+
+@Composable
+private fun LightbarSwatch(rgb: Int, size: androidx.compose.ui.unit.Dp)
+{
+	Box(Modifier.size(size).background(Color(0xFF000000.toInt() or rgb), RoundedCornerShape(6.dp)).border(1.dp, Color.Gray, RoundedCornerShape(6.dp)))
+}
+
+/**
+ * NIXANI lightbar: shows the current lightbar colour (swatch + hex), the game colour, a "Use game colour" switch, 9 presets and
+ * hue / brightness sliders. Applies live. Blocks game input while open, like the mapping sheet (onShown / onHidden).
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun LightbarSheet(info: StreamLightbarInfo)
+{
+	BackHandler(onBack = info.onClose)
+	DisposableEffect(Unit) {
+		info.onShown()
+		onDispose { info.onHidden() }
+	}
+	val state by com.hdrdualcontroller.app.dualsense.LightbarController.state.collectAsState()
+	val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+	val startHsv = com.hdrdualcontroller.app.dualsense.LightbarLogic.rgbToHsv(state.override ?: state.shown)
+	var hue by remember { mutableStateOf(startHsv.first) }
+	var brightness by remember { mutableStateOf(if(startHsv.third < 0.05f) 1f else startHsv.third) }
+	var saturation by remember { mutableStateOf(if(startHsv.second < 0.05f) 1f else startHsv.second) }
+	Box(
+		Modifier
+			.fillMaxSize()
+			.background(Color(0x99000000))
+			.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = info.onClose))
+	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center)
+	{
+		Surface(
+			modifier = Modifier
+				.widthIn(max = if(landscape) 880.dp else 640.dp)
+				.fillMaxWidth()
+				.fillMaxHeight(if(landscape) 1f else 0.92f)
+				.padding(8.dp)
+				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+			shape = RoundedCornerShape(24.dp),
+			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.97f),
+			contentColor = MaterialTheme.colorScheme.onSurface,
+			tonalElevation = 6.dp
+		) {
+			Column(Modifier.fillMaxSize())
+			{
+				Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically)
+				{
+					Text(stringResource(R.string.stream_lightbar_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+					TextButton(onClick = info.onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_done)) }
+				}
+				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp))
+				{
+					Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp))
+					{
+						LightbarSwatch(state.shown, 40.dp)
+						Column {
+							Text(stringResource(R.string.stream_lightbar_current, com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(state.shown)), style = MaterialTheme.typography.bodyLarge)
+							Text(
+								if(state.override != null) stringResource(R.string.stream_lightbar_source_override) else stringResource(R.string.stream_lightbar_source_game),
+								style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+						}
+					}
+					Text(
+						stringResource(R.string.stream_lightbar_game_color) + ": " + (state.game?.let { com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(it) } ?: stringResource(R.string.stream_lightbar_game_unknown)),
+						style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+					Text(
+						stringResource(R.string.stream_lightbar_controller, if(state.controller == "edge") "DualSense Edge" else "DualSense"),
+						style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+					Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically)
+					{
+						Text(stringResource(R.string.stream_lightbar_use_game), modifier = Modifier.weight(1f))
+						Switch(checked = state.override == null, onCheckedChange = { on ->
+							if(on) com.hdrdualcontroller.app.dualsense.LightbarController.useGameColor()
+							else com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(state.shown)
+						})
+					}
+					Text(stringResource(R.string.stream_lightbar_presets), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+					androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp))
+					{
+						for(p in com.hdrdualcontroller.app.dualsense.LightbarLogic.PRESETS)
+							Box(
+								Modifier
+									.size(48.dp)
+									.background(Color(0xFF000000.toInt() or p), RoundedCornerShape(10.dp))
+									.border(if(state.override == p) 3.dp else 1.dp, if(state.override == p) MaterialTheme.colorScheme.primary else Color.Gray, RoundedCornerShape(10.dp))
+									.clickable {
+										val h = com.hdrdualcontroller.app.dualsense.LightbarLogic.rgbToHsv(p)
+										hue = h.first; saturation = if(h.second < 0.05f) 1f else h.second; brightness = h.third
+										com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(p)
+									})
+					}
+					Text(stringResource(R.string.stream_lightbar_hue) + ": " + hue.toInt() + "°", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
+					Slider(value = hue, onValueChange = {
+						hue = it
+						com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
+					}, valueRange = 0f..360f)
+					Text(stringResource(R.string.stream_lightbar_brightness) + ": " + (brightness * 100).toInt() + "%", style = MaterialTheme.typography.labelLarge)
+					Slider(value = brightness, onValueChange = {
+						brightness = it
+						com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
+					}, valueRange = 0.05f..1f)
+					Spacer(Modifier.height(12.dp))
+				}
+			}
+		}
+	}
 }

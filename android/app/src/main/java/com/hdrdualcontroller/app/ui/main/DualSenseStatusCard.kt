@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+
+package com.hdrdualcontroller.app.ui.main
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import com.hdrdualcontroller.app.R
+import com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor
+
+/** Height of the card, used to keep the console list and the Add button clear of it. */
+val DualSenseCardHeight = 100.dp
+
+/** NIXANI: DualSense card. Keeps a [DualSenseCardMonitor] running while the main screen is started. */
+@Composable
+fun rememberDualSenseCardState(): DualSenseCardMonitor.State
+{
+	val context = LocalContext.current
+	var state by remember { mutableStateOf(DualSenseCardMonitor.State()) }
+	val monitor = remember { DualSenseCardMonitor(context) { state = it } }
+	LifecycleStartEffect(monitor) {
+		monitor.start()
+		onStopOrDispose { monitor.stop() }
+	}
+	DisposableEffect(monitor) { onDispose { monitor.close() } }
+	return state
+}
+
+/**
+ * NIXANI: DualSense status card ported from the Senshi main screen: rounded dark card with the PlayStation-symbols
+ * pattern, white DualSense image, title and jack status, headphone icon in a circle and the battery ring.
+ */
+@Composable
+fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier)
+{
+	val subtitle = when
+	{
+		!state.connected -> stringResource(R.string.dualsense_card_not_connected)
+		state.headphonesPlugged == true -> stringResource(R.string.dualsense_card_headphones_connected)
+		state.headphonesPlugged == false -> stringResource(R.string.dualsense_card_jack_unplugged)
+		state.charging -> stringResource(R.string.dualsense_card_charging)
+		else -> stringResource(R.string.dualsense_card_connected)
+	}
+	val shape = RoundedCornerShape(26.dp)
+	Box(
+		modifier = modifier
+			.clip(shape)
+			.background(Color(0xD2262626))
+			.border(1.dp, Color(0x66727272), shape)
+	) {
+		Canvas(Modifier.matchParentSize()) {
+			drawRect(
+				Brush.radialGradient(
+					colors = listOf(
+						Color.White.copy(alpha = if(state.connected) 0.16f else 0.06f),
+						Color.White.copy(alpha = if(state.connected) 0.05f else 0.02f),
+						Color.Transparent),
+					center = Offset(size.width * 0.16f, size.height * 0.54f),
+					radius = size.width * 0.38f))
+		}
+		Image(
+			painter = painterResource(R.drawable.controller_status_pattern_symbols),
+			contentDescription = null,
+			contentScale = ContentScale.Crop,
+			modifier = Modifier.matchParentSize().alpha(0.42f))
+		Row(
+			modifier = Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(10.dp)
+		) {
+			Image(
+				painter = painterResource(R.drawable.controller_status_dualsense_white),
+				contentDescription = stringResource(R.string.dualsense_card_icon_description),
+				contentScale = ContentScale.Fit,
+				modifier = Modifier.width(82.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
+			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
+			Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
+				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+				Text(subtitle, color = Color(0xDFFFFFFF), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+			}
+			HeadphoneCircle(active = state.connected && state.headphonesPlugged == true, enabled = state.connected)
+			BatteryRing(percent = if(state.connected) state.batteryPercent else null, charging = state.connected && state.charging, enabled = state.connected)
+		}
+	}
+}
+
+@Composable
+private fun HeadphoneCircle(active: Boolean, enabled: Boolean)
+{
+	val description = stringResource(if(active) R.string.dualsense_card_headphones_connected else R.string.dualsense_card_jack_unplugged)
+	Box(
+		modifier = Modifier
+			.size(36.dp)
+			.clip(CircleShape)
+			.background(if(active) Color(0x66267DFF) else Color(0x33FFFFFF))
+			.border(1.dp, if(active) Color(0xAA267DFF) else Color(0x33727272), CircleShape)
+			.alpha(if(enabled) 1f else 0.35f)
+			.semantics { contentDescription = description },
+		contentAlignment = Alignment.Center
+	) {
+		Icon(
+			painterResource(R.drawable.ic_headphones), contentDescription = null,
+			tint = if(active) Color.White else Color(0xB0FFFFFF), modifier = Modifier.size(19.dp))
+	}
+}
+
+/** Battery ring: faint full track, a white arc for the percentage (green while charging) and the number inside. */
+@Composable
+private fun BatteryRing(percent: Int?, charging: Boolean, enabled: Boolean)
+{
+	val text = percent?.coerceIn(0, 100)?.toString() ?: "--"
+	val description = stringResource(R.string.dualsense_card_battery_description, text) +
+		(if(charging) ", " + stringResource(R.string.dualsense_card_charging) else "")
+	val arcColor = if(charging) Color(0xFF4ADE80) else Color.White
+	Box(
+		modifier = Modifier.size(42.dp).alpha(if(enabled) 1f else 0.35f).semantics { contentDescription = description },
+		contentAlignment = Alignment.Center
+	) {
+		Canvas(Modifier.fillMaxSize()) {
+			val stroke = 3.dp.toPx()
+			val inset = stroke / 2f + 0.5f
+			val topLeft = Offset(inset, inset)
+			val arcSize = Size(size.width - 2 * inset, size.height - 2 * inset)
+			drawCircle(Color(0xFF272727), radius = size.minDimension / 2f)
+			drawArc(Color.White.copy(alpha = 0.28f), -90f, 360f, false, topLeft, arcSize, style = Stroke(stroke))
+			if(percent != null)
+			{
+				val p = percent.coerceIn(0, 100)
+				val sweep = if(p >= 100) 360f else (p * 3.6f).coerceAtMost(356f)
+				drawArc(arcColor.copy(alpha = 0.95f), -90f, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+			}
+			else
+				drawArc(Color.White.copy(alpha = 0.6f), -90f, 360f, false, topLeft, arcSize, style = Stroke(stroke))
+		}
+		Row(verticalAlignment = Alignment.CenterVertically) {
+			if(charging)
+				Icon(
+					painterResource(R.drawable.ic_dualsense_charging), contentDescription = null,
+					tint = Color(0xFF4ADE80), modifier = Modifier.size(9.dp).padding(end = 1.dp))
+			Text(text, color = Color.White, fontSize = if(text.length >= 3) 11.sp else 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+		}
+	}
+}

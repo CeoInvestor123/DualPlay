@@ -35,6 +35,9 @@ class DualSenseBluetoothSender(context: Context)
 	/** Contador de 4 bits compartido por todos los reportes (0x31 y 0x39), como `reportSeqCounter` de DS5Dongle. */
 	fun nextSequence(): Int = sequenceCounter.getAndIncrement() and 0x0f
 
+	/** NIXANI: optional sink for failure reasons (the session log), besides logcat. */
+	@Volatile var logger: ((String) -> Unit)? = null
+
 	/** false si no hay permiso, no hay API o falló un envío; ya no se reintenta en esta sesión. */
 	@Volatile var available = false
 		private set
@@ -120,7 +123,10 @@ class DualSenseBluetoothSender(context: Context)
 	private fun fail(reason: String): Boolean
 	{
 		if(available || proxy == null) // evita repetir el mismo aviso en cada envío
+		{
 			Log.w(TAG, "Gatillos por Bluetooth no disponibles: $reason")
+			try { logger?.invoke(reason) } catch(_: Throwable) {}
+		}
 		available = false
 		return false
 	}

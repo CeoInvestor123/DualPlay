@@ -36,6 +36,16 @@ typedef struct chiaki_feedback_sender_t
 	ChiakiControllerState controller_state;
 	bool controller_state_changed;
 	bool history_dirty;
+	// NIXANI: Latency: statistics for the "Latency: input" log line (guarded by state_mutex)
+	uint64_t lat_pending_since_us; // 0 = nothing pending; else when the oldest unsent change arrived
+	uint64_t lat_last_change_us;
+	uint64_t lat_stat_start_us;
+	uint32_t lat_changes;
+	uint64_t lat_interval_sum_us;
+	uint64_t lat_interval_max_us;
+	uint32_t lat_sends;
+	uint64_t lat_delay_sum_us;
+	uint64_t lat_delay_max_us;
 	ChiakiMutex state_mutex;
 	ChiakiCond state_cond;
 } ChiakiFeedbackSender;

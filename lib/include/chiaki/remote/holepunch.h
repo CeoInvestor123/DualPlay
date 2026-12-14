@@ -259,6 +259,17 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_start(
 /** Discovers UPNP if available
  * @param session The Session intance.
 */
+/**
+ * NIXANI: UPnP policy chosen by the app for the current network.
+ * 0 = unknown network: discover in the background, wait at most 500 ms for it (Fast connect)
+ * 1 = no UPnP router here (mobile data or cached negative result): skip discovery
+ * 2 = a UPnP router was found on this network before: wait for it up to the full 7 s budget
+ */
+CHIAKI_EXPORT void chiaki_holepunch_set_upnp_policy(int policy);
+/** -1 = no result yet, 0 = no UPnP gateway found, 1 = gateway found (result of the most recent discovery/probe) */
+CHIAKI_EXPORT int chiaki_holepunch_upnp_last_result(void);
+/** Blocking UPnP probe (takes up to ~7 s) used by the app to learn once per network whether a router answers. */
+CHIAKI_EXPORT void chiaki_holepunch_upnp_probe(ChiakiLog *log);
 CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_upnp_discover(ChiakiHolepunchSession session);
 
 /** Creates an OFFER session message to send via PSN.
@@ -302,6 +313,15 @@ CHIAKI_EXPORT void chiaki_holepunch_main_thread_cancel(
  * @param[in] session Handle to the holepunching session
 */
 CHIAKI_EXPORT void chiaki_holepunch_session_fini(ChiakiHolepunchSession session);
+
+/** NIXANI: verbose curl logging into the chiaki log (TLS details, headers, bodies). Off by default. */
+CHIAKI_EXPORT void chiaki_holepunch_set_diagnostics(bool enabled);
+
+/** NIXANI: logs the network environment (curl/TLS, CA file, interfaces, UDP/STUN reachability) through log. */
+CHIAKI_EXPORT void chiaki_holepunch_selftest(ChiakiLog *log);
+
+/** NIXANI: Fast connect: fetch the STUN server lists into the process cache ahead of a connection (blocking, call off the UI thread). */
+CHIAKI_EXPORT void chiaki_holepunch_prewarm(ChiakiLog *log);
 
 #ifdef __cplusplus
 }

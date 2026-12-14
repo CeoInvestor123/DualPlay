@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_trigger_strength_key" translatable="false">trigger_strength</string>
+    <string name="preferences_trigger_strength_title">Adaptive trigger strength</string>
+    <string name="preferences_trigger_strength_value">%d%%</string>
+    <string name="preferences_trigger_strength_summary">Strength of the resistance and effects the game puts on L2 and R2. At 100 percent you get what the game asks for; 0 turns them off.</string>
+    <string name="preferences_trigger_follow_ps5_key" translatable="false">trigger_follow_ps5</string>
+    <string name="preferences_trigger_follow_ps5_title">Follow the PS5\u2019s intensity settings</string>
+    <string name="preferences_trigger_follow_ps5_summary">Scales adaptive triggers and vibration by the Trigger Intensity and Vibration Intensity set on your PS5 (Off, Weak, Medium, Strong).</string>
+    <string name="preferences_dualsense_haptics_boost_percent_key" translatable="false">dualsense_haptics_boost_percent</string>
+    <string name="preferences_dualsense_haptics_boost_value">%d%%</string>
+    <string name="trigger_test_title">Test adaptive triggers</string>
+    <string name="trigger_test_summary">Resists and then pulses both triggers for a few seconds at the strength above. Works with the DualSense over Bluetooth or USB.</string>
+    <string name="trigger_test_none">No DualSense is connected over Bluetooth or USB. Connect the DualSense over Bluetooth (or USB) and try again.</string>
+    <string name="trigger_test_running">Testing the triggers\u2026 press L2 and R2.</string>
+    <string name="trigger_test_off">Trigger strength is 0, so there is nothing to feel. Raise it first.</string>
+    <string name="trigger_test_usb_permission">The DualSense is on USB, but Android has not granted USB access yet. Start a stream once with the controller on USB to grant it, or connect the DualSense over Bluetooth.</string>
+    <string name="trigger_test_usb_refused">The DualSense is on USB, but this phone does not allow trigger effects over USB. Connect the DualSense over Bluetooth to test the triggers.</string>
+    <string name="trigger_test_failed">The trigger test could not start.</string>
+</resources>

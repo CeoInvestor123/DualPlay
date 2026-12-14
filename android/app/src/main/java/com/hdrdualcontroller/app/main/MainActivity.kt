@@ -3,6 +3,9 @@
 package com.hdrdualcontroller.app.main
 
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
+import com.hdrdualcontroller.app.input.LivePhysicalInput
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,6 +18,10 @@ import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 
 class MainActivity: ComponentActivity()
 {
+	// NIXANI v29: while the Button mapping screen is visible it receives the controller's key and joystick events (live highlight).
+	override fun dispatchKeyEvent(event: KeyEvent): Boolean = LivePhysicalInput.onKey(event) || super.dispatchKeyEvent(event)
+	override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = LivePhysicalInput.onMotion(event) || super.dispatchGenericMotionEvent(event)
+
 	override fun onCreate(savedInstanceState: Bundle?)
 	{
 		enableEdgeToEdge()

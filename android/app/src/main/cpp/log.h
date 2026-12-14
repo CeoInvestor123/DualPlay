@@ -15,7 +15,9 @@ typedef struct android_jni_chiaki_log_t
 } AndroidChiakiJNILog;
 
 ChiakiErrorCode android_chiaki_file_log_init(ChiakiLog *log, uint32_t level, const char *file);
+ChiakiErrorCode android_chiaki_file_log_init_ex(ChiakiLog *log, uint32_t level, const char *file, const char *mode); // NIXANI
 void android_chiaki_file_log_fini(ChiakiLog *log);
+void nixani_diag_mirror(ChiakiLogLevel level, const char *msg); // NIXANI: copies stream session log lines into the PSN diagnostic file
 
 void android_chiaki_jni_log_init(AndroidChiakiJNILog *log, JNIEnv *env, jobject java_log);
 void android_chiaki_jni_log_fini(AndroidChiakiJNILog *log, JNIEnv *env);

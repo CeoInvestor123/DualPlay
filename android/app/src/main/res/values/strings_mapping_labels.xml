@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="map_label_playstation_cross">Cross ✕</string>
+    <string name="map_label_playstation_moon">Circle ○</string>
+    <string name="map_label_playstation_box">Square □</string>
+    <string name="map_label_playstation_pyramid">Triangle △</string>
+    <string name="map_label_playstation_l1" translatable="false">L1</string>
+    <string name="map_label_playstation_r1" translatable="false">R1</string>
+    <string name="map_label_playstation_l2" translatable="false">L2</string>
+    <string name="map_label_playstation_r2" translatable="false">R2</string>
+    <string name="map_label_playstation_l3">L3 (left stick click)</string>
+    <string name="map_label_playstation_r3">R3 (right stick click)</string>
+    <string name="map_label_playstation_dpad_up">D-pad up</string>
+    <string name="map_label_playstation_dpad_down">D-pad down</string>
+    <string name="map_label_playstation_dpad_left">D-pad left</string>
+    <string name="map_label_playstation_dpad_right">D-pad right</string>
+    <string name="map_label_playstation_share">Create</string>
+    <string name="map_label_playstation_options">Options</string>
+    <string name="map_label_playstation_touchpad">Touchpad button</string>
+    <string name="map_label_playstation_ps">PS button</string>
+    <string name="map_label_playstation_mute">Mute button</string>
+    <string name="map_label_playstation_edge_right_back">Right back button</string>
+    <string name="map_label_playstation_edge_left_back">Left back button</string>
+    <string name="map_label_playstation_edge_right_fn">Right Fn button</string>
+    <string name="map_label_playstation_edge_left_fn">Left Fn button</string>
+    <string name="map_label_xbox_cross" translatable="false">A</string>
+    <string name="map_label_xbox_moon" translatable="false">B</string>
+    <string name="map_label_xbox_box" translatable="false">X</string>
+    <string name="map_label_xbox_pyramid" translatable="false">Y</string>
+    <string name="map_label_xbox_l1" translatable="false">LB</string>
+    <string name="map_label_xbox_r1" translatable="false">RB</string>
+    <string name="map_label_xbox_l2" translatable="false">LT</string>
+    <string name="map_label_xbox_r2" translatable="false">RT</string>
+    <string name="map_label_xbox_l3">Left stick click (LS)</string>
+    <string name="map_label_xbox_r3">Right stick click (RS)</string>
+    <string name="map_label_xbox_dpad_up">D-pad up</string>
+    <string name="map_label_xbox_dpad_down">D-pad down</string>
+    <string name="map_label_xbox_dpad_left">D-pad left</string>
+    <string name="map_label_xbox_dpad_right">D-pad right</string>
+    <string name="map_label_xbox_share" translatable="false">View</string>
+    <string name="map_label_xbox_options" translatable="false">Menu</string>
+    <string name="map_label_xbox_touchpad">Share button</string>
+    <string name="map_label_xbox_ps">Xbox button</string>
+    <string name="map_label_xbox_mute">Mute button</string>
+    <string name="map_label_xbox_edge_right_back">Right back button</string>
+    <string name="map_label_xbox_edge_left_back">Left back button</string>
+    <string name="map_label_xbox_edge_right_fn">Right Fn button</string>
+    <string name="map_label_xbox_edge_left_fn">Left Fn button</string>
+    <string name="map_label_switch_cross" translatable="false">B</string>
+    <string name="map_label_switch_moon" translatable="false">A</string>
+    <string name="map_label_switch_box" translatable="false">Y</string>
+    <string name="map_label_switch_pyramid" translatable="false">X</string>
+    <string name="map_label_switch_l1" translatable="false">L</string>
+    <string name="map_label_switch_r1" translatable="false">R</string>
+    <string name="map_label_switch_l2" translatable="false">ZL</string>
+    <string name="map_label_switch_r2" translatable="false">ZR</string>
+    <string name="map_label_switch_l3">Left stick click</string>
+    <string name="map_label_switch_r3">Right stick click</string>
+    <string name="map_label_switch_dpad_up">D-pad up</string>
+    <string name="map_label_switch_dpad_down">D-pad down</string>
+    <string name="map_label_switch_dpad_left">D-pad left</string>
+    <string name="map_label_switch_dpad_right">D-pad right</string>
+    <string name="map_label_switch_share">Minus (−)</string>
+    <string name="map_label_switch_options">Plus (+)</string>
+    <string name="map_label_switch_touchpad">Capture</string>
+    <string name="map_label_switch_ps">Home</string>
+    <string name="map_label_switch_mute">Mute button</string>
+    <string name="map_label_switch_edge_right_back">Right back button</string>
+    <string name="map_label_switch_edge_left_back">Left back button</string>
+    <string name="map_label_switch_edge_right_fn">Right Fn button</string>
+    <string name="map_label_switch_edge_left_fn">Left Fn button</string>
+    <string name="map_label_other_cross">Bottom button</string>
+    <string name="map_label_other_moon">Right button</string>
+    <string name="map_label_other_box">Left button</string>
+    <string name="map_label_other_pyramid">Top button</string>
+    <string name="map_label_other_l1">Left bumper</string>
+    <string name="map_label_other_r1">Right bumper</string>
+    <string name="map_label_other_l2">Left trigger</string>
+    <string name="map_label_other_r2">Right trigger</string>
+    <string name="map_label_other_l3">Left stick click</string>
+    <string name="map_label_other_r3">Right stick click</string>
+    <string name="map_label_other_dpad_up">D-pad up</string>
+    <string name="map_label_other_dpad_down">D-pad down</string>
+    <string name="map_label_other_dpad_left">D-pad left</string>
+    <string name="map_label_other_dpad_right">D-pad right</string>
+    <string name="map_label_other_share">Back / Select</string>
+    <string name="map_label_other_options" translatable="false">Start</string>
+    <string name="map_label_other_touchpad">Extra button (touchpad)</string>
+    <string name="map_label_other_ps">Home / Guide</string>
+    <string name="map_label_other_mute">Mute button</string>
+    <string name="map_label_other_edge_right_back">Right back button</string>
+    <string name="map_label_other_edge_left_back">Left back button</string>
+    <string name="map_label_other_edge_right_fn">Right Fn button</string>
+    <string name="map_label_other_edge_left_fn">Left Fn button</string>
+</resources>

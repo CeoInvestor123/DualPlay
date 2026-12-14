@@ -17,6 +17,7 @@
 #include <chiaki/seqnum.h>
 #include <chiaki/sock.h>
 #include <chiaki/random.h>
+#include <chiaki/session.h>
 
 #define STUN_REPLY_TIMEOUT_SEC 5
 
@@ -512,10 +513,10 @@ static bool stun_get_external_address_from_server(ChiakiLog *log, StunServer *se
     freeaddrinfo(resolved);
 
 #ifdef _WIN32
-    int timeout = STUN_REPLY_TIMEOUT_SEC * 1000;
+    int timeout = (chiaki_get_fast_connect() ? 2 : STUN_REPLY_TIMEOUT_SEC) * 1000;
 #else
     struct timeval timeout;
-    timeout.tv_sec = STUN_REPLY_TIMEOUT_SEC;
+    timeout.tv_sec = chiaki_get_fast_connect() ? 2 : STUN_REPLY_TIMEOUT_SEC; // NIXANI: a live STUN server answers in well under 1 s
     timeout.tv_usec = 0;
 #endif
     if (setsockopt(*sock, SOL_SOCKET, SO_RCVTIMEO, (const CHIAKI_SOCKET_BUF_TYPE)&timeout, sizeof(timeout)) < 0) {

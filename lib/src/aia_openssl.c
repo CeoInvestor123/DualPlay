@@ -98,6 +98,12 @@ void *chiaki_aia_trust_store(CURL *connection)
 		return store;
 	}
 #endif
+#ifdef __ANDROID__
+	// NIXANI: CURLINFO_CAINFO only reports curl's build-time default, which is empty on Android, so this used to return NULL
+	// ("could not load the connection trust store") and chain recovery could never run. Use the CA file the app exported.
+	if(!file && !path && getenv("SSL_CERT_FILE") && getenv("SSL_CERT_FILE")[0])
+		file = getenv("SSL_CERT_FILE");
+#endif
 	if((!file && !path) || X509_STORE_load_locations(store, file, path) != 1)
 		goto error;
 	return store;

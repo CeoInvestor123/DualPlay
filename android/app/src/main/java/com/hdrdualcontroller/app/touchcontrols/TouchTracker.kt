@@ -4,61 +4,47 @@ package com.hdrdualcontroller.app.touchcontrols
 
 import android.view.MotionEvent
 
+/**
+ * MotionEvent adapter over [PointerTracker]. NIXANI v26: handles ACTION_CANCEL and a tracked finger that disappears from a
+ * MOVE event; before, both left the control pressed ("held right") until the next tap, and a new ACTION_DOWN was ignored while
+ * the stale finger was remembered.
+ */
 class TouchTracker
 {
-	var currentPosition: Vector? = null
-		private set(value)
-		{
-			field = value
-			positionChangedCallback?.let { it(field) }
-		}
+	private val tracker = PointerTracker()
 
-	var positionChangedCallback: ((Vector?) -> Unit)? = null
+	val currentPosition: Vector? get() = tracker.position
 
-	private var pointerId: Int? = null
+	var positionChangedCallback: ((Vector?) -> Unit)?
+		get() = tracker.positionChangedCallback
+		set(value) { tracker.positionChangedCallback = value }
+
+	/** Forget the finger and report "released"; used on detach, pause and focus loss. */
+	fun cancel() = tracker.cancel()
 
 	fun touchEvent(event: MotionEvent)
 	{
 		when(event.actionMasked)
 		{
 			MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
-			{
-				if(event.actionMasked == MotionEvent.ACTION_DOWN || pointerId == null)
-				{
-					if(pointerId != null) currentPosition = null
-					pointerId = event.getPointerId(event.actionIndex)
-					currentPosition = Vector(event.getX(event.actionIndex), event.getY(event.actionIndex))
-				}
-			}
+				tracker.down(event.getPointerId(event.actionIndex), event.getX(event.actionIndex), event.getY(event.actionIndex),
+					event.actionMasked == MotionEvent.ACTION_DOWN)
 
-			MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP ->
-			{
-				pointerId = null
-				currentPosition = null
-			}
+			MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
+				tracker.up(event.getPointerId(event.actionIndex), event.actionMasked == MotionEvent.ACTION_UP)
 
-			MotionEvent.ACTION_POINTER_UP ->
-			{
-				if(event.getPointerId(event.actionIndex) == pointerId)
-				{
-					pointerId = null
-					currentPosition = null
-				}
-			}
+			MotionEvent.ACTION_CANCEL -> tracker.cancel()
 
 			MotionEvent.ACTION_MOVE ->
 			{
-				val pointerId = pointerId
-				if(pointerId != null)
+				val id = tracker.pointerId
+				if(id != null)
 				{
-					val pointerIndex = event.findPointerIndex(pointerId)
-					if(pointerIndex >= 0)
-						currentPosition = Vector(event.getX(pointerIndex), event.getY(pointerIndex))
+					val index = event.findPointerIndex(id)
+					if(index >= 0)
+						tracker.move(id, event.getX(index), event.getY(index))
 					else
-					{
-						this.pointerId = null
-						currentPosition = null
-					}
+						tracker.cancel()
 				}
 			}
 		}

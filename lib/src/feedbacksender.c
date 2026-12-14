@@ -34,6 +34,15 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *
 	feedback_sender->should_stop = false;
 	feedback_sender->controller_state_changed = false;
 	feedback_sender->history_dirty = false;
+	feedback_sender->lat_pending_since_us = 0;
+	feedback_sender->lat_last_change_us = 0;
+	feedback_sender->lat_stat_start_us = 0;
+	feedback_sender->lat_changes = 0;
+	feedback_sender->lat_interval_sum_us = 0;
+	feedback_sender->lat_interval_max_us = 0;
+	feedback_sender->lat_sends = 0;
+	feedback_sender->lat_delay_sum_us = 0;
+	feedback_sender->lat_delay_max_us = 0;
 	ChiakiErrorCode err = chiaki_feedback_history_buffer_init(&feedback_sender->history_buf, FEEDBACK_HISTORY_BUFFER_SIZE);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
@@ -86,6 +95,21 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state(Chiaki
 		return CHIAKI_ERR_SUCCESS;
 	}
 
+	{
+		// NIXANI: Latency: interval between controller state changes handed to the sender, and when the oldest unsent one arrived
+		uint64_t now_us = chiaki_time_now_monotonic_us();
+		if(feedback_sender->lat_last_change_us)
+		{
+			uint64_t d = now_us - feedback_sender->lat_last_change_us;
+			feedback_sender->lat_interval_sum_us += d;
+			if(d > feedback_sender->lat_interval_max_us)
+				feedback_sender->lat_interval_max_us = d;
+		}
+		feedback_sender->lat_last_change_us = now_us;
+		feedback_sender->lat_changes++;
+		if(feedback_sender->lat_pending_since_us == 0)
+			feedback_sender->lat_pending_since_us = now_us;
+	}
 	feedback_sender->controller_state = *state;
 	feedback_sender_record_history(feedback_sender, &feedback_sender->controller_state_history_prev, &feedback_sender->controller_state);
 	feedback_sender_flush_history_locked(feedback_sender);
@@ -330,6 +354,9 @@ static void *feedback_sender_thread_func(void *user)
 			feedback_sender->history_packet_len--;
 			send_feedback_history = true;
 		}
+		uint64_t lat_pending_us = (send_feedback_state || send_feedback_history) ? feedback_sender->lat_pending_since_us : 0;
+		if(feedback_sender->history_packet_len == 0 && !feedback_sender->controller_state_changed)
+			feedback_sender->lat_pending_since_us = 0;
 		chiaki_mutex_unlock(&feedback_sender->state_mutex);
 
 		if(send_feedback_state)
@@ -341,6 +368,38 @@ static void *feedback_sender_thread_func(void *user)
 		err = chiaki_mutex_lock(&feedback_sender->state_mutex);
 		if(err != CHIAKI_ERR_SUCCESS)
 			return NULL;
+		{
+			// NIXANI: Latency: time from the change arriving to the packet having been sent; report every 5 s
+			uint64_t now_us = chiaki_time_now_monotonic_us();
+			if(lat_pending_us)
+			{
+				uint64_t d = now_us - lat_pending_us;
+				feedback_sender->lat_sends++;
+				feedback_sender->lat_delay_sum_us += d;
+				if(d > feedback_sender->lat_delay_max_us)
+					feedback_sender->lat_delay_max_us = d;
+			}
+			if(feedback_sender->lat_stat_start_us == 0)
+				feedback_sender->lat_stat_start_us = now_us;
+			if(now_us - feedback_sender->lat_stat_start_us >= 5000000)
+			{
+				if(feedback_sender->lat_changes > 0)
+				{
+					uint32_t n = feedback_sender->lat_changes;
+					CHIAKI_LOGI(feedback_sender->log, "Latency: input send: %u controller change(s) in 5 s, interval between changes avg %.1f ms max %.1f ms; change -> packet sent avg %.2f ms max %.2f ms (%u packet(s))",
+						(unsigned)n, n > 1 ? (double)feedback_sender->lat_interval_sum_us / (n - 1) / 1000.0 : 0.0, feedback_sender->lat_interval_max_us / 1000.0,
+						feedback_sender->lat_sends ? (double)feedback_sender->lat_delay_sum_us / feedback_sender->lat_sends / 1000.0 : 0.0,
+						feedback_sender->lat_delay_max_us / 1000.0, (unsigned)feedback_sender->lat_sends);
+				}
+				feedback_sender->lat_stat_start_us = now_us;
+				feedback_sender->lat_changes = 0;
+				feedback_sender->lat_interval_sum_us = 0;
+				feedback_sender->lat_interval_max_us = 0;
+				feedback_sender->lat_sends = 0;
+				feedback_sender->lat_delay_sum_us = 0;
+				feedback_sender->lat_delay_max_us = 0;
+			}
+		}
 		if(send_feedback_state)
 		{
 			feedback_sender->controller_state_prev = state_now;

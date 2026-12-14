@@ -8,6 +8,7 @@
 #include <media/NdkMediaFormat.h>
 
 #include <string.h>
+#include <unistd.h>
 
 #define INPUT_BUFFER_TIMEOUT_MS 10
 
@@ -21,6 +22,7 @@ ChiakiErrorCode android_chiaki_audio_decoder_init(AndroidChiakiAudioDecoder *dec
 	memset(&decoder->audio_header, 0, sizeof(decoder->audio_header));
 	decoder->codec = NULL;
 	decoder->timestamp_cur = 0;
+	decoder->shutdown_output = false;
 
 	decoder->cb_user = NULL;
 	decoder->settings_cb = NULL;
@@ -32,7 +34,10 @@ ChiakiErrorCode android_chiaki_audio_decoder_init(AndroidChiakiAudioDecoder *dec
 void android_chiaki_audio_decoder_shutdown_codec(AndroidChiakiAudioDecoder *decoder)
 {
 	chiaki_mutex_lock(&decoder->codec_mutex);
-	ssize_t codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, -1);
+	// NIXANI: bounded waits. The input wait used to be infinite (-1) and the output thread had no way out when the codec never
+	// delivered the EOS buffer, so closing the app could hang on a decoder in an error state.
+	decoder->shutdown_output = true;
+	ssize_t codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, 100000);
 	if(codec_buf_index >= 0)
 	{
 		CHIAKI_LOGI(decoder->log, "Audio Decoder sending EOS buffer");
@@ -42,8 +47,10 @@ void android_chiaki_audio_decoder_shutdown_codec(AndroidChiakiAudioDecoder *deco
 		CHIAKI_LOGE(decoder->log, "Failed to get input buffer for shutting down Audio Decoder!");
 	chiaki_mutex_unlock(&decoder->codec_mutex);
 	chiaki_thread_join(&decoder->output_thread, NULL);
+	AMediaCodec_stop(decoder->codec);
 	AMediaCodec_delete(decoder->codec);
 	decoder->codec = NULL;
+	decoder->shutdown_output = false;
 }
 
 void android_chiaki_audio_decoder_fini(AndroidChiakiAudioDecoder *decoder)
@@ -67,7 +74,7 @@ static void *android_chiaki_audio_decoder_output_thread_func(void *user)
 	while(1)
 	{
 		AMediaCodecBufferInfo info;
-		ssize_t codec_buf_index = AMediaCodec_dequeueOutputBuffer(decoder->codec, &info, -1);
+		ssize_t codec_buf_index = AMediaCodec_dequeueOutputBuffer(decoder->codec, &info, 100000);
 		if(codec_buf_index >= 0)
 		{
 			if(decoder->settings_cb)
@@ -75,8 +82,11 @@ static void *android_chiaki_audio_decoder_output_thread_func(void *user)
 				size_t codec_buf_size;
 				uint8_t *codec_buf = AMediaCodec_getOutputBuffer(decoder->codec, (size_t)codec_buf_index, &codec_buf_size);
 				size_t samples_count = info.size / sizeof(int16_t);
+				if(!codec_buf)
+					samples_count = 0;
 				//CHIAKI_LOGD(decoder->log, "Got %llu samples => %f ms of audio", (unsigned long long)samples_count, 1000.0f * (float)(samples_count / 2) / (float)decoder->audio_header.rate);
-				decoder->frame_cb((int16_t *)codec_buf, samples_count, decoder->cb_user);
+				if(samples_count > 0)
+					decoder->frame_cb((int16_t *)codec_buf, samples_count, decoder->cb_user);
 			}
 			AMediaCodec_releaseOutputBuffer(decoder->codec, (size_t)codec_buf_index, false);
 			if(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
@@ -84,6 +94,22 @@ static void *android_chiaki_audio_decoder_output_thread_func(void *user)
 				CHIAKI_LOGI(decoder->log, "AMediaCodec for Audio Decoder reported EOS");
 				break;
 			}
+		}
+		else if(codec_buf_index != AMEDIACODEC_INFO_TRY_AGAIN_LATER && codec_buf_index != AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED &&
+				codec_buf_index != AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED)
+		{
+			// NIXANI: the codec reported an error; leave once shutdown was requested instead of spinning forever
+			if(decoder->shutdown_output)
+			{
+				CHIAKI_LOGI(decoder->log, "Audio Decoder Output Thread detected shutdown after reported error");
+				break;
+			}
+			usleep(2000);
+		}
+		else if(decoder->shutdown_output && codec_buf_index == AMEDIACODEC_INFO_TRY_AGAIN_LATER)
+		{
+			CHIAKI_LOGI(decoder->log, "Audio Decoder Output Thread detected shutdown (no EOS received)");
+			break;
 		}
 	}
 
@@ -183,11 +209,13 @@ static void android_chiaki_audio_decoder_frame(uint8_t *buf, size_t buf_size, vo
 		if(codec_buf_index < 0)
 		{
 			CHIAKI_LOGE(decoder->log, "Failed to get input audio buffer");
-			return;
+			goto beach; // NIXANI: was a bare return that left codec_mutex locked forever, so shutting the decoder down (closing the app) hung
 		}
 
 		size_t codec_buf_size;
 		uint8_t *codec_buf = AMediaCodec_getInputBuffer(decoder->codec, (size_t)codec_buf_index, &codec_buf_size);
+		if(!codec_buf)
+			goto beach;
 		size_t codec_sample_size = buf_size;
 		if(codec_sample_size > codec_buf_size)
 		{

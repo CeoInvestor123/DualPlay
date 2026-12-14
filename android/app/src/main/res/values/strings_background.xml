@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_keep_background_key" translatable="false">keep_streaming_background</string>
+    <string name="preferences_keep_background_title">Keep streaming in background</string>
+    <string name="preferences_keep_background_summary">Minimizing the app or switching apps no longer stops the stream: audio keeps playing, the video picks up again when you return, and an ongoing notification lets you end the session. Turn off to stop the stream whenever the app is left.</string>
+    <string name="preferences_pip_key" translatable="false">picture_in_picture</string>
+    <string name="preferences_pip_title">Picture-in-picture</string>
+    <string name="preferences_pip_summary">Pressing Home during a stream shrinks it into a small floating window instead of leaving it, with controller input still going to the game. The options panel also gets a PIP button. Needs Keep streaming in background.</string>
+    <string name="preferences_dim_phone_key" translatable="false">dim_phone_screen</string>
+    <string name="preferences_dim_phone_title">Dim phone screen while streaming</string>
+    <string name="preferences_dim_phone_summary">Only in Samsung DeX. Dims the phone screen to its lowest brightness while a stream runs in DeX on the phone screen; tap it to light it up for 10 seconds. When the stream is on a DeX monitor, the phone screen is kept on, dimmed, by the system. Normal streaming on the phone is never dimmed. The screen is never allowed to turn off, because Android stops sending the controller to apps when it does.</string>
+    <string name="bg_notification_channel">Stream in background</string>
+    <string name="bg_notification_title">Streaming from %1$s</string>
+    <string name="bg_notification_text">Tap to return to the stream</string>
+    <string name="bg_notification_end">End session</string>
+    <string name="stream_pip_toggle">PIP</string>
+    <string name="pip_action_end">End session</string>
+    <string name="pip_action_end_desc">Ends the stream session</string>
+</resources>

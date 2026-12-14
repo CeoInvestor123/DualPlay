@@ -38,7 +38,7 @@ import com.hdrdualcontroller.app.input.ButtonMapping
 import com.hdrdualcontroller.app.input.PsButton
 import com.hdrdualcontroller.app.ui.AppScaffold
 
-private fun PsButton.labelRes() = when(this)
+internal fun PsButton.labelRes() = when(this)
 {
 	PsButton.CROSS -> R.string.ps_button_cross
 	PsButton.MOON -> R.string.ps_button_moon
@@ -78,7 +78,7 @@ fun ButtonMappingScreen(onBack: () -> Unit)
 		prefs.buttonRemap = newMapping.serialize()
 	}
 
-	AppScaffold(title = stringResource(R.string.preferences_button_remap_title), onBack = onBack) { padding ->
+	AppScaffold(title = stringResource(R.string.map_advanced_keys_title), onBack = onBack) { padding ->
 		Column(Modifier.padding(padding).verticalScroll(rememberScrollState()))
 		{
 			PsButton.entries.forEach { button ->

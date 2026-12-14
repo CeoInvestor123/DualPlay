@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NIXANI: Remote Play fuera de casa por PSN -->
+<resources>
+    <string name="nixani_psn_section_title">Fuera de casa (PSN)</string>
+    <string name="nixani_psn_section_subtitle">Consolas de tu cuenta PSN, por Internet</string>
+    <string name="nixani_psn_refresh">Actualizar</string>
+    <string name="nixani_psn_sign_in_body">Inicia sesión en PSN para ver tus consolas y jugar desde cualquier lugar. Si ya iniciaste sesión antes de esta actualización, vuelve a hacerlo.</string>
+    <string name="nixani_psn_error">No se pudieron cargar tus consolas de PSN: %s</string>
+    <string name="nixani_psn_no_consoles">No hay consolas en tu cuenta PSN.</string>
+    <string name="nixani_psn_console_subtitle">%s · por Internet</string>
+    <string name="nixani_psn_remote_play_off">Remote Play parece desactivado en esta consola. Actívalo en sus ajustes de Remote Play.</string>
+    <string name="nixani_psn_play">Jugar por Internet</string>
+    <string name="nixani_psn_away_button">Jugar fuera de casa (PSN)</string>
+    <string name="settings_section_connection">Conexión</string>
+    <string name="preferences_low_latency_title">Modo de baja latencia</string>
+    <string name="preferences_low_latency_summary">Reduce el retraso entre pulsar un botón y ver el resultado: usa el decodificador de vídeo en su modo más rápido, salta un fotograma decodificado si ya hay uno más nuevo esperando, mantiene corto el audio en búfer y deja una pantalla de alta frecuencia en la frecuencia más alta compatible (gasta algo más de batería). Desactívalo si la imagen se entrecorta o el audio suena mal.</string>
+    <string name="preferences_bitrate_manual">%d kbps</string>
+    <string name="preferences_bitrate_auto_last">Auto (última: %d kbps)</string>
+    <string name="preferences_bitrate_auto_new">Auto (se elige al iniciar la transmisión)</string>
+    <string name="preferences_bitrate_chip_auto">Auto</string>
+    <string name="preferences_bitrate_chip_mbps">%d Mbps</string>
+    <string name="preferences_bitrate_custom">Personalizado (kbps)</string>
+    <string name="preferences_keyframe_loss_title">Eliminar artefactos rápido</string>
+    <string name="preferences_keyframe_loss_summary">Cuando se pierde un fotograma y no se puede reparar, pide a la consola un fotograma completo nuevo y mantiene la última imagen hasta que llega (una décima de segundo aprox.) en vez de mostrar bloques. Se aplica a la próxima transmisión.</string>
+    <string name="preferences_fast_connect_title">Conexión rápida</string>
+    <string name="preferences_fast_connect_summary">Conecta antes: prepara el inicio de sesión de PSN y las listas de servidores al abrir la app, omite la búsqueda del router (UPnP) con datos móviles y en redes sin él, reutiliza las conexiones con Sony y acorta las esperas. También ajusta la transmisión: deja que la consola baje la tasa de bits cuando se pierden paquetes, mantiene el Wi-Fi en modo de baja latencia mientras juegas. Desactívala si la conexión o la transmisión se vuelven menos fiables.</string>
+    <string name="preferences_dualsense_fallback_title">Alternativa del DualSense (USB / vibración)</string>
+    <string name="preferences_dualsense_fallback_summary">Si los gatillos no se pueden enviar por Bluetooth, prueba el cable USB y luego los motores de vibración del mando para la háptica. Necesita los gatillos adaptativos activados.</string>
+    <string name="preferences_dualsense_intensity_title">Intensidad de vibración y háptica</string>
+    <string name="preferences_dualsense_intensity_low">Baja</string>
+    <string name="preferences_dualsense_intensity_medium">Media</string>
+    <string name="preferences_dualsense_intensity_high">Alta (predeterminada)</string>
+    <string name="preferences_dualsense_intensity_max">Máxima</string>
+    <string name="preferences_dualsense_haptics_boost_title">Vibración a partir de la háptica</string>
+    <string name="preferences_dualsense_haptics_boost_summary">Con la háptica HD, añade un golpe grave y corto solo en impactos y disparos; la háptica suave no añade nada. 0 significa desactivado.</string>
+    <string name="stream_lightbar_toggle">Barra de luz</string>
+    <string name="stream_lightbar_title">Barra de luz del mando</string>
+    <string name="stream_lightbar_current">Color actual: %1$s</string>
+    <string name="stream_lightbar_source_override">Tu color (personalizado)</string>
+    <string name="stream_lightbar_source_game">Color del juego</string>
+    <string name="stream_lightbar_game_color">Color establecido por el juego</string>
+    <string name="stream_lightbar_game_unknown">aún no recibido</string>
+    <string name="stream_lightbar_controller">Mando: %1$s</string>
+    <string name="stream_lightbar_use_game">Usar color del juego</string>
+    <string name="stream_lightbar_presets">Preajustes</string>
+    <string name="stream_lightbar_hue">Tono</string>
+    <string name="stream_lightbar_brightness">Brillo</string>
+</resources>

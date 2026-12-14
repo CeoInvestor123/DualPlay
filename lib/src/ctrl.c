@@ -1030,8 +1030,18 @@ static void ctrl_message_received_login(ChiakiCtrl *ctrl, uint8_t *payload, size
 	switch(state)
 	{
 		case CTRL_LOGIN_STATE_SUCCESS:
-			CHIAKI_LOGI(ctrl->session->log, "Ctrl received Login message: success");
+			CHIAKI_LOGI(ctrl->session->log, "Ctrl received Login message: success (%llu ms after the session thread started)",
+					(unsigned long long)(ctrl->session->nixani_start_ms ? chiaki_time_now_monotonic_ms() - ctrl->session->nixani_start_ms : 0));
 			ctrl->login_pin_requested = false;
+			{
+				// NIXANI: let the session thread continue as soon as the login is confirmed
+				ChiakiErrorCode lerr = chiaki_mutex_lock(&ctrl->session->state_mutex);
+				assert(lerr == CHIAKI_ERR_SUCCESS);
+				(void)lerr;
+				ctrl->session->ctrl_login_success = true;
+				chiaki_mutex_unlock(&ctrl->session->state_mutex);
+				chiaki_cond_signal(&ctrl->session->state_cond);
+			}
 			break;
 		case CTRL_LOGIN_STATE_PIN_INCORRECT:
 			CHIAKI_LOGI(ctrl->session->log, "Ctrl received Login message: PIN incorrect");

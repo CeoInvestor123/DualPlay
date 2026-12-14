@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_keep_background_title">Mantener el stream en segundo plano</string>
+    <string name="preferences_keep_background_summary">Minimizar la app o cambiar de app ya no detiene el stream: el audio sigue sonando, el vídeo se recupera al volver y una notificación permanente permite terminar la sesión. Desactívalo para detener el stream al salir de la app.</string>
+    <string name="preferences_pip_title">Imagen en imagen</string>
+    <string name="preferences_pip_summary">Al pulsar Inicio durante un stream, se reduce a una ventana flotante en lugar de salir, y el mando sigue controlando el juego. El panel de opciones también tiene un botón PIP. Requiere Mantener el stream en segundo plano.</string>
+    <string name="preferences_dim_phone_title">Atenuar la pantalla del teléfono durante el stream</string>
+    <string name="preferences_dim_phone_summary">Solo en Samsung DeX. Atenúa la pantalla del teléfono al brillo mínimo mientras hay un stream en DeX en la pantalla del teléfono; tócala para iluminarla durante 10 segundos. Si el stream está en un monitor DeX, el sistema mantiene encendida y atenuada la pantalla del teléfono. El stream normal en el teléfono nunca se atenúa. La pantalla nunca se deja apagar, porque Android deja de enviar el mando a las apps cuando se apaga.</string>
+    <string name="bg_notification_channel">Stream en segundo plano</string>
+    <string name="bg_notification_title">Transmitiendo desde %1$s</string>
+    <string name="bg_notification_text">Toca para volver al stream</string>
+    <string name="bg_notification_end">Terminar sesión</string>
+    <string name="stream_pip_toggle">PIP</string>
+    <string name="pip_action_end">Terminar sesión</string>
+    <string name="pip_action_end_desc">Termina la sesión de stream</string>
+</resources>

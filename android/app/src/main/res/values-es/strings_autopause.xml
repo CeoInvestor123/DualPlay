@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_auto_pause_title">Pausa automática</string>
+    <string name="preferences_auto_pause_summary">Pausa el stream sola (controles en neutro, audio silenciado y una pantalla de Pausa) mientras suena o hay una llamada y cuando se desconecta el mando. La conexión sigue activa. Se reanuda cuando termina la llamada o vuelve el mando y pulsas cualquier botón. Necesita el permiso de Teléfono para ver las llamadas; sin él solo se usa el modo de audio.</string>
+    <string name="preferences_pause_options_title">Pausar el juego con Options</string>
+    <string name="preferences_pause_options_summary">Cuando empieza la pausa automática, pulsa una vez el botón OPTIONS para que el juego también se pause. Al reanudar nunca se pulsa.</string>
+    <string name="auto_pause_title">En pausa</string>
+    <string name="auto_pause_reason_call">Llamada telefónica</string>
+    <string name="auto_pause_reason_controller">Mando desconectado</string>
+    <string name="auto_pause_hint_call">El stream está en pausa y silenciado mientras dure la llamada. Sigue conectado.</string>
+    <string name="auto_pause_hint_controller">Vuelve a conectar el mando. El stream sigue conectado y silenciado.</string>
+    <string name="auto_pause_hint_ready">Pulsa cualquier botón para reanudar.</string>
+    <string name="auto_pause_resume">Reanudar</string>
+</resources>

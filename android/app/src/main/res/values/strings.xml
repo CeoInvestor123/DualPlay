@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name" translatable="false">DualPlay v44 Test</string>
+    <string name="app_name" translatable="false">DualPlay</string>
     <string name="title_main" translatable="false">Chiaki 千秋</string>
     <string name="title_settings">Settings</string>
     <string name="alert_message_standby_wakeup">The Console is currently in standby mode. Do you want to send a Wakeup packet instead of trying to connect immediately?</string>
@@ -121,4 +121,13 @@
     <string name="preferences_fps_key" translatable="false">stream_fps</string>
     <string name="preferences_bitrate_key" translatable="false">stream_bitrate</string>
     <string name="preferences_codec_key" translatable="false">stream_codec</string>
+    <!-- NIXANI: DualSense status card on the main screen -->
+    <string name="dualsense_card_title">DualSense</string>
+    <string name="dualsense_card_not_connected">Not connected</string>
+    <string name="dualsense_card_connected">Connected</string>
+    <string name="dualsense_card_jack_unplugged">Jack unplugged</string>
+    <string name="dualsense_card_headphones_connected">Headphones connected</string>
+    <string name="dualsense_card_charging">Charging</string>
+    <string name="dualsense_card_icon_description">DualSense controller</string>
+    <string name="dualsense_card_battery_description">Battery %1$s%%</string>
 </resources>

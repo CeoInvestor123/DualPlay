@@ -25,11 +25,11 @@ android {
     ndkVersion "28.2.13676358"
 
     defaultConfig {
-        applicationId "com.hdrdualcontroller.app.v44"
+        applicationId "com.hdrdualcontroller.app.v45test"
         minSdk 31
         targetSdk 35
-        versionCode 44
-        versionName "44-test" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
+        versionCode 45
+        versionName "45-Test" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
         ndk {
             abiFilters "arm64-v8a"
         }
@@ -57,7 +57,6 @@ android {
     }
 
     buildFeatures {
-        buildConfig true
         viewBinding true
         compose true
         prefab true
@@ -90,38 +89,6 @@ android {
     }
 
     buildTypes {
-        v42Test {
-            initWith debug
-            applicationIdSuffix '.test42'
-            versionNameSuffix '-v42-test'
-            matchingFallbacks = ['debug']
-            signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', 'DualPlay v42 Test'
-        }
-        v43Test {
-            initWith debug
-            applicationIdSuffix '.test43'
-            versionNameSuffix '-v43-test'
-            matchingFallbacks = ['debug']
-            signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', 'DualPlay v43 Test'
-        }
-        v431Test {
-            initWith debug
-            applicationIdSuffix '.test431'
-            versionNameSuffix '-v43.1-test'
-            matchingFallbacks = ['debug']
-            signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', 'DualPlay v43.1 Test'
-        }
-        v432Test {
-            initWith debug
-            applicationIdSuffix '.test432'
-            versionNameSuffix '-v43.2-recovery'
-            matchingFallbacks = ['debug']
-            signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', 'DualPlay v43.2 Recovery'
-        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

@@ -73,7 +73,11 @@ data class ConnectInfo(
 	// DUALPLAY: la PS5 trata al cliente como DualSense y envía efectos de gatillo (ver Preferences.dualsenseFeatures).
 	val enableDualSense: Boolean = false,
 	// DUALPLAY: háptica HD por Bluetooth (experimental); solo tiene efecto con enableDualSense.
-	val enableHdHaptics: Boolean = false
+	val enableHdHaptics: Boolean = false,
+	// NIXANI: away-from-home play. Hex device uid from the PSN console list; null = LAN (registKey/morning are used).
+	val psnDuid: String? = null,
+	// NIXANI v40: automatic (PIN-less) registration over PSN: the session registers, reports AutoRegistEvent and quits.
+	val autoRegist: Boolean = false
 ): Parcelable
 
 private class ChiakiNative
@@ -89,14 +93,36 @@ private class ChiakiNative
 		@JvmStatic external fun quitReasonToString(value: Int): String
 		@JvmStatic external fun quitReasonIsError(value: Int): Boolean
 		@JvmStatic external fun videoProfilePreset(resolutionPreset: Int, fpsPreset: Int, codec: Codec): ConnectVideoProfile
-		@JvmStatic external fun sessionCreate(result: CreateResult, connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, javaSession: Session)
+		@JvmStatic external fun sessionCreate(result: CreateResult, connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, javaSession: Session, holepunchPtr: Long, psnAccountId: ByteArray?)
+		// NIXANI: away-from-home play over PSN
+		@JvmStatic external fun setCaBundle(path: String)
+		@JvmStatic external fun holepunchConnect(result: CreateResult, token: String, duid: String, ps5: Boolean, logFile: String?)
+		@JvmStatic external fun setDiagLogPath(path: String)
+		@JvmStatic external fun setCrashNotePath(path: String) // NIXANI: native crash note, see crash-handler.c
+		@JvmStatic external fun holepunchSelfTest()
+		@JvmStatic external fun holepunchLastStage(): String
+		@JvmStatic external fun holepunchCancel()
+		@JvmStatic external fun setFastConnect(enabled: Boolean)
+		@JvmStatic external fun setLowLatency(enabled: Boolean)
+		@JvmStatic external fun setAudioMuted(muted: Boolean)
+		@JvmStatic external fun checkAudioOutput(ptr: Long, why: String)
+		@JvmStatic external fun setIdrOnLoss(enabled: Boolean)
+		@JvmStatic external fun holepunchPrewarm()
+		@JvmStatic external fun setPacketLossMax(maxLoss: Double)
+		@JvmStatic external fun setUpnpPolicy(policy: Int)
+		@JvmStatic external fun upnpLastResult(): Int
+		@JvmStatic external fun upnpProbe()
+		@JvmStatic external fun holepunchFree(ptr: Long)
 		@JvmStatic external fun sessionFree(ptr: Long)
 		@JvmStatic external fun sessionStart(ptr: Long): Int
 		@JvmStatic external fun sessionStop(ptr: Long): Int
 		@JvmStatic external fun sessionJoin(ptr: Long): Int
 		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?)
+		@JvmStatic external fun sessionRequestIdr(ptr: Long) // NIXANI v34
 		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
+		@JvmStatic external fun sessionLog(ptr: Long, level: Int, text: String) // NIXANI
+		@JvmStatic external fun sessionGetStreamStats(ptr: Long): LongArray? // NIXANI: status overlay
 		@JvmStatic external fun sessionMicConnect(ptr: Long) // DUALPLAY
 		@JvmStatic external fun sessionMicToggle(ptr: Long, muted: Boolean) // DUALPLAY
 		@JvmStatic external fun sessionMicFrame(ptr: Long, pcm: ShortArray) // DUALPLAY
@@ -328,46 +354,140 @@ data class RumbleEvent(val left: UByte, val right: UByte): Event()
 // DUALPLAY: fuerza de rumble (0..65535) derivada de la háptica de la PS5 en modo DualSense.
 // DUALPLAY: PCM crudo de háptica de la PS5 (estéreo int16 little-endian a 3000 Hz).
 class HapticFrameEvent(val pcm: ByteArray): Event()
-class HapticRumbleEvent(val strength: Int): Event()
+// NIXANI: left = heavy motor, right = light motor (0..65535), derived from the PS5 haptics bands.
+class HapticRumbleEvent(val left: Int, val right: Int): Event()
+{
+	val strength: Int get() = maxOf(left, right)
+}
 class TriggerEffectsEvent(val typeLeft: Int, val typeRight: Int, val left: ByteArray, val right: ByteArray): Event()
+/** NIXANI: the PS5's own Vibration (trigger = false) or Adaptive Trigger (true) Intensity: 0 Off, 1 Strong, 2 Medium, 3 Weak. */
+class DualSenseIntensityEvent(val trigger: Boolean, val level: Int): Event()
+/** NIXANI lightbar: the lightbar colour the PS5 game set (CHIAKI_EVENT_LED_COLOR), each 0..255. */
+class LedColorEvent(val red: Int, val green: Int, val blue: Int): Event()
+/** NIXANI v40: automatic registration finished (ConnectInfo.autoRegist); the host holds the registration keys, never log them. */
+class AutoRegistEvent(val host: RegistHost): Event()
 
 class CreateError(val errorCode: ErrorCode): Exception("Failed to create a native object: $errorCode")
 
-class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
+/**
+ * NIXANI: PSN (away-from-home) connection steps, as in chiaki-ng's StreamSession::ConnectPsnConnection.
+ * connect() blocks for 10-30 s, so call it off the main thread. The returned handle goes to Session (which then owns it) or free().
+ */
+object PsnHolepunch
+{
+	/** NIXANI: file the native crash handler writes its note to (call once at app start; loads the native library). */
+	fun setCrashNotePath(path: String) = ChiakiNative.setCrashNotePath(path)
+
+	fun setCaBundle(path: String) = ChiakiNative.setCaBundle(path)
+
+	fun setDiagLogPath(path: String) = ChiakiNative.setDiagLogPath(path)
+	fun selfTest() = ChiakiNative.holepunchSelfTest()
+	fun lastStage(): String = ChiakiNative.holepunchLastStage()
+
+	/** Thrown when the PSN connection steps fail; stage says which step. */
+	class ConnectError(val stage: String, val errorCode: ErrorCode): Exception("PSN connection failed at '" + stage + "': " + errorCode)
+
+	/** Returns the native holepunch handle; throws ConnectError on failure. logFile (optional) also receives the log lines. */
+	fun connect(token: String, duid: String, ps5: Boolean, logFile: String? = null): Long
+	{
+		val result = ChiakiNative.CreateResult(0, 0)
+		ChiakiNative.holepunchConnect(result, token, duid, ps5, logFile)
+		val errorCode = ErrorCode(result.errorCode)
+		if(!errorCode.isSuccess || result.ptr == 0L)
+			throw ConnectError(ChiakiNative.holepunchLastStage(), errorCode)
+		return result.ptr
+	}
+
+	fun cancel() = ChiakiNative.holepunchCancel()
+	/** NIXANI: Settings > Fast connect (native side). */
+	fun setFastConnect(enabled: Boolean) = ChiakiNative.setFastConnect(enabled)
+	/** NIXANI: Settings > Low latency mode (native decoder/audio side). */
+	fun setLowLatency(enabled: Boolean) = ChiakiNative.setLowLatency(enabled)
+	/** NIXANI v37: auto-pause mutes / unmutes the stream audio. */
+	fun setAudioMuted(muted: Boolean) = ChiakiNative.setAudioMuted(muted)
+	/** NIXANI v37: ask the console for a keyframe when a frame is lost (applies to the next session). */
+	fun setIdrOnLoss(enabled: Boolean) = ChiakiNative.setIdrOnLoss(enabled)
+	/** NIXANI: fetch the STUN server lists ahead of a connection (blocking). */
+	fun prewarm() = ChiakiNative.holepunchPrewarm()
+	/** NIXANI: 0 = unknown network (short UPnP wait), 1 = no UPnP router here (skip), 2 = router known (full wait). */
+	fun setUpnpPolicy(policy: Int) = ChiakiNative.setUpnpPolicy(policy)
+	/** NIXANI: -1 = no result yet, 0 = no UPnP router, 1 = router found. */
+	fun upnpLastResult(): Int = ChiakiNative.upnpLastResult()
+	/** NIXANI: blocking UPnP probe (up to ~7 s). */
+	fun upnpProbe() = ChiakiNative.upnpProbe()
+	/** NIXANI: highest packet loss (0..1) reported to the console, applied to the next session. */
+	fun setPacketLossMax(maxLoss: Double) = ChiakiNative.setPacketLossMax(maxLoss)
+	fun free(ptr: Long) = ChiakiNative.holepunchFree(ptr)
+}
+
+class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, holepunchPtr: Long = 0L, psnAccountId: ByteArray? = null)
 {
 	interface EventCallback
 	{
 		fun sessionEvent(event: Event)
 	}
 
-	private var nativePtr: Long
+	private val handle = NativeHandle() // NIXANI: see NativeHandle (the pointer is shared with other threads)
+	@Volatile private var started = false
 	var eventCallback: ((event: Event) -> Unit)? = null
 
 	init
 	{
 		val result = ChiakiNative.CreateResult(0, 0)
-		ChiakiNative.sessionCreate(result, connectInfo, logFile, logVerbose, this)
+		ChiakiNative.sessionCreate(result, connectInfo, logFile, logVerbose, this, holepunchPtr, psnAccountId)
 		val errorCode = ErrorCode(result.errorCode)
 		if(!errorCode.isSuccess)
 			throw CreateError(errorCode)
-		nativePtr = result.ptr
+		handle.set(result.ptr)
 	}
 
-	fun start() = ErrorCode(ChiakiNative.sessionStart(nativePtr))
-	fun stop() = ErrorCode(ChiakiNative.sessionStop(nativePtr))
+	/** NIXANI: false once [stop]/[dispose] ran. */
+	val isAlive: Boolean get() = handle.isOpen
 
+	fun start(): ErrorCode
+	{
+		val code = handle.use(ErrorCode(1)) { ErrorCode(ChiakiNative.sessionStart(it)) }
+		if(code.isSuccess)
+			started = true
+		return code
+	}
+
+	/** NIXANI: status overlay counters, see chiaki-jni.c sessionGetStreamStats. */
+	fun getStreamStats(): LongArray?
+	{
+		return handle.use(null) { ChiakiNative.sessionGetStreamStats(it) }
+	}
+
+	/** NIXANI: a line in this session's log (Settings > Session Logs). level: 0 info, 1 warning, 2 error. */
+	fun log(level: Int, text: String)
+	{
+		handle.use(Unit) { ChiakiNative.sessionLog(it, level, text) }
+	}
+
+	/** Asks the session to stop. Safe to call again and after [dispose]. */
+	fun stop() = handle.use(ErrorCode(0)) { ErrorCode(ChiakiNative.sessionStop(it)) }
+
+	/**
+	 * Joins the session thread and frees the native session. Idempotent. The pointer is taken away from every other thread first
+	 * (their calls become no-ops), the join runs on the caller's thread (it can take seconds: use a background thread), and the
+	 * memory is only freed after calls already inside native code have returned.
+	 */
 	fun dispose()
 	{
-		if(nativePtr == 0L)
+		val ptr = handle.close()
+		if(ptr == 0L)
 			return
-		ChiakiNative.sessionJoin(nativePtr)
-		ChiakiNative.sessionFree(nativePtr)
-		nativePtr = 0L
+		if(started)
+			ChiakiNative.sessionJoin(ptr) // a session whose start() failed has no thread to join
+		handle.awaitIdle()
+		ChiakiNative.sessionFree(ptr)
 	}
 
 	private fun event(event: Event)
 	{
-		eventCallback?.let { it(event) }
+		// NIXANI: runs on native threads; an exception here would otherwise be left pending in JNI and take the whole app down
+		try { eventCallback?.let { it(event) } }
+		catch(e: Throwable) { android.util.Log.e("DualPlay", "Session event " + event.javaClass.simpleName + " failed", e) }
 	}
 
 	private fun eventConnected()
@@ -395,9 +515,9 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 		event(HapticFrameEvent(pcm))
 	}
 
-	private fun eventHapticRumble(strength: Int)
+	private fun eventHapticRumble(left: Int, right: Int)
 	{
-		event(HapticRumbleEvent(strength))
+		event(HapticRumbleEvent(left, right))
 	}
 
 	private fun eventTriggerEffects(typeLeft: Int, typeRight: Int, left: ByteArray, right: ByteArray)
@@ -405,39 +525,63 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 		event(TriggerEffectsEvent(typeLeft, typeRight, left, right))
 	}
 
+	private fun eventRegist(host: RegistHost)
+	{
+		event(AutoRegistEvent(host))
+	}
+
+	private fun eventDualSenseIntensity(kind: Int, level: Int)
+	{
+		event(DualSenseIntensityEvent(kind == 1, level))
+	}
+
+	private fun eventLedColor(red: Int, green: Int, blue: Int)
+	{
+		event(LedColorEvent(red, green, blue))
+	}
+
 	fun setSurface(surface: Surface?)
 	{
-		ChiakiNative.sessionSetSurface(nativePtr, surface)
+		handle.use(Unit) { ChiakiNative.sessionSetSurface(it, surface) }
+	}
+
+	/** NIXANI v34: asks the console for a keyframe (after the decoder restarted). */
+	/** NIXANI v38: reopens the audio output if a call or route change killed it. */
+	fun checkAudioOutput(why: String)
+	{
+		handle.use(Unit) { ChiakiNative.checkAudioOutput(it, why) }
+	}
+
+	fun requestIdr()
+	{
+		handle.use(Unit) { ChiakiNative.sessionRequestIdr(it) }
 	}
 
 	fun setControllerState(controllerState: ControllerState)
 	{
-		ChiakiNative.sessionSetControllerState(nativePtr, controllerState)
+		handle.use(Unit) { ChiakiNative.sessionSetControllerState(it, controllerState) }
 	}
 
 	fun setLoginPin(pin: String)
 	{
-		ChiakiNative.sessionSetLoginPin(nativePtr, pin)
+		handle.use(Unit) { ChiakiNative.sessionSetLoginPin(it, pin) }
 	}
 
 	// DUALPLAY: micrófono. `muted` de micToggle es el estado ACTUAL antes de conmutar (como el escritorio).
 	fun micConnect()
 	{
-		if(nativePtr != 0L)
-			ChiakiNative.sessionMicConnect(nativePtr)
+		handle.use(Unit) { ChiakiNative.sessionMicConnect(it) }
 	}
 
 	fun micToggle(muted: Boolean)
 	{
-		if(nativePtr != 0L)
-			ChiakiNative.sessionMicToggle(nativePtr, muted)
+		handle.use(Unit) { ChiakiNative.sessionMicToggle(it, muted) }
 	}
 
 	/** 960 `short`: 480 muestras estéreo intercaladas a 48 kHz. */
 	fun micFrame(pcm: ShortArray)
 	{
-		if(nativePtr != 0L)
-			ChiakiNative.sessionMicFrame(nativePtr, pcm)
+		handle.use(Unit) { ChiakiNative.sessionMicFrame(it, pcm) }
 	}
 }
 

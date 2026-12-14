@@ -5,6 +5,7 @@
 
 #include <chiaki/log.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -14,6 +15,14 @@ void *android_chiaki_audio_output_new(ChiakiLog *log);
 void android_chiaki_audio_output_free(void *audio_output);
 void android_chiaki_audio_output_settings(uint32_t channels, uint32_t rate, void *audio_output);
 void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_count, void *audio_output);
+/** NIXANI v36: audio waiting to be played, in tenths of a millisecond (0 if unknown). */
+uint32_t android_chiaki_audio_output_buffered_tenths_ms(void *audio_output);
+
+/** NIXANI v38: reopens the audio output if the stream is dead (after a call / route change). */
+void android_chiaki_audio_output_check(void *audio_output, const char *why);
+
+/** NIXANI v37: mute / unmute the stream audio (auto-pause). */
+void android_chiaki_set_audio_muted(bool muted);
 
 #ifdef __cplusplus
 }

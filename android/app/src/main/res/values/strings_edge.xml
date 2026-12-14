@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dualsense_edge_card_title">DualSense Edge</string>
+    <string name="map_header">Button mapping: what each button on your controller does on the PlayStation. Every kind of controller keeps its own mapping. Changes apply at once, also mid-game.</string>
+    <string name="map_controller_label">Controller</string>
+    <string name="map_controller_none">No controller connected: pick a layout to set it up ahead</string>
+    <string name="map_controller_layout">%1$s (%2$s layout)</string>
+    <string name="map_layout_playstation">PlayStation</string>
+    <string name="map_layout_xbox">Xbox</string>
+    <string name="map_layout_switch">Switch</string>
+    <string name="map_layout_other">Other</string>
+    <string name="map_group_face">FACE BUTTONS</string>
+    <string name="map_group_shoulders">SHOULDERS AND TRIGGERS</string>
+    <string name="map_group_sticks">STICKS AND D-PAD</string>
+    <string name="map_group_system">SYSTEM BUTTONS</string>
+    <string name="map_group_edge">BACK BUTTONS (DUALSENSE EDGE)</string>
+    <string name="map_group_options">STICKS AND TOUCHPAD</string>
+    <string name="map_edge_note">The back buttons and Fn buttons are read from the controller\'s input report while you stream (Bluetooth, or USB with permission). The Mute button works on any DualSense.</string>
+    <string name="map_nothing">Nothing</string>
+    <string name="map_opt_swap_title">Swap the sticks</string>
+    <string name="map_opt_swap_summary">Left stick moves the camera, right stick moves you.</string>
+    <string name="map_opt_flip_left_title">Left stick: flip up and down</string>
+    <string name="map_opt_flip_right_title">Right stick: flip up and down</string>
+    <string name="map_opt_flip_summary">Inverted camera, for games without that option.</string>
+    <string name="map_opt_dz_left_title">Left stick dead zone</string>
+    <string name="map_opt_dz_right_title">Right stick dead zone</string>
+    <string name="map_opt_dz_summary">How far the stick moves before it counts; raise it if a worn stick drifts.</string>
+    <string name="map_opt_dz_value">%1$d%%</string>
+    <string name="map_opt_touchpad_title">Touchpad: press only</string>
+    <string name="map_opt_touchpad_summary">Touching or swiping the touchpad does nothing; only pressing it down counts.</string>
+    <string name="map_reset_title">Reset the PlayStation mapping</string>
+    <string name="map_reset_summary">Sets the %1$s layout back to the defaults</string>
+    <string name="map_advanced_keys_title">Advanced: assign extra controller keys</string>
+    <string name="map_advanced_keys_summary">For controllers with extra buttons that Android reports as unnamed keys.</string>
+    <string name="map_only_physical">Applies to the physical controller only, never to the on-screen controls.</string>
+    <string name="haptics_test_title">Test vibration</string>
+    <string name="haptics_test_summary">A short buzz on the left side, then the right; works without a game.</string>
+    <string name="haptics_test_none">No controller with vibration is connected.</string>
+    <string name="map_live_hint">Press a button on your controller and its row lights up. Stick and trigger values show live.</string>
+    <string name="map_live_value">%1$d%% now</string>
+    <string name="stream_mapping_toggle">Mapping</string>
+    <string name="stream_mapping_title">Button mapping</string>
+</resources>

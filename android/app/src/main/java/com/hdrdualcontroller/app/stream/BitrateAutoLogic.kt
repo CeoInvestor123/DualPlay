@@ -1,0 +1,348 @@
+package com.hdrdualcontroller.app.stream
+
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * NIXANI: Auto bitrate. Pure logic (unit tested). The Remote Play protocol fixes the bitrate when the stream starts
+ * (launch spec, "bw_kbps_sent"), so Auto picks it before the session from the link and from what the previous session
+ * on the same kind of network measured, and the monitor records the result when the session ends.
+ */
+enum class AutoTransport { ETHERNET, WIFI, CELLULAR, UNKNOWN }
+
+data class AutoInputs(
+	val away: Boolean,
+	val transport: AutoTransport,
+	/** Wi-Fi downlink link speed in Mbps, null if unknown */
+	val linkMbps: Int?,
+	/** Wi-Fi signal in dBm, null if unknown */
+	val rssi: Int?,
+	/** Wi-Fi frequency in MHz (2.4 GHz below 3000), null if unknown */
+	val freqMhz: Int?,
+	val width: Int,
+	val height: Int,
+	val fps: Int,
+	val history: AutoHistory?,
+	/** NIXANI v39: Settings "Home upload speed (Mbps)", null when empty */
+	val homeUploadMbps: Double? = null,
+	/** NIXANI v39: lowest console target_bitrate (kbps) reported in the previous away session, 0 if unknown */
+	val consoleTargetKbps: Int = 0,
+	/** NIXANI v39: away: the learned estimate (kbps) stored after the previous away session of this network type, null if none */
+	val learnedKbps: Int? = null
+)
+
+/** What the previous session on this kind of network used and measured. */
+data class AutoHistory(
+	val level: Int, // kbps requested last time
+	val durationSec: Int,
+	val avgLossPercent: Double,
+	val lostFramesPerMin: Double,
+	val peakMeasuredKbps: Int,
+	val rttMs: Int
+)
+
+data class AutoDecision(val kbps: Int, val reason: String)
+
+enum class AutoVerdict { GOOD, BAD, NEUTRAL, TOO_SHORT }
+
+object BitrateAutoLogic
+{
+	const val MIN_KBPS = 2000
+	const val MAX_KBPS = 50000
+
+	/** Highest sensible bitrate for the resolution and frame rate (local network, strong link). */
+	fun ceilingKbps(width: Int, height: Int, fps: Int): Int
+	{
+		val base = when
+		{
+			height >= 1080 -> 30000
+			height >= 720 -> 15000
+			height >= 540 -> 8000
+			else -> 4000
+		}
+		val scaled = if(fps in 1..45) base * 7 / 10 else base
+		return round500(scaled)
+	}
+
+	fun floorKbps(width: Int, height: Int, fps: Int) = max(MIN_KBPS, round500(ceilingKbps(width, height, fps) / 5))
+
+	/** What the link alone can carry, as a share of the ceiling. */
+	fun linkCapKbps(i: AutoInputs, ceiling: Int): Pair<Int, String>
+	{
+		return when(i.transport)
+		{
+			AutoTransport.ETHERNET -> Pair(ceiling, "ethernet")
+			AutoTransport.CELLULAR -> Pair(round500(ceiling * 2 / 3), "mobile data")
+			AutoTransport.UNKNOWN -> Pair(round500(ceiling / 2), "unknown link")
+			AutoTransport.WIFI ->
+			{
+				val link = i.linkMbps ?: 0
+				val rssi = i.rssi ?: -70
+				val ghz24 = (i.freqMhz ?: 5000) < 3000
+				var cap = when
+				{
+					link >= 600 && rssi >= -60 -> ceiling
+					link >= 300 && rssi >= -67 -> ceiling * 7 / 10
+					link >= 150 && rssi >= -72 -> ceiling / 2
+					link > 0 -> ceiling / 3
+					else -> ceiling / 2
+				}
+				// never ask for more than a quarter of the radio rate
+				if(link > 0)
+					cap = min(cap, link * 1000 / 4)
+				if(ghz24)
+					cap = min(cap, 12000)
+				Pair(max(MIN_KBPS, round500(cap)), (if(ghz24) "2.4 GHz Wi-Fi" else "5/6 GHz Wi-Fi") + " " + link + " Mbps " + rssi + " dBm")
+			}
+		}
+	}
+
+	fun verdict(h: AutoHistory, away: Boolean): AutoVerdict
+	{
+		if(h.durationSec < 45)
+			return AutoVerdict.TOO_SHORT
+		if(h.avgLossPercent > 2.0 || h.lostFramesPerMin > 30.0)
+			return AutoVerdict.BAD
+		val reached = h.peakMeasuredKbps >= h.level * 7 / 10
+		val rttOk = h.rttMs <= 0 || h.rttMs < (if(away) 100 else 40)
+		if(h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 && reached && rttOk)
+			return AutoVerdict.GOOD
+		return AutoVerdict.NEUTRAL
+	}
+
+	const val AWAY_START_KBPS = 8000
+	const val AWAY_MIN_KBPS = 3000
+	const val AWAY_MAX_KBPS = 20000
+	const val AWAY_STEP_UP_KBPS = 2500
+
+	/**
+	 * NIXANI v39: away-from-home Auto learns from the previous away session of the same network type (Wi-Fi or mobile data). The learned value is
+	 * the estimate stored after that session; the request for the next session is derived from it here.
+	 */
+	fun decideAway(i: AutoInputs): AutoDecision
+	{
+		val learned = i.learnedKbps
+		var kbps: Int
+		var why: String
+		if(learned == null || learned <= 0)
+		{
+			kbps = AWAY_START_KBPS
+			why = "first away session on this kind of network: start at 8000 kbps"
+		}
+		else
+		{
+			kbps = learned
+			why = "learned from the previous away session: " + learned + " kbps"
+		}
+		var uploadCap = 0
+		if(i.homeUploadMbps != null && i.homeUploadMbps > 0.0)
+		{
+			uploadCap = max(MIN_KBPS, (i.homeUploadMbps * 1000.0 * 0.7).toInt())
+			if(kbps > uploadCap)
+			{
+				kbps = uploadCap
+				why += "; capped at 70% of the home upload speed (" + uploadCap + " kbps)"
+			}
+		}
+		val h = i.history
+		if(i.consoleTargetKbps > 0 && h != null && i.consoleTargetKbps < h.level && kbps > i.consoleTargetKbps)
+		{
+			kbps = max(AWAY_MIN_KBPS, i.consoleTargetKbps)
+			why += "; clamped to the console target_bitrate of the last session (" + i.consoleTargetKbps + " kbps)"
+		}
+		kbps = kbps.coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
+		return AutoDecision(kbps, why + " [away, home upload " + (if(uploadCap > 0) String.format(java.util.Locale.US, "%.1f", i.homeUploadMbps) + " Mbps -> cap " + uploadCap + " kbps" else "not set") + "]")
+	}
+
+	/**
+	 * NIXANI v39: the estimate stored after an away session. Clean session: clamp(0.9 x delivered p90 of the good periods, 3-20 Mbps), but it may
+	 * rise by at most 2.5 Mbps over the requested rate and only after a clean session. Lost frames over 20/min or many FEC failures: 0.8 x requested.
+	 * Otherwise the estimate stays at the requested rate.
+	 */
+	fun learnAway(requestedKbps: Int, p90GoodKbps: Int, lostPerMin: Double, fecFailed: Int, verdict: AutoVerdict, durationSec: Int): Pair<Int, String>
+	{
+		val bad = lostPerMin > 20.0 || fecFailed >= 5 || verdict == AutoVerdict.BAD
+		var next: Int
+		var why: String
+		if(durationSec < 45)
+		{
+			next = requestedKbps
+			why = "session too short to learn (" + durationSec + " s): keeping " + requestedKbps
+		}
+		else if(bad)
+		{
+			next = (requestedKbps * 0.8).toInt()
+			why = "bad session (" + fmt1(lostPerMin) + " lost frames/min, " + fecFailed + " FEC failures): 0.8 x requested " + requestedKbps + " = " + next
+		}
+		else if(verdict == AutoVerdict.GOOD && p90GoodKbps > 0)
+		{
+			next = (p90GoodKbps * 0.9).toInt()
+			why = "clean session: 0.9 x delivered p90 of the good periods (" + p90GoodKbps + " kbps) = " + next
+			if(next > requestedKbps + AWAY_STEP_UP_KBPS)
+			{
+				next = requestedKbps + AWAY_STEP_UP_KBPS
+				why += "; step up limited to 2.5 Mbps over the requested " + requestedKbps
+			}
+		}
+		else
+		{
+			next = requestedKbps
+			why = "session not clean enough to step up (" + verdict.name.lowercase() + "): keeping " + requestedKbps
+			if(p90GoodKbps > 0 && (p90GoodKbps * 0.9).toInt() < requestedKbps)
+			{
+				next = (p90GoodKbps * 0.9).toInt()
+				why = "0.9 x delivered p90 of the good periods (" + p90GoodKbps + " kbps) = " + next + " is below the requested " + requestedKbps
+			}
+		}
+		next = next.coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
+		return Pair(next, why + "; learned " + next + " kbps (range 3000-20000)")
+	}
+
+	fun decide(i: AutoInputs): AutoDecision
+	{
+		if(i.away)
+			return decideAway(i)
+		val ceiling = ceilingKbps(i.width, i.height, i.fps)
+		val floor = floorKbps(i.width, i.height, i.fps)
+		val (linkCap, linkText) = linkCapKbps(i, ceiling)
+		// away from home: conservative start and ceiling (Internet path, relay through Sony's holepunch)
+		// v37: a clean 10 Mbps session away from home (RTT 30 ms, no loss) showed there is room: start at half the ceiling and
+		// climb by a quarter of it per clean session up to 5/6 of the ceiling (25 Mbps at 1080p60); mobile data stays at 2/3.
+		var maxAllowed = if(i.away) min(linkCap, round500(ceiling * 5 / 6)) else linkCap
+		// NIXANI v39: away from home the upload of the home internet is the limit. With the home upload speed set, start and maximum are at most
+		// 70% of it; when it is not set, the first away session starts at 10 Mbps instead of 15.
+		var uploadCap = 0
+		if(i.away && i.homeUploadMbps != null && i.homeUploadMbps > 0.0)
+		{
+			uploadCap = max(MIN_KBPS, (i.homeUploadMbps * 1000.0 * 0.7).toInt())
+			maxAllowed = min(maxAllowed, uploadCap)
+		}
+		val first = if(i.away) min(maxAllowed, if(uploadCap > 0) uploadCap else min(10000, round500(ceiling / 2))) else min(linkCap, round500(ceiling * 5 / 6))
+		val step = if(i.away) max(2500, round500(ceiling / 4)) else max(2000, round500(ceiling / 6))
+		val h = i.history
+		var kbps: Int
+		var why: String
+		if(h == null)
+		{
+			kbps = first
+			why = "first session on this kind of network"
+		}
+		else
+		{
+			when(verdict(h, i.away))
+			{
+				AutoVerdict.BAD ->
+				{
+					kbps = if(i.away) round500(h.level * 4 / 5) else round500(h.level * 3 / 4)
+					why = "last session had loss (avg " + fmt1(h.avgLossPercent) + "%, " + fmt1(h.lostFramesPerMin) + " lost frames/min): down from " + h.level
+				}
+				AutoVerdict.GOOD ->
+				{
+					if(i.away && h.lostFramesPerMin > 20.0)
+					{
+						kbps = h.level
+						why = "last session was clean otherwise but had " + fmt1(h.lostFramesPerMin) + " lost frames/min (over 20): not stepping up, keeping " + h.level
+					}
+					else
+					{
+					kbps = h.level + step
+					why = "last session was clean (avg loss " + fmt1(h.avgLossPercent) + "%, peak " + h.peakMeasuredKbps + " kbps): up from " + h.level
+					}
+				}
+				AutoVerdict.NEUTRAL ->
+				{
+					kbps = h.level
+					why = "last session was fine but did not prove more headroom (loss " + fmt1(h.avgLossPercent) + "%, peak " + h.peakMeasuredKbps + " of " + h.level + " kbps): keeping " + h.level
+				}
+				AutoVerdict.TOO_SHORT ->
+				{
+					kbps = h.level
+					why = "last session was too short to judge (" + h.durationSec + " s): keeping " + h.level
+				}
+			}
+		}
+		// never step up when the previous session lost more than 20 frames per minute
+		if(i.away && h != null && h.lostFramesPerMin > 20.0 && kbps > h.level)
+		{
+			kbps = h.level
+			why += "; held at " + h.level + " because the last session lost " + fmt1(h.lostFramesPerMin) + " frames/min (over 20)"
+		}
+		// the console's own target_bitrate fell below the request in the previous away session: do not ask for more than it
+		if(i.away && i.consoleTargetKbps > 0 && h != null && i.consoleTargetKbps < h.level && kbps > i.consoleTargetKbps)
+		{
+			kbps = max(MIN_KBPS, round500(i.consoleTargetKbps))
+			why += "; clamped to the console target_bitrate of the last session (" + i.consoleTargetKbps + " kbps)"
+		}
+		val unclamped = kbps
+		kbps = min(max(kbps, floor), maxAllowed)
+		if(kbps != unclamped)
+			why += "; limited to " + kbps + " by " + (if(unclamped > maxAllowed) "the link/away ceiling" else "the floor")
+		return AutoDecision(round500(kbps).coerceIn(MIN_KBPS, MAX_KBPS), why + " [link: " + linkText + ", ceiling " + ceiling + ", " + (if(i.away) "away" else "local") +
+			(if(i.away) ", home upload " + (if(uploadCap > 0) String.format(java.util.Locale.US, "%.1f", i.homeUploadMbps) + " Mbps -> cap " + uploadCap + " kbps" else "not set -> first start 10000 kbps") else "") + "]")
+	}
+
+	fun round500(v: Int) = ((v + 250) / 500) * 500
+
+	private fun fmt1(v: Double) = String.format(java.util.Locale.US, "%.1f", v)
+}
+
+/** Aggregates the 5-second samples of one session into the numbers stored for the next Auto decision. */
+class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
+{
+	private val startMs = startMs
+	private var lastMs = startMs
+	var samples = 0
+	private var lossSum = 0.0
+	var maxLoss = 0.0
+	private var kbpsSum = 0.0
+	private var kbpsSamples = 0
+	var peakKbps = 0
+	private var lostFramesFirst = -1L
+	private var lostFramesLast = 0L
+	var rttMs = 0
+
+	private val goodKbps = ArrayList<Double>()
+	private var prevLostTotal = -1L
+	var fecFailed = 0
+
+	/** NIXANI v39: 90th percentile of the delivered bitrate of the good 5 s periods (loss under 1 %, at most 1 lost frame in the period). */
+	val goodP90Kbps: Int
+		get()
+		{
+			if(goodKbps.isEmpty())
+				return 0
+			val sorted = goodKbps.sorted()
+			val idx = Math.ceil(0.9 * sorted.size).toInt().coerceIn(1, sorted.size) - 1
+			return sorted[idx].toInt()
+		}
+	val goodPeriods get() = goodKbps.size
+
+	fun add(timeMs: Long, lossPercent: Double, measuredKbps: Double?, framesLostTotal: Long, rtt: Double?)
+	{
+		val lostInPeriod = if(prevLostTotal >= 0) framesLostTotal - prevLostTotal else 0L
+		prevLostTotal = framesLostTotal
+		if(measuredKbps != null && measuredKbps > 0 && lossPercent < 1.0 && lostInPeriod <= 1)
+			goodKbps.add(measuredKbps)
+		samples++
+		lastMs = timeMs
+		lossSum += lossPercent
+		if(lossPercent > maxLoss) maxLoss = lossPercent
+		if(measuredKbps != null)
+		{
+			kbpsSum += measuredKbps
+			kbpsSamples++
+			if(measuredKbps > peakKbps) peakKbps = measuredKbps.toInt()
+		}
+		if(lostFramesFirst < 0) lostFramesFirst = framesLostTotal
+		lostFramesLast = framesLostTotal
+		if(rtt != null) rttMs = rtt.toInt()
+	}
+
+	val durationSec get() = ((lastMs - startMs) / 1000).toInt()
+	val avgLoss get() = if(samples > 0) lossSum / samples else 0.0
+	val avgKbps get() = if(kbpsSamples > 0) (kbpsSum / kbpsSamples).toInt() else 0
+	val lostFrames get() = if(lostFramesFirst >= 0) (lostFramesLast - lostFramesFirst).coerceAtLeast(0) else 0L
+	val lostPerMin get() = if(durationSec > 0) lostFrames * 60.0 / durationSec else 0.0
+
+	fun toHistory() = AutoHistory(requestedKbps, durationSec, avgLoss, lostPerMin, peakKbps, rttMs)
+}

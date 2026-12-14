@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 package com.hdrdualcontroller.app.dualsense
 
@@ -23,7 +23,13 @@ class HdHapticsStreamer(
 	/** Búfer interno de háptica del control (16..127); menos = menos retraso pero más riesgo de cortes. */
 	private val controllerBuffer: Int = OutputReportBuilder.HAPTICS_BUFFER_LENGTH,
 	/** true = reporte 0x32 (1 bloque de 32 muestras cada ~10,7 ms); false = 0x39 (2 bloques cada ~21,3 ms). */
-	private val singleBlock: Boolean = false
+	private val singleBlock: Boolean = false,
+	/** NIXANI: upward compression exponent for weak parts of the waveform (1 = off), see FeedbackIntensity.hdExponent. */
+	private val compandExponent: Float = 1f,
+	/** NIXANI: "rumble from haptics" amount 0..1 (0 = off): a low-frequency tone with transient emphasis, see HapticBoost. */
+	private val boostMix: Float = 0f,
+	/** NIXANI: diagnostics sink (session log lines with the "DualSense:" prefix). */
+	private val log: ((String) -> Unit)? = null
 )
 {
 	private val blockSamples = if(singleBlock) 32 else 64
@@ -48,6 +54,24 @@ class HdHapticsStreamer(
 	private var statSendNs = 0L
 	private var statSendMaxNs = 0L
 	private var statSends = 0
+	// NIXANI: extra diagnostics, per window and totals.
+	private var statSamplesOut = 0L
+	private var statOutPeak = 0
+	private var statOutSumSquares = 0.0
+	private var statClipped = 0
+	private var statFailed = 0
+	private var statLate = 0
+	private var statSynthFrames = 0
+	private var totalFrames = 0L
+	private var totalSent = 0L
+	private var totalFailed = 0L
+	private var totalTrimmed = 0L
+	private var totalPartial = 0L
+	private var activeWindows = 0
+	private val boost = HapticBoost(boostMix)
+	/** NIXANI: extra multiplier on top of [gain] (the PS5's own vibration intensity, 0..1); applies live. */
+	@Volatile var gainScale = 1f
+	@Volatile private var lastRealFrameNs = 0L
 	private val thread = Thread(::run, "DualSenseHaptics").also { it.isDaemon = true; it.start() }
 
 	/** Hilo de red de la sesión: no bloquea. `pcm` = estéreo int16 LE. */
@@ -55,9 +79,11 @@ class HdHapticsStreamer(
 	{
 		if(pcm.size < 4)
 			return
+		lastRealFrameNs = System.nanoTime()
 		synchronized(lock)
 		{
 			statFrames++
+			totalFrames++
 			var i = 0
 			while(i + 3 < pcm.size)
 			{
@@ -66,10 +92,11 @@ class HdHapticsStreamer(
 					head = (head + 1) % RING_SAMPLES
 					count--
 					statTrimmed++
+					totalTrimmed++
 				}
 				val tail = (head + count) % RING_SAMPLES
-				ring[tail * 2] = toInt8(pcm[i], pcm[i + 1])
-				ring[tail * 2 + 1] = toInt8(pcm[i + 2], pcm[i + 3])
+				ring[tail * 2] = toInt8(pcm[i], pcm[i + 1], 0)
+				ring[tail * 2 + 1] = toInt8(pcm[i + 2], pcm[i + 3], 1)
 				count++
 				i += 4
 			}
@@ -78,22 +105,65 @@ class HdHapticsStreamer(
 		LockSupport.unpark(thread) // despierta al hilo si estaba en silencio
 	}
 
+	/** NIXANI: ms since the last real PS5 haptics frame (synthetic rumble waveforms only play when this is large). */
+	fun realFrameAgeMs(): Long = if(lastRealFrameNs == 0L) Long.MAX_VALUE else (System.nanoTime() - lastRealFrameNs) / 1_000_000
+
+	/** NIXANI: synthetic waveform (stereo int8, already at the final level, 3 kHz) for classic PS5 rumble; bypasses gain and compression. */
+	fun onSynthFrame(stereoInt8: ByteArray)
+	{
+		synchronized(lock)
+		{
+			statSynthFrames++
+			var i = 0
+			while(i + 1 < stereoInt8.size)
+			{
+				if(count == RING_SAMPLES)
+				{
+					head = (head + 1) % RING_SAMPLES
+					count--
+					statTrimmed++
+					totalTrimmed++
+				}
+				val tail = (head + count) % RING_SAMPLES
+				ring[tail * 2] = stereoInt8[i]
+				ring[tail * 2 + 1] = stereoInt8[i + 1]
+				count++
+				i += 2
+			}
+			if(count > statMaxQueued) statMaxQueued = count
+		}
+		LockSupport.unpark(thread)
+	}
+
 	fun close()
 	{
 		running = false
 		LockSupport.unpark(thread)
 		try { thread.join(500) } catch(_: InterruptedException) {}
+		log?.invoke("DualSense: HD haptics totals: frames=" + totalFrames + " reports sent=" + totalSent + " failed=" + totalFailed +
+			" dropped(trimmed samples)=" + totalTrimmed + " partial blocks=" + totalPartial)
 	}
 
 	/** int16 little-endian -> int8 (`>> 8`) con ganancia y saturación; actualiza las estadísticas de nivel. */
-	private fun toInt8(lo: Byte, hi: Byte): Byte
+	private fun toInt8(lo: Byte, hi: Byte, ch: Int): Byte
 	{
 		val sample = ((hi.toInt() shl 8) or (lo.toInt() and 0xff)) // ya con signo
 		val abs = if(sample < 0) -sample else sample
 		if(abs > statPeak) statPeak = abs
 		statSumSquares += sample.toDouble() * sample
 		statSamples++
-		return Math.round(sample * gain / 256f).coerceIn(-128, 127).toByte()
+		var v = sample * gain * gainScale / 256f
+		// Noise gate + transient-emphasis tone (HapticBoost). Quiet haptics get no tone and are not lifted by the compression below.
+		v += boost.process(ch, v)
+		if(v > 127f || v < -127f) statClipped++
+		// Soft knee instead of hard clipping, then upward compression of the weak parts (FeedbackIntensity.hdExponent), only above the gate.
+		val soft = FeedbackIntensity.softClip(v)
+		val out = if(boost.gateOpen(ch)) FeedbackIntensity.compand(soft, compandExponent) else soft
+		val ao = if(out < 0) -out else out
+		if(ao > statOutPeak) statOutPeak = ao
+		statOutSumSquares += out.toDouble() * out
+		statSamplesOut++
+		return out.toByte()
 	}
 
 	private fun run()
@@ -156,6 +226,7 @@ class HdHapticsStreamer(
 					head = (head + drop) % RING_SAMPLES
 					count -= drop
 					statTrimmed += drop
+					totalTrimmed += drop
 				}
 				val n = minOf(count, blockSamples)
 				block.fill(0)
@@ -167,7 +238,7 @@ class HdHapticsStreamer(
 				}
 				head = (head + n) % RING_SAMPLES
 				count -= n
-				if(n in 1 until blockSamples) statPartial++
+				if(n in 1 until blockSamples) { statPartial++; totalPartial++ }
 				n
 			}
 			if(taken == 0)
@@ -193,14 +264,14 @@ class HdHapticsStreamer(
 					OutputReportBuilder.hapticsBluetooth(block, nextSequence(), packetCounter, controllerBuffer)
 				packetCounter = (packetCounter + (if(singleBlock) 1 else 2)) and 0xff
 				val t0 = System.nanoTime()
-				if(sender.send(target, report)) sent++
+				if(sender.send(target, report)) { sent++; totalSent++ } else { statFailed++; totalFailed++ }
 				val dt = System.nanoTime() - t0
 				statSendNs += dt
 				if(dt > statSendMaxNs) statSendMaxNs = dt
 				statSends++
 			}
 			nextAt += periodNs
-			if(nextAt < System.nanoTime() - periodNs) nextAt = System.nanoTime() // atrasado: sin ráfagas de recuperación
+			if(nextAt < System.nanoTime() - periodNs) { nextAt = System.nanoTime(); statLate++ } // atrasado: sin ráfagas de recuperación
 		}
 		Log.i(TAG, "Háptica HD: $sent reportes enviados")
 	}
@@ -220,24 +291,43 @@ class HdHapticsStreamer(
 		val maxQueued: Int
 		val peak: Int
 		val rms: Double
+		val outPeak: Int
+		val outRms: Double
+		val clipped: Int
+		val synth: Int
 		val sendAvgUs = if(statSends > 0) statSendNs / statSends / 1000 else 0
 		val sendMaxUs = statSendMaxNs / 1000
-		statSendNs = 0; statSendMaxNs = 0; statSends = 0
+		val sends = statSends
+		val failed = statFailed
+		val late = statLate
+		statSendNs = 0; statSendMaxNs = 0; statSends = 0; statFailed = 0; statLate = 0
 		synchronized(lock)
 		{
 			frames = statFrames; trimmed = statTrimmed; partial = statPartial; maxQueued = statMaxQueued; peak = statPeak
 			rms = if(statSamples > 0) Math.sqrt(statSumSquares / statSamples) else 0.0
+			outPeak = statOutPeak; outRms = if(statSamplesOut > 0) Math.sqrt(statOutSumSquares / statSamplesOut) else 0.0
+			clipped = statClipped; synth = statSynthFrames
 			statFrames = 0; statTrimmed = 0; statPartial = 0; statMaxQueued = 0; statPeak = 0; statSumSquares = 0.0; statSamples = 0
+			statOutPeak = 0; statOutSumSquares = 0.0; statSamplesOut = 0; statClipped = 0; statSynthFrames = 0
 		}
-		// Nivel en % de plena escala int16 (32768): pico y RMS de la háptica que llega de la PS5.
-		Log.i(TAG, "Háptica HD [5 s]: frames=$frames reportes=$sent recortadas=$trimmed incompletos=$partial " +
-			"colaMax=${maxQueued * 1000 / OutputReportBuilder.HAPTICS_SAMPLE_RATE}ms " +
-			"pico=%.1f%% rms=%.1f%% ganancia=%.2f búfer=$controllerBuffer 0x${if(singleBlock) "32" else "39"} envío=${sendAvgUs}us(máx ${sendMaxUs}us)".format(peak * 100.0 / 32768, rms * 100.0 / 32768, gain))
+		if(frames == 0 && synth == 0 && sends == 0)
+			return // nothing happened in this window
+		activeWindows++
+		// First 10 active seconds every second, then every 5th, so the log shows the level without flooding.
+		if(activeWindows > 10 && activeWindows % 5 != 0)
+			return
+		val line = "DualSense: HD haptics [1 s #" + activeWindows + "]: in frames=" + frames + " (" + frames * 30 + " samples, 100/s expected) " +
+			"peak=%.1f%% rms=%.1f%% of int16 full scale | out(int8) peak=%d/127 rms=%.1f gain=x%.2f compand=^%.2f boost=x%.2f clipped samples=%d | ".format(peak * 100.0 / 32768, rms * 100.0 / 32768, outPeak, outRms, gain, compandExponent, boostMix, clipped) +
+			"reports sent=" + sends + " failed=" + failed + " (0x" + (if(singleBlock) "32" else "39") + ", ~" + (if(singleBlock) 94 else 47) + "/s expected) " +
+			"dropped samples=" + trimmed + " partial blocks=" + partial + " late resets=" + late + " queueMax=" + maxQueued * 1000 / OutputReportBuilder.HAPTICS_SAMPLE_RATE + "ms " +
+			"send avg=" + sendAvgUs + "us max=" + sendMaxUs + "us" + (if(synth > 0) " synth frames=" + synth else "")
+		Log.i(TAG, line)
+		try { log?.invoke(line) } catch(_: Throwable) {}
 	}
 
 	private companion object
 	{
-		const val STATS_PERIOD_NS = 5_000_000_000L
+		const val STATS_PERIOD_NS = 1_000_000_000L
 		const val TAG = "DualPlay"
 		const val RING_SAMPLES = 512
 		const val GRACE_NS = 6_000_000L // espera máxima por un bloque completo

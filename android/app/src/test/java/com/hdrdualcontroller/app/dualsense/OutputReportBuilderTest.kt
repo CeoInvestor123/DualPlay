@@ -101,6 +101,19 @@ class OutputReportBuilderTest
 	}
 
 	@Test
+	fun rumbleCanDriveBothMotorsSeparatelyAndRemovesPowerReduction()
+	{
+		val report = OutputReportBuilder.outputBluetooth(null, null, rumble = 220, sequence = 0, rumbleRight = 60)
+		assertEquals(220, report[3 + 3].toInt() and 0xff) // heavy (left) motor
+		assertEquals(60, report[3 + 2].toInt() and 0xff) // light (right) motor
+		assertEquals(0x40, report[3 + 1].toInt() and 0x40) // power-level enable bit
+		assertEquals(0, report[3 + 36].toInt()) // level 0 = no power reduction
+		val crc = java.util.zip.CRC32().also { it.update(0xA2); it.update(report, 0, 74) }.value
+		val stored = (0 until 4).sumOf { (report[74 + it].toLong() and 0xff) shl (8 * it) }
+		assertEquals(crc, stored)
+	}
+
+	@Test
 	fun noRumbleLeavesMotorsUntouched()
 	{
 		val report = OutputReportBuilder.outputBluetooth(TriggerEffect.CLEAR, TriggerEffect.CLEAR, rumble = null)

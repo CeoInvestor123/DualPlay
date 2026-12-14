@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include <chiaki/videoreceiver.h>
+#include <chiaki/time.h>
 #include "../include/chiaki/session.h"
 
 #include <string.h>
@@ -50,6 +51,12 @@ CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receive
 
 	video_receiver->frames_lost = 0;
 	video_receiver->frames_lost_total = 0;
+	video_receiver->nixani_fec_recovered_total = 0;
+	video_receiver->nixani_fec_failed_total = 0;
+	video_receiver->nixani_bytes_total = 0;
+	video_receiver->nixani_frames_total = 0;
+	video_receiver->nixani_idr_requests = 0;
+	video_receiver->nixani_idr_request_ms = 0;
 	memset(video_receiver->reference_frames, -1, sizeof(video_receiver->reference_frames));
 	chiaki_bitstream_init(&video_receiver->bitstream, video_receiver->log, video_receiver->session->connect_info.video_profile.codec);
 	chiaki_mutex_init(&video_receiver->waiting_for_idr_mutex, false);
@@ -188,11 +195,79 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 	}
 }
 
+CHIAKI_EXPORT void chiaki_video_receiver_get_fec_totals(ChiakiVideoReceiver *video_receiver, uint32_t *recovered, uint32_t *failed)
+{
+	chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
+	*recovered = video_receiver->nixani_fec_recovered_total;
+	*failed = video_receiver->nixani_fec_failed_total;
+	chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
+}
+
+CHIAKI_EXPORT void chiaki_video_receiver_get_totals(ChiakiVideoReceiver *video_receiver, uint64_t *bytes, uint64_t *frames, uint32_t *idr_requests)
+{
+	chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
+	*bytes = video_receiver->nixani_bytes_total;
+	*frames = video_receiver->nixani_frames_total;
+	*idr_requests = video_receiver->nixani_idr_requests;
+	chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
+}
+
+/**
+ * NIXANI v37: asks the console for a keyframe after a frame was lost (FEC could not recover it) and drops the P-frames until it
+ * arrives, so the broken reference chain is not decoded (that is what shows as blocky artifacts). Rate limited: only one request
+ * is outstanding; it is repeated at most once per second while the keyframe has not arrived.
+ */
+static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *why)
+{
+	uint64_t now = chiaki_time_now_monotonic_ms();
+	if(video_receiver->nixani_idr_request_ms && now - video_receiver->nixani_idr_request_ms < 1000)
+		return false;
+	ChiakiErrorCode err = stream_connection_send_idr_request(&video_receiver->session->stream_connection);
+	if(err != CHIAKI_ERR_SUCCESS)
+	{
+		CHIAKI_LOGW(video_receiver->log, "Quality: IDR request (%s) could not be sent: %s", why, chiaki_error_string(err));
+		return false;
+	}
+	video_receiver->nixani_idr_request_ms = now;
+	chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
+	chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
+	video_receiver->nixani_idr_requests++;
+	uint32_t n = video_receiver->nixani_idr_requests;
+	chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
+	CHIAKI_LOGI(video_receiver->log, "Quality: keyframe (IDR) requested, %s (request %u)", why, (unsigned)n);
+	return true;
+}
+
+CHIAKI_EXPORT bool chiaki_video_receiver_get_current_resolution(ChiakiVideoReceiver *video_receiver, unsigned int *width, unsigned int *height)
+{
+	if(video_receiver->profile_cur < 0 || (size_t)video_receiver->profile_cur >= video_receiver->profiles_count)
+		return false;
+	*width = video_receiver->profiles[video_receiver->profile_cur].width;
+	*height = video_receiver->profiles[video_receiver->profile_cur].height;
+	return true;
+}
+
 static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *video_receiver)
 {
 	uint8_t *frame;
 	size_t frame_size;
 	ChiakiFrameProcessorFlushResult flush_result = chiaki_frame_processor_flush(&video_receiver->frame_processor, &frame, &frame_size);
+	if(flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FAILED)
+	{
+		chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
+		video_receiver->nixani_bytes_total += (uint64_t)frame_size;
+		video_receiver->nixani_frames_total++;
+		chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
+	}
+	if(flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_SUCCESS || flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED)
+	{
+		chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
+		if(flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_SUCCESS)
+			video_receiver->nixani_fec_recovered_total++;
+		else
+			video_receiver->nixani_fec_failed_total++;
+		chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
+	}
 
 	if(flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FAILED
 		|| flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED)
@@ -207,21 +282,14 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				bool idr_request_sent = waiting_for_idr;
 				if(!waiting_for_idr)
 				{
-					ChiakiErrorCode err = stream_connection_send_idr_request(&video_receiver->session->stream_connection);
-					idr_request_sent = err == CHIAKI_ERR_SUCCESS;
-					if(err == CHIAKI_ERR_SUCCESS)
-					{
-						chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
+					idr_request_sent = nixani_request_idr(video_receiver, "frame lost, FEC could not recover it");
+					if(idr_request_sent)
 						CHIAKI_LOGI(video_receiver->log, "FEC failed, waiting for IDR frame");
-					}
-					else
-					{
-						CHIAKI_LOGW(video_receiver->log, "FEC failed and IDR request could not be sent: %s", chiaki_error_string(err));
-					}
 				}
 				else
 				{
 					CHIAKI_LOGW(video_receiver->log, "Video FEC failure, already waiting for requested IDR");
+					nixani_request_idr(video_receiver, "FEC failed again, keyframe still missing"); // repeats after 1 s at most
 				}
 				ChiakiEvent event = { 0 };
 				event.type = CHIAKI_EVENT_VIDEO_FEC_FAILURE;
@@ -256,6 +324,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			else
 			{
 				CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
+				nixani_request_idr(video_receiver, "keyframe still missing after 1 s"); // rate limited to one per second
 				video_receiver->frame_index_prev = video_receiver->frame_index_cur;
 				return CHIAKI_ERR_SUCCESS;
 			}

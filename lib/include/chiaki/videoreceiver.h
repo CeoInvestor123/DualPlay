@@ -38,7 +38,24 @@ typedef struct chiaki_video_receiver_t
 	ChiakiMutex waiting_for_idr_mutex;
 	bool waiting_for_idr;
 	ChiakiMutex frames_lost_mutex;
+	// NIXANI v36: status overlay counters (guarded by frames_lost_mutex)
+	uint32_t nixani_fec_recovered_total;
+	uint32_t nixani_fec_failed_total;
+	// NIXANI v37: cumulative video bytes / frames flushed (the frame processor's own ChiakiStreamStats is reset by the
+	// console's connection-quality messages, so it cannot be used for the overlay), IDR requests sent because of lost frames
+	uint64_t nixani_bytes_total;
+	uint64_t nixani_frames_total;
+	uint32_t nixani_idr_requests;
+	uint64_t nixani_idr_request_ms; // monotonic ms of the last IDR request sent by the receiver (0 = none)
 } ChiakiVideoReceiver;
+
+/** NIXANI v37: video bytes and frames received (after FEC) since the session started, and IDR requests sent because of lost frames. */
+CHIAKI_EXPORT void chiaki_video_receiver_get_totals(ChiakiVideoReceiver *video_receiver, uint64_t *bytes, uint64_t *frames, uint32_t *idr_requests);
+
+/** NIXANI v36: frames recovered by FEC / frames that FEC could not recover, since the session started. */
+CHIAKI_EXPORT void chiaki_video_receiver_get_fec_totals(ChiakiVideoReceiver *video_receiver, uint32_t *recovered, uint32_t *failed);
+/** NIXANI v36: width and height of the stream currently being received (adaptive stream profile), or false if none yet. */
+CHIAKI_EXPORT bool chiaki_video_receiver_get_current_resolution(ChiakiVideoReceiver *video_receiver, unsigned int *width, unsigned int *height);
 
 CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receiver, struct chiaki_session_t *session, ChiakiPacketStats *packet_stats);
 CHIAKI_EXPORT void chiaki_video_receiver_fini(ChiakiVideoReceiver *video_receiver);

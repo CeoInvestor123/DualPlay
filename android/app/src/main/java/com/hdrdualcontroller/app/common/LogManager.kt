@@ -9,7 +9,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 import java.util.regex.Pattern
 
-val fileProviderAuthority = com.hdrdualcontroller.app.BuildConfig.APPLICATION_ID + ".fileprovider"
+fun fileProviderAuthority(context: Context) = "${context.packageName}.fileprovider"
 private const val baseDirName = "session_logs" // must be in sync with filepaths.xml
 private val dateFormat = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", Locale.US)
 private const val filePrefix = "chiaki_session_"
@@ -20,7 +20,8 @@ private const val keepLogFilesCount = 5
 class LogFile private constructor(val logManager: LogManager, val filename: String)
 {
 	val date = fileRegex.matchEntire(filename)?.groupValues?.get(1)?.let {
-		dateFormat.parse(it)
+		// NIXANI: SimpleDateFormat is not thread-safe and the card monitor thread reads the file list while the UI thread does too
+		synchronized(dateFormat) { dateFormat.parse(it) }
 	} ?: throw IllegalArgumentException()
 
 	val file get() = File(logManager.baseDir, filename)
@@ -55,7 +56,7 @@ class LogManager(context: Context)
 		}
 
 		val date = Date()
-		val filename = "$filePrefix${dateFormat.format(date)}$filePostfix"
+		val filename = "$filePrefix${synchronized(dateFormat) { dateFormat.format(date) }}$filePostfix"
 		return LogFile.fromFilename(this, filename)!!
 	}
 }

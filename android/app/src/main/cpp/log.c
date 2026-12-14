@@ -42,6 +42,7 @@ void log_cb_android(ChiakiLogLevel level, const char *msg, void *user)
 static void log_cb_android_file(ChiakiLogLevel level, const char *msg, void *user)
 {
 	log_cb_android(level, msg, user);
+	nixani_diag_mirror(level, msg); // NIXANI
 	FILE *f = user;
 	if(!f)
 		return;
@@ -72,10 +73,16 @@ static void log_cb_android_file(ChiakiLogLevel level, const char *msg, void *use
 
 ChiakiErrorCode android_chiaki_file_log_init(ChiakiLog *log, uint32_t level, const char *file)
 {
+	return android_chiaki_file_log_init_ex(log, level, file, "w+");
+}
+
+// NIXANI: mode "a+" keeps the lines the away-from-home connection steps already wrote to the same session log.
+ChiakiErrorCode android_chiaki_file_log_init_ex(ChiakiLog *log, uint32_t level, const char *file, const char *mode)
+{
 	chiaki_log_init(log, level, log_cb_android, NULL);
 	if(file)
 	{
-		FILE *f = fopen(file, "w+");
+		FILE *f = fopen(file, mode);
 		if(!f)
 		{
 			CHIAKI_LOGE(log, "Failed to open log file %s for writing: %s", file, strerror(errno));

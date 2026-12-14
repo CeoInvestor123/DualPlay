@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_home_upload_title">Home upload speed (Mbps)</string>
+    <string name="preferences_home_upload_summary">Upload speed of your home internet, from a speed test (for example 11.8). When set, away-from-home Auto starts and stays at most at 70% of it. Empty = not set.</string>
+    <string name="preferences_home_upload_dialog_hint">Mbps, for example 11.8. Empty = not set.</string>
+    <string name="preferences_home_upload_not_set">Not set</string>
+    <string name="preferences_home_upload_value">%1$s Mbps (away Auto is capped at %2$s Mbps)</string>
+    <string name="preferences_home_upload_save">Save</string>
+    <string name="preferences_home_upload_cancel">Cancel</string>
+    <string name="preferences_bitrate_auto_away_learned">Auto (away: learned %1$s Mbps)</string>
+    <string name="preferences_bitrate_away_reset">Reset learned away bitrate</string>
+    <string name="preferences_bitrate_away_reset_done">Learned away bitrate reset</string>
+</resources>

@@ -24,6 +24,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +50,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.common.Preferences
+import com.hdrdualcontroller.app.input.VibrationTest
+import com.hdrdualcontroller.app.dualsense.TriggerTest
 import com.hdrdualcontroller.app.common.exportAndShareAllSettings
 import com.hdrdualcontroller.app.common.ext.viewModelFactory
 import com.hdrdualcontroller.app.common.getDatabase
@@ -90,6 +93,24 @@ fun SettingsScreen(
 	var logVerbose by remember { mutableStateOf(prefs.logVerbose) }
 	var dualsenseFeatures by remember { mutableStateOf(prefs.dualsenseFeatures) }
 	var hdHaptics by remember { mutableStateOf(prefs.hdHaptics) }
+	var dsFallback by remember { mutableStateOf(prefs.dualsenseFallback) } // NIXANI
+	var fastConnect by remember { mutableStateOf(prefs.fastConnect) } // NIXANI
+	var lowLatency by remember { mutableStateOf(prefs.lowLatency) } // NIXANI
+	var keyframeOnLoss by remember { mutableStateOf(prefs.keyframeOnLoss) } // NIXANI v37
+	var keepBackground by remember { mutableStateOf(prefs.keepBackground) } // NIXANI v34
+	var pipMode by remember { mutableStateOf(prefs.pictureInPicture) }
+	var dimPhone by remember { mutableStateOf(prefs.dimPhoneScreen) }
+	var statusPerf by remember { mutableStateOf(prefs.statusPerformanceEnabled) } // NIXANI v36
+	var autoPause by remember { mutableStateOf(prefs.autoPause) } // NIXANI v37
+	var pauseOptions by remember { mutableStateOf(prefs.pauseWithOptions) }
+	val phonePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+	var dsBoost by remember { mutableStateOf(prefs.dualsenseHapticsBoostPercent) }
+	var showDsBoost by remember { mutableStateOf(false) }
+	var trigStrength by remember { mutableStateOf(prefs.triggerStrengthPercent) }
+	var showTrigStrength by remember { mutableStateOf(false) }
+	var trigFollow by remember { mutableStateOf(prefs.triggerFollowPs5) }
+	var dsIntensity by remember { mutableStateOf(prefs.dualsenseIntensity) }
+	var showDsIntensity by remember { mutableStateOf(false) }
 	var hdSingle by remember { mutableStateOf(prefs.hdHapticsSingleBlock) }
 	var micGain by remember { mutableStateOf(prefs.micGainPercent) }
 	var showMicGain by remember { mutableStateOf(false) }
@@ -101,7 +122,13 @@ fun SettingsScreen(
 	var fps by remember { mutableStateOf(prefs.fps) }
 	var codec by remember { mutableStateOf(prefs.codec) }
 	var bitrate by remember { mutableStateOf(prefs.bitrate) }
+	var awayLearnedReset by remember { mutableStateOf(0) } // NIXANI v39: bumped by the reset button so the summary is read again
+	val awayLearned = remember(awayLearnedReset) {
+		com.hdrdualcontroller.app.stream.BitrateAuto.loadLearned(context, "wifi") ?: com.hdrdualcontroller.app.stream.BitrateAuto.loadLearned(context, "mobile")
+	}
 	val bitrateAuto by viewModel.bitrateAuto.observeAsState(prefs.bitrateAuto)
+	var homeUpload by remember { mutableStateOf(prefs.homeUploadText) } // NIXANI v39
+	var showHomeUpload by remember { mutableStateOf(false) }
 	val registeredCount by viewModel.registeredHostsCount.observeAsState(0)
 
 	// El login de PSN vive en otra pantalla: se relee el Account ID al volver.
@@ -143,9 +170,18 @@ fun SettingsScreen(
 			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title)) { showFps = true }
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_bitrate_title,
-				bitrate?.toString() ?: stringResource(R.string.preferences_bitrate_auto, bitrateAuto)
+				bitrate?.let { stringResource(R.string.preferences_bitrate_manual, it) }
+					?: awayLearned?.let { stringResource(R.string.preferences_bitrate_auto_away_learned, String.format(java.util.Locale.US, "%.1f", it / 1000.0)) }
+					?: prefs.bitrateAutoLast.takeIf { it > 0 }?.let { stringResource(R.string.preferences_bitrate_auto_last, it) }
+					?: stringResource(R.string.preferences_bitrate_auto_new)
 			) { showBitrate = true }
 			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title)) { showCodec = true }
+			ClickItem(
+				R.drawable.ic_bitrate, R.string.preferences_home_upload_title,
+				homeUpload.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }?.let {
+					stringResource(R.string.preferences_home_upload_value, homeUpload, String.format(java.util.Locale.US, "%.1f", it * 0.7))
+				} ?: stringResource(R.string.preferences_home_upload_not_set)
+			) { showHomeUpload = true }
 
 			HorizontalDivider()
 			Section(R.string.settings_section_controller)
@@ -170,8 +206,41 @@ fun SettingsScreen(
 			SwitchItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_title, R.string.preferences_hd_haptics_summary, hdHaptics) {
 				hdHaptics = it; prefs.hdHaptics = it
 			}
+			ClickItem(R.drawable.ic_rumble, R.string.preferences_dualsense_intensity_title, stringResource(intensityLabel(dsIntensity))) { showDsIntensity = true }
+			ClickItem(R.drawable.ic_rumble, R.string.preferences_dualsense_haptics_boost_title, stringResource(R.string.preferences_dualsense_haptics_boost_value, dsBoost)) { showDsBoost = true }
+			// NIXANI: adaptive triggers (modelled on the "Haptics & adaptive triggers" card of nixani.com/nixanipsn).
+			ClickItem(R.drawable.ic_gamepad, R.string.preferences_trigger_strength_title, stringResource(R.string.preferences_trigger_strength_value, trigStrength)) { showTrigStrength = true }
+			SwitchItem(R.drawable.ic_gamepad, R.string.preferences_trigger_follow_ps5_title, R.string.preferences_trigger_follow_ps5_summary, trigFollow) {
+				trigFollow = it; prefs.triggerFollowPs5 = it
+			}
+			ClickItem(R.drawable.ic_gamepad, R.string.trigger_test_title, stringResource(R.string.trigger_test_summary)) {
+				// v30: TriggerTest does all Bluetooth/USB work on a background thread and reports back on the main thread.
+				if(trigStrength <= 0)
+					Toast.makeText(context, R.string.trigger_test_off, Toast.LENGTH_LONG).show()
+				else
+					TriggerTest.run(context, trigStrength) { result ->
+						val message = when(result)
+						{
+							TriggerTest.Result.NO_CONTROLLER -> R.string.trigger_test_none
+							TriggerTest.Result.USB_NO_PERMISSION -> R.string.trigger_test_usb_permission
+							TriggerTest.Result.USB_REFUSED -> R.string.trigger_test_usb_refused
+							TriggerTest.Result.FAILED -> R.string.trigger_test_failed
+							else -> R.string.trigger_test_running
+						}
+						Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+					}
+			}
+			SwitchItem(R.drawable.ic_gamepad, R.string.preferences_dualsense_fallback_title, R.string.preferences_dualsense_fallback_summary, dsFallback) {
+				dsFallback = it; prefs.dualsenseFallback = it
+			}
 			SwitchItem(R.drawable.ic_motion, R.string.preferences_motion_enabled_title, R.string.preferences_motion_enabled_summary, motion) {
 				motion = it; prefs.motionEnabled = it
+			}
+			ClickItem(R.drawable.ic_rumble, R.string.haptics_test_title, stringResource(R.string.haptics_test_summary)) {
+				VibrationTest.run(context) { ok ->
+					if(!ok)
+						Toast.makeText(context, R.string.haptics_test_none, Toast.LENGTH_SHORT).show()
+				}
 			}
 			SwitchItem(R.drawable.ic_rumble, R.string.preferences_rumble_enabled_title, R.string.preferences_rumble_enabled_summary, rumble) {
 				rumble = it; prefs.rumbleEnabled = it
@@ -183,6 +252,38 @@ fun SettingsScreen(
 			HorizontalDivider()
 			Section(R.string.settings_section_audio)
 			ClickItem(R.drawable.ic_gamepad, R.string.preferences_mic_gain_title, stringResource(R.string.preferences_mic_gain_value, micGain)) { showMicGain = true }
+
+			HorizontalDivider()
+			Section(R.string.settings_section_connection)
+			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_fast_connect_title, R.string.preferences_fast_connect_summary, fastConnect) {
+				fastConnect = it; prefs.fastConnect = it
+			}
+			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_keyframe_loss_title, R.string.preferences_keyframe_loss_summary, keyframeOnLoss) {
+				keyframeOnLoss = it; prefs.keyframeOnLoss = it
+			}
+			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_low_latency_title, R.string.preferences_low_latency_summary, lowLatency) {
+				lowLatency = it; prefs.lowLatency = it
+			}
+			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_keep_background_title, R.string.preferences_keep_background_summary, keepBackground) {
+				keepBackground = it; prefs.keepBackground = it
+			}
+			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_pip_title, R.string.preferences_pip_summary, pipMode) {
+				pipMode = it; prefs.pictureInPicture = it
+			}
+			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_dim_phone_title, R.string.preferences_dim_phone_summary, dimPhone) {
+				dimPhone = it; prefs.dimPhoneScreen = it
+			}
+			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_auto_pause_title, R.string.preferences_auto_pause_summary, autoPause) {
+				autoPause = it; prefs.autoPause = it
+				if(it && ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+					phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+			}
+			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_pause_options_title, R.string.preferences_pause_options_summary, pauseOptions) {
+				pauseOptions = it; prefs.pauseWithOptions = it
+			}
+			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_status_perf_title, R.string.preferences_status_perf_summary, statusPerf) {
+				statusPerf = it; prefs.statusPerformanceEnabled = it
+			}
 
 			HorizontalDivider()
 			Section(R.string.psn_account_title)
@@ -254,6 +355,18 @@ fun SettingsScreen(
 		ChoiceDialog(
 			R.string.preferences_codec_title, Preferences.codecAll.toList(), codec,
 			{ stringResource(it.title) }, { showCodec = false }) { codec = it; prefs.codec = it }
+	if(showDsIntensity)
+		ChoiceDialog(
+			R.string.preferences_dualsense_intensity_title, listOf(0, 1, 2, 3), dsIntensity,
+			{ stringResource(intensityLabel(it)) }, { showDsIntensity = false }) { dsIntensity = it; prefs.dualsenseIntensity = it }
+	if(showDsBoost)
+		ChoiceDialog(
+			R.string.preferences_dualsense_haptics_boost_title, listOf(0, 10, 20, 35, 50, 75, 100), dsBoost,
+			{ stringResource(R.string.preferences_dualsense_haptics_boost_value, it) }, { showDsBoost = false }) { dsBoost = it; prefs.dualsenseHapticsBoostPercent = it }
+	if(showTrigStrength)
+		ChoiceDialog(
+			R.string.preferences_trigger_strength_title, listOf(0, 25, 50, 75, 100, 125, 150, 200), trigStrength,
+			{ stringResource(R.string.preferences_trigger_strength_value, it) }, { showTrigStrength = false }) { trigStrength = it; prefs.triggerStrengthPercent = it }
 	if(showHdGain)
 		ChoiceDialog(
 			R.string.preferences_hd_haptics_gain_title, listOf(50, 100, 150, 200, 300, 400), hdGain,
@@ -271,6 +384,12 @@ fun SettingsScreen(
 			prefs.bitrate = it
 			bitrate = prefs.bitrate
 		}
+	if(showHomeUpload)
+		HomeUploadDialog(homeUpload, { showHomeUpload = false }) {
+			prefs.homeUploadText = it
+			homeUpload = prefs.homeUploadText
+			showHomeUpload = false
+		}
 }
 
 @Composable
@@ -281,6 +400,15 @@ private fun Section(@StringRes title: Int)
 		style = MaterialTheme.typography.titleSmall,
 		color = MaterialTheme.colorScheme.primary,
 		modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp))
+}
+
+@StringRes
+private fun intensityLabel(level: Int): Int = when(level)
+{
+	0 -> R.string.preferences_dualsense_intensity_low
+	1 -> R.string.preferences_dualsense_intensity_medium
+	3 -> R.string.preferences_dualsense_intensity_max
+	else -> R.string.preferences_dualsense_intensity_high
 }
 
 @Composable
@@ -336,24 +464,60 @@ private fun <T> ChoiceDialog(
 		dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } })
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSave: (Int?) -> Unit)
 {
 	var text by remember { mutableStateOf(current?.toString() ?: "") }
+	// NIXANI: presets (kbps); empty = Auto, anything else is a manual bitrate between 2000 and 50000 kbps
+	val presets = listOf(5000, 10000, 15000, 20000, 30000, 40000)
 	AlertDialog(
 		onDismissRequest = onDismiss,
 		title = { Text(stringResource(R.string.preferences_bitrate_title)) },
 		text = {
-			OutlinedTextField(
-				value = text,
-				onValueChange = { new -> text = new.filter { it.isDigit() }.take(6) },
-				singleLine = true,
-				placeholder = { Text(stringResource(R.string.preferences_bitrate_auto, auto)) },
-				supportingText = { Text(stringResource(R.string.preferences_bitrate_dialog_hint)) },
-				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+			Column {
+				androidx.compose.foundation.layout.FlowRow(
+					horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+					FilterChip(selected = text.isEmpty(), onClick = { text = "" }, label = { Text(stringResource(R.string.preferences_bitrate_chip_auto)) })
+					for(p in presets)
+						FilterChip(selected = text == p.toString(), onClick = { text = p.toString() }, label = { Text(stringResource(R.string.preferences_bitrate_chip_mbps, p / 1000)) })
+				}
+				OutlinedTextField(
+					value = text,
+					onValueChange = { new -> text = new.filter { it.isDigit() }.take(5) },
+					singleLine = true,
+					modifier = Modifier.padding(top = 12.dp),
+					label = { Text(stringResource(R.string.preferences_bitrate_custom)) },
+					placeholder = { Text(stringResource(R.string.preferences_bitrate_auto, auto)) },
+					supportingText = { Text(stringResource(R.string.preferences_bitrate_dialog_hint)) },
+					keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+			}
 		},
 		confirmButton = {
 			TextButton(onClick = { onSave(text.toIntOrNull()); onDismiss() }) { Text(stringResource(R.string.action_ok)) }
 		},
 		dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } })
+}
+
+/** NIXANI v39: Settings "Home upload speed (Mbps)". Empty = not set; accepts a decimal with "." or ",". */
+@Composable
+private fun HomeUploadDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit)
+{
+	var text by remember { mutableStateOf(current) }
+	val valid = text.isBlank() || (text.trim().replace(',', '.').toDoubleOrNull()?.let { it > 0.0 && it <= 10000.0 } == true)
+	AlertDialog(
+		onDismissRequest = onDismiss,
+		title = { Text(stringResource(R.string.preferences_home_upload_title)) },
+		text = {
+			OutlinedTextField(
+				value = text,
+				onValueChange = { text = it },
+				singleLine = true,
+				isError = !valid,
+				placeholder = { Text(stringResource(R.string.preferences_home_upload_dialog_hint)) },
+				supportingText = { Text(stringResource(R.string.preferences_home_upload_summary)) },
+				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+		},
+		confirmButton = { TextButton(enabled = valid, onClick = { onSave(text.trim()) }) { Text(stringResource(R.string.preferences_home_upload_save)) } },
+		dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.preferences_home_upload_cancel)) } })
 }

@@ -10,6 +10,7 @@
 #include <chiaki/video.h>
 
 #include <string.h>
+#include <stdlib.h>
 #include <inttypes.h>
 #include <assert.h>
 #ifndef _WIN32
@@ -64,6 +65,7 @@ static ChiakiErrorCode stream_connection_send_heartbeat(ChiakiStreamConnection *
 CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnection *stream_connection, ChiakiSession *session, double packet_loss_max)
 {
 	stream_connection->session = session;
+	stream_connection->nixani_target_bitrate = 0;
 	stream_connection->log = session->log;
 	stream_connection->packet_loss_max = packet_loss_max;
 
@@ -701,6 +703,14 @@ static void stream_connection_takion_data_idle(ChiakiStreamConnection *stream_co
 			 q.target_bitrate, q.upstream_bitrate,
 			 q.upstream_loss,
 			 q.disable_upstream_audio, q.rtt, q.loss);
+		{
+			// NIXANI v37: log the console's own target bitrate when it first appears and whenever it moves by 10% or more
+			int32_t prev_target = stream_connection->nixani_target_bitrate;
+			if(prev_target == 0 || abs(q.target_bitrate - prev_target) * 10 >= prev_target)
+				CHIAKI_LOGI(stream_connection->log, "Bitrate: console connection quality: target_bitrate=%d (previous %d), rtt=%.4f, loss=%lld",
+					(int)q.target_bitrate, (int)prev_target, q.rtt, (long long)q.loss);
+			stream_connection->nixani_target_bitrate = q.target_bitrate;
+		}
 		stream_connection->measured_bitrate = chiaki_stream_stats_bitrate(&stream_connection->video_receiver->frame_processor.stream_stats, stream_connection->session->connect_info.video_profile.max_fps) / 1000000.0;
 		CHIAKI_LOGV(stream_connection->log, "StreamConnection measured bitrate: %.4f MBit/s", stream_connection->measured_bitrate);
 		chiaki_stream_stats_reset(&stream_connection->video_receiver->frame_processor.stream_stats);

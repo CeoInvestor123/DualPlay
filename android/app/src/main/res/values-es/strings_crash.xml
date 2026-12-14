@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="crash_last_title">Último cierre inesperado</string>
+    <string name="crash_share">Compartir informe de cierre</string>
+    <string name="crash_clear">Borrar</string>
+</resources>

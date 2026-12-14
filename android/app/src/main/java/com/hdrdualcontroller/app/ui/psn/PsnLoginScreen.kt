@@ -38,6 +38,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.psn.PsnAccountStore
 import com.hdrdualcontroller.app.psn.PsnAuth
+import com.hdrdualcontroller.app.psn.PsnDiag
 import com.hdrdualcontroller.app.ui.AppScaffold
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -67,7 +68,7 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
 	{
 		state = LoginState.GettingAccount
 		scope.launch {
-			val result = withContext(Dispatchers.IO) { PsnAuth.fetchAccount(code) }
+			val result = withContext(Dispatchers.IO) { PsnDiag.init(context); PsnAuth.fetchAccount(code, store.accountId) }
 			// La cookie de sesión de Sony no debe quedar en el WebView.
 			CookieManager.getInstance().removeAllCookies(null)
 			result.onSuccess {

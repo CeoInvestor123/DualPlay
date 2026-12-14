@@ -38,6 +38,21 @@ abstract class TouchControlsFragment : Fragment()
 		_controllerStateSource.flatMapLatest { it }
 
 	var onScreenControlsEnabled: LiveData<Boolean>? = null
+
+	/**
+	 * NIXANI v26: let go of every control of this layer and publish an idle state. Called when the stream pauses or loses
+	 * window focus, when the layer is hidden and when its view is destroyed, so no button can stay pressed on the console.
+	 */
+	open fun releaseTouches()
+	{
+		ownControllerState = ControllerState()
+	}
+
+	override fun onDestroyView()
+	{
+		releaseTouches()
+		super.onDestroyView()
+	}
 }
 
 class DefaultTouchControlsFragment : TouchControlsFragment()
@@ -87,30 +102,35 @@ class DefaultTouchControlsFragment : TouchControlsFragment()
 		}}
 
 		onScreenControlsEnabled?.observe(viewLifecycleOwner, Observer {
+			if(!it)
+				releaseTouches() // hiding the layer must not leave a finger-held control pressed
 			view.visibility = if(it) View.VISIBLE else View.GONE
 		})
 	}
 
-	private fun dpadStateChanged(direction: DPadView.Direction?)
+	override fun releaseTouches()
+	{
+		val b = _binding ?: return super.releaseTouches()
+		b.dpadView.releaseTouch()
+		listOf(b.crossButtonView, b.moonButtonView, b.pyramidButtonView, b.boxButtonView, b.l1ButtonView, b.r1ButtonView,
+			b.l2ButtonView, b.r2ButtonView, b.l3ButtonView, b.r3ButtonView, b.optionsButtonView, b.shareButtonView, b.psButtonView)
+			.forEach { it.releaseTouch() }
+		b.leftAnalogStickView.releaseTouch()
+		b.rightAnalogStickView.releaseTouch()
+		b.touchpadView.releaseTouch()
+		super.releaseTouches()
+	}
+
+	override fun onDestroyView()
+	{
+		super.onDestroyView() // releases while the views still exist
+		_binding = null
+	}
+
+	private fun dpadStateChanged(direction: DPadDirection?)
 	{
 		ownControllerState = ownControllerState.copy().apply {
-			buttons = ((buttons
-						and ControllerState.BUTTON_DPAD_LEFT.inv()
-						and ControllerState.BUTTON_DPAD_RIGHT.inv()
-						and ControllerState.BUTTON_DPAD_UP.inv()
-						and ControllerState.BUTTON_DPAD_DOWN.inv())
-					or when(direction)
-					{
-						DPadView.Direction.UP -> ControllerState.BUTTON_DPAD_UP
-						DPadView.Direction.DOWN -> ControllerState.BUTTON_DPAD_DOWN
-						DPadView.Direction.LEFT -> ControllerState.BUTTON_DPAD_LEFT
-						DPadView.Direction.RIGHT -> ControllerState.BUTTON_DPAD_RIGHT
-						DPadView.Direction.LEFT_UP -> ControllerState.BUTTON_DPAD_LEFT or ControllerState.BUTTON_DPAD_UP
-						DPadView.Direction.LEFT_DOWN -> ControllerState.BUTTON_DPAD_LEFT or ControllerState.BUTTON_DPAD_DOWN
-						DPadView.Direction.RIGHT_UP -> ControllerState.BUTTON_DPAD_RIGHT or ControllerState.BUTTON_DPAD_UP
-						DPadView.Direction.RIGHT_DOWN -> ControllerState.BUTTON_DPAD_RIGHT or ControllerState.BUTTON_DPAD_DOWN
-						null -> 0U
-					})
+			buttons = (buttons and DPadMath.ALL_MASK.inv()) or DPadMath.buttons(direction)
 		}
 	}
 

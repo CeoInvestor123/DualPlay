@@ -4,16 +4,29 @@ package com.hdrdualcontroller.app.session
 
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.os.Handler
+import android.util.Base64
+import android.os.Looper
 import android.util.Log
 import android.view.*
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import com.hdrdualcontroller.app.common.LogFile
 import com.hdrdualcontroller.app.common.LogManager
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.dualsense.TriggerEffect
 import com.hdrdualcontroller.app.dualsense.TriggerEffects
-import com.hdrdualcontroller.app.dualsense.TriggerFeedback
+import com.hdrdualcontroller.app.dualsense.ControllerFeedback
+import com.hdrdualcontroller.app.dualsense.LightbarController
+import com.hdrdualcontroller.app.dualsense.FeedbackIntensity
+import com.hdrdualcontroller.app.dualsense.TriggerSettings
 import com.hdrdualcontroller.app.lib.*
+import com.hdrdualcontroller.app.psn.PsnDiag
+import com.hdrdualcontroller.app.stream.BitrateAuto
+import com.hdrdualcontroller.app.stream.StreamQualityMonitor
+import com.hdrdualcontroller.app.psn.NetworkProfile
+import android.net.wifi.WifiManager
+import com.hdrdualcontroller.app.psn.PsnRemote
 
 sealed class StreamState
 object StreamStateIdle: StreamState()
@@ -22,11 +35,18 @@ object StreamStateConnected: StreamState()
 data class StreamStateCreateError(val error: CreateError): StreamState()
 data class StreamStateQuit(val reason: QuitReason, val reasonString: String?): StreamState()
 data class StreamStateLoginPinRequest(val pinIncorrect: Boolean): StreamState()
+/** NIXANI: the PSN (away-from-home) connection steps failed before the stream session started. */
+data class StreamStatePsnError(val message: String): StreamState()
+
+// NIXANI: highest packet loss reported to the console with Fast connect (see Connect: stream tuning log line)
+private const val PSN_REPORTED_LOSS_MAX = 0.10
+private const val LOCAL_REPORTED_LOSS_MAX = 0.05
+private const val TEARDOWN_WAIT_MS = 3000L
 
 class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logManager: LogManager, val logVerbose: Boolean, val input: StreamInput)
 {
 	// DUALPLAY: efectos de gatillo hacia el DualSense (solo si se activó en Ajustes).
-	private var triggerFeedback: TriggerFeedback? = null
+	private var triggerFeedback: ControllerFeedback? = null
 	private var hapticLogged = false
 
 	// DUALPLAY: micrófono del teléfono -> PS5. La sesión arranca silenciada (la lib manda dos toggle(false) al conectar).
@@ -37,11 +57,23 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 
 	var session: Session? = null
 		private set
+	/** NIXANI: status overlay, called on the session thread once the native session exists. */
+	var sessionStartedCallback: (() -> Unit)? = null
 
 	private val _state = MutableLiveData<StreamState>(StreamStateIdle)
 	val state: LiveData<StreamState> get() = _state
 	private val _rumbleState = MutableLiveData<RumbleEvent>(RumbleEvent(0U, 0U))
 	val rumbleState: LiveData<RumbleEvent> get() = _rumbleState
+	/** NIXANI: the DualSense feedback router handles PS5 rumble, so the phone should not vibrate as well. */
+	val controllerHandlesRumble: Boolean get() = triggerFeedback?.handlesRumble == true
+
+	// NIXANI: away-from-home (PSN) connection running on a background thread; the generation drops stale results.
+	private var psnThread: Thread? = null
+	private var psnGeneration = 0
+
+	// NIXANI: Connect timing (Settings > Session Logs): time from pressing play to the stream being connected.
+	private var connectStartMs = 0L
+	private var connectLogged = false
 
 	private var surfaceTexture: SurfaceTexture? = null
 	private var surface: Surface? = null
@@ -51,6 +83,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		input.controllerStateChangedCallback = {
 			session?.setControllerState(it)
 		}
+		// NIXANI: "Touch controls:" lines go to the session log once the native session exists.
+		input.touchLogSink = { line -> val s = session; if(s == null) false else { s.log(0, line); true } }
 	}
 
 	/**
@@ -88,17 +122,86 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		return true
 	}
 
-	fun shutdown()
+	// NIXANI: Fast connect keeps Wi-Fi in low-latency mode while streaming (no background scans in the middle of a game)
+	private var wifiLock: WifiManager.WifiLock? = null
+	private var upnpNetwork: NetworkProfile.Info? = null
+
+	private fun acquireWifiLock(): String
 	{
-		micCapture?.stop()
+		if(wifiLock != null)
+			return "Wi-Fi low-latency lock already held"
+		return try
+		{
+			val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+			val lock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "nixani:stream")
+			lock.setReferenceCounted(false)
+			lock.acquire()
+			wifiLock = lock
+			"Wi-Fi low-latency lock held"
+		}
+		catch(e: Exception)
+		{
+			"Wi-Fi low-latency lock not available (" + e.javaClass.simpleName + ")"
+		}
+	}
+
+	private fun releaseWifiLock()
+	{
+		runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+		wifiLock = null
+	}
+
+	// NIXANI: Auto bitrate: samples the stream every 5 s and stores the outcome for the next session
+	private var qualityMonitor: StreamQualityMonitor? = null
+
+	// NIXANI: the previous session being stopped, joined and freed off the main thread (see shutdown)
+	@Volatile private var teardownThread: Thread? = null
+
+	/**
+	 * Stops everything. Idempotent and exception-safe: every step runs even if an earlier one fails, and a second call finds nothing
+	 * left to do. The native session (join + free, which can take seconds on a bad network because the PSN holepunch session is torn
+	 * down with it) is stopped on a background thread by default, so closing the app never blocks the main thread; [resume] waits for
+	 * that thread, so a new session never overlaps the old one. [reconnect][background] = false does it inline.
+	 */
+	fun shutdown(background: Boolean = true)
+	{
+		runCatching { qualityMonitor?.finish() } // NIXANI: Auto bitrate: summary + stored outcome, before the session goes away
+		qualityMonitor = null
+		if(psnThread != null)
+		{
+			psnGeneration++
+			psnThread = null
+			PsnHolepunch.cancel()
+		}
+		runCatching { micCapture?.stop() }
 		micCapture = null
 		micConnected = false
 		micMuted = true
-		triggerFeedback?.clearAndClose()
+		val feedback = triggerFeedback
+		LightbarController.detach()
 		triggerFeedback = null
-		session?.stop()
-		session?.dispose()
-		session = null
+		val old = session
+		session = null // events and UI calls from now on see no session
+		releaseWifiLock()
+		if(feedback != null || old != null)
+		{
+			val teardown = {
+				runCatching { feedback?.clearAndClose() }.onFailure { Log.w("DualPlay", "Closing the DualSense feedback failed", it) }
+				runCatching { old?.stop() }.onFailure { Log.w("DualPlay", "Stopping the session failed", it) }
+				runCatching { old?.dispose() }.onFailure { Log.w("DualPlay", "Disposing the session failed", it) }
+				Unit
+			}
+			if(background)
+				teardownThread = Thread(teardown, "NixaniSessionTeardown").also { it.start() }
+			else
+				teardown()
+		}
+		if(connectInfo.psnDuid != null)
+		{
+			runCatching { NetworkProfile.record(context, upnpNetwork) }
+			PsnDiag.log("stream session shut down")
+			PsnDiag.publishAsync(context)
+		}
 		_state.value = StreamStateIdle
 		//surfaceTexture?.release()
 	}
@@ -110,27 +213,167 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 
 	fun resume()
 	{
-		if(session != null)
+		if(session != null || psnThread != null)
 			return
+		// NIXANI: a session that is still being stopped in the background must be gone before the console is asked for a new one
+		teardownThread?.let { t ->
+			if(t.isAlive)
+				runCatching { t.join(TEARDOWN_WAIT_MS) }
+			teardownThread = null
+		}
+		connectStartMs = android.os.SystemClock.elapsedRealtime()
+		connectLogged = false
+		PsnHolepunch.setFastConnect(Preferences(context).fastConnect)
+		PsnHolepunch.setLowLatency(Preferences(context).lowLatency)
+		PsnHolepunch.setAudioMuted(false) // NIXANI v37: a new session never starts muted by an old auto-pause
+		// NIXANI: UPnP policy for this network (mobile data / known-absent -> skip, known router -> full wait, else short wait)
+		upnpNetwork = null
+		PsnHolepunch.setUpnpPolicy(NetworkProfile.POLICY_UNKNOWN)
+		if(connectInfo.psnDuid != null && Preferences(context).fastConnect)
+		{
+			val net = runCatching { NetworkProfile.current(context) }.getOrNull()
+			val policy = NetworkProfile.policy(context, net)
+			upnpNetwork = net
+			PsnHolepunch.setUpnpPolicy(policy)
+			PsnDiag.log("Connect: UPnP policy: " + NetworkProfile.describe(policy, net))
+		}
+		val duid = connectInfo.psnDuid
+		if(duid != null)
+			resumePsn(duid)
+		else
+			startSession(0L, null)
+	}
+
+	/**
+	 * NIXANI: away-from-home play. Gets a fresh PSN token and runs the holepunch steps (10-30 s) off the main thread,
+	 * then starts the normal session with the prepared connection.
+	 */
+	private fun resumePsn(duid: String)
+	{
+		_state.value = StreamStateConnecting
+		val generation = ++psnGeneration
+		val main = Handler(Looper.getMainLooper())
+		val appContext = context.applicationContext
+		// NIXANI: the session log file is created first so the PSN connection steps are recorded in Settings > Session Logs
+		// even when the connection fails before the stream starts.
+		val logFile = logManager.createNewFile()
+		runCatching { logFile.file.appendText("[I] Nixani away-from-home connection to console " + duid + " (" + (if(connectInfo.ps5) "PS5" else "PS4") + ")\n") }
+		val fast = Preferences(context).fastConnect
+		fun timing(text: String)
+		{
+			PsnDiag.log(text)
+			runCatching { logFile.file.appendText("[I] " + text + "\n") }
+		}
+		// NIXANI: Fast connect: STUN server lists are fetched (or taken from the cache) while the token and holepunch steps run.
+		if(fast)
+			Thread({ runCatching { PsnHolepunch.prewarm() } }, "NixaniPSNPrewarm").start()
+		psnThread = Thread({
+			PsnDiag.init(appContext)
+			PsnDiag.log("==== Play over Internet: console=" + (if(connectInfo.ps5) "PS5" else "PS4") + " duid=" + duid + " session log=" + logFile.file.name + " ====")
+			val result = runCatching {
+				var t = android.os.SystemClock.elapsedRealtime()
+				fun phase(name: String) { val n = android.os.SystemClock.elapsedRealtime(); timing("Connect: " + name + " took " + (n - t) + " ms"); t = n }
+				PsnRemote.ensureCaBundle(appContext)
+				phase("CA file")
+				val token = PsnRemote.validToken(appContext)
+				phase("PSN token")
+				val accountId = PsnRemote.accountIdBytes(appContext)
+				PsnDiag.log("account id=" + Base64.encodeToString(accountId, Base64.NO_WRAP) + " (" + accountId.size + " bytes), starting holepunch")
+				val hp = PsnHolepunch.connect(token, duid, connectInfo.ps5, logFile.file.absolutePath)
+				phase("PSN holepunch (control connection)")
+				Pair(hp, accountId)
+			}
+			result.exceptionOrNull()?.let {
+				PsnDiag.logError("PSN connection failed", it)
+				runCatching { logFile.file.appendText("[E] PSN connection failed: " + (it.message ?: it.javaClass.simpleName) + "\n") }
+			}
+			if(result.isSuccess)
+				PsnDiag.log("holepunch OK, starting the stream session")
+			timing("Connect: PSN preparation total took " + (android.os.SystemClock.elapsedRealtime() - connectStartMs) + " ms (fast connect " + (if(fast) "on" else "off") + ")")
+			PsnDiag.publish(appContext)
+			main.post {
+				if(generation != psnGeneration)
+				{
+					result.getOrNull()?.let { PsnHolepunch.free(it.first) }
+					return@post
+				}
+				psnThread = null
+				result.onSuccess { startSession(it.first, it.second, logFile) }
+					.onFailure {
+						Log.e("NixaniPSN", "PSN connection failed", it)
+						val text = when(it)
+						{
+							is PsnHolepunch.ConnectError -> "PSN connection failed at '${it.stage}': ${it.errorCode}"
+							else -> it.message ?: it.javaClass.simpleName
+						}
+						_state.value = StreamStatePsnError(text + "\n\nDetails: Download/nixani-psn-log.txt")
+					}
+			}
+		}, "NixaniPSNConnect").also { it.start() }
+	}
+
+	private fun startSession(holepunchPtr: Long, psnAccountId: ByteArray?, logFile: LogFile? = null)
+	{
 		try
 		{
-			val session = Session(connectInfo, logManager.createNewFile().file.absolutePath, logVerbose)
+			// NIXANI: Fast connect: report moderate packet loss to the console so it can lower the bitrate on a bad link
+			// (0 = old behaviour, the console was always told there was no loss), and keep Wi-Fi in low-latency mode.
+			val tuning = Preferences(context).fastConnect
+			val lossMax = if(!tuning) 0.0 else if(connectInfo.psnDuid != null) PSN_REPORTED_LOSS_MAX else LOCAL_REPORTED_LOSS_MAX
+			PsnHolepunch.setPacketLossMax(lossMax)
+			val keyframeOnLoss = Preferences(context).keyframeOnLoss
+			PsnHolepunch.setIdrOnLoss(keyframeOnLoss)
+			val wifiNote = if(tuning) acquireWifiLock() else "Wi-Fi low-latency lock off (Fast connect off)"
+			val session = Session(connectInfo, (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
+			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
+			for(line in BitrateAuto.pendingLog)
+				session.log(0, line)
+			BitrateAuto.pendingLog = emptyList()
+			if(!connectInfo.ps5) // NIXANI v40
+			{
+				for(line in com.hdrdualcontroller.app.stream.Ps4Caps.pendingLog)
+					session.log(0, line)
+				com.hdrdualcontroller.app.stream.Ps4Caps.pendingLog = emptyList()
+			}
+			session.log(0, "Connect: stream tuning: requested " + connectInfo.videoProfile.width + "x" + connectInfo.videoProfile.height + "@" + connectInfo.videoProfile.maxFPS +
+				" " + connectInfo.videoProfile.bitrate + " kbps " + connectInfo.videoProfile.codec + ", reported packet loss ceiling " + Math.round(lossMax * 100) + "%, " + wifiNote)
 			_state.value = StreamStateConnecting
-			session.eventCallback = this::eventCallback
-			if(connectInfo.enableDualSense && triggerFeedback == null)
-				triggerFeedback = TriggerFeedback(
+			// events of a session that was already shut down (e.g. its QUIT after reconnect) must not touch the new state
+			session.eventCallback = { if(this.session === session) eventCallback(it) }
+			if(triggerFeedback == null) // NIXANI lightbar: also created (lightbar only) when the DualSense features are off
+			{
+				triggerFeedback = ControllerFeedback(
 					context, connectInfo.enableHdHaptics,
 					Preferences(context).hdHapticsGainPercent / 100f, Preferences(context).hdHapticsBuffer,
-					Preferences(context).hdHapticsSingleBlock)
-			session.start()
+					Preferences(context).hdHapticsSingleBlock,
+					Preferences(context).dualsenseFallback, Preferences(context).rumbleEnabled,
+					FeedbackIntensity.fromId(Preferences(context).dualsenseIntensity), Preferences(context).dualsenseHapticsBoostPercent / 100f,
+					{ Preferences(context).let { TriggerSettings(it.triggerStrengthPercent, it.triggerFollowPs5) } }, { session.log(0, it) }, connectInfo.enableDualSense)
+			}
+			else if(!connectInfo.enableDualSense)
+				session.log(0, "DualSense: adaptive triggers/haptics are off in Settings (PS5 sends classic rumble only)")
+				LightbarController.attach(context, triggerFeedback) { session.log(0, it) }
+			val startCode = session.start()
+			if(!startCode.isSuccess)
+				throw CreateError(startCode) // the thread could not start; shutdown() still frees the session (without joining)
 			val surface = surface
 			if(surface != null)
 				session.setSurface(surface)
-			this.session = session
+			input.onSessionStarted()
+			sessionStartedCallback?.invoke()
 		}
 		catch(e: CreateError)
 		{
+			releaseWifiLock()
 			_state.value = StreamStateCreateError(e)
+		}
+		catch(e: Exception)
+		{
+			// NIXANI: nothing in the start-up may crash the app; the error screen shows the reason and the details go to the log
+			Log.e("DualPlay", "Starting the stream session failed", e)
+			PsnDiag.logError("Starting the stream session failed", e)
+			releaseWifiLock()
+			_state.value = StreamStatePsnError("Could not start the stream: " + (e.message ?: e.javaClass.simpleName))
 		}
 	}
 
@@ -138,7 +381,27 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	{
 		when(event)
 		{
-			is ConnectedEvent -> _state.postValue(StreamStateConnected)
+			is ConnectedEvent ->
+			{
+				if(!connectLogged && connectStartMs != 0L)
+				{
+					connectLogged = true
+					session?.log(0, "Connect: total from pressing play to stream connected took " +
+						(android.os.SystemClock.elapsedRealtime() - connectStartMs) + " ms (" + (if(connectInfo.psnDuid != null) "PSN" else "local") +
+						", fast connect " + (if(Preferences(context).fastConnect) "on" else "off") + ")")
+				}
+				if(connectInfo.psnDuid != null) PsnDiag.log("stream session connected")
+				Handler(Looper.getMainLooper()).post {
+					if(qualityMonitor == null && session != null)
+					{
+						val monitor = StreamQualityMonitor(context, connectInfo.videoProfile.bitrate, BitrateAuto.currentClassKey, BitrateAuto.currentAway,
+							{ line -> runCatching { session?.log(0, line) } }) { session?.getStreamStats() }
+						qualityMonitor = monitor
+						monitor.start()
+					}
+				}
+				_state.postValue(StreamStateConnected)
+			}
 			is QuitEvent -> _state.postValue(
 				StreamStateQuit(
 					event.reason,
@@ -150,23 +413,80 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					event.pinIncorrect
 				)
 			)
-			is RumbleEvent -> _rumbleState.postValue(event)
+			is RumbleEvent ->
+			{
+				// NIXANI: classic PS5 rumble also drives the DualSense (it only reached the phone vibrator before).
+				triggerFeedback?.onClassicRumble(event.left.toInt(), event.right.toInt())
+				_rumbleState.postValue(event)
+			}
 			is HapticFrameEvent -> triggerFeedback?.onHapticFrame(event.pcm)
 			is HapticRumbleEvent ->
 			{
 				if(!hapticLogged)
 				{
 					hapticLogged = true
-					Log.i("DualPlay", "Háptica de la PS5 recibida (primer rumble emulado, fuerza ${event.strength}/65535)")
+					Log.i("DualPlay", "Háptica de la PS5 recibida (primer rumble emulado, pesado ${event.left}/65535, ligero ${event.right}/65535)")
 				}
-				triggerFeedback?.onRumble(event.strength shr 8)
+				triggerFeedback?.onRumble(event.left shr 8, event.right shr 8)
 			}
+			is DualSenseIntensityEvent -> triggerFeedback?.onPs5Intensity(event.trigger, event.level)
+			is LedColorEvent -> LightbarController.onGameColor((event.red shl 16) or (event.green shl 8) or event.blue)
+			is AutoRegistEvent -> {} // NIXANI v40: only used by PsnAutoRegister
 			is TriggerEffectsEvent -> {
 				Log.i("DualPlay", "Efectos de gatillo de la PS5: izq=0x%02x der=0x%02x (feedback ${if(triggerFeedback != null) "activo" else "desactivado"})".format(event.typeLeft, event.typeRight))
 				triggerFeedback?.onTriggerEffects(
 				TriggerEffects(TriggerEffect(event.typeLeft, event.left), TriggerEffect(event.typeRight, event.right)))
 			}
 		}
+	}
+
+	/** NIXANI: Low latency mode: refresh rate (multiple of the stream fps) to request for the stream surface, or null. */
+	var displayRefreshHint: Float? = null
+	private var displayRefreshSurface: Surface? = null
+
+	/** NIXANI v33: repeat the surface frame-rate vote (some devices drop it when the surface or window changes). */
+	fun reapplyDisplayRefreshHint()
+	{
+		val hint = displayRefreshHint ?: return
+		val surface = displayRefreshSurface ?: return
+		if(surface.isValid)
+			runCatching { surface.setFrameRate(hint, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS) }
+	}
+
+	/**
+	 * NIXANI v34: "Background:" lines go to the session log (once the native session exists) and to logcat. [line] has no prefix.
+	 */
+	/** NIXANI v38: reopens the audio output if it died (phone call, route change). */
+	fun checkAudioOutput(why: String)
+	{
+		runCatching { session?.checkAudioOutput(why) }
+	}
+
+	fun backgroundLog(line: String)
+	{
+		Log.i("DualPlay", "Background: " + line)
+		session?.log(0, "Background: " + line)
+	}
+
+	private var surfaceLost = false
+	private val idrHandler = Handler(Looper.getMainLooper())
+
+	/** Asks the console for a keyframe, now and twice more shortly after (the first request can arrive before the new decoder is ready). */
+	private fun requestKeyframes(why: String)
+	{
+		idrHandler.removeCallbacksAndMessages(null)
+		val target = session ?: return
+		fun send(n: Int)
+		{
+			if(session !== target || _state.value !is StreamStateConnected)
+				return
+			val ok = runCatching { target.requestIdr() }.isSuccess
+			if(n == 1)
+				backgroundLog("keyframe requested (" + why + ")" + if(ok) "" else ", request failed")
+		}
+		send(1)
+		idrHandler.postDelayed({ send(2) }, 400)
+		idrHandler.postDelayed({ send(3) }, 1200)
 	}
 
 	fun attachToSurfaceView(surfaceView: SurfaceView)
@@ -179,17 +499,35 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				val surface = holder.surface
 				// DUALPLAY: el stream es de ritmo fijo (30/60 fps); sin esto la pantalla de 120 Hz puede hacer judder.
 				// Solo cambia de modo si es sin parpadeo.
-				surface.setFrameRate(
-					connectInfo.videoProfile.maxFPS.toFloat(),
-					Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-					Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+				val hint = displayRefreshHint
+				if(hint != null)
+				{
+					// NIXANI v33: ask for the high refresh as a fixed-source rate and allow a non-seamless switch (v32 used
+					// COMPATIBILITY_DEFAULT + ONLY_IF_SEAMLESS, and the panel stayed at 60 Hz)
+					surface.setFrameRate(hint, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS)
+					displayRefreshSurface = surface
+				}
+				else
+					surface.setFrameRate(
+						connectInfo.videoProfile.maxFPS.toFloat(),
+						Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+						Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
 				this@StreamSession.surface = surface
 				session?.setSurface(surface)
+				if(surfaceLost)
+				{
+					surfaceLost = false
+					backgroundLog("surface reattached (" + width + "x" + height + "), video decoder restarted without reconnecting")
+					requestKeyframes("picture recovery after the surface came back")
+				}
 			}
 
 			override fun surfaceDestroyed(holder: SurfaceHolder)
 			{
 				this@StreamSession.surface = null
+				idrHandler.removeCallbacksAndMessages(null)
+				surfaceLost = true
+				backgroundLog("surface lost: video decoding stopped (the decoder output surface is detached), session, audio and input keep running")
 				session?.setSurface(null)
 			}
 		})

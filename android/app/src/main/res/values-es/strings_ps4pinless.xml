@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NIXANI v40: PS4 por PSN y registro automático (sin PIN) -->
+<resources>
+    <string name="ps4pinless_register_auto">Registrar automáticamente (sin PIN)</string>
+    <string name="ps4pinless_register_pin">Registrar con PIN</string>
+    <string name="ps4pinless_registering_title">Registrando %1$s</string>
+    <string name="ps4pinless_registering_body">Conectando a través de PSN. Puede tardar hasta un minuto. Mantén la consola encendida o en modo reposo.</string>
+    <string name="ps4pinless_success">%1$s está registrada. Ya puedes jugar en esta red sin PIN.</string>
+    <string name="ps4pinless_not_main_ps4">Esta PS4 no es tu PS4 principal (PSN llegó a %1$s). En la PS4, ve a Ajustes → Gestión de cuentas → Activar como tu PS4 principal, o regístrala con el PIN.</string>
+    <string name="ps4pinless_wrong_console">PSN llegó a una consola distinta de la de esta red. Regístrala con el PIN.</string>
+    <string name="ps4pinless_failed">El registro automático falló (%1$s). Puedes registrarla con el PIN.</string>
+    <string name="ps4pinless_not_signed_in">Primero inicia sesión en PSN.</string>
+    <string name="ps4pinless_main_ps4_hint">Se conecta a la PS4 configurada como tu PS4 principal en esta cuenta de PSN.</string>
+</resources>

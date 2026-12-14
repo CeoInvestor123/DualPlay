@@ -5,7 +5,20 @@ package com.hdrdualcontroller.app.ui.settings
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import com.hdrdualcontroller.app.common.CrashLogger
+import com.hdrdualcontroller.app.common.CrashReport
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -49,8 +62,16 @@ fun LogsScreen(onBack: () -> Unit)
 	val dateFormat = DateFormat.getDateInstance(DateFormat.SHORT)
 	val timeFormat = SimpleDateFormat("HH:mm:ss:SSS", Locale.getDefault())
 
+	// NIXANI: the last crash the app recorded (Java exception, native signal, ANR), with Share and Clear
+	var crash by remember { mutableStateOf(CrashLogger.lastCrash(context)) }
+
 	AppScaffold(title = stringResource(R.string.preferences_logs_title), onBack = onBack) { padding ->
-		Box(Modifier.fillMaxSize().padding(padding))
+		Column(Modifier.fillMaxSize().padding(padding))
+		{
+		crash?.let { report ->
+			CrashCard(report, onShare = { shareCrash(context, report) }, onClear = { CrashLogger.clearLast(context); crash = null })
+		}
+		Box(Modifier.weight(1f).fillMaxWidth())
 		{
 			if(logs.isEmpty())
 				Text(
@@ -76,7 +97,50 @@ fun LogsScreen(onBack: () -> Unit)
 					}
 				}
 		}
+		}
 	}
+}
+
+@Composable
+private fun CrashCard(report: CrashReport, onShare: () -> Unit, onClear: () -> Unit)
+{
+	Card(Modifier.fillMaxWidth().padding(12.dp))
+	{
+		Column(Modifier.padding(12.dp))
+		{
+			Text(stringResource(R.string.crash_last_title), style = MaterialTheme.typography.titleMedium)
+			Text(CrashLogger.formatTime(report.timeMs), style = MaterialTheme.typography.bodySmall)
+			Text(report.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+			Text(
+				report.text.lines().filter { it.isNotBlank() }.take(8).joinToString("\n"),
+				style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 8, overflow = TextOverflow.Ellipsis,
+				modifier = Modifier.padding(top = 4.dp))
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End)
+			{
+				TextButton(onClick = onClear) { Text(stringResource(R.string.crash_clear)) }
+				TextButton(onClick = onShare) { Text(stringResource(R.string.crash_share)) }
+			}
+		}
+	}
+}
+
+private fun shareCrash(context: Context, report: CrashReport)
+{
+	val file = try
+	{
+		File(File(context.cacheDir, "export_settings").also { it.mkdirs() }, "nixani-last-crash.txt").also {
+			it.writeText(LogRedactor.redact(CrashLogger.formatTime(report.timeMs) + "\n" + report.title + "\n\n" + report.text + "\n"))
+		}
+	}
+	catch(e: IOException) { return }
+	val uri = FileProvider.getUriForFile(context, fileProviderAuthority(context), file)
+	val send = Intent(Intent.ACTION_SEND).also {
+		it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+		it.type = "text/plain"
+		it.putExtra(Intent.EXTRA_STREAM, uri)
+		it.clipData = ClipData.newRawUri("", uri)
+	}
+	context.startActivity(Intent.createChooser(send, context.getString(R.string.crash_share)))
 }
 
 private fun shareLogFile(context: Context, file: LogFile)
@@ -90,7 +154,7 @@ private fun shareLogFile(context: Context, file: LogFile)
 	{
 		return
 	}
-	val uri = FileProvider.getUriForFile(context, fileProviderAuthority, redacted)
+	val uri = FileProvider.getUriForFile(context, fileProviderAuthority(context), redacted)
 	val send = Intent(Intent.ACTION_SEND).also {
 		it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 		it.type = "text/plain"

@@ -8,6 +8,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.hdrdualcontroller.app.ui.settings.ButtonMappingScreen
+import com.hdrdualcontroller.app.ui.settings.ControllerMappingScreen
 import com.hdrdualcontroller.app.ui.spike.MotionSpikeScreen
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
@@ -35,6 +36,7 @@ private object Routes
 	const val REGISTERED_HOSTS = "settings/hosts"
 	const val LOGS = "settings/logs"
 	const val BUTTON_MAPPING = "settings/mapping"
+	const val KEY_MAPPING = "settings/mapping/keys"
 	const val PSN_LOGIN = "psn"
 	const val SPIKE_DUALSENSE = "spike/dualsense"
 	const val SPIKE_BLUETOOTH = "spike/bluetooth"
@@ -76,7 +78,8 @@ fun AppNavHost()
 				onAddManual = { navController.navigate("manual?id=-1") },
 				onRegister = { openRegist(null, null) },
 				onRegisterHost = { host, manualId -> openRegist(host, manualId) },
-				onEditManual = { navController.navigate("manual?id=$it") })
+				onEditManual = { navController.navigate("manual?id=$it") },
+				onPsnLogin = { navController.navigate(Routes.PSN_LOGIN) })
 		}
 
 		composable(Routes.SETTINGS) {
@@ -110,6 +113,10 @@ fun AppNavHost()
 		}
 
 		composable(Routes.BUTTON_MAPPING) {
+			ControllerMappingScreen(onBack = { navController.popBackStack() }, onOpenKeyLearning = { navController.navigate(Routes.KEY_MAPPING) })
+		}
+
+		composable(Routes.KEY_MAPPING) {
 			ButtonMappingScreen(onBack = { navController.popBackStack() })
 		}
 

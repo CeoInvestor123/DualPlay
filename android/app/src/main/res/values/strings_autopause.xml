@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_auto_pause_title">Auto-pause</string>
+    <string name="preferences_auto_pause_summary">Pauses the stream by itself (controls neutral, audio muted, a Paused screen) while a phone call rings or is active and when the controller disconnects. The connection stays up. It resumes when the call ends or the controller is back and you press any button. Needs the Phone permission to see calls; without it only the audio mode is used.</string>
+    <string name="preferences_pause_options_title">Pause game with Options</string>
+    <string name="preferences_pause_options_summary">When auto-pause starts, taps the OPTIONS button once so the game pauses too. Resuming never presses it.</string>
+    <string name="auto_pause_title">Paused</string>
+    <string name="auto_pause_reason_call">Phone call</string>
+    <string name="auto_pause_reason_controller">Controller disconnected</string>
+    <string name="auto_pause_hint_call">The stream is paused and muted while the call lasts. It stays connected.</string>
+    <string name="auto_pause_hint_controller">Reconnect the controller. The stream stays connected and muted.</string>
+    <string name="auto_pause_hint_ready">Press any button to resume.</string>
+    <string name="auto_pause_resume">Resume</string>
+</resources>

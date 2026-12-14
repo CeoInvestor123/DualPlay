@@ -98,7 +98,7 @@
     <string name="developer_bluetooth_spike_summary">BluetoothHidHost.sendData via hidden API (debug builds only)</string>
     <string name="developer_dualsense_spike_summary">Trigger effects over USB-C (debug builds only)</string>
 
-    <string name="preferences_bitrate_dialog_hint">Empty = automatic</string>
+    <string name="preferences_bitrate_dialog_hint">Empty = Auto. Manual: 2000–50000 kbps</string>
 
     <!-- Main screen -->
     <string name="main_play">Play</string>
@@ -166,4 +166,32 @@
     <string name="onboarding_permission_granted">%s allowed</string>
     <string name="onboarding_register_title">Register your console</string>
     <string name="onboarding_register_body">On the PS5 open Settings → System → Remote Play → Link Device to get an 8-digit PIN, then enter it here. You only need to do this once per console.</string>
+    <!-- NIXANI: stream status overlay -->
+    <string name="stream_status_toggle">Status</string>
+    <string name="stream_status_title">Stream status</string>
+    <string name="stream_status_hint">Stream status. Tap to change the size, long-press to move it to another corner.</string>
+    <string name="stream_status_state_idle">Idle</string>
+    <string name="stream_status_state_connecting">Connecting</string>
+    <string name="stream_status_state_connected">Connected</string>
+    <string name="stream_status_state_waiting_pin">Waiting for PIN</string>
+    <string name="stream_status_state_error">Error</string>
+    <string name="stream_status_mode_remote_play">Remote Play</string>
+    <string name="stream_status_mode_internet">Remote Play (Internet)</string>
+    <string name="stream_status_line_state">State: %1$s</string>
+    <string name="stream_status_line_mode">Mode: %1$s</string>
+    <string name="stream_status_line_target">Target: %1$s</string>
+    <string name="stream_status_line_video">Video: %1$dx%2$d @ %3$d FPS</string>
+    <string name="stream_status_line_codec">Codec: %1$s</string>
+    <string name="stream_status_line_bitrate">Bitrate: %1$s Mbps live</string>
+    <string name="stream_status_line_latency">Latency: %1$s ms RTT</string>
+    <string name="stream_status_line_loss">Packet loss: %1$s%%</string>
+    <string name="stream_status_line_fps">Frames: %1$s decoded / %2$s dropped fps</string>
+    <string name="stream_status_line_stability">Stability: %1$s</string>
+    <string name="stream_status_line_audio">Audio: %1$s</string>
+    <string name="stream_status_stability_good">Good</string>
+    <string name="stream_status_stability_fair">Fair</string>
+    <string name="stream_status_stability_poor">Poor</string>
+    <string name="stream_status_audio_android">Android output</string>
+    <string name="stream_status_audio_android_mic">Android output, microphone on</string>
+    <string name="stream_status_unknown">—</string>
 </resources>

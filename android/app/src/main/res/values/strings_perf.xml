@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_status_perf_key" translatable="false">status_overlay_performance</string>
+    <string name="preferences_status_perf_title">Show performance stats in status overlay</string>
+    <string name="preferences_status_perf_summary">Adds live streaming stats to the in-stream STATUS overlay, updated every second: resolution and fps (requested and actual), bitrate (measured and requested), RTT, packet loss with FEC recoveries, decode time, display refresh rate and audio buffer. Small shows one compact line; Medium and Large add detail.</string>
+    <string name="stream_perf_auto">Auto</string>
+    <string name="stream_perf_resolution">Resolution: %1$s requested, %2$s received, %3$s decoded</string>
+    <string name="stream_perf_fps">FPS: %1$s requested, %2$s decoded, %3$s received</string>
+    <string name="stream_perf_bitrate">Bitrate: %1$s Mbps received, %2$s kbps requested%3$s</string>
+    <string name="stream_perf_rtt">RTT: %1$s ms (senkusha)</string>
+    <string name="stream_perf_loss">Packet loss: %1$s%%, FEC recovered %2$s, FEC failed %3$s, lost frames %4$s</string>
+    <string name="stream_perf_decode">Decode time: avg %1$s ms, p95 %2$s ms</string>
+    <string name="stream_perf_display">Display: %1$s Hz, audio buffer %2$s ms</string>
+</resources>

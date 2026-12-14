@@ -30,8 +30,22 @@ class TouchpadOnlyFragment : TouchControlsFragment()
 	{
 		super.onViewCreated(view, savedInstanceState)
 		touchpadOnlyEnabled?.observe(viewLifecycleOwner, Observer {
+			if(!it)
+				releaseTouches()
 			view.visibility = if(it) View.VISIBLE else View.GONE
 		})
+	}
+
+	override fun releaseTouches()
+	{
+		_binding?.touchpadView?.releaseTouch()
+		super.releaseTouches()
+	}
+
+	override fun onDestroyView()
+	{
+		super.onDestroyView()
+		_binding = null
 	}
 
 	private fun buttonStateChanged(buttonMask: UInt) = { pressed: Boolean ->

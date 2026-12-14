@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_home_upload_title">Velocidad de subida de casa (Mbps)</string>
+    <string name="preferences_home_upload_summary">Velocidad de subida de tu internet de casa, según una prueba de velocidad (por ejemplo 11.8). Si se indica, el Auto fuera de casa empieza y se mantiene como máximo en el 70% de ese valor. Vacío = sin definir.</string>
+    <string name="preferences_home_upload_dialog_hint">Mbps, por ejemplo 11.8. Vacío = sin definir.</string>
+    <string name="preferences_home_upload_not_set">Sin definir</string>
+    <string name="preferences_home_upload_value">%1$s Mbps (el Auto fuera de casa se limita a %2$s Mbps)</string>
+    <string name="preferences_home_upload_save">Guardar</string>
+    <string name="preferences_home_upload_cancel">Cancelar</string>
+    <string name="preferences_bitrate_auto_away_learned">Auto (fuera de casa: aprendido %1$s Mbps)</string>
+    <string name="preferences_bitrate_away_reset">Restablecer el bitrate aprendido fuera de casa</string>
+    <string name="preferences_bitrate_away_reset_done">Bitrate aprendido fuera de casa restablecido</string>
+</resources>

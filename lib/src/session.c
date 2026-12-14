@@ -11,6 +11,18 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdbool.h>
+#include <chiaki/time.h>
+
+// NIXANI: Fast connect switch (Settings > Fast connect) and per-phase connection timing in the session log.
+static volatile bool chiaki_fast_connect_enabled = true;
+CHIAKI_EXPORT void chiaki_set_fast_connect(bool enabled) { chiaki_fast_connect_enabled = enabled; }
+CHIAKI_EXPORT bool chiaki_get_fast_connect(void) { return chiaki_fast_connect_enabled; }
+
+#define CONNECT_PHASE(name) do { \
+	uint64_t connect_now_ms_ = chiaki_time_now_monotonic_ms(); \
+	CHIAKI_LOGI(session->log, "Connect: %s took %llu ms (%llu ms since session start)", name, \
+		(unsigned long long)(connect_now_ms_ - connect_phase_ms), (unsigned long long)(connect_now_ms_ - connect_start_ms)); \
+	connect_phase_ms = connect_now_ms_; } while(0)
 #include <errno.h>
 #include <assert.h>
 
@@ -199,6 +211,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_session_init(ChiakiSession *session, Chiaki
 	chiaki_mutex_lock(&session->state_mutex);
 	session->should_stop = false;
 	session->ctrl_session_id_received = false;
+	session->ctrl_login_success = false;
+	session->nixani_start_ms = 0;
 	session->ctrl_login_pin_requested = false;
 	session->login_pin_entered = false;
 	session->psn_regist_succeeded = false;
@@ -401,6 +415,19 @@ static bool session_check_state_pred_ctrl_start(void *user)
 		   || session->ctrl_login_pin_requested;
 }
 
+// NIXANI: Fast connect on the PSN (rudp) path: only the login answer is needed before the data holepunch can start
+static bool session_check_state_pred_ctrl_login(void *user)
+{
+	ChiakiSession *session = user;
+	return session->should_stop
+		   || session->ctrl_failed
+		   || session->ctrl_session_id_received
+		   || session->ctrl_login_success
+		   || session->ctrl_login_pin_requested;
+}
+
+#define SESSION_EXPECT_CTRL_LOGIN_MS 3000
+
 static bool session_check_state_pred_pin(void *user)
 {
 	ChiakiSession *session = user;
@@ -431,8 +458,12 @@ static void *session_thread_func(void *arg)
 {
 	ChiakiSession *session = (ChiakiSession *)arg;
 	chiaki_thread_set_affinity(CHIAKI_THREAD_NAME_SESSION);
+	uint64_t connect_start_ms = chiaki_time_now_monotonic_ms();
+	uint64_t connect_phase_ms = connect_start_ms;
+	session->nixani_start_ms = connect_start_ms;
 
 	chiaki_mutex_lock(&session->state_mutex);
+	CHIAKI_LOGI(session->log, "Connect: session thread started (fast connect %s)", chiaki_fast_connect_enabled ? "on" : "off");
 
 #define QUIT(quit_label) do { \
 	chiaki_mutex_unlock(&session->state_mutex); \
@@ -477,6 +508,7 @@ static void *session_thread_func(void *arg)
 		chiaki_regist_stop(&regist);
 		chiaki_regist_fini(&regist);
 		CHECK_STOP(quit);
+		CONNECT_PHASE("PSN register over RUDP");
 	}
 	if(session->auto_regist)
 	{
@@ -511,6 +543,7 @@ static void *session_thread_func(void *arg)
 		QUIT(quit);
 
 	CHIAKI_LOGI(session->log, "Session request successful");
+	CONNECT_PHASE("session request");
 
 	chiaki_rpcrypt_init_auth(&session->rpcrypt, session->target, session->nonce, session->connect_info.morning);
 
@@ -523,7 +556,19 @@ static void *session_thread_func(void *arg)
 	if(err != CHIAKI_ERR_SUCCESS)
 		QUIT(quit);
 
-	err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_START_MS, session_check_state_pred_ctrl_start, session);
+	if(session->rudp && chiaki_get_fast_connect())
+	{
+		// NIXANI: over PSN the console only sends the ctrl session id after the data connection is being set up, so
+		// waiting for it here always ran into the full 10 s timeout (v20 away log: "ctrl start" took 10011 ms) and then
+		// fell back to the generated id anyway. The login answer is all that is needed to start the data holepunch.
+		err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_LOGIN_MS, session_check_state_pred_ctrl_login, session);
+		CHIAKI_LOGI(session->log, "Connect: ctrl login %s after %llu ms (session id %s yet), starting the data holepunch right away",
+				session->ctrl_login_success ? "succeeded" : "not confirmed",
+				(unsigned long long)(chiaki_time_now_monotonic_ms() - connect_phase_ms),
+				session->ctrl_session_id_received ? "received" : "not received");
+	}
+	else
+		err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_START_MS, session_check_state_pred_ctrl_start, session);
 	CHECK_STOP(quit_ctrl);
 
 	if(session->ctrl_failed)
@@ -532,6 +577,7 @@ static void *session_thread_func(void *arg)
 		goto ctrl_failed;
 	}
 
+	CONNECT_PHASE("ctrl start (login, session id)");
 	bool pin_incorrect = false;
 	while(session->ctrl_login_pin_requested)
 	{
@@ -586,6 +632,7 @@ static void *session_thread_func(void *arg)
 			QUIT(quit_ctrl);
 		}
 		CHIAKI_LOGI(session->log, ">> Punched hole for data connection!");
+		CONNECT_PHASE("PSN data holepunch (offer, STUN, candidates)");
 		data_sock = chiaki_get_holepunch_sock(session->holepunch_session, CHIAKI_HOLEPUNCH_PORT_TYPE_DATA);
 		ChiakiEvent event_finish = { 0 };
 		event_finish.type = CHIAKI_EVENT_HOLEPUNCH;
@@ -615,6 +662,7 @@ ctrl_failed:
 		QUIT(quit_ctrl);
 	}
 
+	CONNECT_PHASE("waiting for ctrl session id");
 #ifdef ENABLE_SENKUSHA
 	CHIAKI_LOGI(session->log, "Starting Senkusha");
 
@@ -644,6 +692,7 @@ ctrl_failed:
 		session->rtt_us = 1000;
 		session->dontfrag = false;
 	}
+	CONNECT_PHASE("senkusha (RTT and MTU probe)");
 #endif
 	if(session->rudp)
 	{
@@ -662,6 +711,7 @@ ctrl_failed:
 		}
 		CHECK_STOP(quit_ctrl);
 		CHIAKI_LOGI(session->log, "Received Switch to Stream Connection Ack... Switching to Stream Connection now");
+		CONNECT_PHASE("PSN switch to stream connection");
 	}
 
 	err = chiaki_random_bytes_crypt(session->handshake_key, sizeof(session->handshake_key));
@@ -678,6 +728,8 @@ ctrl_failed:
 		QUIT(quit_ctrl);
 	}
 
+	CHIAKI_LOGI(session->log, "Connect: starting the stream connection %llu ms after session start (video start is timed by the app)",
+		(unsigned long long)(chiaki_time_now_monotonic_ms() - connect_start_ms));
 	chiaki_mutex_unlock(&session->state_mutex);
 	err = chiaki_stream_connection_run(&session->stream_connection, data_sock);
 	chiaki_mutex_lock(&session->state_mutex);

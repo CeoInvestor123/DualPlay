@@ -22,6 +22,11 @@
 #include <sys/types.h>
 #include <assert.h>
 #include <inttypes.h>
+#include <errno.h>
+#include <sys/stat.h>
+#ifndef _WIN32
+#include <poll.h>
+#endif
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -70,6 +75,10 @@
 #include <chiaki/random.h>
 #include <chiaki/sock.h>
 #include <chiaki/time.h>
+#include <chiaki/session.h>
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 
 #include "../utils.h"
 #include "stun.h"
@@ -339,6 +348,9 @@ typedef struct session_t
     UPNPGatewayStatus gw_status;
     ChiakiThread upnp_thread;
     bool upnp_thread_running;
+    bool upnp_thread_joinable; // NIXANI: started and not joined yet
+    uint64_t upnp_start_ms; // NIXANI: != 0 when discovery runs in the background (fast connect)
+    bool curl_share_conn; // NIXANI: HTTP connections, DNS and TLS sessions shared between requests
 
     uint8_t data1[16];
     uint8_t data2[16];
@@ -378,6 +390,232 @@ typedef struct session_t
 
     ChiakiLog *log;
 } Session;
+
+
+/* ---- NIXANI: diagnostics helpers (curl hook, Android CA file, self test) ---- */
+static bool g_hp_diag = false;
+
+CHIAKI_EXPORT void chiaki_holepunch_set_diagnostics(bool enabled)
+{
+    g_hp_diag = enabled;
+}
+
+static void hp_diag_sanitize(const char *data, size_t size, char *out, size_t out_size)
+{
+    size_t n = size < out_size - 1 ? size : out_size - 1;
+    for(size_t i = 0; i < n; i++)
+    {
+        unsigned char c = (unsigned char)data[i];
+        out[i] = (c >= 32 && c < 127) ? (char)c : (c == '\n' || c == '\r' || c == '\t') ? ' ' : '.';
+    }
+    out[n] = 0;
+}
+
+static int hp_curl_debug_cb(CURL *handle, curl_infotype type, char *data, size_t size, void *userptr)
+{
+    (void)handle;
+    ChiakiLog *log = (ChiakiLog *)userptr;
+    if(!log)
+        return 0;
+    char buf[1604];
+    switch(type)
+    {
+        case CURLINFO_TEXT:
+        case CURLINFO_HEADER_IN:
+        case CURLINFO_HEADER_OUT:
+        {
+            const char *tag = type == CURLINFO_TEXT ? "curl" : type == CURLINFO_HEADER_IN ? "curl <" : "curl >";
+            size_t start = 0;
+            if(size > 1500)
+                size = 1500;
+            for(size_t i = 0; i <= size; i++)
+            {
+                if(i == size || data[i] == '\n')
+                {
+                    size_t len = i - start;
+                    if(len > 0 && data[start + len - 1] == '\r')
+                        len--;
+                    if(len > 0)
+                    {
+                        hp_diag_sanitize(data + start, len, buf, sizeof(buf));
+                        CHIAKI_LOGI(log, "%s %s", tag, buf);
+                    }
+                    start = i + 1;
+                }
+            }
+            break;
+        }
+        case CURLINFO_DATA_IN:
+        case CURLINFO_DATA_OUT:
+            hp_diag_sanitize(data, size, buf, 1500);
+            CHIAKI_LOGI(log, "curl %s body (%zu bytes) %s", type == CURLINFO_DATA_IN ? "<" : ">", size, buf);
+            break;
+        default:
+            break;
+    }
+    return 0;
+}
+
+/**
+ * NIXANI: curl_easy_init plus (1) on Android, an explicit CA file (the app exports Android's CA store to the file named by
+ * SSL_CERT_FILE) so TLS verification never depends on OpenSSL's default paths, and (2) when diagnostics are on, verbose
+ * logging of every request (TLS info, headers, bodies) into the chiaki log.
+ */
+static CURL *hp_curl_init(ChiakiLog *log)
+{
+    CURL *curl = curl_easy_init();
+    if(!curl)
+        return NULL;
+#ifdef __ANDROID__
+    const char *ca = getenv("SSL_CERT_FILE");
+    if(ca && ca[0] && access(ca, R_OK) == 0)
+        curl_easy_setopt(curl, CURLOPT_CAINFO, ca);
+#endif
+    if(g_hp_diag && log)
+    {
+        curl_easy_setopt(curl, CURLOPT_VERBOSE, 1L);
+        curl_easy_setopt(curl, CURLOPT_DEBUGFUNCTION, hp_curl_debug_cb);
+        curl_easy_setopt(curl, CURLOPT_DEBUGDATA, log);
+    }
+    return curl;
+}
+
+static size_t hp_selftest_discard_cb(void *ptr, size_t size, size_t nmemb, void *userdata)
+{
+    (void)ptr;
+    *(size_t *)userdata += size * nmemb;
+    return size * nmemb;
+}
+
+static void hp_selftest_get(ChiakiLog *log, const char *what, const char *url)
+{
+    CURL *curl = hp_curl_init(log);
+    if(!curl)
+    {
+        CHIAKI_LOGE(log, "selftest %s: curl_easy_init failed", what);
+        return;
+    }
+    size_t received = 0;
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, hp_selftest_discard_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &received);
+    CURLcode res = curl_easy_perform(curl);
+    long http = 0, verify = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http);
+    curl_easy_getinfo(curl, CURLINFO_SSL_VERIFYRESULT, &verify);
+    const char *cainfo = NULL;
+    curl_easy_getinfo(curl, CURLINFO_CAINFO, &cainfo);
+    CHIAKI_LOGI(log, "selftest %s: curl=%d (%s) http=%ld ssl_verify_result=%ld body_bytes=%zu cainfo=%s",
+        what, (int)res, curl_easy_strerror(res), http, verify, received, cainfo ? cainfo : "(none)");
+    curl_easy_cleanup(curl);
+}
+
+static void hp_selftest_udp(ChiakiLog *log, int family, const char *host, const char *port)
+{
+    const char *fam = family == AF_INET ? "ipv4" : "ipv6";
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = family;
+    hints.ai_socktype = SOCK_DGRAM;
+    int gai = getaddrinfo(host, port, &hints, &res);
+    if(gai != 0 || !res)
+    {
+        CHIAKI_LOGI(log, "selftest udp %s %s: getaddrinfo failed: %s", fam, host, gai_strerror(gai));
+        return;
+    }
+    int fd = (int)socket(res->ai_family, SOCK_DGRAM, IPPROTO_UDP);
+    if(fd < 0)
+    {
+        CHIAKI_LOGI(log, "selftest udp %s: socket() failed errno=%d (%s)", fam, errno, strerror(errno));
+        freeaddrinfo(res);
+        return;
+    }
+    uint8_t req[20];
+    memset(req, 0, sizeof(req));
+    req[0] = 0x00; req[1] = 0x01; req[4] = 0x21; req[5] = 0x12; req[6] = 0xA4; req[7] = 0x42;
+    for(int i = 8; i < 20; i++)
+        req[i] = (uint8_t)(rand() & 0xff);
+    ssize_t sent = sendto(fd, req, sizeof(req), 0, res->ai_addr, res->ai_addrlen);
+    int send_errno = errno;
+    uint8_t resp[256];
+    ssize_t got = -1;
+    int recv_errno = 0;
+    if(sent == (ssize_t)sizeof(req))
+    {
+        struct pollfd pfd = { .fd = fd, .events = POLLIN };
+        if(poll(&pfd, 1, 3000) > 0)
+        {
+            got = recv(fd, resp, sizeof(resp), 0);
+            recv_errno = errno;
+        }
+        else
+            recv_errno = ETIMEDOUT;
+    }
+    CHIAKI_LOGI(log, "selftest udp %s %s: sent=%zd (errno %d) received=%zd (errno %d, %s)",
+        fam, host, sent, sent < 0 ? send_errno : 0, got, got < 0 ? recv_errno : 0, got > 0 ? "STUN reply OK" : "no reply");
+    close(fd);
+    freeaddrinfo(res);
+}
+
+/** NIXANI: network self test for the diagnostic build. Logs everything it learns through log. Blocks up to ~45 s. */
+CHIAKI_EXPORT void chiaki_holepunch_selftest(ChiakiLog *log)
+{
+    chiaki_holepunch_set_diagnostics(true);
+    curl_version_info_data *v = curl_version_info(CURLVERSION_NOW);
+    if(v)
+        CHIAKI_LOGI(log, "selftest: curl %s, ssl %s, ipv6=%d, ssl=%d, libz=%s",
+            v->version ? v->version : "?", v->ssl_version ? v->ssl_version : "none",
+            (v->features & CURL_VERSION_IPV6) ? 1 : 0, (v->features & CURL_VERSION_SSL) ? 1 : 0, v->libz_version ? v->libz_version : "none");
+    const char *ca = getenv("SSL_CERT_FILE");
+    struct stat st;
+    if(ca && stat(ca, &st) == 0)
+        CHIAKI_LOGI(log, "selftest: SSL_CERT_FILE=%s exists=yes size=%lld readable=%s", ca, (long long)st.st_size, access(ca, R_OK) == 0 ? "yes" : "no");
+    else
+        CHIAKI_LOGI(log, "selftest: SSL_CERT_FILE=%s exists=NO", ca ? ca : "(unset)");
+
+    struct ifaddrs *addrs = NULL;
+    if(getifaddrs(&addrs) != 0)
+        CHIAKI_LOGI(log, "selftest: getifaddrs failed errno=%d (%s)", errno, strerror(errno));
+    else
+    {
+        for(struct ifaddrs *a = addrs; a; a = a->ifa_next)
+        {
+            if(!a->ifa_addr || (a->ifa_addr->sa_family != AF_INET && a->ifa_addr->sa_family != AF_INET6))
+                continue;
+            char ip[INET6_ADDRSTRLEN] = "?";
+            void *src = a->ifa_addr->sa_family == AF_INET ? (void *)&((struct sockaddr_in *)a->ifa_addr)->sin_addr : (void *)&((struct sockaddr_in6 *)a->ifa_addr)->sin6_addr;
+            inet_ntop(a->ifa_addr->sa_family, src, ip, sizeof(ip));
+            CHIAKI_LOGI(log, "selftest: iface %s family=%s flags=0x%x up=%d running=%d loopback=%d addr=%s", a->ifa_name,
+                a->ifa_addr->sa_family == AF_INET ? "ipv4" : "ipv6", a->ifa_flags,
+                (a->ifa_flags & IFF_UP) ? 1 : 0, (a->ifa_flags & IFF_RUNNING) ? 1 : 0, (a->ifa_flags & IFF_LOOPBACK) ? 1 : 0, ip);
+        }
+        freeifaddrs(addrs);
+    }
+
+    int s6 = (int)socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+    if(s6 < 0)
+        CHIAKI_LOGI(log, "selftest: socket(AF_INET6) failed errno=%d (%s)", errno, strerror(errno));
+    else
+    {
+        struct sockaddr_in6 a6;
+        memset(&a6, 0, sizeof(a6));
+        a6.sin6_family = AF_INET6;
+        a6.sin6_addr = in6addr_any;
+        int b = bind(s6, (struct sockaddr *)&a6, sizeof(a6));
+        CHIAKI_LOGI(log, "selftest: ipv6 udp socket bind(any,0) %s (errno %d)", b == 0 ? "OK" : "FAILED", b == 0 ? 0 : errno);
+        close(s6);
+    }
+
+    hp_selftest_get(log, "psn-api (no auth, 401/403 expected)",
+        "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/clients?platform=PS5&includeFields=device&limit=10&offset=0");
+    hp_selftest_get(log, "psn-oauth-host (any status ok)", "https://auth.api.sonyentertainmentnetwork.com/");
+    hp_selftest_get(log, "stun-list (github)", "https://raw.githubusercontent.com/pradt2/always-online-stun/master/valid_hosts.txt");
+    hp_selftest_udp(log, AF_INET, "stun.l.google.com", "19302");
+    hp_selftest_udp(log, AF_INET6, "stun.l.google.com", "19302");
+    CHIAKI_LOGI(log, "selftest: done");
+}
 
 static ChiakiErrorCode make_oauth2_header(char** out, const char* token);
 static ChiakiErrorCode make_session_id_header(char ** out, const char* session_id);
@@ -453,7 +691,7 @@ static ChiakiErrorCode deleteSession(Session *session);
 static void print_session_request(ChiakiLog *log, ConnectionRequest *req);
 static void print_candidate(ChiakiLog *log, Candidate *candidate);
 static ChiakiErrorCode receive_request_send_response_ps(Session *session, chiaki_socket_t *sock,
-    Candidate *candidate, size_t timeout);
+    Candidate *candidate, size_t first_timeout_ms, size_t idle_timeout_ms, size_t *requests_out);
 static ChiakiErrorCode send_response_ps(Session *session, uint8_t *req, chiaki_socket_t *sock,
     Candidate *candidate);
 static ChiakiErrorCode send_responseto_ps(Session *session, uint8_t *req, chiaki_socket_t *sock,
@@ -464,7 +702,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_list_devices(
     ChiakiHolepunchDeviceInfo **devices, size_t *device_count,
     ChiakiLog *log)
 {
-    CURL *curl = curl_easy_init();
+    CURL *curl = hp_curl_init(log);
     if(!curl)
     {
         CHIAKI_LOGE(log, "Curl could not init");
@@ -748,6 +986,33 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_generate_client_device_uid(
     return CHIAKI_ERR_SUCCESS;
 }
 
+#ifndef _WIN32
+static pthread_mutex_t hp_share_mutexes[CURL_LOCK_DATA_LAST];
+static pthread_once_t hp_share_once = PTHREAD_ONCE_INIT;
+static void hp_share_mutex_init(void)
+{
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    for(int i = 0; i < CURL_LOCK_DATA_LAST; i++)
+        pthread_mutex_init(&hp_share_mutexes[i], &attr);
+    pthread_mutexattr_destroy(&attr);
+}
+static void hp_share_lock(CURL *handle, curl_lock_data data, curl_lock_access access, void *userptr)
+{
+    (void)handle; (void)access; (void)userptr;
+    pthread_once(&hp_share_once, hp_share_mutex_init);
+    if((int)data >= 0 && data < CURL_LOCK_DATA_LAST)
+        pthread_mutex_lock(&hp_share_mutexes[data]);
+}
+static void hp_share_unlock(CURL *handle, curl_lock_data data, void *userptr)
+{
+    (void)handle; (void)userptr;
+    if((int)data >= 0 && data < CURL_LOCK_DATA_LAST)
+        pthread_mutex_unlock(&hp_share_mutexes[data]);
+}
+#endif
+
 CHIAKI_EXPORT Session* chiaki_holepunch_session_init(
     const char* psn_oauth2_token, ChiakiLog *log)
 {
@@ -793,6 +1058,9 @@ CHIAKI_EXPORT Session* chiaki_holepunch_session_init(
     session->gw.data = NULL;
     session->gw_status = GATEWAY_STATUS_UNKNOWN;
     session->upnp_thread_running = false;
+    session->upnp_thread_joinable = false;
+    session->upnp_start_ms = 0;
+    session->curl_share_conn = false;
 
     ChiakiErrorCode err;
     err = chiaki_mutex_init(&session->notif_mutex, false);
@@ -812,6 +1080,19 @@ CHIAKI_EXPORT Session* chiaki_holepunch_session_init(
 
     session->curl_share = curl_share_init();
     assert(session->curl_share != NULL);
+#ifndef _WIN32
+    // NIXANI: Fast connect: the ~12 sequential HTTPS calls to web.np.playstation.com reuse one kept-alive connection
+    // instead of a new DNS lookup + TCP + TLS handshake each. TLS verification is unchanged. The push websocket keeps its own connection.
+    if(session->curl_share && chiaki_get_fast_connect())
+    {
+        curl_share_setopt(session->curl_share, CURLSHOPT_LOCKFUNC, hp_share_lock);
+        curl_share_setopt(session->curl_share, CURLSHOPT_UNLOCKFUNC, hp_share_unlock);
+        curl_share_setopt(session->curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+        curl_share_setopt(session->curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+        if(curl_share_setopt(session->curl_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT) == CURLSHE_OK)
+            session->curl_share_conn = true;
+    }
+#endif
 
     chiaki_mutex_lock(&session->stop_mutex);
     session->main_should_stop = false;
@@ -833,11 +1114,59 @@ CHIAKI_EXPORT Session* chiaki_holepunch_session_init(
 }
 
 #define UPNP_DISCOVER_TIMEOUT_MS 7000
+#define UPNP_SHORT_WAIT_MS 500
+
+// NIXANI: see chiaki_holepunch_set_upnp_policy()
+static volatile int hp_upnp_policy = 0;
+static volatile int hp_upnp_last_result = -1;
+
+CHIAKI_EXPORT void chiaki_holepunch_set_upnp_policy(int policy)
+{
+    hp_upnp_policy = policy;
+}
+
+CHIAKI_EXPORT int chiaki_holepunch_upnp_last_result(void)
+{
+    return hp_upnp_last_result;
+}
+
+CHIAKI_EXPORT void chiaki_holepunch_upnp_probe(ChiakiLog *log)
+{
+    UPNPGatewayInfo info;
+    memset(&info, 0, sizeof(info));
+    info.data = calloc(1, sizeof(struct IGDdatas));
+    info.urls = calloc(1, sizeof(struct UPNPUrls));
+    if(!info.data || !info.urls)
+    {
+        free(info.data);
+        free(info.urls);
+        return;
+    }
+    ChiakiErrorCode perr = upnp_get_gateway_info(log, &info);
+    hp_upnp_last_result = perr == CHIAKI_ERR_SUCCESS ? 1 : 0;
+    CHIAKI_LOGI(log, "Connect: UPnP probe finished: %s", perr == CHIAKI_ERR_SUCCESS ? "router found" : "no UPnP router");
+    free(info.data);
+    free(info.urls);
+}
+
+// NIXANI: how long the follow-up requests of the console are collected after the candidate was selected.
+// v21-v23 cut this to 500 ms with Fast connect; that broke the data holepunch (v23 log: the console's first request
+// came later than 500 ms, check_candidates gave up and the session failed). Back to the original 1 s for every mode.
+static size_t hp_response_wait_ms(void)
+{
+    return WAIT_RESPONSE_TIMEOUT_SEC * 1000;
+}
+
+// NIXANI: in check_candidates the console MUST send at least one request to the selected candidate (we answer it,
+// that is what makes the candidate reachable for the console). If none came in during the candidate check, wait up to
+// this long for the first one before declaring the candidate unreachable (v20 effectively allowed 1 s).
+#define HP_FIRST_REQUEST_WAIT_MS 3000
 
 static void *upnp_discover_thread_func(void *arg)
 {
     Session *session = (Session *)arg;
     ChiakiErrorCode err = upnp_get_gateway_info(session->log, &session->gw);
+    hp_upnp_last_result = err == CHIAKI_ERR_SUCCESS ? 1 : 0;
 
     chiaki_mutex_lock(&session->state_mutex);
     if (err == CHIAKI_ERR_SUCCESS)
@@ -858,6 +1187,14 @@ static void *upnp_discover_thread_func(void *arg)
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_upnp_discover(Session *session)
 {
+    hp_upnp_last_result = -1;
+    if(chiaki_get_fast_connect() && hp_upnp_policy == 1)
+    {
+        // NIXANI: mobile data or a network where UPnP was already found to be absent: nothing to discover
+        session->gw_status = GATEWAY_STATUS_NOT_FOUND;
+        CHIAKI_LOGI(session->log, "Connect: UPnP discovery skipped (no UPnP router on this network)");
+        return CHIAKI_ERR_SUCCESS;
+    }
     session->gw.data = calloc(1, sizeof(struct IGDdatas));
     if(!session->gw.data)
     {
@@ -872,6 +1209,17 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_upnp_discover(Session *session)
 
     session->upnp_thread_running = true;
     ChiakiErrorCode err = chiaki_thread_create(&session->upnp_thread, upnp_discover_thread_func, session);
+    if(err == CHIAKI_ERR_SUCCESS)
+        session->upnp_thread_joinable = true;
+    if(err == CHIAKI_ERR_SUCCESS && chiaki_get_fast_connect())
+    {
+        // NIXANI: Fast connect: on mobile data and most away-from-home networks there is no UPnP gateway and discovery
+        // used to block for the full 7 s. It now runs while the PSN session is created; the connection offer waits for
+        // whatever is left of the same 7 s budget, so a gateway that answers is still used.
+        session->upnp_start_ms = chiaki_time_now_monotonic_ms();
+        CHIAKI_LOGI(session->log, "UPnP discovery runs in the background (fast connect)");
+        return CHIAKI_ERR_SUCCESS;
+    }
     if(err != CHIAKI_ERR_SUCCESS)
     {
         CHIAKI_LOGE(session->log, "Failed to create UPnP discovery thread, falling back to synchronous");
@@ -908,7 +1256,43 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_upnp_discover(Session *session)
     chiaki_mutex_unlock(&session->state_mutex);
 
     chiaki_thread_join(&session->upnp_thread, NULL);
+    session->upnp_thread_joinable = false;
     return CHIAKI_ERR_SUCCESS;
+}
+
+/** NIXANI: gateway status for the connection offer; with background discovery, waits for the rest of the 7 s budget. */
+static UPNPGatewayStatus upnp_wait_status(Session *session)
+{
+    // NIXANI: unknown networks only get a short wait, a network with a known router the full budget
+    const uint64_t upnp_budget_ms = (chiaki_get_fast_connect() && hp_upnp_policy != 2) ? UPNP_SHORT_WAIT_MS : UPNP_DISCOVER_TIMEOUT_MS;
+    chiaki_mutex_lock(&session->state_mutex);
+    if(session->upnp_thread_running && session->upnp_start_ms)
+    {
+        uint64_t wait_start = chiaki_time_now_monotonic_ms();
+        while(session->upnp_thread_running)
+        {
+            uint64_t now = chiaki_time_now_monotonic_ms();
+            uint64_t deadline = session->upnp_start_ms + upnp_budget_ms;
+            if(now >= deadline)
+                break;
+            if(chiaki_cond_timedwait(&session->state_cond, &session->state_mutex, deadline - now) == CHIAKI_ERR_TIMEOUT)
+                break;
+        }
+        CHIAKI_LOGI(session->log, "Connect: waited %llu ms for the background UPnP discovery", (unsigned long long)(chiaki_time_now_monotonic_ms() - wait_start));
+    }
+    bool running = session->upnp_thread_running;
+    UPNPGatewayStatus status = running ? GATEWAY_STATUS_NOT_FOUND : session->gw_status;
+    bool join = !running && session->upnp_thread_joinable;
+    if(join)
+        session->upnp_thread_joinable = false;
+    chiaki_mutex_unlock(&session->state_mutex);
+    if(join)
+        chiaki_thread_join(&session->upnp_thread, NULL);
+    if(running && session->upnp_start_ms)
+        CHIAKI_LOGW(session->log, "UPnP discovery still running after %llu ms, continuing without it", (unsigned long long)upnp_budget_ms);
+    if(session->upnp_start_ms)
+        CHIAKI_LOGI(session->log, "UPnP gateway %s", status == GATEWAY_STATUS_FOUND ? "found" : "not found");
+    return status;
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_create(Session* session)
@@ -1291,7 +1675,7 @@ static ChiakiErrorCode http_ps4_session_wakeup(Session *session)
         .size = 0,
     };
 
-    CURL *curl = curl_easy_init();
+    CURL *curl = hp_curl_init(session->log);
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -1434,7 +1818,7 @@ static ChiakiErrorCode http_ps4_session_wakeup(Session *session)
         data2_base64,
         session->session_id);
 
-    curl = curl_easy_init();
+    curl = hp_curl_init(session->log);
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -1451,7 +1835,7 @@ static ChiakiErrorCode http_ps4_session_wakeup(Session *session)
     headers = curl_slist_append(headers, "Content-Type: application/json; charset=utf-8");
     headers = curl_slist_append(headers, "User-Agent: RpNetHttpUtilImpl");
 
-    res = curl_easy_setopt(curl, CURLOPT_SHARE, session->curl_share);
+    res = session->curl_share_conn ? CURLE_OK : curl_easy_setopt(curl, CURLOPT_SHARE, session->curl_share); // NIXANI: the long-lived websocket stays out of the shared connection cache
     if(res != CURLE_OK)
         CHIAKI_LOGW(session->log, "http_ps4_session_wakeup: CURL setopt CURLOPT_SHARE failed with CURL error %s", curl_easy_strerror(res));
     res = curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
@@ -1519,6 +1903,8 @@ cleanup:
 CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* session, ChiakiHolepunchPortType port_type)
 {
     ChiakiErrorCode err;
+    const uint64_t hp_t0 = chiaki_time_now_monotonic_ms();
+#define HP_STEP(what) CHIAKI_LOGI(session->log, "Connect: holepunch %s: %s after %llu ms", port_type == CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL ? "control" : "data", what, (unsigned long long)(chiaki_time_now_monotonic_ms() - hp_t0))
     chiaki_mutex_lock(&session->state_mutex);
     if (port_type == CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL
         && !(session->state & SESSION_STATE_CUSTOMDATA1_RECEIVED))
@@ -1556,6 +1942,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
         CHIAKI_LOGE(session->log, "chiaki_holepunch_session_punch_holes: Failed to wait for OFFER holepunch session message.");
         goto offer_cleanup;
     }
+    HP_STEP("console OFFER received");
     ConnectionRequest *console_req = console_offer_msg->conn_request;
     memcpy(session->hashed_id_console, console_req->local_hashed_id, sizeof(session->hashed_id_console));
     session->sid_console = console_req->sid;
@@ -1616,6 +2003,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
         CHIAKI_LOGE(session->log, "chiaki_holepunch_session_punch_holes: Failed to wait for ACK of our connection offer.");
         goto cleanup;
     }
+    HP_STEP("our OFFER acknowledged");
     http_check_session(session, true);
 
     // Find candidate that we can use to connect to the console
@@ -1644,6 +2032,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
     }
     chiaki_mutex_unlock(&session->stop_mutex);
 
+    HP_STEP("candidate selected");
     err = send_accept(session, session->local_req_id, &selected_candidate);
     if (err != CHIAKI_ERR_SUCCESS)
     {
@@ -1680,6 +2069,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
         goto cleanup_msg;
     }
 
+    HP_STEP("console ACCEPT received");
     // ACK the accept message response
     SessionMessage accept_ack_msg = {
         .action = SESSION_MESSAGE_ACTION_RESULT,
@@ -1732,7 +2122,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
         goto cleanup_msg;
     }
     chiaki_mutex_unlock(&session->stop_mutex);
-    ChiakiErrorCode pserr = receive_request_send_response_ps(session, &sock, &selected_candidate, WAIT_RESPONSE_TIMEOUT_SEC);
+    HP_STEP("waiting for the console's follow-up requests");
+    size_t tail_requests = 0;
+    ChiakiErrorCode pserr = receive_request_send_response_ps(session, &sock, &selected_candidate, hp_response_wait_ms(), hp_response_wait_ms(), &tail_requests);
+    CHIAKI_LOGI(session->log, "Connect: holepunch %s: answered %zu follow-up request(s) from the console", port_type == CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL ? "control" : "data", tail_requests);
+    HP_STEP("follow-up requests answered");
     if(!(pserr == CHIAKI_ERR_SUCCESS || pserr == CHIAKI_ERR_TIMEOUT))
     {
         CHIAKI_LOGE(session->log, "Sending extra request to ps failed");
@@ -1849,11 +2243,12 @@ CHIAKI_EXPORT void chiaki_holepunch_session_fini(Session* session)
         }
     }
     stop_websocket_thread(session);
-    if(session->upnp_thread_running)
+    if(session->upnp_thread_running || session->upnp_thread_joinable)
     {
         CHIAKI_LOGI(session->log, "Waiting for UPnP discovery thread to finish...");
         chiaki_thread_join(&session->upnp_thread, NULL);
         session->upnp_thread_running = false;
+        session->upnp_thread_joinable = false;
     }
     if(session->gw.data)
     {
@@ -1968,7 +2363,7 @@ static ChiakiErrorCode get_websocket_fqdn(Session *session, char **fqdn)
         .size = 0,
     };
 
-    CURL *curl = curl_easy_init();
+    CURL *curl = hp_curl_init(session->log);
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -2163,7 +2558,7 @@ static void* websocket_thread_func(void *user) {
     char ws_url[128] = {0};
     snprintf(ws_url, sizeof(ws_url), "wss://%s/np/pushNotification", session->ws_fqdn);
 
-    CURL* curl = curl_easy_init();
+    CURL* curl = hp_curl_init(session->log);
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -2243,6 +2638,12 @@ ws_connect_attempt:
             else {
                 const char *ca_path = NULL;
                 CURLcode ca_info_res = curl_easy_getinfo(curl, CURLINFO_CAINFO, &ca_path);
+#ifdef __ANDROID__
+                // NIXANI: CURLINFO_CAINFO only reports the build-time default (none on Android). Use the CA file the app exported, otherwise
+                // the repaired blob would replace the trust store with intermediates only and every later connection would fail verification.
+                if(!ca_path && getenv("SSL_CERT_FILE") && getenv("SSL_CERT_FILE")[0])
+                    ca_path = getenv("SSL_CERT_FILE");
+#endif
                 FILE *ca_file = ca_path ? fopen(ca_path, "rb") : NULL;
                 if(ca_info_res == CURLE_OK && (!ca_path || ca_file))
                     aia_blob = chiaki_aia_blob_with_ca(ca_file, &aia_blob_len);
@@ -2790,7 +3191,7 @@ CHIAKI_EXPORT ChiakiErrorCode holepunch_session_create_offer(Session *session)
     bool have_addr = false;
     Candidate *candidate_remote = &msg.conn_request->candidates[1];
     candidate_remote->type = CANDIDATE_TYPE_STATIC;
-    switch(session->gw_status)
+    switch(upnp_wait_status(session))
     {
         case GATEWAY_STATUS_UNKNOWN:
         case GATEWAY_STATUS_NOT_FOUND: {
@@ -3179,7 +3580,7 @@ static ChiakiErrorCode http_create_session(Session *session)
         .size = 0,
     };
 
-    CURL* curl = curl_easy_init();
+    CURL* curl = hp_curl_init(session->log);
     if(!curl)
     {
         free(response_data.data);
@@ -3300,12 +3701,15 @@ cleanup:
 */
 static ChiakiErrorCode http_check_session(Session *session, bool viewurl)
 {
+    // NIXANI: this GET only logs the session JSON (diagnostics); Fast connect skips it (4 HTTPS round trips per connection).
+    if(chiaki_get_fast_connect())
+        return CHIAKI_ERR_SUCCESS;
     HttpResponseData response_data = {
         .data = malloc(0),
         .size = 0,
     };
 
-    CURL* curl = curl_easy_init();
+    CURL* curl = hp_curl_init(session->log);
     if(!curl)
     {
         free(response_data.data);
@@ -3424,7 +3828,7 @@ static ChiakiErrorCode http_start_session(Session *session)
         .size = 0,
     };
 
-    CURL *curl = curl_easy_init();
+    CURL *curl = hp_curl_init(session->log);
     if(!curl)
     {
         free(response_data.data);
@@ -3545,7 +3949,7 @@ static ChiakiErrorCode http_send_session_message(Session *session, SessionMessag
         session->console_type == CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS4 ? "PS4" : "PS5"
     );
     CHIAKI_LOGV(session->log, "Message to send: %s", msg_buf);
-    CURL *curl = curl_easy_init();
+    CURL *curl = hp_curl_init(session->log);
     if(!curl)
     {
         free(payload_str);
@@ -3626,7 +4030,7 @@ static ChiakiErrorCode deleteSession(Session *session)
     char url[128] = {0};
     snprintf(url, sizeof(url), delete_messsage_url_fmt, session->session_id);
 
-    CURL *curl = curl_easy_init();
+    CURL *curl = hp_curl_init(session->log);
     if(!curl)
     {
         free(response_data.data);
@@ -3778,48 +4182,44 @@ static ChiakiErrorCode get_client_addr_local(Session *session, Candidate *local_
     return err;
 #else
     struct ifaddrs *local_addrs, *current_addr;
-    void *in_addr;
-    struct sockaddr_in *res4 = NULL;
-
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_DGRAM;
 
     if(getifaddrs(&local_addrs) != 0)
     {
         CHIAKI_LOGE(session->log, "Couldn't get local address");
         return CHIAKI_ERR_NETWORK;
     }
-    for (current_addr = local_addrs; current_addr != NULL; current_addr = current_addr->ifa_next)
+    // NIXANI: pass 0 is the original strict filter (UP, RUNNING, not loopback). On Android 11+ apps cannot read link-level
+    // netlink data, so interface flags may be incomplete; pass 1 then accepts any non-loopback, non-link-local IPv4 address.
+    for(int pass = 0; pass < 2 && !status; pass++)
     {
-        if (current_addr->ifa_addr == NULL)
-            continue;
-        if ((current_addr->ifa_flags & (IFF_UP|IFF_RUNNING|IFF_LOOPBACK)) != (IFF_UP|IFF_RUNNING))
-            continue;
-        switch (current_addr->ifa_addr->sa_family)
+        for (current_addr = local_addrs; current_addr != NULL; current_addr = current_addr->ifa_next)
         {
-            case AF_INET:
-                res4 = (struct sockaddr_in *)current_addr->ifa_addr;
-                in_addr = &res4->sin_addr;
-                break;
-            default:
+            if (current_addr->ifa_addr == NULL || current_addr->ifa_addr->sa_family != AF_INET)
                 continue;
+            if (current_addr->ifa_flags & IFF_LOOPBACK)
+                continue;
+            if (pass == 0 && (current_addr->ifa_flags & (IFF_UP|IFF_RUNNING)) != (IFF_UP|IFF_RUNNING))
+                continue;
+            struct sockaddr_in *res4 = (struct sockaddr_in *)current_addr->ifa_addr;
+            uint32_t host_order = ntohl(res4->sin_addr.s_addr);
+            if (host_order == 0 || (host_order >> 24) == 127 || (host_order >> 16) == 0xA9FE)
+                continue;
+            if (!inet_ntop(AF_INET, &res4->sin_addr, local_console_candidate->addr, sizeof(local_console_candidate->addr)))
+            {
+                CHIAKI_LOGE(session->log, "%s: inet_ntop failed with error: " CHIAKI_SOCKET_ERROR_FMT "\n", current_addr->ifa_name, CHIAKI_SOCKET_ERROR_VALUE);
+                continue;
+            }
+            CHIAKI_LOGI(session->log, "get_client_addr_local: using %s (%s) flags=0x%x pass=%d", local_console_candidate->addr, current_addr->ifa_name, current_addr->ifa_flags, pass);
+            status = true;
+            break;
         }
-        if (!inet_ntop(current_addr->ifa_addr->sa_family, in_addr, local_console_candidate->addr, sizeof(local_console_candidate->addr)))
-        {
-            CHIAKI_LOGE(session->log, "%s: inet_ntop failed with error: " CHIAKI_SOCKET_ERROR_FMT "\n", current_addr->ifa_name, CHIAKI_SOCKET_ERROR_VALUE);
-            continue;
-        }
-        status = true;
-        break;
     }
+    freeifaddrs(local_addrs);
     if(!status)
     {
         CHIAKI_LOGE(session->log, "Couldn't find a valid external address!");
         return CHIAKI_ERR_NETWORK;
     }
-    freeifaddrs(local_addrs);
     return err;
 #endif
 }
@@ -4802,14 +5202,31 @@ static ChiakiErrorCode check_candidates(
         }
     }
 
-    err = receive_request_send_response_ps(session, out, selected_candidate, WAIT_RESPONSE_TIMEOUT_SEC);
-    if(err == CHIAKI_ERR_TIMEOUT)
     {
-        if(!responded)
+        // NIXANI: reachability decision, logged so a failure can be explained from the session log
+        size_t follow_requests = 0;
+        size_t first_wait = responded ? hp_response_wait_ms() : HP_FIRST_REQUEST_WAIT_MS;
+        uint64_t wait_t0 = chiaki_time_now_monotonic_ms();
+        CHIAKI_LOGI(session->log, "check_candidates: %s:%d answered our request; console request already answered during the check: %s; waiting up to %zu ms for the console's request",
+            selected_candidate->addr, selected_candidate->port, responded ? "yes" : "no", first_wait);
+        err = receive_request_send_response_ps(session, out, selected_candidate, first_wait, hp_response_wait_ms(), &follow_requests);
+        uint64_t waited = chiaki_time_now_monotonic_ms() - wait_t0;
+        if(err == CHIAKI_ERR_TIMEOUT && !responded && follow_requests == 0)
+        {
+            CHIAKI_LOGE(session->log, "check_candidates: unreachable: the console never sent its own request to %s:%d (waited %llu ms); it would not accept this candidate",
+                selected_candidate->addr, selected_candidate->port, (unsigned long long)waited);
             goto cleanup_sockets;
+        }
+        if(err != CHIAKI_ERR_SUCCESS && err != CHIAKI_ERR_TIMEOUT)
+        {
+            CHIAKI_LOGE(session->log, "check_candidates: unreachable: waiting for the console's request on %s:%d failed: %s",
+                selected_candidate->addr, selected_candidate->port, chiaki_error_string(err));
+            goto cleanup_sockets;
+        }
+        CHIAKI_LOGI(session->log, "check_candidates: reachable: %s:%d, answered %zu console request(s) after the selection (%llu ms)",
+            selected_candidate->addr, selected_candidate->port, follow_requests + (responded ? 1 : 0), (unsigned long long)waited);
+        err = CHIAKI_ERR_SUCCESS;
     }
-    else if(err != CHIAKI_ERR_SUCCESS)
-        goto cleanup_sockets;
 
 #if !defined(__SWITCH__) && !defined(__ANDROID__)
     for (size_t i = 0; i < poll_ctx.events_count; i++)
@@ -5036,8 +5453,11 @@ static ChiakiErrorCode send_responseto_ps(Session *session, uint8_t *req, chiaki
  * @param[in] timeout Amount of time to wait for next request
  * @return CHIAKI_ERR_SUCCESS on success or an error code on failure
  */
-static ChiakiErrorCode receive_request_send_response_ps(Session *session, chiaki_socket_t *sock, Candidate *candidate, size_t timeout)
+static ChiakiErrorCode receive_request_send_response_ps(Session *session, chiaki_socket_t *sock, Candidate *candidate, size_t first_timeout_ms, size_t idle_timeout_ms, size_t *requests_out)
 {
+    size_t requests = 0;
+    if(requests_out)
+        *requests_out = 0;
     CHIAKI_SSIZET_TYPE len = 0;
     uint8_t req[88] = {0};
     ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
@@ -5045,7 +5465,7 @@ static ChiakiErrorCode receive_request_send_response_ps(Session *session, chiaki
     // Wait for followup request from responsive candidate
     while (true)
     {
-        err = chiaki_stop_pipe_select_single(&session->select_pipe, *sock, false, timeout * 1000);
+        err = chiaki_stop_pipe_select_single(&session->select_pipe, *sock, false, received ? idle_timeout_ms : first_timeout_ms);
         if(err == CHIAKI_ERR_TIMEOUT && received)
             return CHIAKI_ERR_SUCCESS;
         if(err != CHIAKI_ERR_SUCCESS)
@@ -5076,6 +5496,9 @@ static ChiakiErrorCode receive_request_send_response_ps(Session *session, chiaki
             return err;
         }
         received = true;
+        requests++;
+        if(requests_out)
+            *requests_out = requests;
 
         err = send_response_ps(session, req, sock, candidate);
         if(err != CHIAKI_ERR_SUCCESS)
@@ -5976,11 +6399,99 @@ static ChiakiErrorCode session_message_free(SessionMessage *message)
  * @param session Pointer to the holepunch session
  * @return ChiakiErrSuccess on success or error code on failure
 */
+// NIXANI: Fast connect: the two STUN server lists (raw.githubusercontent.com) are cached for 6 hours in the process and
+// can be fetched ahead of time (chiaki_holepunch_prewarm), saving two HTTPS downloads on each connection.
+#define HP_STUN_HOSTS_URL "https://raw.githubusercontent.com/pradt2/always-online-stun/master/valid_hosts.txt"
+#define HP_STUN_HOSTS_URL_IPV6 "https://raw.githubusercontent.com/pradt2/always-online-stun/master/valid_ipv6s.txt"
+#define HP_STUN_CACHE_MS (6ULL * 3600ULL * 1000ULL)
+typedef struct { char url[160]; char *data; size_t size; uint64_t fetched_ms; } HpStunListCache;
+static HpStunListCache hp_stun_cache[2];
+static ChiakiMutex hp_stun_cache_mutex;
+static bool hp_stun_cache_mutex_ready = false;
+#ifndef _WIN32
+static pthread_once_t hp_stun_cache_once = PTHREAD_ONCE_INIT;
+static void hp_stun_cache_init(void) { chiaki_mutex_init(&hp_stun_cache_mutex, false); hp_stun_cache_mutex_ready = true; }
+#endif
+
+static CURLcode stun_list_perform_cached(CURL *curl, ChiakiLog *log, const char *url, HttpResponseData *out)
+{
+#ifndef _WIN32
+    pthread_once(&hp_stun_cache_once, hp_stun_cache_init);
+#endif
+    if(!chiaki_get_fast_connect() || !hp_stun_cache_mutex_ready || strlen(url) >= sizeof(hp_stun_cache[0].url))
+        return curl_easy_perform(curl);
+    chiaki_mutex_lock(&hp_stun_cache_mutex);
+    uint64_t now = chiaki_time_now_monotonic_ms();
+    HpStunListCache *slot = NULL;
+    for(int i = 0; i < 2; i++)
+        if(strcmp(hp_stun_cache[i].url, url) == 0)
+            slot = &hp_stun_cache[i];
+    if(slot && slot->data && now - slot->fetched_ms < HP_STUN_CACHE_MS)
+    {
+        char *tmp = realloc(out->data, slot->size + 1);
+        if(tmp)
+        {
+            memcpy(tmp, slot->data, slot->size + 1);
+            out->data = tmp;
+            out->size = slot->size;
+            if(log)
+                CHIAKI_LOGI(log, "Connect: STUN server list from cache (%llu s old)", (unsigned long long)((now - slot->fetched_ms) / 1000));
+            chiaki_mutex_unlock(&hp_stun_cache_mutex);
+            return CURLE_OK;
+        }
+    }
+    CURLcode res = curl_easy_perform(curl);
+    if(res == CURLE_OK && out->data && out->size > 0)
+    {
+        if(!slot)
+            slot = hp_stun_cache[0].url[0] ? &hp_stun_cache[1] : &hp_stun_cache[0];
+        char *copy = malloc(out->size + 1);
+        if(copy)
+        {
+            memcpy(copy, out->data, out->size);
+            copy[out->size] = 0;
+            free(slot->data);
+            slot->data = copy;
+            slot->size = out->size;
+            slot->fetched_ms = chiaki_time_now_monotonic_ms();
+            snprintf(slot->url, sizeof(slot->url), "%s", url);
+        }
+    }
+    chiaki_mutex_unlock(&hp_stun_cache_mutex);
+    return res;
+}
+
+CHIAKI_EXPORT void chiaki_holepunch_prewarm(ChiakiLog *log)
+{
+    if(!chiaki_get_fast_connect())
+        return;
+    const char *urls[2] = { HP_STUN_HOSTS_URL, HP_STUN_HOSTS_URL_IPV6 };
+    for(int i = 0; i < 2; i++)
+    {
+        uint64_t t0 = chiaki_time_now_monotonic_ms();
+        CURL *curl = hp_curl_init(NULL);
+        if(!curl)
+            return;
+        HttpResponseData data = { .data = malloc(0), .size = 0 };
+        curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+        curl_easy_setopt(curl, CURLOPT_URL, urls[i]);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)&data);
+        CURLcode res = stun_list_perform_cached(curl, NULL, urls[i], &data);
+        if(log)
+            CHIAKI_LOGI(log, "Connect: prewarm STUN list %d %s in %llu ms", i + 1, res == CURLE_OK ? "ready" : curl_easy_strerror(res),
+                (unsigned long long)(chiaki_time_now_monotonic_ms() - t0));
+        free(data.data);
+        curl_easy_cleanup(curl);
+    }
+}
+
 static ChiakiErrorCode get_stun_servers(Session *session)
 {
     ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
     const char STUN_HOSTS_URL[] = "https://raw.githubusercontent.com/pradt2/always-online-stun/master/valid_hosts.txt";
-    CURL *curl = curl_easy_init();
+    CURL *curl = hp_curl_init(session->log);
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -6008,7 +6519,7 @@ static ChiakiErrorCode get_stun_servers(Session *session)
     if(res != CURLE_OK)
         CHIAKI_LOGW(session->log, "get_stun_servers: CURL setopt CURLOPT_WRITEDATA failed with CURL error %s", curl_easy_strerror(res));
 
-    res = curl_easy_perform(curl);
+    res = stun_list_perform_cached(curl, session->log, STUN_HOSTS_URL, &response_data);
     if (res != CURLE_OK)
     {
         if (res == CURLE_HTTP_RETURNED_ERROR)
@@ -6068,7 +6579,7 @@ static ChiakiErrorCode get_stun_servers(Session *session)
     curl_easy_cleanup(curl);
     curl = NULL;
     const char STUN_HOSTS_URL_IPV6[] = "https://raw.githubusercontent.com/pradt2/always-online-stun/master/valid_ipv6s.txt";
-    curl = curl_easy_init();
+    curl = hp_curl_init(session->log);
     if(!curl)
     {
         CHIAKI_LOGE(session->log, "Curl could not init");
@@ -6091,7 +6602,7 @@ static ChiakiErrorCode get_stun_servers(Session *session)
     if(res != CURLE_OK)
         CHIAKI_LOGW(session->log, "get_stun_servers: CURL setopt CURLOPT_WRITEDATA failed with CURL error %s", curl_easy_strerror(res));
 
-    res = curl_easy_perform(curl);
+    res = stun_list_perform_cached(curl, session->log, STUN_HOSTS_URL_IPV6, &response_data);
     if (res != CURLE_OK)
     {
         if (res == CURLE_HTTP_RETURNED_ERROR)

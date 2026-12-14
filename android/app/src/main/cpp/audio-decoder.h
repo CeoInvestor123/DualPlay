@@ -21,6 +21,7 @@ typedef struct android_chiaki_audio_decoder_t
 	struct AMediaCodec *codec;
 	uint64_t timestamp_cur;
 	ChiakiThread output_thread;
+	volatile bool shutdown_output; // NIXANI: set while the codec is being shut down, lets the output thread leave
 
 	AndroidChiakiAudioDecoderSettingsCallback settings_cb;
 	AndroidChiakiAudioDecoderFrameCallback frame_cb;

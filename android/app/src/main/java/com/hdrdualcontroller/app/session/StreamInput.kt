@@ -9,9 +9,17 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.OnLifecycleEvent
 import com.hdrdualcontroller.app.common.Preferences
 import android.util.Log
+import com.hdrdualcontroller.app.dualsense.DualSenseEdge
+import com.hdrdualcontroller.app.dualsense.DualSenseEdgeMonitor
 import com.hdrdualcontroller.app.input.ButtonMapping
+import com.hdrdualcontroller.app.input.LiveMath
+import com.hdrdualcontroller.app.input.LiveSnapshot
+import com.hdrdualcontroller.app.input.ControllerLayout
+import com.hdrdualcontroller.app.input.ControllerProfile
+import com.hdrdualcontroller.app.input.MapSource
 import com.hdrdualcontroller.app.input.OrientationTracker
 import com.hdrdualcontroller.app.lib.ControllerState
+import com.hdrdualcontroller.app.touchcontrols.DPadMath
 
 class StreamInput(val context: Context, val preferences: Preferences)
 {
@@ -19,7 +27,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 
 	val controllerState: ControllerState get()
 	{
-		val controllerState = sensorControllerState or keyControllerState or motionControllerState or padControllerState
+		// NIXANI: the physical sources (key, motion and touchpad events) go through the controller profile (button mapping, stick
+		// options); the on-screen touch controls are merged in afterwards and are never remapped.
+		val raw = rawPhysical()
+		val controllerState = sensorControllerState or profile.remap(raw, polledBits)
 
 		val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 		@Suppress("DEPRECATION")
@@ -36,29 +47,442 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			else -> {}
 		}
 
+		// NIXANI: touch and physical controller are merged (buttons OR'ed, analog values: larger magnitude).
+		return InputMerge.merge(controllerState, touchSources.merged())
+	}
+
+	/** The physical controller (key, motion and touchpad events) before any mapping. */
+	private fun rawPhysical(): ControllerState
+	{
+		var raw = keyControllerState or motionControllerState or padControllerState or hidPadSnapshot() // NIXANI v37: touchpad from the HID report
+		hidState?.let { raw = raw or it } // NIXANI v34: picture-in-picture, read from the controller's HID report
 		// prioritize motion controller's l2 and r2 over key
 		// (some controllers send only key, others both but key earlier than full press)
 		if(motionControllerState.l2State > 0U)
-			controllerState.l2State = motionControllerState.l2State
+			raw.l2State = motionControllerState.l2State
 		if(motionControllerState.r2State > 0U)
-			controllerState.r2State = motionControllerState.r2State
-
-		return controllerState or touchControllerState
+			raw.r2State = motionControllerState.r2State
+		return raw
 	}
+
+	/** NIXANI v29: which physical buttons are down and the raw stick and trigger values, for the live highlight on the mapping sheet. */
+	fun liveSnapshot(): LiveSnapshot = LiveMath.snapshot(rawPhysical(), polledBits)
 
 	private val sensorControllerState = ControllerState() // from Motion Sensors
 	private val keyControllerState = ControllerState() // from KeyEvents
 	private val motionControllerState = ControllerState() // from MotionEvents
 	private val padControllerState = ControllerState() // from the DualSense touchpad (captured pointer)
-	private val padTouchIds = HashMap<Int, UByte>() // id del puntero de Android -> id de toque de PlayStation
-	var touchControllerState = ControllerState()
-		set(value)
+	@Volatile private var hidState: ControllerState? = null // NIXANI v34: whole pad read from the HID report while the window has no focus (PiP)
+
+	/** NIXANI v34: controller state read from the HID report (picture-in-picture), or null when that source stops. */
+	// ---- NIXANI v37: DualSense touchpad read from the HID input report (poller thread) ----
+	private val hidPadState = ControllerState()
+	private val hidTouchIds = arrayOf<UByte?>(null, null)
+	private var hidTouchLogged = false
+	private var capturedTouchLogged = false
+	private var capturedPathLogged = false
+
+	/**
+	 * The touchpad click and the two touch points from the controller's report. This is the main touchpad path: over Bluetooth Android
+	 * exposes the DualSense touchpad as a mouse/touchpad device whose events go to the pointer, so they never reach the game otherwise.
+	 * It also works in picture-in-picture. [state] null = controller gone / reads failed: release everything.
+	 */
+	fun onHidTouchpad(state: DualSenseEdge.TouchpadState?)
+	{
+		synchronized(hidPadState)
 		{
-			field = value
-			controllerStateUpdated()
+			if(state == null)
+			{
+				for(i in 0..1) hidTouchIds[i]?.let { hidPadState.stopTouch(it) }
+				hidTouchIds[0] = null; hidTouchIds[1] = null
+				hidPadState.buttons = 0U
+			}
+			else
+			{
+				for(i in 0..1)
+				{
+					val p = state.points[i]
+					if(p.down)
+					{
+						val x = DualSenseEdge.scaleTouch(p.x, DualSenseEdge.TOUCH_RAW_MAX_X, ControllerState.TOUCHPAD_WIDTH.toInt()).toUShort()
+						val y = DualSenseEdge.scaleTouch(p.y, DualSenseEdge.TOUCH_RAW_MAX_Y, ControllerState.TOUCHPAD_HEIGHT.toInt()).toUShort()
+						val id = hidTouchIds[i]
+						if(id == null)
+							hidPadState.startTouch(x, y)?.let { hidTouchIds[i] = it }
+						else
+							hidPadState.setTouchPos(id, x, y)
+					}
+					else
+					{
+						hidTouchIds[i]?.let { hidPadState.stopTouch(it) }
+						hidTouchIds[i] = null
+					}
+				}
+				val wasDown = hidPadState.buttons and ControllerState.BUTTON_TOUCHPAD != 0U
+				hidPadState.buttons = if(state.click) ControllerState.BUTTON_TOUCHPAD else 0U
+				if(state.click && !wasDown && !hidTouchLogged)
+				{
+					hidTouchLogged = true
+					touchLog("DualSense: first touchpad press (HID report path" + (if(profile.touchpadPressOnly) ", touchpad press only: finger positions are not sent" else "") + ")")
+				}
+			}
 		}
+		controllerStateUpdated()
+	}
+
+	private fun hidPadSnapshot(): ControllerState = synchronized(hidPadState)
+	{
+		hidPadState.copy(touches = Array(hidPadState.touches.size) { i -> hidPadState.touches[i].copy() })
+	}
+
+	/**
+	 * NIXANI v37: the whole pad read from the HID report (poller thread). It is always remembered ([hidLatest], for the input watchdog) but
+	 * only fed to the game while [hidAlways] (picture-in-picture) or while the watchdog found that Android stopped delivering the events.
+	 */
+	fun onHidState(state: ControllerState?)
+	{
+		hidLatest = state
+		if(state != null)
+		{
+			controllerSeen = true
+			val key = listOf<Any>(state.buttons, state.l2State, state.r2State, state.leftX, state.leftY, state.rightX, state.rightY)
+			if(key != lastHidKey)
+			{
+				if(state.buttons != 0U && state.buttons != (lastHidKey?.get(0) as? UInt ?: 0U))
+					onControllerButton?.invoke()
+				lastHidKey = key
+				val now = android.os.SystemClock.elapsedRealtime()
+				lastHidChangeAt = now
+				val inUse = state.buttons != 0U || state.l2State.toInt() != 0 || state.r2State.toInt() != 0 ||
+					!InputWatchdog.centred(state.leftX.toInt(), state.leftY.toInt(), state.rightX.toInt(), state.rightY.toInt())
+				synchronized(watchdog) { watchdog.onHidChanged(now, inUse) }
+			}
+		}
+		else
+			lastHidKey = null
+		applyHidFeed()
+	}
+
+	private fun applyHidFeed()
+	{
+		val feed = if(hidAlways || synchronized(watchdog) { watchdog.feeding }) hidLatest else null
+		if(feed == null && hidState == null)
+			return
+		hidState = feed
+		controllerStateUpdated()
+	}
+
+	@Volatile private var hidLatest: ControllerState? = null
+	@Volatile private var lastHidKey: List<Any>? = null
+	@Volatile private var lastHidChangeAt = 0L
+	private val watchdog = InputWatchdog()
+	/** Picture-in-picture: the game is always fed from the HID report. */
+	@Volatile var hidAlways = false
+		set(value) { field = value; applyHidFeed() }
+	/** Called (main thread) when the watchdog finds that the events are lost, so the stream window can ask for the focus back. */
+	var onEventsLost: (() -> Unit)? = null
+
+	/** True when the HID report changed within the last [ms] milliseconds. */
+	fun hidChangedWithin(ms: Long): Boolean = lastHidChangeAt != 0L && android.os.SystemClock.elapsedRealtime() - lastHidChangeAt <= ms
+
+	/** A new session or the window got its focus back: the "no events" clock starts now. */
+	fun watchdogReset()
+	{
+		synchronized(watchdog) { watchdog.reset(android.os.SystemClock.elapsedRealtime()) }
+		applyHidFeed()
+	}
+
+	private fun noteRealEvent()
+	{
+		val change = synchronized(watchdog) { watchdog.onRealEvent(android.os.SystemClock.elapsedRealtime()) }
+		if(change == InputWatchdog.Change.STOPPED)
+		{
+			touchLog("Background: input watchdog: joystick/key events are arriving again, feeding from the HID report stopped")
+			applyHidFeed()
+		}
+	}
+
+	/**
+	 * NIXANI v37: called about every 500 ms from the stream window. When the controller changes in the HID report but no joystick or key
+	 * event arrived for over 2 s, Android is not delivering the pad to this window: the stale event state (a stick or trigger that
+	 * would stay held for ever) is cleared and the game is fed from the HID report until real events return. Also clears a stick or
+	 * trigger the events say is held while the HID report says it is released.
+	 */
+	fun watchdogTick()
+	{
+		// NIXANI v39: while auto-pause holds the stream the pad is meant to be idle / held back: never trip, and stop feeding from the HID report
+		if(autoPaused)
+		{
+			if(synchronized(watchdog) { watchdog.feeding })
+			{
+				watchdogReset()
+				touchLog("Background: input watchdog: stopped feeding from the HID report (auto-pause is active)")
+			}
+			else
+				synchronized(watchdog) { watchdog.reset(android.os.SystemClock.elapsedRealtime()) }
+			return
+		}
+		val now = android.os.SystemClock.elapsedRealtime()
+		val (change, quiet) = synchronized(watchdog) { Pair(watchdog.tick(now), watchdog.quietFor(now)) }
+		if(change == InputWatchdog.Change.STARTED)
+		{
+			touchLog("Background: WARNING input watchdog: the controller changes in the HID report but no joystick or key event arrived for " + quiet +
+				" ms (Android is not delivering it to the stream window); the game is now fed from the HID report")
+			clearEventAnalog("input events lost")
+			applyHidFeed()
+			onEventsLost?.invoke()
+			return
+		}
+		val hid = hidLatest
+		if(hid != null && quiet > InputWatchdog.STALE_MS && hid.l2State.toInt() == 0 && hid.r2State.toInt() == 0 &&
+			InputWatchdog.centred(hid.leftX.toInt(), hid.leftY.toInt(), hid.rightX.toInt(), hid.rightY.toInt()))
+		{
+			val m = motionControllerState
+			val stale = !InputWatchdog.centred(m.leftX.toInt(), m.leftY.toInt(), m.rightX.toInt(), m.rightY.toInt()) || m.l2State.toInt() != 0 || m.r2State.toInt() != 0 ||
+				keyControllerState.l2State.toInt() != 0 || keyControllerState.r2State.toInt() != 0
+			if(stale)
+			{
+				touchLog("Background: input watchdog: the events still hold a stick or trigger (L=(" + m.leftX + "," + m.leftY + ") R=(" + m.rightX + "," + m.rightY +
+					") L2/R2=" + m.l2State + "/" + m.r2State + ") but the HID report shows it released and no event arrived for " + quiet + " ms: released")
+				clearEventAnalog("stale stick/trigger")
+			}
+		}
+	}
+
+	private fun clearEventAnalog(reason: String)
+	{
+		motionControllerState.leftX = 0; motionControllerState.leftY = 0
+		motionControllerState.rightX = 0; motionControllerState.rightY = 0
+		motionControllerState.l2State = 0U; motionControllerState.r2State = 0U
+		keyControllerState.l2State = 0U; keyControllerState.r2State = 0U
+		controllerStateUpdated()
+	}
+	private val padTouchIds = HashMap<Int, UByte>() // id del puntero de Android -> id de toque de PlayStation
+	// NIXANI: one entry per touch layer (on-screen controls, touchpad-only). Before v23 a single field was written by whichever
+	// layer was listened to, and the on-screen controls were never listened to (see StreamActivity.onAttachFragment).
+	private val touchSources = InputMerge.TouchSources()
+	private var lastTouchMerged = ControllerState()
+	private var mergeModeLogged = false
+	private val loggedPresses = HashSet<String>()
+	private val pressTracker = InputMerge.PressTracker()
+	private val releaseLogCount = HashMap<String, Int>()
+	private var dpadLogCount = 0
+	private val pendingTouchLog = ArrayList<String>()
+
+	/** Writes a line to the session log; returns false while there is no session yet (the line is then kept and sent later). */
+	var touchLogSink: ((String) -> Boolean)? = null
+
+	fun setTouchState(source: String, state: ControllerState)
+	{
+		touchSources.set(source, state)
+		logTouchChange()
+		controllerStateUpdated()
+	}
+
+	fun removeTouchSource(source: String)
+	{
+		touchSources.remove(source)
+		controllerStateUpdated()
+	}
+
+	/** Called when the native session exists: starts a new "first press" round and flushes the queued Touch controls lines. */
+	fun onSessionStarted()
+	{
+		loggedPresses.clear()
+		mergeModeLogged = false
+		logMergeMode()
+		reloadProfile()
+		logEdgePresence()
+		flushTouchLog()
+	}
+
+	private fun physicalControllerNames(): String =
+		try
+		{
+			val names = InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.filter {
+				!it.isVirtual && (it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD || it.sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK)
+			}.map { it.name }
+			if(names.isEmpty()) "none" else names.joinToString(", ")
+		}
+		catch(_: Throwable) { "unknown" }
+
+	private fun logMergeMode()
+	{
+		if(mergeModeLogged)
+			return
+		mergeModeLogged = true
+		touchLog("Touch controls: merge mode: " + InputMerge.MODE_DESCRIPTION + "; on-screen controls " + (if(preferences.onScreenControlsEnabled) "on" else "off") +
+			", touchpad only " + (if(preferences.touchpadOnlyEnabled) "on" else "off") + ", button haptics " + (if(preferences.buttonHapticEnabled) "on" else "off") +
+			"; physical controllers: " + physicalControllerNames())
+	}
+
+	private fun logTouchChange()
+	{
+		val now = touchSources.merged()
+		lastTouchMerged = now
+		for(event in pressTracker.update(now, android.os.SystemClock.elapsedRealtime()))
+		{
+			if(event.pressed)
+			{
+				if(loggedPresses.add(event.name))
+					touchLog("Touch controls: first press of " + event.name + " (physical controllers: " + physicalControllerNames() + ")")
+			}
+			else
+			{
+				val n = (releaseLogCount[event.name] ?: 0) + 1
+				releaseLogCount[event.name] = n
+				// the first few releases of each control; later ones only when the control was held suspiciously long
+				if(n <= RELEASE_LOG_LIMIT || event.heldMs > LONG_HOLD_MS)
+					touchLog("Touch controls: release of " + event.name + " (held " + event.heldMs + " ms)")
+			}
+		}
+	}
+
+	/**
+	 * Stream paused, window focus lost or the touch layers went away: nothing may stay pressed. Physical key, hat and
+	 * touchpad state go back to idle too, because the UP/hat-release that would clear them is delivered to another window.
+	 */
+	fun releaseAll(reason: String)
+	{
+		val held = InputMerge.newlyPressed(ControllerState(), controllerState)
+		touchSources.reset()
+		keyControllerState.buttons = 0U
+		keyControllerState.l2State = 0U
+		keyControllerState.r2State = 0U
+		motionControllerState.buttons = 0U
+		motionControllerState.l2State = 0U
+		motionControllerState.r2State = 0U
+		motionControllerState.leftX = 0; motionControllerState.leftY = 0
+		motionControllerState.rightX = 0; motionControllerState.rightY = 0
+		synchronized(hatByDevice) { hatByDevice.clear() }
+		padControllerState.buttons = 0U
+		synchronized(hidPadState)
+		{
+			for(i in 0..1) hidTouchIds[i]?.let { hidPadState.stopTouch(it) }
+			hidTouchIds[0] = null; hidTouchIds[1] = null
+			hidPadState.buttons = 0U
+		}
+		polledBits = 0
+		logTouchChange()
+		if(held.isNotEmpty())
+			touchLog("Touch controls: released " + held.joinToString(", ") + " (" + reason + ")")
+		controllerStateUpdated()
+	}
+
+	/** First few D-pad events from the physical controller, to see in the session log whether a press ever lacks its release. */
+	private fun dpadLog(text: String)
+	{
+		if(dpadLogCount >= DPAD_LOG_LIMIT)
+			return
+		dpadLogCount++
+		touchLog("DualSense: dpad " + text)
+	}
+
+	private fun touchLog(line: String)
+	{
+		Log.i("DualPlay", line)
+		synchronized(pendingTouchLog) { pendingTouchLog += line }
+		flushTouchLog()
+	}
+
+	private fun flushTouchLog()
+	{
+		val sink = touchLogSink ?: return
+		synchronized(pendingTouchLog)
+		{
+			while(pendingTouchLog.isNotEmpty())
+			{
+				if(!sink(pendingTouchLog[0]))
+					return
+				pendingTouchLog.removeAt(0)
+			}
+		}
+	}
 
 	private val buttonMapping = ButtonMapping.parse(preferences.buttonRemap, preferences.swapCrossMoon)
+
+	// NIXANI v28: controller profile (button mapping per controller layout, stick and touchpad options). It only acts on the physical
+	// controller; see ControllerProfile.remap. Reloaded when the stream screen resumes so changes made in Settings apply at once.
+	@Volatile private var profile = ControllerProfile()
+	@Volatile private var profileLayout = ControllerLayout.PLAYSTATION
+
+	// Buttons read from the controller's HID input report by DualSenseEdgeMonitor (Edge back buttons and Fn buttons, Mute button).
+	@Volatile private var polledBits = 0
+	private var edgeLogCount = 0
+	private var edgeKeyLogCount = 0
+
+	/** The polled buttons are only read while at least one of them is mapped to something. */
+	val pollingNeeded: Boolean get() = profile.needsPolling
+	/** The Mute button exists on every DualSense; only the Edge has the extra buttons, so a plain DualSense is polled only for Mute. */
+	val pollPlainDualSense: Boolean get() = profile.target(MapSource.MUTE) != null
+
+	fun edgeLog(text: String) = touchLog(text)
+
+	/** The connected physical gamepad (not the on-screen controls, not a touchpad or sensor device), or null. */
+	private fun connectedGamepad(): InputDevice? = try
+	{
+		InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.firstOrNull {
+			!it.isVirtual && (it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD || it.sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK)
+		}
+	}
+	catch(_: Throwable) { null }
+
+	/** Picks the layout of the connected controller (else the one chosen in Settings) and loads its saved profile. */
+	fun reloadProfile(log: Boolean = true)
+	{
+		val device = connectedGamepad()
+		val layout = device?.let { ControllerLayout.detect(it.vendorId, it.productId, it.name) }
+			?: ControllerLayout.parse(preferences.controllerLayout) ?: ControllerLayout.PLAYSTATION
+		profileLayout = layout
+		profile = ControllerProfile.parse(preferences.controllerProfile(layout))
+		if(log)
+			touchLog("Button mapping: controller " + (device?.name ?: "none") + ", layout " + layout + ", " + profile.remappedCount + " remapped, " +
+			"swap sticks=" + profile.swapSticks + ", flip Y L/R=" + profile.flipLeftY + "/" + profile.flipRightY +
+			", dead zone L/R=" + profile.deadZoneLeft + "/" + profile.deadZoneRight + "%, touchpad press only=" + profile.touchpadPressOnly +
+			(if(profile.remappedCount > 0) " [" + profile.serialize() + "]" else ""))
+	}
+
+	/**
+	 * NIXANI v29: the mapping sheet inside the stream saved a change. The profile is recomputed at once (no resume needed); the mapping is a
+	 * pure function of the current physical state, so a button held during the change simply follows the new mapping and releases normally.
+	 */
+	fun profileChanged(what: String)
+	{
+		reloadProfile(log = false)
+		touchLog("Button mapping: " + what + " (in stream, active layout " + profileLayout + ")")
+		controllerStateUpdated()
+	}
+
+	/** Called from the monitor thread whenever the set of pressed polled buttons (Edge extras, Mute) changes. */
+	fun onEdgeButtons(bits: Int)
+	{
+		if(bits == polledBits)
+			return
+		if(bits != 0)
+			onControllerButton?.invoke()
+		val before = polledBits
+		polledBits = bits
+		if(edgeLogCount < EDGE_LOG_LIMIT)
+		{
+			val changed = bits xor before
+			for(source in MapSource.entries)
+				if(source.isPolled && changed and source.polledBit != 0)
+				{
+					edgeLogCount++
+					touchLog((if(source.isEdgeOnly) "DualSense Edge: " else "DualSense: ") + source.name + (if(bits and source.polledBit != 0) " press" else " release") +
+						" -> " + (profile.target(source)?.name ?: "Nothing"))
+				}
+		}
+		controllerStateUpdated()
+	}
+
+	/** Logs, once per session, whether an Edge is connected. */
+	private fun logEdgePresence()
+	{
+		val edge = DualSenseEdgeMonitor.findEdgeDevice()
+		touchLog("DualSense Edge: " + (if(edge != null) "detected '" + edge.name + "'" else "not connected") + "; back buttons / Fn / Mute mapped: " +
+			(MapSource.entries.filter { it.isPolled && profile.target(it) != null }.joinToString(", ") { it.name + "->" + profile.target(it)?.name }.ifEmpty { "none (all Nothing)" }))
+	}
 
 	// DUALPLAY: sensores del propio control (SPIKE E: Android expone "<control> Motion Sensors" del DualSense con
 	// InputDevice.getSensorManager, a ~87 Hz por Bluetooth). Acelerómetro en m/s² y giroscopio en rad/s, con ejes ya en la
@@ -174,7 +598,167 @@ class StreamInput(val context: Context, val preferences: Preferences)
 
 	private fun controllerStateUpdated()
 	{
+		// NIXANI v31: while the in-stream mapping sheet is open nothing reaches the session (the physical state is still tracked
+		// for the live highlight).
+		if(gameInputSuppressed || autoPaused)
+		{
+			statesSuppressed++
+			return
+		}
+		statesSent++
 		controllerStateChangedCallback?.let { it(controllerState) }
+	}
+
+	// ---- NIXANI v37: auto-pause ----
+
+	/** True while auto-pause holds the stream: the console receives no controller input from this app (except the one OPTIONS tap at the start). */
+	@Volatile var autoPaused = false
+		private set
+	/** Any controller button went down (key event, HID report or Edge button). Called on any thread; the stream screen uses it to resume. */
+	var onControllerButton: (() -> Unit)? = null
+	@Volatile private var controllerSeen = false
+	@Volatile private var activeDescriptor: String? = null
+	@Volatile var activeDeviceId = -1
+		private set
+	private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+	/** A real controller (gamepad / joystick source) produced an event: it is "the active controller" whose disappearance pauses the stream. */
+	private fun noteController(device: InputDevice?, source: Int)
+	{
+		controllerSeen = true
+		if(device == null || source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) == 0 || device.id == activeDeviceId)
+			return
+		activeDeviceId = device.id
+		activeDescriptor = device.descriptor
+	}
+
+	/** A controller is attached (the active one, when known); true while no controller has been used in this session. */
+	fun controllerPresent(): Boolean
+	{
+		if(!controllerSeen)
+			return true
+		val d = activeDescriptor ?: return true
+		return InputDevice.getDeviceIds().any { id ->
+			val dev = InputDevice.getDevice(id)
+			dev != null && dev.descriptor == d && dev.sources and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) != 0
+		}
+	}
+
+	/**
+	 * Pause: everything held is released and a neutral state goes to the console now; optionally OPTIONS is tapped once (100 ms down, then
+	 * up) so the game pauses; after that nothing reaches the console. Resume: held buttons and triggers are cleared (a press that is
+	 * still down must not leak into the game), OPTIONS is never pressed.
+	 */
+	fun setAutoPaused(on: Boolean, tapOptions: Boolean, reason: String)
+	{
+		if(on == autoPaused)
+			return
+		if(on)
+		{
+			releaseAll("auto-pause: " + reason) // sends the neutral state
+			if(tapOptions)
+			{
+				val cb = controllerStateChangedCallback
+				if(cb != null)
+				{
+					cb(ControllerState().also { it.buttons = ControllerState.BUTTON_OPTIONS })
+					mainHandler.postDelayed({ controllerStateChangedCallback?.invoke(ControllerState()) }, 100)
+				}
+			}
+			autoPaused = true
+			watchdogReset()
+			touchLog("Background: auto-pause on (" + reason + "): neutral state sent" + (if(tapOptions) ", OPTIONS tapped once" else "") + ", game input held back")
+		}
+		else
+		{
+			keyControllerState.buttons = 0U
+			keyControllerState.l2State = 0U
+			keyControllerState.r2State = 0U
+			motionControllerState.buttons = 0U
+			motionControllerState.l2State = 0U
+			motionControllerState.r2State = 0U
+			synchronized(hatByDevice) { hatByDevice.clear() }
+			padControllerState.buttons = 0U
+			polledBits = 0
+			autoPaused = false
+			watchdogReset()
+			touchLog("Background: auto-pause off (" + reason + "): held buttons cleared, game input on")
+			controllerStateUpdated()
+		}
+	}
+
+	/** True while the in-stream button mapping is open: the console receives no controller input from this app. */
+	@Volatile var gameInputSuppressed = false
+		private set
+
+	/**
+	 * NIXANI v31: turns the controller input to the game off while the mapping sheet is open and back on when it is gone, however it
+	 * went away (Done, back, tap outside, the sheet leaving the screen). On: touch controls are reset and one neutral, all-released
+	 * state is sent so nothing stays held on the console. Off: held buttons, triggers, D-pad, touchpad and polled Edge bits are cleared
+	 * (a press that was started inside the sheet must not leak into the game) while the sticks keep their live values, then the current
+	 * state is sent.
+	 */
+	fun setGameInputSuppressed(on: Boolean, reason: String)
+	{
+		if(on == gameInputSuppressed)
+			return
+		if(on)
+		{
+			touchSources.reset()
+			logTouchChange()
+			gameInputSuppressed = true
+			statesSent++
+			controllerStateChangedCallback?.let { it(ControllerState()) }
+			touchLog("Button mapping: game input OFF, neutral state sent (" + reason + ")")
+		}
+		else
+		{
+			keyControllerState.buttons = 0U
+			keyControllerState.l2State = 0U
+			keyControllerState.r2State = 0U
+			motionControllerState.buttons = 0U
+			motionControllerState.l2State = 0U
+			motionControllerState.r2State = 0U
+			synchronized(hatByDevice) { hatByDevice.clear() }
+			padControllerState.buttons = 0U
+			polledBits = 0
+			gameInputSuppressed = false
+			touchLog("Button mapping: game input ON, held buttons cleared, sticks L=(" + motionControllerState.leftX + "," + motionControllerState.leftY +
+				") R=(" + motionControllerState.rightX + "," + motionControllerState.rightY + ") (" + reason + ")")
+			controllerStateUpdated()
+		}
+	}
+
+	@Volatile private var motionEvents = 0
+	@Volatile private var keyEvents = 0
+	@Volatile private var statesSent = 0
+	@Volatile private var statesSuppressed = 0
+	private var diagMotion = 0
+	private var diagKeys = 0
+	private var diagSent = 0
+	private var diagSuppressed = 0
+
+	/**
+	 * NIXANI v31: called every few seconds by the stream screen. Writes one "DualSense: input" line when anything happened (or a stick
+	 * is off-centre): counts of joystick and key events delivered, states sent to or held back from the console, the raw stick,
+	 * trigger and button values, where input is routed and which view has focus. A stick that "stops working" shows up as keys
+	 * arriving with zero joystick events, or as sticks off-centre with nothing sent.
+	 */
+	fun logInputState(focus: String)
+	{
+		val m = motionEvents; val k = keyEvents; val s = statesSent; val sup = statesSuppressed
+		val st = motionControllerState
+		val offCentre = st.leftX.toInt() != 0 || st.leftY.toInt() != 0 || st.rightX.toInt() != 0 || st.rightY.toInt() != 0
+		if(m == diagMotion && k == diagKeys && s == diagSent && sup == diagSuppressed && !offCentre)
+			return
+		val noJoystick = k > diagKeys && m == diagMotion && !gameInputSuppressed
+		touchLog("DualSense: input [5 s] joystick events=" + (m - diagMotion) + ", key events=" + (k - diagKeys) + ", states sent=" + (s - diagSent) +
+			", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
+			rawPhysical().l2State + "/" + rawPhysical().r2State + " buttons=0x" + Integer.toHexString(rawPhysical().buttons.toInt()) +
+			" polled=0x" + Integer.toHexString(polledBits) + " | routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +
+			", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
+			(if(synchronized(watchdog) { watchdog.feeding }) " (HID watchdog: game fed from the HID report, events lost)" else ""))
+		diagMotion = m; diagKeys = k; diagSent = s; diagSuppressed = sup
 	}
 
 	fun dispatchKeyEvent(event: KeyEvent): Boolean
@@ -182,16 +766,43 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		//Log.i("StreamSession", "key event $event")
 		if(event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP)
 			return false
+		keyEvents++
+		noteRealEvent()
+		if(isControllerKey(event))
+		{
+			noteController(event.device, event.source)
+			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+				onControllerButton?.invoke()
+		}
+
+		if(edgeKeyLogCount < EDGE_LOG_LIMIT && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+			event.device?.let { DualSenseEdge.isEdge(it.vendorId, it.productId, it.name) } == true)
+		{
+			edgeKeyLogCount++
+			touchLog("DualSense Edge: key event " + KeyEvent.keyCodeToString(event.keyCode) + " scanCode=" + event.scanCode + " (" + (if(buttonMapping.resolve(event.keyCode) != null) "mapped" else "unmapped") + ")")
+		}
 
 		// DUALPLAY: la tecla se traduce con la tabla de remapeo (ver input/ButtonMapping.kt) en vez de un `when` fijo.
 		val target = buttonMapping.resolve(event.keyCode) ?: return false
 		val down = event.action == KeyEvent.ACTION_DOWN
+		// NIXANI v31: an auto-repeat never presses: after the state was cleared (focus lost, mapping sheet closed) a button that is
+		// still held stays released until it is let go and pressed again.
+		if(down && event.repeatCount > 0)
+			return true
+		val before = keyControllerState.buttons
 		when(target.analogTrigger)
 		{
 			1 -> keyControllerState.l2State = if(down) UByte.MAX_VALUE else 0U
 			2 -> keyControllerState.r2State = if(down) UByte.MAX_VALUE else 0U
 			else -> keyControllerState.buttons = keyControllerState.buttons.let { if(down) it or target.mask else it and target.mask.inv() }
 		}
+
+		if(target.mask and DPadMath.ALL_MASK != 0U && (down && event.repeatCount == 0 || !down || before != keyControllerState.buttons))
+			dpadLog((if(down) "press" else "release") + " key " + KeyEvent.keyCodeToString(event.keyCode) + " repeat=" + event.repeatCount + " (" + (event.device?.name ?: "?") + ")")
+		// NIXANI v26: Android auto-repeats a held key (ACTION_DOWN with repeatCount > 0). The bit is already set, so a repeat is
+		// not a new press and is not sent again.
+		if(down && event.repeatCount > 0 && before == keyControllerState.buttons)
+			return true
 
 		controllerStateUpdated()
 		return true
@@ -206,8 +817,18 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	{
 		if(event.actionMasked != MotionEvent.ACTION_MOVE) // las posiciones llegan a ~100 Hz: solo se registran los cambios de dedo/botón
 			Log.i("DualPlay", "Touchpad (puntero capturado): acción=${MotionEvent.actionToString(event.action)} fuente=0x%x dedos=${event.pointerCount} botones=${event.buttonState} x=%.0f y=%.0f".format(event.source, event.x, event.y))
-		if(!event.isFromSource(InputDevice.SOURCE_TOUCHPAD))
+		// NIXANI v37: over Bluetooth the DualSense touchpad can show up as a mouse (SOURCE_MOUSE) or a touchpad; both are accepted when the device is a DualSense (Edge).
+		val fromPad = event.isFromSource(InputDevice.SOURCE_TOUCHPAD)
+		val fromMouse = !fromPad && event.isFromSource(InputDevice.SOURCE_MOUSE) && isDualSenseTouchpadDevice(event.device)
+		if(!fromPad && !fromMouse)
 			return false
+		if(!capturedPathLogged)
+		{
+			capturedPathLogged = true
+			touchLog("DualSense: touchpad path: captured pointer events from '" + (event.device?.name ?: "?") + "' (source " + (if(fromPad) "touchpad" else "mouse") + ")")
+		}
+		if(fromMouse)
+			return onCapturedMouseEvent(event)
 		val xRange = event.device?.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_TOUCHPAD)
 		val yRange = event.device?.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_TOUCHPAD)
 		fun scale(value: Float, min: Float, max: Float, size: UShort): UShort
@@ -237,8 +858,76 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				padTouchIds.clear()
 			}
 		}
+		val wasDown = padControllerState.buttons and ControllerState.BUTTON_TOUCHPAD != 0U
 		padControllerState.buttons =
 			if(event.buttonState and MotionEvent.BUTTON_PRIMARY != 0) ControllerState.BUTTON_TOUCHPAD else 0U
+		if(!wasDown && padControllerState.buttons != 0U && !capturedTouchLogged)
+		{
+			capturedTouchLogged = true
+			touchLog("DualSense: first touchpad press (captured pointer path)")
+		}
+		controllerStateUpdated()
+		return true
+	}
+
+	/** A DualSense / DualSense Edge (or its "... Touchpad" sibling): Sony 0x054C, PID 0x0CE6 / 0x0DF2, or a name with "Wireless Controller" and "Touchpad". */
+	/**
+	 * NIXANI v37: a key that comes from a game controller (gamepad source, a gamepad button code, or a DualSense / DualSense Edge by name or id).
+	 * While the stream window is focused the stream screen consumes all of them, mapped or not, so Android never acts on a controller
+	 * key (B/Back closing the screen, the PS / MODE button opening an assistant, Select/Start, the Edge Fn and back buttons).
+	 */
+	fun isControllerKey(event: KeyEvent): Boolean
+	{
+		if(event.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) != 0)
+			return true
+		if(KeyEvent.isGamepadButton(event.keyCode))
+			return true
+		val d = event.device ?: return false
+		return DualSenseEdge.isEdge(d.vendorId, d.productId, d.name ?: "") || isDualSenseTouchpadDevice(d)
+	}
+
+	private var consumedLogCount = 0
+
+	/** First few controller keys that no mapping uses and that were swallowed so the system does not see them. */
+	fun logConsumedKey(event: KeyEvent)
+	{
+		if(consumedLogCount >= 12 || event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0)
+			return
+		consumedLogCount++
+		touchLog("Background: controller key " + KeyEvent.keyCodeToString(event.keyCode) + " scanCode=" + event.scanCode + " (" + (event.device?.name ?: "?") +
+			") is not mapped: consumed by the stream screen so Android does not act on it")
+	}
+
+	private fun isDualSenseTouchpadDevice(device: InputDevice?): Boolean
+	{
+		if(device == null)
+			return false
+		val name = device.name ?: ""
+		return (device.vendorId == 0x054C && (device.productId == 0x0CE6 || device.productId == 0x0DF2)) ||
+			(name.contains("Wireless Controller", ignoreCase = true) && name.contains("Touchpad", ignoreCase = true)) ||
+			name.contains("DualSense", ignoreCase = true)
+	}
+
+	/**
+	 * Captured mouse events from the DualSense touchpad. A mouse only reports relative movement, so finger positions are not taken from it
+	 * (they come from the HID report); the primary button is the touchpad click.
+	 */
+	private fun onCapturedMouseEvent(event: MotionEvent): Boolean
+	{
+		val pressed = when(event.actionMasked)
+		{
+			MotionEvent.ACTION_BUTTON_PRESS -> event.actionButton == MotionEvent.BUTTON_PRIMARY || event.buttonState and MotionEvent.BUTTON_PRIMARY != 0
+			MotionEvent.ACTION_BUTTON_RELEASE -> event.buttonState and MotionEvent.BUTTON_PRIMARY != 0 && event.actionButton != MotionEvent.BUTTON_PRIMARY
+			MotionEvent.ACTION_CANCEL -> false
+			else -> event.buttonState and MotionEvent.BUTTON_PRIMARY != 0
+		}
+		val wasDown = padControllerState.buttons and ControllerState.BUTTON_TOUCHPAD != 0U
+		padControllerState.buttons = if(pressed) ControllerState.BUTTON_TOUCHPAD else 0U
+		if(pressed && !wasDown && !capturedTouchLogged)
+		{
+			capturedTouchLogged = true
+			touchLog("DualSense: first touchpad press (captured mouse path)")
+		}
 		controllerStateUpdated()
 		return true
 	}
@@ -247,6 +936,9 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	{
 		if(event.source and InputDevice.SOURCE_CLASS_JOYSTICK != InputDevice.SOURCE_CLASS_JOYSTICK)
 			return false
+		motionEvents++
+		noteRealEvent()
+		noteController(event.device, event.source)
 		fun Float.signedAxis() = (this * Short.MAX_VALUE).toInt().toShort()
 		fun Float.unsignedAxis() = (this * UByte.MAX_VALUE.toFloat()).toUInt().toUByte()
 		motionControllerState.leftX = event.getAxisValue(MotionEvent.AXIS_X).signedAxis()
@@ -255,27 +947,34 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		motionControllerState.rightY = event.getAxisValue(MotionEvent.AXIS_RZ).signedAxis()
 		motionControllerState.l2State = event.getAxisValue(MotionEvent.AXIS_LTRIGGER).unsignedAxis()
 		motionControllerState.r2State = event.getAxisValue(MotionEvent.AXIS_RTRIGGER).unsignedAxis()
-		motionControllerState.buttons = motionControllerState.buttons.let {
-			val dpadX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
-			val dpadY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
-			val dpadButtons =
-				(if(dpadX > 0.5f) ControllerState.BUTTON_DPAD_RIGHT else 0U) or
-						(if(dpadX < -0.5f) ControllerState.BUTTON_DPAD_LEFT else 0U) or
-						(if(dpadY > 0.5f) ControllerState.BUTTON_DPAD_DOWN else 0U) or
-						(if(dpadY < -0.5f) ControllerState.BUTTON_DPAD_UP else 0U)
-			it and (ControllerState.BUTTON_DPAD_RIGHT or
-					ControllerState.BUTTON_DPAD_LEFT or
-					ControllerState.BUTTON_DPAD_DOWN or
-					ControllerState.BUTTON_DPAD_UP).inv() or
-					dpadButtons
+		// NIXANI v26: the hat is tracked per input device. Before, every joystick event rewrote the one shared D-pad bits, so a
+		// second device (or a second report stream of the same controller) reporting "hat centred" could release, and a
+		// device that stopped reporting while held could latch, the D-pad of another.
+		val dpadX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+		val dpadY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+		val dpadButtons = DPadMath.hatButtons(dpadX, dpadY)
+		val hatBefore = synchronized(hatByDevice)
+		{
+			val old = hatByDevice[event.deviceId] ?: 0U
+			if(dpadButtons == 0U) hatByDevice.remove(event.deviceId) else hatByDevice[event.deviceId] = dpadButtons
+			old
 		}
+		if(hatBefore != dpadButtons)
+			dpadLog((if(dpadButtons != 0U) "press" else "release") + " hat x=" + dpadX + " y=" + dpadY + " (" + (event.device?.name ?: "?") + ")")
+		motionControllerState.buttons = motionControllerState.buttons and DPadMath.ALL_MASK.inv() or synchronized(hatByDevice) { hatByDevice.values.fold(0U) { a, b -> a or b } }
 		//Log.i("StreamSession", "motionEvent => $motionControllerState")
 		controllerStateUpdated()
 		return true
 	}
 
+	private val hatByDevice = HashMap<Int, UInt>()
+
 	private companion object
 	{
+		const val RELEASE_LOG_LIMIT = 4
+		const val LONG_HOLD_MS = 1500L
+		const val DPAD_LOG_LIMIT = 12
+		const val EDGE_LOG_LIMIT = 12
 		const val VENDOR_SONY = 0x054c
 	}
 }

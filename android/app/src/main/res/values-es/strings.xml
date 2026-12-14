@@ -103,4 +103,13 @@
     <string name="display_hosts_empty_discovery_on_info">No hay consolas añadidas ni detectadas.</string>
     <string name="stream_on_screen_controls">Controles en pantalla</string>
     <string name="stream_touchpad_only">Solo panel táctil</string>
+    <!-- NIXANI: tarjeta de estado del DualSense en la pantalla principal -->
+    <string name="dualsense_card_title">DualSense</string>
+    <string name="dualsense_card_not_connected">Sin conectar</string>
+    <string name="dualsense_card_connected">Conectado</string>
+    <string name="dualsense_card_jack_unplugged">Jack desconectado</string>
+    <string name="dualsense_card_headphones_connected">Auriculares conectados</string>
+    <string name="dualsense_card_charging">Cargando</string>
+    <string name="dualsense_card_icon_description">Mando DualSense</string>
+    <string name="dualsense_card_battery_description">Batería %1$s%%</string>
 </resources>

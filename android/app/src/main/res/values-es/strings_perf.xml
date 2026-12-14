@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_status_perf_title">Mostrar estadísticas de rendimiento en la superposición de estado</string>
+    <string name="preferences_status_perf_summary">Añade estadísticas del stream en directo a la superposición ESTADO dentro del stream, actualizadas cada segundo: resolución y fps (solicitados y reales), tasa de bits (medida y solicitada), RTT, pérdida de paquetes con recuperaciones FEC, tiempo de decodificación, frecuencia de la pantalla y búfer de audio. El tamaño pequeño muestra una línea compacta; mediano y grande añaden detalle.</string>
+    <string name="stream_perf_auto">Auto</string>
+    <string name="stream_perf_resolution">Resolución: %1$s solicitada, %2$s recibida, %3$s decodificada</string>
+    <string name="stream_perf_fps">FPS: %1$s solicitados, %2$s decodificados, %3$s recibidos</string>
+    <string name="stream_perf_bitrate">Tasa de bits: %1$s Mbps recibidos, %2$s kbps solicitados%3$s</string>
+    <string name="stream_perf_rtt">RTT: %1$s ms (senkusha)</string>
+    <string name="stream_perf_loss">Pérdida de paquetes: %1$s%%, FEC recuperados %2$s, FEC fallidos %3$s, fotogramas perdidos %4$s</string>
+    <string name="stream_perf_decode">Tiempo de decodificación: media %1$s ms, p95 %2$s ms</string>
+    <string name="stream_perf_display">Pantalla: %1$s Hz, búfer de audio %2$s ms</string>
+</resources>

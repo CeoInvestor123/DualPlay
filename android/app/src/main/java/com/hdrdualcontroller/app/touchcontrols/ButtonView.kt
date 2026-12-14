@@ -74,6 +74,9 @@ class ButtonView @JvmOverloads constructor(
 		}?.firstOrNull() ?: this
 	}
 
+	/** The finger that pressed this button; only its UP releases it (a second finger lifting must not). */
+	private var pressPointerId = -1
+
 	override fun onTouchEvent(event: MotionEvent): Boolean
 	{
 		when(event.actionMasked)
@@ -81,12 +84,47 @@ class ButtonView @JvmOverloads constructor(
 			MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
 				if(bestFittingTouchView(event.getX(event.actionIndex), event.getY(event.actionIndex)) != this)
 					return false
-				buttonPressed = true
+				if(event.actionMasked == MotionEvent.ACTION_DOWN)
+					releaseTouch() // a stale press that never saw its UP/CANCEL ends before this new one starts
+				if(!buttonPressed)
+				{
+					pressPointerId = event.getPointerId(event.actionIndex)
+					buttonPressed = true
+				}
 			}
-			MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-				buttonPressed = false
+			MotionEvent.ACTION_UP -> releaseTouch()
+			MotionEvent.ACTION_POINTER_UP -> {
+				if(event.getPointerId(event.actionIndex) == pressPointerId)
+					releaseTouch()
+			}
+			// NIXANI v26: a cancelled gesture (system gesture, window focus loss, parent took over) used to leave the button pressed.
+			MotionEvent.ACTION_CANCEL -> releaseTouch()
+			MotionEvent.ACTION_MOVE -> {
+				// the pressing finger is no longer part of the gesture: release instead of holding forever
+				if(buttonPressed && event.findPointerIndex(pressPointerId) < 0)
+					releaseTouch()
 			}
 		}
 		return true
+	}
+
+	/** NIXANI v26: release the button (detach, pause, focus loss, hidden, cancelled touch). */
+	fun releaseTouch()
+	{
+		pressPointerId = -1
+		buttonPressed = false
+	}
+
+	override fun onDetachedFromWindow()
+	{
+		releaseTouch()
+		super.onDetachedFromWindow()
+	}
+
+	override fun onWindowFocusChanged(hasWindowFocus: Boolean)
+	{
+		super.onWindowFocusChanged(hasWindowFocus)
+		if(!hasWindowFocus)
+			releaseTouch()
 	}
 }

@@ -261,6 +261,8 @@ typedef struct chiaki_session_t
 	bool should_stop;
 	bool ctrl_failed;
 	bool ctrl_session_id_received;
+	bool ctrl_login_success; // NIXANI: the console answered the ctrl login with success
+	uint64_t nixani_start_ms; // NIXANI: monotonic time when the session thread started (for Connect: timing lines)
 	bool ctrl_login_pin_requested;
 	bool ctrl_first_heartbeat_received;
 	bool login_pin_entered;
@@ -279,6 +281,10 @@ typedef struct chiaki_session_t
 
 	ChiakiControllerState controller_state;
 } ChiakiSession;
+
+/** NIXANI: "Fast connect" (on by default): overlapped and cached PSN connection steps and a shorter RTT probe. */
+CHIAKI_EXPORT void chiaki_set_fast_connect(bool enabled);
+CHIAKI_EXPORT bool chiaki_get_fast_connect(void);
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_session_init(ChiakiSession *session, ChiakiConnectInfo *connect_info, ChiakiLog *log);
 CHIAKI_EXPORT void chiaki_session_fini(ChiakiSession *session);

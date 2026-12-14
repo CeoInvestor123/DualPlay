@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+
+package com.hdrdualcontroller.app.dualsense
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.hardware.input.InputManager
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbManager
+import android.os.SystemClock
+import android.view.InputDevice
+import com.hdrdualcontroller.app.lib.ControllerState
+
+/**
+ * NIXANI: reads the DualSense Edge's extra buttons (Fn, back paddles) while a stream is running.
+ *
+ * Android does not deliver those bits as key events (see [DualSenseEdge]), so they are polled from the controller's input
+ * report: over Bluetooth with the hidden BluetoothHidHost.getReport (same mechanism as the battery card, Bluetooth report 0x31),
+ * over USB with a HID class GET_REPORT control transfer (no interface claim, so Android keeps handling the normal input).
+ * Only reads. Nothing is sent to the controller. When the reads fail, stop or the controller goes away, the buttons are reported
+ * as released so nothing stays pressed on the console.
+ */
+class DualSenseEdgeMonitor(
+	context: Context,
+	private val onButtons: (Int) -> Unit,
+	private val log: (String) -> Unit,
+	/** Also read a plain DualSense (for its Mute button), not only the Edge. */
+	private val includePlainDualSense: () -> Boolean = { false },
+	/**
+	 * NIXANI v34: while [wantState] is true (picture-in-picture: the stream window is not focused, so Android sends the controller to another
+	 * app) every changed report is also delivered as a full controller state; null once when it stops being wanted or the controller goes away.
+	 */
+	private val onState: ((ControllerState?) -> Unit)? = null,
+	private val wantState: () -> Boolean = { false },
+	/**
+	 * NIXANI v37: the touchpad (click + touch points) of every usable report, and null when the controller goes away or reads fail.
+	 * Delivered on the poller thread. Reading the report is what makes the touchpad work even when Android treats it as a mouse.
+	 */
+	private val onTouchpad: ((DualSenseEdge.TouchpadState?) -> Unit)? = null)
+{
+	private val appContext = context.applicationContext
+	@Volatile private var running = false
+	// NIXANI: one id per start(). A single shared flag let the old poller carry on (running was true again) when onPause/onResume
+	// called stop() and start() quickly, so pollers piled up, each with its own Bluetooth profile proxy and receiver.
+	@Volatile private var runId = 0
+	private var thread: Thread? = null
+
+	fun start()
+	{
+		if(running)
+			return
+		running = true
+		val id = ++runId
+		thread = Thread({
+			try { loop(id) }
+			catch(e: Throwable) { try { log("DualSense Edge: input poller stopped: " + e.javaClass.simpleName + ": " + e.message) } catch(_: Throwable) {} }
+		}, "DualSenseEdgeInput").also { it.isDaemon = true; it.start() }
+	}
+
+	fun stop()
+	{
+		running = false
+		runId++
+		thread?.interrupt()
+		thread = null
+		onButtons(0)
+	}
+
+	private fun current(id: Int) = running && runId == id
+
+	private fun loop(id: Int)
+	{
+		var reader: DualSenseBluetoothInputReader? = null
+		var usbConnection: UsbDeviceConnection? = null
+		var usbInterface = -1
+		var lastBits = 0
+		var failures = 0
+		var loggedFirstReport = false
+		var loggedNoRead = false
+		var rawLogs = 0
+		val latencies = ArrayList<Long>()
+		var latencyLogged = false
+		var detected: String? = null
+		var lastStateKey: List<Any>? = null
+		var stateEmitted = false
+		fun clearState() { if(stateEmitted) { stateEmitted = false; lastStateKey = null; onState?.invoke(null) } }
+		var touchEmitted = false
+		fun clearTouch() { if(touchEmitted) { touchEmitted = false; onTouchpad?.invoke(null) } }
+		try
+		{
+			while(current(id))
+			{
+				val device = findEdge()
+				if(device == null)
+				{
+					if(detected != null)
+					{
+						log("DualSense Edge: disconnected")
+						detected = null
+						loggedFirstReport = false
+					}
+					if(lastBits != 0) { lastBits = 0; onButtons(0) }
+					clearState()
+					clearTouch()
+					sleep(2000)
+					continue
+				}
+				if(detected == null)
+				{
+					detected = device.name
+					log((if(DualSenseEdge.isEdge(device.vendorId, device.productId, device.name)) "DualSense Edge" else "DualSense") + ": detected '" + device.name + "' (vid 0x" + Integer.toHexString(device.vendorId) + ", pid 0x" + Integer.toHexString(device.productId) + ", input device " + device.id + ")")
+				}
+
+				var report: ByteArray? = null
+				var transport = "none"
+				val started = SystemClock.elapsedRealtime()
+				// Bluetooth first (the controller then also shows up as a Bluetooth HID device), USB otherwise.
+				if(reader == null)
+					reader = DualSenseBluetoothInputReader(appContext) { log(it) }
+				if(!reader.ready)
+					reader.start()
+				val bt = if(reader.ready) reader.connectedController("Edge") else null
+				if(bt != null)
+				{
+					transport = "Bluetooth"
+					report = reader.requestInputReport(bt, DualSenseEdge.REPORT_BT, 250L)
+				}
+				else
+				{
+					val usb = findUsbEdge()
+					if(usb != null)
+					{
+						val manager = appContext.getSystemService(Context.USB_SERVICE) as UsbManager
+						if(!manager.hasPermission(usb))
+						{
+							if(!loggedNoRead)
+							{
+								loggedNoRead = true
+								log("DualSense Edge: USB permission not granted yet; extra buttons can't be read over USB until it is (connect over Bluetooth, or allow USB access when asked)")
+							}
+						}
+						else
+						{
+							if(usbConnection == null)
+							{
+								usbConnection = manager.openDevice(usb)
+								usbInterface = (0 until usb.interfaceCount).map { usb.getInterface(it) }.firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_HID }?.id ?: 3
+							}
+							transport = "USB"
+							report = usbConnection?.let { readUsb(it, usbInterface) }
+						}
+					}
+					else if(!loggedNoRead)
+					{
+						loggedNoRead = true
+						log("DualSense Edge: no Bluetooth HID device and no USB device to read the extra buttons from")
+					}
+				}
+				val took = SystemClock.elapsedRealtime() - started
+
+				val bits = DualSenseEdge.parse(report, if(transport == "USB") DualSenseEdge.REPORT_USB else DualSenseEdge.REPORT_BT)
+				if(bits == null)
+				{
+					failures++
+					if(failures == 10)
+						log("DualSense Edge: 10 reads in a row without a usable input report (" + transport + "); the extra buttons are treated as released")
+					if(lastBits != 0) { lastBits = 0; onButtons(0) }
+					clearState()
+					clearTouch()
+					sleep(if(failures >= 10) 3000 else 100)
+					continue
+				}
+				failures = 0
+				loggedNoRead = false
+				if(!loggedFirstReport)
+				{
+					loggedFirstReport = true
+					log("DualSense Edge: first read over " + transport + ": " + DualSenseEdge.describe(report!!))
+				}
+				if(!latencyLogged)
+				{
+					latencies += took
+					if(latencies.size >= 20)
+					{
+						latencyLogged = true
+						log("DualSense Edge: input report read latency over " + transport + ": avg " + latencies.average().toInt() + " ms, max " + latencies.max() + " ms (20 reads)")
+					}
+				}
+				if(onState != null)
+				{
+					if(wantState())
+					{
+						val st = DualSenseEdge.parseState(report, if(transport == "USB") DualSenseEdge.REPORT_USB else DualSenseEdge.REPORT_BT)
+						if(st != null)
+						{
+							val key = listOf<Any>(st.buttons, st.l2State, st.r2State, st.leftX, st.leftY, st.rightX, st.rightY)
+							if(key != lastStateKey)
+							{
+								lastStateKey = key
+								stateEmitted = true
+								onState.invoke(st)
+							}
+						}
+					}
+					else
+						clearState()
+				}
+				if(onTouchpad != null)
+				{
+					val tp = DualSenseEdge.parseTouchpad(report, if(transport == "USB") DualSenseEdge.REPORT_USB else DualSenseEdge.REPORT_BT)
+					if(tp != null)
+					{
+						touchEmitted = true
+						onTouchpad.invoke(tp)
+					}
+				}
+				if(bits != lastBits)
+				{
+					if(rawLogs < RAW_LOG_LIMIT)
+					{
+						rawLogs++
+						log("DualSense Edge: " + DualSenseEdge.describe(report!!))
+					}
+					lastBits = bits
+					onButtons(bits)
+				}
+				sleep(POLL_MS)
+			}
+		}
+		finally
+		{
+			if(stateEmitted) runCatching { onState?.invoke(null) }
+			if(touchEmitted) runCatching { onTouchpad?.invoke(null) }
+			if(lastBits != 0) onButtons(0)
+			runCatching { reader?.close() }
+			runCatching { usbConnection?.close() }
+		}
+	}
+
+	private fun sleep(ms: Long)
+	{
+		try { Thread.sleep(ms) } catch(_: InterruptedException) {}
+	}
+
+	@SuppressLint("MissingPermission")
+	private fun readUsb(connection: UsbDeviceConnection, iface: Int): ByteArray?
+	{
+		val buf = ByteArray(64)
+		// HID class request GET_REPORT (0x01), report type Input (1) in the high byte, report id 1; device-to-host class/interface.
+		val n = connection.controlTransfer(0xA1, 0x01, (1 shl 8) or DualSenseEdge.REPORT_USB, iface, buf, buf.size, 100)
+		return if(n > 0) buf.copyOf(n) else null
+	}
+
+	private fun findUsbEdge(): UsbDevice? =
+		(appContext.getSystemService(Context.USB_SERVICE) as? UsbManager)?.deviceList?.values?.firstOrNull {
+			it.vendorId == DualSenseEdge.VENDOR_SONY && (it.productId == DualSenseEdge.PRODUCT_EDGE || (includePlainDualSense() && it.productId == DualSenseEdge.PRODUCT_DUALSENSE))
+		}
+
+	private fun findEdge(): InputDevice? = findEdgeDevice() ?: if(includePlainDualSense()) findDualSenseDevice() else null
+
+	companion object
+	{
+		const val POLL_MS = 15L
+		const val RAW_LOG_LIMIT = 12
+
+		/** Any connected DualSense (Edge or not) as an Android input device, or null. */
+		fun findDualSenseDevice(): InputDevice? =
+			InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.firstOrNull {
+				!it.isVirtual && DualSenseEdge.isDualSense(it.vendorId, it.productId, it.name) && it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD
+			}
+
+		/** The connected DualSense Edge as an Android input device, or null. */
+		fun findEdgeDevice(): InputDevice? =
+			InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.firstOrNull {
+				!it.isVirtual && DualSenseEdge.isEdge(it.vendorId, it.productId, it.name) && it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD
+			}
+	}
+}

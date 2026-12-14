@@ -14,16 +14,38 @@ typedef struct ANativeWindow ANativeWindow;
 typedef struct android_chiaki_video_decoder_t
 {
 	ChiakiLog *log;
-	ChiakiMutex codec_mutex;
-	AMediaCodec *codec;
+	ChiakiMutex codec_mutex; // guards codec, window, shutdown_output; held only for short calls, never while joining the output thread
+	ChiakiMutex lifecycle_mutex; // NIXANI v42: serializes set_surface / fini (a detach spans an unlocked join; nothing else may build or delete a codec meanwhile)
+	AMediaCodec *codec; // the codec the input path may use; set to NULL (under codec_mutex) BEFORE the codec is stopped and deleted
+	AMediaCodec *output_codec; // NIXANI v42: the codec the output thread uses (valid from thread creation until the thread was joined)
 	ANativeWindow *window;
 	uint64_t timestamp_cur;
 	ChiakiThread output_thread;
-	bool shutdown_output;
+	volatile bool shutdown_output;
+	uint64_t frames_decoded; // NIXANI: status overlay, output buffers with picture data (atomic)
+	uint64_t frames_submitted; // NIXANI: status overlay, frames handed to the decoder (atomic)
 	int32_t target_width;
 	int32_t target_height;
 	ChiakiCodec target_codec;
+	// NIXANI: Latency: statistics (output thread only, except submit_us/submit_pts which the input thread writes)
+	uint64_t submit_us[256];
+	uint64_t submit_pts[256];
+	uint32_t lat_us[1024];
+	uint32_t lat_count;
+	uint64_t lat_report_us;
+	uint32_t lat_dropped;
+	uint32_t lat_dropped_total;
+	uint32_t lat_total_frames;
+	// NIXANI v36: status overlay: the last reported decode latency (avg / p95, microseconds) and the decoded picture size (atomic)
+	uint32_t nixani_lat_avg_us;
+	uint32_t nixani_lat_p95_us;
+	int32_t nixani_out_width;
+	int32_t nixani_out_height;
 } AndroidChiakiVideoDecoder;
+
+/** NIXANI: "Low latency mode" (Settings): vendor decoder keys, late-frame dropping, audio buffer trimming. Default on. */
+void android_chiaki_set_low_latency(bool enabled);
+bool android_chiaki_low_latency(void);
 
 ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder, ChiakiLog *log, int32_t target_width, int32_t target_height, ChiakiCodec codec);
 void android_chiaki_video_decoder_fini(AndroidChiakiVideoDecoder *decoder);

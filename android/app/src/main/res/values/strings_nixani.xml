@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NIXANI: away-from-home Remote Play over PSN -->
+<resources>
+    <string name="nixani_psn_section_title">Away from home (PSN)</string>
+    <string name="nixani_psn_section_subtitle">Consoles on your PSN account, over the Internet</string>
+    <string name="nixani_psn_refresh">Refresh</string>
+    <string name="nixani_psn_sign_in_body">Sign in with PSN to see your consoles and play them from anywhere. If you signed in before this update, sign in again.</string>
+    <string name="nixani_psn_error">Could not load your PSN consoles: %s</string>
+    <string name="nixani_psn_no_consoles">No consoles found on your PSN account.</string>
+    <string name="nixani_psn_console_subtitle">%s · over the Internet</string>
+    <string name="nixani_psn_remote_play_off">Remote Play looks off on this console. Turn it on in the console\'s Remote Play settings.</string>
+    <string name="nixani_psn_play">Play over Internet</string>
+    <string name="nixani_psn_away_button">Play away from home (PSN)</string>
+    <string name="preferences_dualsense_fallback_key" translatable="false">dualsense_fallback</string>
+    <string name="preferences_fast_connect_key" translatable="false">fast_connect</string>
+    <string name="settings_section_connection">Connection</string>
+    <string name="preferences_low_latency_key" translatable="false">low_latency_mode</string>
+    <string name="preferences_low_latency_title">Low latency mode</string>
+    <string name="preferences_low_latency_summary">Cuts the delay between pressing a button and seeing the result: runs the video decoder in its fastest mode, skips a decoded frame when a newer one is already waiting, keeps buffered audio short and keeps a high-refresh screen at its highest matching refresh rate (uses a little more battery). Turn off if the picture stutters or audio crackles.</string>
+    <string name="preferences_bitrate_manual">%d kbps</string>
+    <string name="preferences_bitrate_auto_last">Auto (last: %d kbps)</string>
+    <string name="preferences_bitrate_auto_new">Auto (chosen when the stream starts)</string>
+    <string name="preferences_bitrate_chip_auto">Auto</string>
+    <string name="preferences_bitrate_chip_mbps">%d Mbps</string>
+    <string name="preferences_bitrate_custom">Custom (kbps)</string>
+    <string name="preferences_keyframe_loss_key" translatable="false">keyframe_on_loss</string>
+    <string name="preferences_keyframe_loss_title">Clear artifacts quickly</string>
+    <string name="preferences_keyframe_loss_summary">When a video frame is lost and cannot be repaired, asks the console for a fresh full frame and holds the last picture until it arrives (about a tenth of a second) instead of showing blocky smears. Applies to the next stream.</string>
+    <string name="preferences_fast_connect_title">Fast connect</string>
+    <string name="preferences_fast_connect_summary">Connects sooner: prepares PSN sign-in and server lists when the app opens, skips router (UPnP) discovery on mobile data and on networks without one, reuses connections to Sony and shortens the waits. Also tunes the stream: lets the console lower the bitrate when packets are lost, keeps Wi-Fi in low-latency mode while streaming. Turn off if connecting or streaming gets less reliable.</string>
+    <string name="preferences_dualsense_fallback_title">DualSense fallback (USB / vibration)</string>
+    <string name="preferences_dualsense_fallback_summary">If triggers cannot be sent over Bluetooth, try a USB cable, then the controller’s vibration motors for haptics. Needs adaptive triggers enabled.</string>
+    <string name="preferences_dualsense_intensity_key" translatable="false">dualsense_intensity</string>
+    <string name="preferences_dualsense_intensity_title">Rumble and haptics intensity</string>
+    <string name="preferences_dualsense_intensity_low">Low</string>
+    <string name="preferences_dualsense_intensity_medium">Medium</string>
+    <string name="preferences_dualsense_intensity_high">High (default)</string>
+    <string name="preferences_dualsense_intensity_max">Max</string>
+    <string name="preferences_dualsense_haptics_boost_key" translatable="false">dualsense_haptics_boost</string>
+    <string name="preferences_dualsense_haptics_boost_title">Rumble from haptics</string>
+    <string name="preferences_dualsense_haptics_boost_summary">With HD haptics, adds a short low-frequency thump on hits, shots and impacts only; quiet haptics add nothing. 0 means off.</string>
+    <string name="stream_lightbar_toggle">Lightbar</string>
+    <string name="stream_lightbar_title">Controller lightbar</string>
+    <string name="stream_lightbar_current">Current colour: %1$s</string>
+    <string name="stream_lightbar_source_override">Your colour (override)</string>
+    <string name="stream_lightbar_source_game">Game colour</string>
+    <string name="stream_lightbar_game_color">Colour set by the game</string>
+    <string name="stream_lightbar_game_unknown">not received yet</string>
+    <string name="stream_lightbar_controller">Controller: %1$s</string>
+    <string name="stream_lightbar_use_game">Use game colour</string>
+    <string name="stream_lightbar_presets">Presets</string>
+    <string name="stream_lightbar_hue">Hue</string>
+    <string name="stream_lightbar_brightness">Brightness</string>
+</resources>

@@ -74,6 +74,10 @@ object OutputReportBuilder
 	const val ENABLE_RIGHT_TRIGGER = 0x04
 	const val ENABLE_LEFT_TRIGGER = 0x08
 	const val ENABLE_HAPTICS_SELECT = 0x02
+	// NIXANI lightbar: offsets in the common block (hid-playstation dualsense_output_report_common, SDL DS5EffectsState_t):
+	// enable bits 2 (ucEnableBits2) bit 0x04 = lightbar control enable, RGB at 44..46.
+	const val ENABLE_LIGHTBAR = 0x04
+	const val OFFSET_LIGHTBAR_RED = 44
 	const val ENABLE_COMPATIBLE_VIBRATION_2 = 0x04
 
 	const val REPORT_ID_BT = 0x31
@@ -109,7 +113,7 @@ object OutputReportBuilder
 	 * motores en los offsets 2 (derecho) y 3 (izquierdo); hid-playstation hace lo mismo con `use_vibration_v2`.
 	 * Los DualSense con firmware anterior usarían `ucEnableBits1 |= 0x01` y la mitad de fuerza; no se soportan.
 	 */
-	fun outputBluetooth(left: TriggerEffect?, right: TriggerEffect?, rumble: Int?, sequence: Int = 0): ByteArray
+	fun outputBluetooth(left: TriggerEffect?, right: TriggerEffect?, rumble: Int?, sequence: Int = 0, rumbleRight: Int? = null): ByteArray
 	{
 		val report = ByteArray(BT_REPORT_SIZE)
 		report[0] = REPORT_ID_BT.toByte()
@@ -118,11 +122,14 @@ object OutputReportBuilder
 		fillTriggers(report, 3, left, right)
 		if(rumble != null)
 		{
-			val strength = rumble.coerceIn(0, 255).toByte()
+			// NIXANI: left = heavy (low-frequency) motor, right = light (high-frequency) motor; null right = same as left.
 			report[3 + OFFSET_ENABLE_BITS_1] = (report[3 + OFFSET_ENABLE_BITS_1].toInt() or ENABLE_HAPTICS_SELECT).toByte()
-			report[3 + OFFSET_MOTOR_RIGHT] = strength
-			report[3 + OFFSET_MOTOR_LEFT] = strength
+			report[3 + OFFSET_MOTOR_RIGHT] = (rumbleRight ?: rumble).coerceIn(0, 255).toByte()
+			report[3 + OFFSET_MOTOR_LEFT] = rumble.coerceIn(0, 255).toByte()
 			report[3 + OFFSET_ENABLE_BITS_3] = ENABLE_COMPATIBLE_VIBRATION_2.toByte()
+			// NIXANI: "power level" enable bit with the level byte left at 0 = no motor power reduction (the controller
+			// otherwise keeps its default, which trims the motors when triggers are active). Same bit as hapticsStateBluetooth.
+			report[3 + OFFSET_ENABLE_BITS_2] = (report[3 + OFFSET_ENABLE_BITS_2].toInt() or ENABLE_MOTOR_POWER).toByte()
 		}
 		val crc = java.util.zip.CRC32()
 		crc.update(BT_CRC_SEED)
@@ -209,6 +216,43 @@ object OutputReportBuilder
 		report[2] = BT_TAG.toByte()
 		report[3 + OFFSET_ENABLE_BITS_2] = (ENABLE_HAPTIC_LOW_PASS or ENABLE_MOTOR_POWER).toByte()
 		return withCrc(report)
+	}
+
+	/** NIXANI: writes the lightbar colour (0xRRGGBB) into a report whose common block starts at [commonStart] (1 USB, 3 BT). */
+	fun putLightbar(report: ByteArray, commonStart: Int, rgb: Int)
+	{
+		report[commonStart + OFFSET_ENABLE_BITS_2] = (report[commonStart + OFFSET_ENABLE_BITS_2].toInt() or ENABLE_LIGHTBAR).toByte()
+		report[commonStart + OFFSET_LIGHTBAR_RED] = ((rgb shr 16) and 0xff).toByte()
+		report[commonStart + OFFSET_LIGHTBAR_RED + 1] = ((rgb shr 8) and 0xff).toByte()
+		report[commonStart + OFFSET_LIGHTBAR_RED + 2] = (rgb and 0xff).toByte()
+	}
+
+	/** NIXANI: USB report 0x02 that only sets the lightbar (63 bytes). */
+	fun lightbarUsb(rgb: Int): ByteArray
+	{
+		val report = ByteArray(USB_REPORT_SIZE)
+		report[0] = REPORT_ID_USB.toByte()
+		putLightbar(report, 1, rgb)
+		return report
+	}
+
+	/** NIXANI: Bluetooth report 0x31 that only sets the lightbar (78 bytes, tag 0x10, CRC32 with seed 0xA2). */
+	fun lightbarBluetooth(rgb: Int, sequence: Int = 0): ByteArray
+	{
+		val report = ByteArray(BT_REPORT_SIZE)
+		report[0] = REPORT_ID_BT.toByte()
+		report[1] = ((sequence and 0x0f) shl 4).toByte()
+		report[2] = BT_TAG.toByte()
+		putLightbar(report, 3, rgb)
+		return withCrc(report)
+	}
+
+	/** NIXANI: adds the lightbar to an existing Bluetooth 0x31 report and recomputes its CRC. */
+	fun withLightbarBluetooth(report: ByteArray, rgb: Int): ByteArray
+	{
+		val out = report.copyOf()
+		putLightbar(out, 3, rgb)
+		return withCrc(out)
 	}
 
 	private fun withCrc(report: ByteArray): ByteArray

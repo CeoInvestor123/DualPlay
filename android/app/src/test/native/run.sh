@@ -1,0 +1,14 @@
+#!/bin/bash
+# Host regression test for video-decoder.c surface detach/attach (pause crash). No device needed; needs gcc with AddressSanitizer.
+# Usage: run.sh [video-decoder source dir]   (the chiaki lib is taken from the repo, or from the main checkout when run in a worktree)
+set -e
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SRC="$1"; [ -n "$SRC" ] || SRC="$HERE/../../main/cpp"
+LIB="$HERE/../../../../../lib"
+[ -d "$LIB/include" ] || LIB=/workspace/nixani-dualplay/DualPlay/lib
+OUT="$(mktemp -d)"
+gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wno-unused-function \
+  -I"$HERE/stubs" -I"$SRC" -I"$LIB/include" \
+  "$HERE/video_decoder_race_test.c" "$SRC/video-decoder.c" "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" \
+  -o "$OUT/race_test" -lpthread
+"$OUT/race_test"

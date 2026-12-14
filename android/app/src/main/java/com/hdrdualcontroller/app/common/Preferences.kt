@@ -97,6 +97,36 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean(motionEnabledKey, true)
 		set(value) { sharedPreferences.edit().putBoolean(motionEnabledKey, value).apply() }
 
+	// NIXANI: status overlay during a stream (STATUS button in the stream panel).
+	var statusOverlayEnabled
+		get() = sharedPreferences.getBoolean("stream_status_overlay", false)
+		set(value) { sharedPreferences.edit().putBoolean("stream_status_overlay", value).apply() }
+
+	// NIXANI v37: auto-pause (phone call, controller disconnected) and whether it taps OPTIONS so the game pauses too; both default on
+	var autoPause
+		get() = sharedPreferences.getBoolean("auto_pause", true)
+		set(value) { sharedPreferences.edit().putBoolean("auto_pause", value).apply() }
+	var pauseWithOptions
+		get() = sharedPreferences.getBoolean("auto_pause_options", true)
+		set(value) { sharedPreferences.edit().putBoolean("auto_pause_options", value).apply() }
+	/** The Phone permission (call state) was asked for once from a stream; it is not asked again on every stream. */
+	var autoPausePermissionAsked
+		get() = sharedPreferences.getBoolean("auto_pause_perm_asked", false)
+		set(value) { sharedPreferences.edit().putBoolean("auto_pause_perm_asked", value).apply() }
+
+	// NIXANI v36: performance stats in the status overlay (default on)
+	var statusPerformanceEnabled
+		get() = sharedPreferences.getBoolean("status_overlay_performance", true)
+		set(value) { sharedPreferences.edit().putBoolean("status_overlay_performance", value).apply() }
+
+	// NIXANI v26: size of the status overlay (0 small, 1 medium, 2 large) and its corner (0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left).
+	var statusOverlaySize
+		get() = sharedPreferences.getInt("stream_status_size", 1).coerceIn(0, 2)
+		set(value) { sharedPreferences.edit().putInt("stream_status_size", value.coerceIn(0, 2)).apply() }
+	var statusOverlayCorner
+		get() = sharedPreferences.getInt("stream_status_corner", 0).coerceIn(0, 3)
+		set(value) { sharedPreferences.edit().putInt("stream_status_corner", value.coerceIn(0, 3)).apply() }
+
 	val buttonHapticEnabledKey get() = resources.getString(R.string.preferences_button_haptic_enabled_key)
 	var buttonHapticEnabled
 		get() = sharedPreferences.getBoolean(buttonHapticEnabledKey, true)
@@ -109,6 +139,68 @@ class Preferences(context: Context)
 		set(value) { sharedPreferences.edit().putBoolean(dualsenseFeaturesKey, value).apply() }
 
 	// DUALPLAY: háptica HD por Bluetooth (experimental). Sin esto, el rumble se emula con la fuerza media de la háptica.
+	// NIXANI: when Bluetooth output reports can't reach the DualSense, try USB and then vibration motors.
+	// NIXANI: "rumble from haptics": low-frequency boost that follows the HD haptics envelope (on by default).
+	// NIXANI (v29): now a 0..100 % amount, default 20 % (v27/v28 had an on/off switch that defaulted on and felt like constant rumbling).
+	val dualsenseHapticsBoostPercentKey get() = resources.getString(R.string.preferences_dualsense_haptics_boost_percent_key)
+	var dualsenseHapticsBoostPercent
+		get() = sharedPreferences.getInt(dualsenseHapticsBoostPercentKey, 20).coerceIn(0, 100)
+		set(value) { sharedPreferences.edit().putInt(dualsenseHapticsBoostPercentKey, value.coerceIn(0, 100)).apply() }
+
+	// NIXANI: adaptive trigger strength (0..200 %, L2 and R2) and "follow the PS5's Vibration / Trigger Intensity" (see TriggerTuning).
+	val triggerStrengthKey get() = resources.getString(R.string.preferences_trigger_strength_key)
+	var triggerStrengthPercent
+		get() = sharedPreferences.getInt(triggerStrengthKey, 100).coerceIn(0, 200)
+		set(value) { sharedPreferences.edit().putInt(triggerStrengthKey, value.coerceIn(0, 200)).apply() }
+
+	val triggerFollowPs5Key get() = resources.getString(R.string.preferences_trigger_follow_ps5_key)
+	var triggerFollowPs5
+		get() = sharedPreferences.getBoolean(triggerFollowPs5Key, true)
+		set(value) { sharedPreferences.edit().putBoolean(triggerFollowPs5Key, value).apply() }
+
+	val dualsenseFallbackKey get() = resources.getString(R.string.preferences_dualsense_fallback_key)
+	var dualsenseFallback
+		get() = sharedPreferences.getBoolean(dualsenseFallbackKey, true)
+		set(value) { sharedPreferences.edit().putBoolean(dualsenseFallbackKey, value).apply() }
+
+	// NIXANI: Fast connect (on by default): overlapped/cached PSN steps, prewarm when the app opens, shorter RTT probe.
+	val fastConnectKey get() = resources.getString(R.string.preferences_fast_connect_key)
+	var fastConnect
+		get() = sharedPreferences.getBoolean(fastConnectKey, true)
+		set(value) { sharedPreferences.edit().putBoolean(fastConnectKey, value).apply() }
+	// NIXANI: Low latency mode (on by default): decoder vendor keys, late-frame dropping, audio trimming, display refresh multiple.
+	// NIXANI v34: keep the stream running in the background / picture-in-picture
+	val keepBackgroundKey get() = resources.getString(R.string.preferences_keep_background_key)
+	var keepBackground
+		get() = sharedPreferences.getBoolean(keepBackgroundKey, true)
+		set(value) { sharedPreferences.edit().putBoolean(keepBackgroundKey, value).apply() }
+	val pictureInPictureKey get() = resources.getString(R.string.preferences_pip_key)
+	var pictureInPicture
+		get() = sharedPreferences.getBoolean(pictureInPictureKey, true)
+		set(value) { sharedPreferences.edit().putBoolean(pictureInPictureKey, value).apply() }
+	val dimPhoneScreenKey get() = resources.getString(R.string.preferences_dim_phone_key)
+	var dimPhoneScreen
+		get() = sharedPreferences.getBoolean(dimPhoneScreenKey, false)
+		set(value) { sharedPreferences.edit().putBoolean(dimPhoneScreenKey, value).apply() }
+	var notificationPermissionAsked
+		get() = sharedPreferences.getBoolean("notification_permission_asked", false)
+		set(value) { sharedPreferences.edit().putBoolean("notification_permission_asked", value).apply() }
+
+	// NIXANI v37: keyframe request when a frame is lost (clears blocky artifacts faster)
+	val keyframeOnLossKey get() = resources.getString(R.string.preferences_keyframe_loss_key)
+	var keyframeOnLoss
+		get() = sharedPreferences.getBoolean(keyframeOnLossKey, true)
+		set(value) { sharedPreferences.edit().putBoolean(keyframeOnLossKey, value).apply() }
+	val lowLatencyKey get() = resources.getString(R.string.preferences_low_latency_key)
+	var lowLatency
+		get() = sharedPreferences.getBoolean(lowLatencyKey, true)
+		set(value) { sharedPreferences.edit().putBoolean(lowLatencyKey, value).apply() }
+	// NIXANI: rumble / haptics intensity (FeedbackIntensity id: 0 low, 1 medium, 2 high, 3 max).
+	val dualsenseIntensityKey get() = resources.getString(R.string.preferences_dualsense_intensity_key)
+	var dualsenseIntensity
+		get() = sharedPreferences.getInt(dualsenseIntensityKey, 2).coerceIn(0, 3)
+		set(value) { sharedPreferences.edit().putInt(dualsenseIntensityKey, value.coerceIn(0, 3)).apply() }
+
 	val hdHapticsKey get() = resources.getString(R.string.preferences_hd_haptics_key)
 	var hdHaptics
 		get() = sharedPreferences.getBoolean(hdHapticsKey, false)
@@ -137,6 +229,18 @@ class Preferences(context: Context)
 	var buttonRemap: String
 		get() = sharedPreferences.getString(buttonRemapKey, "") ?: ""
 		set(value) { sharedPreferences.edit().putString(buttonRemapKey, value).apply() }
+
+	// NIXANI v28: button mapping per controller layout (PLAYSTATION, XBOX, SWITCH, OTHER); see input/ControllerProfile.kt.
+	/** Layout chosen in Settings for when no controller is connected ("" = none chosen). */
+	var controllerLayout: String
+		get() = sharedPreferences.getString("controller_layout", "") ?: ""
+		set(value) { sharedPreferences.edit().putString("controller_layout", value).apply() }
+
+	fun controllerProfile(layout: com.hdrdualcontroller.app.input.ControllerLayout): String =
+		sharedPreferences.getString("controller_profile_" + layout.name.lowercase(), "") ?: ""
+
+	fun setControllerProfile(layout: com.hdrdualcontroller.app.input.ControllerLayout, value: String) =
+		sharedPreferences.edit().putString("controller_profile_" + layout.name.lowercase(), value).apply()
 
 	// DUALPLAY: ganancia digital del micrófono del teléfono en % (100 = sin cambios).
 	val micGainKey get() = resources.getString(R.string.preferences_mic_gain_key)
@@ -174,6 +278,19 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getInt(bitrateKey, 0).let { if(it == 0) null else validateBitrate(it) }
 		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).apply() }
 	val bitrateAuto get() = videoProfileDefaultBitrate.bitrate
+	// NIXANI: the bitrate Auto chose for the last session (shown in Settings)
+	/** NIXANI v39: Settings "Home upload speed (Mbps)", empty = not set. */
+	var homeUploadMbps: Double?
+		get() = sharedPreferences.getString("home_upload_mbps", "")?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it > 0.0 }
+		set(value) { sharedPreferences.edit().putString("home_upload_mbps", if(value != null && value > 0.0) String.format(java.util.Locale.US, "%.1f", value).removeSuffix(".0") else "").apply() }
+	var homeUploadText: String
+		get() = sharedPreferences.getString("home_upload_mbps", "") ?: ""
+		set(value) { sharedPreferences.edit().putString("home_upload_mbps", value.trim()).apply() }
+
+	val bitrateAutoLastKey = "nixani_bitrate_auto_last"
+	var bitrateAutoLast: Int
+		get() = sharedPreferences.getInt(bitrateAutoLastKey, 0)
+		set(value) { sharedPreferences.edit().putInt(bitrateAutoLastKey, value).apply() }
 	private val _bitrateAutoFlow by lazy { MutableStateFlow(bitrateAuto) }
 	val bitrateAutoFlow: StateFlow<Int> get() = _bitrateAutoFlow.asStateFlow()
 

@@ -1,0 +1,119 @@
+package com.hdrdualcontroller.app.stream
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BitrateAutoLogicTest
+{
+	private fun inputs(
+		away: Boolean = false, transport: AutoTransport = AutoTransport.WIFI, link: Int? = 866, rssi: Int? = -50, freq: Int? = 5180,
+		h: Int = 1080, fps: Int = 60, history: AutoHistory? = null
+	) = AutoInputs(away, transport, link, rssi, freq, h * 16 / 9, h, fps, history)
+
+	private fun hist(level: Int, dur: Int = 300, loss: Double = 0.0, lost: Double = 0.0, peak: Int = level, rtt: Int = 10) =
+		AutoHistory(level, dur, loss, lost, peak, rtt)
+
+	@Test fun ceilings()
+	{
+		assertEquals(30000, BitrateAutoLogic.ceilingKbps(1920, 1080, 60))
+		assertEquals(21000, BitrateAutoLogic.ceilingKbps(1920, 1080, 30))
+		assertEquals(15000, BitrateAutoLogic.ceilingKbps(1280, 720, 60))
+	}
+
+	@Test fun localStrongWifiStartsHighAndStepsUpToTheCeiling()
+	{
+		val first = BitrateAutoLogic.decide(inputs())
+		assertEquals(25000, first.kbps)
+		val second = BitrateAutoLogic.decide(inputs(history = hist(first.kbps)))
+		assertEquals(30000, second.kbps)
+		val third = BitrateAutoLogic.decide(inputs(history = hist(second.kbps)))
+		assertEquals(30000, third.kbps)
+		val capped = BitrateAutoLogic.decide(inputs(history = hist(30000)))
+		assertEquals(30000, capped.kbps) // never above the strong-link cap
+	}
+
+	@Test fun ethernetCanReachTheCeiling()
+	{
+		assertEquals(30000, BitrateAutoLogic.decide(inputs(transport = AutoTransport.ETHERNET, link = null, rssi = null, history = hist(28000))).kbps)
+	}
+
+	@Test fun weakOrSlowWifiIsLimited()
+	{
+		assertTrue(BitrateAutoLogic.decide(inputs(link = 150, rssi = -72, history = hist(30000))).kbps <= 15000)
+		assertTrue(BitrateAutoLogic.decide(inputs(freq = 2437, link = 144, rssi = -55, history = hist(30000))).kbps <= 12000)
+	}
+
+	private fun awayInputs(history: AutoHistory? = null, upload: Double? = null, target: Int = 0, learned: Int? = null) =
+		AutoInputs(true, AutoTransport.WIFI, 866, -50, 5180, 1920, 1080, 60, history, upload, target, learned)
+
+	@Test fun awayFirstSessionStartsAt8Mbps()
+	{
+		assertEquals(8000, BitrateAutoLogic.decide(awayInputs()).kbps)
+	}
+
+	@Test fun awayUsesTheLearnedEstimate()
+	{
+		assertEquals(12000, BitrateAutoLogic.decide(awayInputs(learned = 12000)).kbps)
+		assertEquals(3000, BitrateAutoLogic.decide(awayInputs(learned = 1000)).kbps)
+	}
+
+	@Test fun homeUploadCapsAwayStartAndMaximum()
+	{
+		assertEquals(8000, BitrateAutoLogic.decide(awayInputs(upload = 11.8)).kbps) // first session 8 Mbps is below the 8260 cap
+		assertEquals(8260, BitrateAutoLogic.decide(awayInputs(upload = 11.8, learned = 15000)).kbps) // 70% of 11.8 Mbps
+	}
+
+	@Test fun awayClampedToConsoleTargetWhenItFell()
+	{
+		assertEquals(6354, BitrateAutoLogic.decide(awayInputs(history = hist(10000), target = 6354, learned = 10000)).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(awayInputs(history = hist(10000), target = 12000, learned = 10000)).kbps)
+	}
+
+	@Test fun learnAwayCleanStepsUpByAtMost2Point5Mbps()
+	{
+		assertEquals(9000, BitrateAutoLogic.learnAway(8000, 10000, 1.0, 0, AutoVerdict.GOOD, 300).first) // 0.9 x 10000
+		assertEquals(10500, BitrateAutoLogic.learnAway(8000, 20000, 1.0, 0, AutoVerdict.GOOD, 300).first) // limited to +2500
+	}
+
+	@Test fun learnAwayBadSessionUses80PercentOfRequested()
+	{
+		assertEquals(8000, BitrateAutoLogic.learnAway(10000, 9000, 25.0, 0, AutoVerdict.NEUTRAL, 300).first)
+		assertEquals(8000, BitrateAutoLogic.learnAway(10000, 9000, 1.0, 9, AutoVerdict.NEUTRAL, 300).first)
+		assertEquals(3000, BitrateAutoLogic.learnAway(3000, 9000, 25.0, 0, AutoVerdict.NEUTRAL, 300).first) // floor 3 Mbps
+	}
+
+	@Test fun learnAwayNeutralKeepsRequestedUnlessDeliveredIsLower()
+	{
+		assertEquals(10000, BitrateAutoLogic.learnAway(10000, 12000, 8.0, 0, AutoVerdict.NEUTRAL, 300).first)
+		assertEquals(5400, BitrateAutoLogic.learnAway(10000, 6000, 8.0, 0, AutoVerdict.NEUTRAL, 300).first)
+		assertEquals(10000, BitrateAutoLogic.learnAway(10000, 20000, 0.0, 0, AutoVerdict.GOOD, 20).first) // too short
+	}
+
+	@Test fun lossGoesDownAndFecFailuresToo()
+	{
+		assertEquals(8000, BitrateAutoLogic.decide(inputs(away = true, history = hist(10000, loss = 3.0))).kbps) // away: no learned value yet, starts at 8 Mbps
+		assertEquals(15000, BitrateAutoLogic.decide(inputs(history = hist(20000, lost = 40.0))).kbps)
+	}
+
+	@Test fun neverBelowFloorOrAboveAbsoluteMax()
+	{
+		val low = BitrateAutoLogic.decide(inputs(away = true, history = hist(3000, loss = 10.0)))
+		assertTrue(low.kbps >= BitrateAutoLogic.floorKbps(1920, 1080, 60))
+		assertTrue(BitrateAutoLogic.decide(inputs(transport = AutoTransport.ETHERNET, history = hist(49000))).kbps <= BitrateAutoLogic.MAX_KBPS)
+	}
+
+	@Test fun accumulatorSummarises()
+	{
+		val a = SessionQualityAccumulator(10000, 0)
+		a.add(5000, 0.2, 9000.0, 0, 12.0)
+		a.add(10000, 0.6, 12000.0, 3, 14.0)
+		a.add(65000, 0.4, 8000.0, 4, 14.0)
+		assertEquals(65, a.durationSec)
+		assertEquals(0.4, a.avgLoss, 0.001)
+		assertEquals(12000, a.peakKbps)
+		assertEquals(4L, a.lostFrames)
+		assertEquals(14, a.rttMs)
+		assertEquals(AutoVerdict.GOOD, BitrateAutoLogic.verdict(a.toHistory(), false))
+	}
+}

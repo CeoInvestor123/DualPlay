@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,7 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +69,15 @@ import com.hdrdualcontroller.app.common.getDatabase
 import com.hdrdualcontroller.app.lib.ConnectInfo
 import com.hdrdualcontroller.app.lib.DiscoveryHost
 import com.hdrdualcontroller.app.main.MainViewModel
+import com.hdrdualcontroller.app.psn.PsnDiag
+import com.hdrdualcontroller.app.psn.PsnRemote
+import com.hdrdualcontroller.app.psn.PsnRemoteConsole
+import com.hdrdualcontroller.app.psn.PinlessRegistration
+import com.hdrdualcontroller.app.psn.PsnAutoRegister
+import com.hdrdualcontroller.app.stream.Ps4Caps
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.hdrdualcontroller.app.stream.HdrSupport
 import com.hdrdualcontroller.app.stream.StreamActivity
 import com.hdrdualcontroller.app.ui.AppScaffold
@@ -91,17 +104,22 @@ private fun DisplayHost.status() = when
 	else -> ConsoleStatus.MANUAL
 }
 
+
 @Composable
 fun MainScreen(
 	onOpenSettings: () -> Unit,
 	onAddManual: () -> Unit,
 	onRegister: () -> Unit,
 	onRegisterHost: (host: String, assignManualHostId: Long?) -> Unit,
-	onEditManual: (manualHostId: Long) -> Unit
+	onEditManual: (manualHostId: Long) -> Unit,
+	onPsnLogin: () -> Unit = {}
 )
 {
 	val context = LocalContext.current
+	val scope = rememberCoroutineScope()
 	val viewModel: MainViewModel = viewModel(factory = viewModelFactory { MainViewModel(getDatabase(context), Preferences(context)) })
+	// NIXANI: Fast connect: get PSN ready (CA file, token, STUN lists) while the console list is on screen.
+	LaunchedEffect(Unit) { withContext(Dispatchers.IO) { runCatching { PsnRemote.prewarm(context) } } }
 
 	// El descubrimiento solo corre mientras la pantalla está visible.
 	LifecycleStartEffect(viewModel) {
@@ -111,20 +129,78 @@ fun MainScreen(
 
 	val hosts by viewModel.displayHosts.observeAsState(emptyList())
 	val discoveryActive by viewModel.discoveryActive.observeAsState(false)
+	// NIXANI: DualSense card (battery, charging, headphone jack) at the bottom of the console list.
+	val dualSenseCard = rememberDualSenseCardState()
 
 	var fabExpanded by rememberSaveable { mutableStateOf(false) }
 	var hostToDelete by remember { mutableStateOf<ManualDisplayHost?>(null) }
 
 	BackHandler(enabled = fabExpanded) { fabExpanded = false }
 
+	// NIXANI: away-from-home consoles from the PSN account.
+	var psnSignedIn by remember { mutableStateOf(false) }
+	var psnLoading by remember { mutableStateOf(false) }
+	var psnError by remember { mutableStateOf<String?>(null) }
+	var psnConsoles by remember { mutableStateOf<List<PsnRemoteConsole>>(emptyList()) }
+	var psnRequested by rememberSaveable { mutableStateOf(false) }
+
+	fun refreshPsn()
+	{
+		if(psnLoading)
+			return
+		psnLoading = true
+		psnError = null
+		scope.launch {
+			// NIXANI: diagnostic build: publish the log from earlier runs and run the network self test once per launch.
+			withContext(Dispatchers.IO) { PsnDiag.init(context); PsnDiag.publish(context) }
+			scope.launch(Dispatchers.IO) { PsnDiag.selfTest(context) }
+			val signedIn = withContext(Dispatchers.IO) { PsnRemote.isSignedIn(context) }
+			psnSignedIn = signedIn
+			if(signedIn)
+			{
+				val result = withContext(Dispatchers.IO) { runCatching { PsnRemote.listConsoles(context) } }
+				result.onSuccess { psnConsoles = it }
+					.onFailure {
+						if(it is PsnRemote.NotSignedInException) psnSignedIn = false
+						psnError = it.message ?: it.javaClass.simpleName
+					}
+			}
+			psnLoading = false
+		}
+	}
+
+	LaunchedEffect(Unit) { refreshPsn() }
+
+	fun connectRemote(console: PsnRemoteConsole)
+	{
+		val requested = Preferences(context).videoProfile
+		var profile = HdrSupport.adjust(context, requested)
+		if(profile.codec != requested.codec)
+			Toast.makeText(context, R.string.stream_hdr_unavailable, Toast.LENGTH_LONG).show()
+		// NIXANI: Auto bitrate (Settings > Bitrate): chosen from the link and the previous session on this network; a bitrate
+		// set by hand is used unchanged.
+		profile = com.hdrdualcontroller.app.stream.BitrateAuto.apply(context, profile, away = true)
+		if(!console.isPS5) // NIXANI v40: PS4 over PSN: H264, 1080p, 60 fps, 15 Mbps
+			profile = Ps4Caps.apply(profile)
+		// registKey/morning are not used for PSN connections (chiaki registers over RUDP), so they stay zero.
+		val connectInfo = ConnectInfo(console.isPS5, "PSN", ByteArray(0x10), ByteArray(0x10), profile, Preferences(context).dualsenseFeatures,
+			Preferences(context).dualsenseFeatures && Preferences(context).hdHaptics, psnDuid = console.duid)
+		context.startActivity(Intent(context, StreamActivity::class.java)
+			.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
+			.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, console.name))
+	}
+
 	fun connect(host: DisplayHost)
 	{
 		val registeredHost = host.registeredHost ?: return
 		val requested = Preferences(context).videoProfile
 		// DUALPLAY: si se pidió HDR y el teléfono no puede, se baja a HEVC SDR y se avisa.
-		val profile = HdrSupport.adjust(context, requested)
+		var profile = HdrSupport.adjust(context, requested)
 		if(profile.codec != requested.codec)
 			Toast.makeText(context, R.string.stream_hdr_unavailable, Toast.LENGTH_LONG).show()
+		profile = com.hdrdualcontroller.app.stream.BitrateAuto.apply(context, profile, away = false) // NIXANI: Auto bitrate
+		if(!host.isPS5) // NIXANI v40
+			profile = Ps4Caps.apply(profile)
 		val connectInfo = ConnectInfo(host.isPS5, host.host, registeredHost.rpRegistKey, registeredHost.rpKey, profile, Preferences(context).dualsenseFeatures,
 			Preferences(context).dualsenseFeatures && Preferences(context).hdHaptics)
 		context.startActivity(Intent(context, StreamActivity::class.java)
@@ -143,6 +219,39 @@ fun MainScreen(
 	fun register(host: DisplayHost)
 		= onRegisterHost(host.host, (host as? ManualDisplayHost)?.manualHost?.id)
 
+	// NIXANI v40: automatic (PIN-less) registration through PSN for a discovered console that matches the PSN list.
+	var autoRegistName by remember { mutableStateOf<String?>(null) }
+	var autoRegistMessage by remember { mutableStateOf<String?>(null) }
+
+	fun autoRegisterTarget(host: DisplayHost): PsnRemoteConsole?
+	{
+		if(!psnSignedIn || host !is DiscoveredDisplayHost || host.isRegistered)
+			return null
+		return PinlessRegistration.findMatch(host.name, host.isPS5, psnConsoles)
+	}
+
+	fun autoRegister(host: DiscoveredDisplayHost, console: PsnRemoteConsole)
+	{
+		if(autoRegistName != null)
+			return
+		val name = host.name ?: host.host
+		autoRegistName = name
+		scope.launch {
+			val result = withContext(Dispatchers.IO) {
+				PsnAutoRegister.run(context, console, host.name, host.discoveredHost.hostId, host.isPS5)
+			}
+			autoRegistName = null
+			autoRegistMessage = when(result)
+			{
+				is PsnAutoRegister.Result.Saved -> context.getString(R.string.ps4pinless_success, result.nickname)
+				is PsnAutoRegister.Result.NotMainPs4 -> context.getString(R.string.ps4pinless_not_main_ps4, result.nickname)
+				is PsnAutoRegister.Result.WrongConsole -> context.getString(R.string.ps4pinless_wrong_console)
+				is PsnAutoRegister.Result.NotSignedIn -> context.getString(R.string.ps4pinless_not_signed_in)
+				is PsnAutoRegister.Result.Failed -> context.getString(R.string.ps4pinless_failed, result.reason)
+			}
+		}
+	}
+
 	AppScaffold(
 		title = stringResource(R.string.app_name),
 		actions = {
@@ -156,37 +265,83 @@ fun MainScreen(
 			}
 		},
 		floatingActionButton = {
+			// NIXANI: lift the Add button above the DualSense card.
+			Box(Modifier.padding(bottom = DualSenseCardHeight + 20.dp)) {
 			if(hosts.isNotEmpty())
 				AddConsoleMenu(
 					expanded = fabExpanded,
 					onToggle = { fabExpanded = !fabExpanded },
 					onAddManual = { fabExpanded = false; onAddManual() },
 					onRegister = { fabExpanded = false; onRegister() })
+			}
 		}
 	) { padding ->
 		Box(Modifier.fillMaxSize().padding(padding))
 		{
-			if(hosts.isEmpty())
-				EmptyState(discoveryActive, onRegister = onRegister, onAddManual = onAddManual)
+			if(hosts.isEmpty() && !psnRequested && psnConsoles.isEmpty())
+				EmptyState(discoveryActive, onRegister = onRegister, onAddManual = onAddManual,
+					onAwayFromHome = { psnRequested = true; if(psnSignedIn) refreshPsn() else onPsnLogin() })
 			else
 				LazyColumn(
-					contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
+					contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp + DualSenseCardHeight + 20.dp),
 					verticalArrangement = Arrangement.spacedBy(12.dp)
 				) {
 					items(hosts) { host ->
+						val autoTarget = autoRegisterTarget(host)
 						HostCard(
 							host = host,
 							onPlay = { connect(host) },
 							onWakeup = { wakeup(host) },
 							onRegister = { register(host) },
+							onAutoRegister = autoTarget?.let { t -> { autoRegister(host as DiscoveredDisplayHost, t) } },
 							onEdit = { (host as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
 							onDelete = { hostToDelete = host as? ManualDisplayHost })
 					}
+					// NIXANI: away-from-home section
+					item {
+						PsnSectionHeader(loading = psnLoading, onRefresh = { refreshPsn() })
+					}
+					when
+					{
+						!psnSignedIn && !psnLoading -> item { PsnSignInCard(psnError, onPsnLogin) }
+						psnError != null && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_error, psnError ?: "")) }
+						psnConsoles.isEmpty() && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_no_consoles)) }
+						else -> items(psnConsoles) { console -> PsnConsoleCard(console, onPlay = { connectRemote(console) }) }
+					}
 				}
+
+			// NIXANI: DualSense card, pinned above the bottom edge.
+			DualSenseStatusCard(
+				state = dualSenseCard,
+				modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+					.fillMaxWidth().height(DualSenseCardHeight))
 
 			if(fabExpanded)
 				Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable { fabExpanded = false })
 		}
+	}
+
+	autoRegistName?.let { name ->
+		AlertDialog(
+			onDismissRequest = {},
+			title = { Text(stringResource(R.string.ps4pinless_registering_title, name)) },
+			text = {
+				Row(verticalAlignment = Alignment.CenterVertically) {
+					CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+					Text(stringResource(R.string.ps4pinless_registering_body), modifier = Modifier.padding(start = 16.dp))
+				}
+			},
+			confirmButton = {},
+			dismissButton = {
+				TextButton(onClick = { PsnAutoRegister.cancel() }) { Text(stringResource(android.R.string.cancel)) }
+			})
+	}
+
+	autoRegistMessage?.let { message ->
+		AlertDialog(
+			onDismissRequest = { autoRegistMessage = null },
+			text = { Text(message) },
+			confirmButton = { TextButton(onClick = { autoRegistMessage = null }) { Text(stringResource(android.R.string.ok)) } })
 	}
 
 	hostToDelete?.let { host ->
@@ -234,7 +389,7 @@ private fun AddConsoleMenu(expanded: Boolean, onToggle: () -> Unit, onAddManual:
 }
 
 @Composable
-private fun EmptyState(discoveryActive: Boolean, onRegister: () -> Unit, onAddManual: () -> Unit)
+private fun EmptyState(discoveryActive: Boolean, onRegister: () -> Unit, onAddManual: () -> Unit, onAwayFromHome: () -> Unit)
 {
 	Column(
 		Modifier.fillMaxSize().padding(horizontal = 32.dp),
@@ -267,6 +422,10 @@ private fun EmptyState(discoveryActive: Boolean, onRegister: () -> Unit, onAddMa
 		OutlinedButton(onClick = onAddManual, modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp)) {
 			Text(stringResource(R.string.action_add_manual))
 		}
+		// NIXANI
+		TextButton(onClick = onAwayFromHome, modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp)) {
+			Text(stringResource(R.string.nixani_psn_away_button))
+		}
 	}
 }
 
@@ -276,6 +435,7 @@ private fun HostCard(
 	onPlay: () -> Unit,
 	onWakeup: () -> Unit,
 	onRegister: () -> Unit,
+	onAutoRegister: (() -> Unit)? = null,
 	onEdit: () -> Unit,
 	onDelete: () -> Unit
 )
@@ -358,7 +518,19 @@ private fun HostCard(
 				Modifier.fillMaxWidth().padding(top = 16.dp, end = 12.dp),
 				horizontalArrangement = Arrangement.spacedBy(8.dp)
 			) {
-				if(!registered)
+				if(!registered && onAutoRegister != null)
+				{
+					// NIXANI v40: no-PIN registration through PSN first, the PIN flow stays as the fallback
+					Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+						Button(onClick = onAutoRegister, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+							Text(stringResource(R.string.ps4pinless_register_auto))
+						}
+						OutlinedButton(onClick = onRegister, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+							Text(stringResource(R.string.ps4pinless_register_pin))
+						}
+					}
+				}
+				else if(!registered)
 					Button(onClick = onRegister, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
 						Text(stringResource(R.string.action_register))
 					}
@@ -390,5 +562,101 @@ private fun StatusChip(status: ConsoleStatus)
 			stringResource(status.label),
 			style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface,
 			modifier = Modifier.padding(start = 6.dp))
+	}
+}
+
+// ---- NIXANI: away-from-home (PSN) section ----
+
+@Composable
+private fun PsnSectionHeader(loading: Boolean, onRefresh: () -> Unit)
+{
+	Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically)
+	{
+		Column(Modifier.weight(1f))
+		{
+			Text(stringResource(R.string.nixani_psn_section_title), style = MaterialTheme.typography.titleMedium)
+			Text(
+				stringResource(R.string.nixani_psn_section_subtitle),
+				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+		}
+		if(loading)
+			CircularProgressIndicator(Modifier.size(24.dp).padding(end = 4.dp), strokeWidth = 2.dp)
+		else
+			TextButton(onClick = onRefresh) { Text(stringResource(R.string.nixani_psn_refresh)) }
+	}
+}
+
+@Composable
+private fun PsnMessage(text: String)
+{
+	Text(
+		text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+		modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+}
+
+@Composable
+private fun PsnSignInCard(error: String?, onPsnLogin: () -> Unit)
+{
+	Card(
+		Modifier.fillMaxWidth(),
+		shape = RoundedCornerShape(24.dp),
+		colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+	) {
+		Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp))
+		{
+			Text(stringResource(R.string.nixani_psn_sign_in_body), style = MaterialTheme.typography.bodyMedium)
+			if(error != null)
+				Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+			Button(onClick = onPsnLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+				Text(stringResource(R.string.psn_sign_in))
+			}
+		}
+	}
+}
+
+@Composable
+private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
+{
+	Card(
+		Modifier.fillMaxWidth(),
+		shape = RoundedCornerShape(24.dp),
+		colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+	) {
+		Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 16.dp))
+		{
+			Row(verticalAlignment = Alignment.CenterVertically)
+			{
+				Box(
+					Modifier.size(48.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+					contentAlignment = Alignment.Center
+				) {
+					Icon(
+						androidx.compose.ui.res.painterResource(R.drawable.ic_gamepad), contentDescription = null,
+						tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+				}
+				Column(Modifier.weight(1f).padding(start = 16.dp))
+				{
+					Text(console.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+					Text(
+						stringResource(R.string.nixani_psn_console_subtitle, stringResource(if(console.isPS5) R.string.console_ps5 else R.string.console_ps4)),
+						style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+						maxLines = 1, overflow = TextOverflow.Ellipsis)
+				}
+			}
+			if(console.synthetic) // NIXANI v40
+				Text(
+					stringResource(R.string.ps4pinless_main_ps4_hint),
+					style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+					modifier = Modifier.padding(top = 8.dp))
+			if(!console.remotePlayEnabled)
+				Text(
+					stringResource(R.string.nixani_psn_remote_play_off),
+					style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+					modifier = Modifier.padding(top = 8.dp))
+			Button(onClick = onPlay, modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp)) {
+				Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+				Text(stringResource(R.string.nixani_psn_play), modifier = Modifier.padding(start = 4.dp))
+			}
+		}
 	}
 }

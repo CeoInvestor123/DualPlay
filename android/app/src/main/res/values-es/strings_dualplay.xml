@@ -76,7 +76,7 @@
     <string name="developer_bluetooth_spike_title">Prueba del DualSense por Bluetooth</string>
     <string name="developer_bluetooth_spike_summary">BluetoothHidHost.sendData mediante API oculta (solo builds de depuración)</string>
     <string name="developer_dualsense_spike_summary">Efectos de gatillo por USB-C (solo builds de depuración)</string>
-    <string name="preferences_bitrate_dialog_hint">Vacío = automático</string>
+    <string name="preferences_bitrate_dialog_hint">Vacío = Auto. Manual: 2000–50000 kbps</string>
     <string name="main_play">Jugar</string>
     <string name="main_add_console">Añadir consola</string>
     <string name="main_wake_sent">Señal de despertar enviada</string>
@@ -135,4 +135,32 @@
     <string name="onboarding_permission_granted">%s permitido</string>
     <string name="onboarding_register_title">Registra tu consola</string>
     <string name="onboarding_register_body">En la PS5 abre Ajustes → Sistema → Uso remoto → Vincular dispositivo para obtener un PIN de 8 dígitos y escríbelo aquí. Solo hay que hacerlo una vez por consola.</string>
+    <!-- NIXANI: panel de estado del stream -->
+    <string name="stream_status_toggle">Estado</string>
+    <string name="stream_status_title">Estado del stream</string>
+    <string name="stream_status_hint">Estado del stream. Toca para cambiar el tamaño, mantén pulsado para moverlo a otra esquina.</string>
+    <string name="stream_status_state_idle">Inactivo</string>
+    <string name="stream_status_state_connecting">Conectando</string>
+    <string name="stream_status_state_connected">Conectado</string>
+    <string name="stream_status_state_waiting_pin">Esperando el PIN</string>
+    <string name="stream_status_state_error">Error</string>
+    <string name="stream_status_mode_remote_play">Uso remoto</string>
+    <string name="stream_status_mode_internet">Uso remoto (Internet)</string>
+    <string name="stream_status_line_state">Estado: %1$s</string>
+    <string name="stream_status_line_mode">Modo: %1$s</string>
+    <string name="stream_status_line_target">Destino: %1$s</string>
+    <string name="stream_status_line_video">Vídeo: %1$dx%2$d a %3$d FPS</string>
+    <string name="stream_status_line_codec">Códec: %1$s</string>
+    <string name="stream_status_line_bitrate">Bitrate: %1$s Mbps en vivo</string>
+    <string name="stream_status_line_latency">Latencia: %1$s ms RTT</string>
+    <string name="stream_status_line_loss">Pérdida de paquetes: %1$s%%</string>
+    <string name="stream_status_line_fps">Fotogramas: %1$s decodificados / %2$s perdidos fps</string>
+    <string name="stream_status_line_stability">Estabilidad: %1$s</string>
+    <string name="stream_status_line_audio">Audio: %1$s</string>
+    <string name="stream_status_stability_good">Buena</string>
+    <string name="stream_status_stability_fair">Regular</string>
+    <string name="stream_status_stability_poor">Mala</string>
+    <string name="stream_status_audio_android">Salida de Android</string>
+    <string name="stream_status_audio_android_mic">Salida de Android, micrófono activo</string>
+    <string name="stream_status_unknown">—</string>
 </resources>

@@ -9,6 +9,24 @@
 
 #include <oboe/Oboe.h>
 
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <chrono>
+#include <string.h>
+#include <chiaki/time.h>
+
+// NIXANI: "Low latency mode" flag lives in video-decoder.c
+extern "C" bool android_chiaki_low_latency(void);
+
+// NIXANI v37: auto-pause mutes the audio output (silence is written, the audio keeps being consumed)
+static std::atomic<bool> nixani_audio_muted { false };
+
+extern "C" void android_chiaki_set_audio_muted(bool muted)
+{
+	nixani_audio_muted.store(muted, std::memory_order_relaxed);
+}
+
 #define BUFFER_CHUNK_SIZE 1024
 #define BUFFER_CHUNKS_COUNT 32
 
@@ -35,8 +53,157 @@ struct AudioOutput
 	AudioOutputCallback stream_callback;
 	AudioBuffer buf;
 
+	// NIXANI: Latency: bytes pushed by the decoder thread / taken by the audio callback; their difference is the buffered audio
+	std::atomic<uint64_t> pushed_bytes { 0 };
+	std::atomic<uint64_t> popped_bytes { 0 };
+	std::atomic<uint32_t> trims { 0 };
+
+	// NIXANI v33: gradual audio catch-up (audio callback thread only). Samples read from buf wait in stage[] and are
+	// played back with linear interpolation; while catching up the playback step is slightly above 1.0 (faster playback).
+	static const size_t STAGE_CAP = 32768; // int16 samples (about 340 ms of stereo 48 kHz)
+	int16_t stage[STAGE_CAP];
+	size_t stage_len = 0;   // samples in stage
+	double stage_pos = 0.0; // read position in frames (fractional)
+	bool catching_up = false;
+	uint64_t high_since_us = 0;
+	uint64_t catchup_start_us = 0;
+	double catchup_start_ms = 0.0;
+	uint32_t bytes_per_ms = 192; // 48 kHz stereo 16 bit until settings() says otherwise
+	uint64_t stat_start_us = 0;
+	uint64_t stat_sum_bytes = 0;
+	uint64_t stat_max_bytes = 0;
+	uint32_t stat_samples = 0;
+
 	AudioOutput() : stream_callback(this) {}
+
+	// NIXANI v38: a phone call disconnects the Oboe/AAudio stream (ErrorDisconnected) and it was never reopened: no audio after the call.
+	std::mutex stream_mutex;          // serialises open / close / reopen (never taken on the audio callback thread)
+	uint32_t cfg_channels = 0;
+	uint32_t cfg_rate = 0;
+	std::atomic<bool> reopen_needed { false };
+	std::atomic<bool> reopen_running { false };
+	std::atomic<bool> freed { false };
+	std::atomic<uint32_t> reopens { 0 };
+	std::atomic<uint64_t> pushed_frames_total { 0 };
+	std::atomic<uint64_t> callback_count { 0 };
+	uint64_t check_pushed = 0;
+	uint64_t check_callbacks = 0;
+	uint64_t check_time_us = 0;
+	uint64_t reopen_attempts = 0;
+	uint64_t next_reopen_us = 0;
 };
+
+/** Opens (or reopens) the Oboe stream of ao with the stored channel count and rate. Caller holds stream_mutex. */
+static bool audio_output_open_stream(AudioOutput *ao)
+{
+	uint32_t channels = ao->cfg_channels;
+	uint32_t rate = ao->cfg_rate;
+	oboe::AudioStreamBuilder builder;
+	builder.setPerformanceMode(oboe::PerformanceMode::LowLatency)
+		->setSharingMode(oboe::SharingMode::Shared) // exclusive streams are disconnected when the audio route changes (phone call)
+		->setFormat(oboe::AudioFormat::I16)
+		->setChannelCount(channels)
+		->setSampleRate(rate)
+		->setCallback(&ao->stream_callback);
+
+	auto result = builder.openManagedStream(ao->stream);
+	if(result == oboe::Result::OK)
+	{
+		CHIAKI_LOGI(ao->log, "Audio Output opened Oboe stream");
+		CHIAKI_LOGI(ao->log, "Latency: audio output: %s, %s, burst %d frames, buffer %d of %d frames, staging buffer holds up to %.0f ms",
+			ao->stream->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? "low-latency mode" : "normal mode",
+			ao->stream->getSharingMode() == oboe::SharingMode::Exclusive ? "exclusive" : "shared",
+			(int)ao->stream->getFramesPerBurst(), (int)ao->stream->getBufferSizeInFrames(), (int)ao->stream->getBufferCapacityInFrames(),
+			(double)(BUFFER_CHUNKS_COUNT * BUFFER_CHUNK_SIZE) / ao->bytes_per_ms);
+	}
+	else
+	{
+		CHIAKI_LOGE(ao->log, "Audio Output failed to open Oboe stream: %s", oboe::convertToText(result));
+		return false;
+	}
+
+	result = ao->stream->start();
+	if(result == oboe::Result::OK)
+		CHIAKI_LOGI(ao->log, "Audio Output started Oboe stream");
+	else
+	{
+		CHIAKI_LOGE(ao->log, "Audio Output failed to start Oboe stream: %s", oboe::convertToText(result));
+		return false;
+	}
+	return true;
+}
+
+/** Reopens the stream on a separate thread (closing a disconnected stream may block). */
+static void audio_output_request_reopen(AudioOutput *ao, const char *why)
+{
+	if(ao->freed.load() || ao->cfg_rate == 0)
+		return;
+	bool expected = false;
+	if(!ao->reopen_running.compare_exchange_strong(expected, true))
+		return;
+	CHIAKI_LOGI(ao->log, "Audio: reopening the audio output (%s)", why);
+	std::thread([ao]() {
+		{
+			std::lock_guard<std::mutex> lock(ao->stream_mutex);
+			if(!ao->freed.load())
+			{
+				if(ao->stream)
+				{
+					ao->stream->stop();
+					ao->stream->close();
+					ao->stream = nullptr;
+				}
+				bool ok = audio_output_open_stream(ao);
+				ao->reopen_attempts++;
+				if(ok)
+				{
+					ao->reopen_needed.store(false);
+					ao->reopens.fetch_add(1);
+					ao->reopen_attempts = 0;
+					CHIAKI_LOGI(ao->log, "Audio: audio output reopened (reopen #%u)", (unsigned)ao->reopens.load());
+				}
+				else
+				{
+					ao->stream = nullptr;
+					ao->reopen_needed.store(true);
+					ao->next_reopen_us = chiaki_time_now_monotonic_us() + 1000000;
+					CHIAKI_LOGE(ao->log, "Audio: audio output could not be reopened, retrying in 1 s");
+				}
+			}
+		}
+		ao->reopen_running.store(false);
+	}).detach();
+}
+
+/**
+ * NIXANI v38: called by the stream screen when a call ends, the audio route changes or the app resumes: reopens the output if it is dead,
+ * and otherwise makes sure it is started.
+ */
+extern "C" void android_chiaki_audio_output_check(void *audio_output, const char *why)
+{
+	if(!audio_output)
+		return;
+	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
+	if(ao->freed.load() || ao->cfg_rate == 0)
+		return;
+	bool dead = ao->reopen_needed.load() || !ao->stream;
+	if(!dead)
+	{
+		auto st = ao->stream->getState();
+		dead = st == oboe::StreamState::Disconnected || st == oboe::StreamState::Closed;
+	}
+	if(dead)
+		audio_output_request_reopen(ao, why);
+	else
+	{
+		auto st = ao->stream->getState();
+		if(st == oboe::StreamState::Paused || st == oboe::StreamState::Stopped)
+		{
+			auto r = ao->stream->start();
+			CHIAKI_LOGI(ao->log, "Audio: output was %s (%s), start: %s", st == oboe::StreamState::Paused ? "paused" : "stopped", why, oboe::convertToText(r));
+		}
+	}
+}
 
 extern "C" void *android_chiaki_audio_output_new(ChiakiLog *log)
 {
@@ -50,64 +217,275 @@ extern "C" void android_chiaki_audio_output_free(void *audio_output)
 	if(!audio_output)
 		return;
 	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
-	ao->stream = nullptr;
+	ao->freed.store(true);
+	{
+		std::lock_guard<std::mutex> lock(ao->stream_mutex);
+		if(ao->stream) // NIXANI: stop the callback thread before the stream (and the callback object inside ao) goes away
+		{
+			ao->stream->stop();
+			ao->stream->close();
+		}
+		ao->stream = nullptr;
+	}
+	while(ao->reopen_running.load()) // a reopen thread may still be using ao
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	delete ao;
 }
 
 extern "C" void android_chiaki_audio_output_settings(uint32_t channels, uint32_t rate, void *audio_output)
 {
 	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
+	ao->bytes_per_ms = (uint32_t)(rate * channels * sizeof(int16_t) / 1000);
+	if(ao->bytes_per_ms == 0)
+		ao->bytes_per_ms = 192;
 
-	oboe::AudioStreamBuilder builder;
-	builder.setPerformanceMode(oboe::PerformanceMode::LowLatency)
-		->setSharingMode(oboe::SharingMode::Exclusive)
-		->setFormat(oboe::AudioFormat::I16)
-		->setChannelCount(channels)
-		->setSampleRate(rate)
-		->setCallback(&ao->stream_callback);
+	ao->cfg_channels = channels;
+	ao->cfg_rate = rate;
+	{
+		std::lock_guard<std::mutex> lock(ao->stream_mutex);
+		audio_output_open_stream(ao);
+	}
+}
 
-	auto result = builder.openManagedStream(ao->stream);
-	if(result == oboe::Result::OK)
-		CHIAKI_LOGI(ao->log, "Audio Output opened Oboe stream");
-	else
-		CHIAKI_LOGE(ao->log, "Audio Output failed to open Oboe stream: %s", oboe::convertToText(result));
-
-	result = ao->stream->start();
-	if(result == oboe::Result::OK)
-		CHIAKI_LOGI(ao->log, "Audio Output started Oboe stream");
-	else
-		CHIAKI_LOGE(ao->log, "Audio Output failed to start Oboe stream: %s", oboe::convertToText(result));
+extern "C" uint32_t android_chiaki_audio_output_buffered_tenths_ms(void *audio_output)
+{
+	if(!audio_output)
+		return 0;
+	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
+	uint64_t pushed = ao->pushed_bytes.load(std::memory_order_relaxed);
+	uint64_t popped = ao->popped_bytes.load(std::memory_order_relaxed);
+	if(pushed <= popped || ao->bytes_per_ms == 0)
+		return 0;
+	return (uint32_t)((pushed - popped) * 10 / ao->bytes_per_ms);
 }
 
 extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_count, void *audio_output)
 {
 	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
 
+	// NIXANI v38: safety net. If audio keeps arriving but the output callback stopped running (dead stream), reopen it.
+	{
+		ao->pushed_frames_total.fetch_add(1, std::memory_order_relaxed);
+		uint64_t t = chiaki_time_now_monotonic_us();
+		if(ao->check_time_us == 0)
+		{
+			ao->check_time_us = t;
+			ao->check_pushed = ao->pushed_frames_total.load();
+			ao->check_callbacks = ao->callback_count.load();
+		}
+		else if(t - ao->check_time_us >= 2000000)
+		{
+			uint64_t pushed_now = ao->pushed_frames_total.load();
+			uint64_t cb_now = ao->callback_count.load();
+			if(pushed_now - ao->check_pushed >= 20 && cb_now == ao->check_callbacks && !ao->reopen_running.load() && t >= ao->next_reopen_us)
+			{
+				CHIAKI_LOGW(ao->log, "Audio: %llu audio packets arrived in 2 s but the output callback did not run: the output is dead",
+					(unsigned long long)(pushed_now - ao->check_pushed));
+				audio_output_request_reopen(ao, "output callback stopped running");
+			}
+			ao->check_time_us = t;
+			ao->check_pushed = pushed_now;
+			ao->check_callbacks = cb_now;
+		}
+	}
+
 	size_t buf_size = samples_count * sizeof(int16_t);
 	size_t pushed = ao->buf.Push(reinterpret_cast<uint8_t *>(buf), buf_size);
+	ao->pushed_bytes.fetch_add(pushed, std::memory_order_relaxed);
 	if(pushed < buf_size)
 		CHIAKI_LOGW(ao->log, "Audio Output Buffer Overflow!");
+
+	// NIXANI: Latency: how much audio is waiting to be played (average / max, every 5 s)
+	uint64_t now_us = chiaki_time_now_monotonic_us();
+	uint64_t fill = ao->pushed_bytes.load(std::memory_order_relaxed) - ao->popped_bytes.load(std::memory_order_relaxed);
+	if(ao->stat_start_us == 0)
+		ao->stat_start_us = now_us;
+	ao->stat_sum_bytes += fill;
+	if(fill > ao->stat_max_bytes)
+		ao->stat_max_bytes = fill;
+	ao->stat_samples++;
+	if(now_us - ao->stat_start_us >= 5000000)
+	{
+		CHIAKI_LOGI(ao->log, "Latency: audio buffered before the output: avg %.1f ms, max %.1f ms, %u audio catch-up(s) in total (low latency mode %s)",
+			(double)ao->stat_sum_bytes / ao->stat_samples / ao->bytes_per_ms, (double)ao->stat_max_bytes / ao->bytes_per_ms,
+			(unsigned)ao->trims.load(std::memory_order_relaxed), android_chiaki_low_latency() ? "on" : "off");
+		ao->stat_start_us = now_us;
+		ao->stat_sum_bytes = 0;
+		ao->stat_max_bytes = 0;
+		ao->stat_samples = 0;
+	}
+}
+
+// NIXANI v33: helpers for the staging buffer -------------------------------------------------------------
+static size_t stage_frames(const AudioOutput *ao, int32_t channels)
+{
+	return channels > 0 ? ao->stage_len / (size_t)channels : 0;
+}
+
+/** Move everything that is queued in buf into stage (audio callback thread). */
+static void stage_fill(AudioOutput *ao)
+{
+	while(ao->stage_len < AudioOutput::STAGE_CAP)
+	{
+		size_t room_bytes = (AudioOutput::STAGE_CAP - ao->stage_len) * sizeof(int16_t);
+		size_t got = ao->buf.Pop(reinterpret_cast<uint8_t *>(ao->stage + ao->stage_len), room_bytes);
+		if(got == 0)
+			break;
+		ao->stage_len += got / sizeof(int16_t);
+	}
+}
+
+/** Drop the frames that were fully played (keep the frame at the read position, needed for interpolation). */
+static void stage_compact(AudioOutput *ao, int32_t channels)
+{
+	size_t drop_frames = (size_t)ao->stage_pos;
+	if(drop_frames == 0)
+		return;
+	size_t drop = drop_frames * (size_t)channels;
+	if(drop > ao->stage_len)
+		drop = ao->stage_len;
+	memmove(ao->stage, ao->stage + drop, (ao->stage_len - drop) * sizeof(int16_t));
+	ao->stage_len -= drop;
+	ao->stage_pos -= (double)drop_frames;
+	if(ao->stage_pos < 0.0)
+		ao->stage_pos = 0.0;
+}
+
+static double fill_ms_of(AudioOutput *ao, int32_t channels, int32_t rate)
+{
+	size_t queued = stage_frames(ao, channels);
+	size_t played = (size_t)ao->stage_pos;
+	size_t left = queued > played ? queued - played : 0;
+	return rate > 0 ? left * 1000.0 / rate : 0.0;
 }
 
 oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *stream, void *audio_data, int32_t num_frames)
 {
+	AudioOutput *ao = audio_output;
+	ao->callback_count.fetch_add(1, std::memory_order_relaxed);
 	if(stream->getFormat() != oboe::AudioFormat::I16)
 	{
 		CHIAKI_LOGE(audio_output->log, "Oboe stream has invalid format in callback");
 		return oboe::DataCallbackResult::Stop;
 	}
 
-	int32_t bytes_per_frame = stream->getBytesPerFrame();
-	size_t buf_size_requested = static_cast<size_t>(bytes_per_frame * num_frames);
-	auto buf = reinterpret_cast<uint8_t *>(audio_data);
+	int32_t channels = stream->getChannelCount();
+	int32_t rate = stream->getSampleRate();
+	if(channels <= 0)
+		channels = 2;
+	int16_t *out = reinterpret_cast<int16_t *>(audio_data);
+	const bool low = android_chiaki_low_latency();
 
-	size_t buf_size_delivered = audio_output->buf.Pop(buf, buf_size_requested);
-	//CHIAKI_LOGW(audio_output->log, "Delivered %llu", (unsigned long long)buf_size_delivered);
+	stage_fill(ao);
+	uint64_t now_us = chiaki_time_now_monotonic_us();
+	double fill_ms = fill_ms_of(ao, channels, rate);
 
-	if(buf_size_delivered < buf_size_requested)
+	// NIXANI v33: decide whether to catch up. Only when the buffer stayed above 120 ms for 500 ms (short bursts are left
+	// alone), then play 4 % faster (inaudible) until it is back at 60 ms. No samples are cut.
+	if(low)
 	{
-		CHIAKI_LOGV(audio_output->log, "Audio Output Buffer Underflow!");
-		memset(buf + buf_size_delivered, 0, buf_size_requested - buf_size_delivered);
+		if(!ao->catching_up)
+		{
+			if(fill_ms > 120.0)
+			{
+				if(ao->high_since_us == 0)
+					ao->high_since_us = now_us;
+				else if(now_us - ao->high_since_us >= 500000)
+				{
+					ao->catching_up = true;
+					ao->catchup_start_us = now_us;
+					ao->catchup_start_ms = fill_ms;
+					ao->trims.fetch_add(1, std::memory_order_relaxed);
+					CHIAKI_LOGI(ao->log, "Latency: audio catch-up #%u started: buffered %.1f ms for %llu ms, playing 4%% faster until 60 ms (gradual, no cut)",
+						(unsigned)ao->trims.load(std::memory_order_relaxed), fill_ms, (unsigned long long)((now_us - ao->high_since_us) / 1000));
+				}
+			}
+			else
+				ao->high_since_us = 0;
+		}
+		else if(fill_ms <= 60.0)
+		{
+			ao->catching_up = false;
+			ao->high_since_us = 0;
+			CHIAKI_LOGI(ao->log, "Latency: audio catch-up finished: buffered %.1f ms -> %.1f ms in %llu ms (method: 4%% faster playback)",
+				ao->catchup_start_ms, fill_ms, (unsigned long long)((now_us - ao->catchup_start_us) / 1000));
+		}
+	}
+	else
+		ao->catching_up = false;
+
+	// Safety net only: the staging buffer is full (about 340 ms). Drop whole frames at the front down to 100 ms and
+	// crossfade 5 ms so there is no click. This should not happen in normal play.
+	if(low && ao->stage_len >= AudioOutput::STAGE_CAP)
+	{
+		size_t avail = stage_frames(ao, channels);
+		size_t keep = (size_t)(100.0 * rate / 1000.0);
+		size_t fade = (size_t)(5.0 * rate / 1000.0);
+		if(avail > keep + fade + 1)
+		{
+			size_t drop = avail - keep;
+			// crossfade: the fade region just before the kept audio blends from the audio being skipped into the kept audio
+			for(size_t i = 0; i < fade; i++)
+			{
+				double w = (double)i / (double)fade;
+				for(int32_t c = 0; c < channels; c++)
+				{
+					double a = ao->stage[(drop - fade + i) * (size_t)channels + (size_t)c];
+					double b = ao->stage[(drop + i) * (size_t)channels + (size_t)c];
+					ao->stage[(drop - fade + i) * (size_t)channels + (size_t)c] = (int16_t)(a * (1.0 - w) + b * w);
+				}
+			}
+			memmove(ao->stage, ao->stage + (drop - fade) * (size_t)channels, (ao->stage_len - (drop - fade) * (size_t)channels) * sizeof(int16_t));
+			ao->stage_len -= (drop - fade) * (size_t)channels;
+			ao->stage_pos = 0.0;
+			ao->trims.fetch_add(1, std::memory_order_relaxed);
+			CHIAKI_LOGW(ao->log, "Latency: audio staging buffer full: skipped %.1f ms with a 5 ms crossfade (method: crossfaded skip, emergency only)",
+				(drop - fade) * 1000.0 / rate);
+		}
+	}
+
+	const double step = ao->catching_up ? 1.04 : 1.0;
+	size_t avail_frames = stage_frames(ao, channels);
+	int32_t produced = 0;
+	for(int32_t i = 0; i < num_frames; i++)
+	{
+		size_t idx = (size_t)ao->stage_pos;
+		if(idx + 1 >= avail_frames)
+		{
+			// not enough for interpolation: play the last frame if there is one, then stop
+			if(idx < avail_frames && step == 1.0)
+			{
+				for(int32_t c = 0; c < channels; c++)
+					out[(size_t)i * (size_t)channels + (size_t)c] = ao->stage[idx * (size_t)channels + (size_t)c];
+				ao->stage_pos = (double)(idx + 1);
+				produced++;
+			}
+			break;
+		}
+		double frac = ao->stage_pos - (double)idx;
+		for(int32_t c = 0; c < channels; c++)
+		{
+			double s0 = ao->stage[idx * (size_t)channels + (size_t)c];
+			double s1 = ao->stage[(idx + 1) * (size_t)channels + (size_t)c];
+			out[(size_t)i * (size_t)channels + (size_t)c] = (int16_t)(s0 + (s1 - s0) * frac);
+		}
+		ao->stage_pos += step;
+		produced++;
+	}
+	if(produced < num_frames)
+	{
+		CHIAKI_LOGV(ao->log, "Audio Output Buffer Underflow!");
+		memset(out + (size_t)produced * (size_t)channels, 0, (size_t)(num_frames - produced) * (size_t)channels * sizeof(int16_t));
+	}
+	stage_compact(ao, channels);
+	// NIXANI v37: auto-pause mutes the stream audio; the buffer keeps draining so nothing piles up and there is no burst on unmute
+	if(nixani_audio_muted.load(std::memory_order_relaxed))
+		memset(out, 0, (size_t)num_frames * (size_t)channels * sizeof(int16_t));
+	// bytes really played (used by the "audio buffered" log in the producer)
+	{
+		uint64_t pushed_now = ao->pushed_bytes.load(std::memory_order_relaxed);
+		uint64_t left_bytes = (uint64_t)(fill_ms_of(ao, channels, rate) * ao->bytes_per_ms);
+		ao->popped_bytes.store(pushed_now > left_bytes ? pushed_now - left_bytes : 0, std::memory_order_relaxed);
 	}
 
 	return oboe::DataCallbackResult::Continue;
@@ -121,4 +499,7 @@ void AudioOutputCallback::onErrorBeforeClose(oboe::AudioStream *stream, oboe::Re
 void AudioOutputCallback::onErrorAfterClose(oboe::AudioStream *stream, oboe::Result error)
 {
 	CHIAKI_LOGE(audio_output->log, "Oboe reported error after close: %s", oboe::convertToText(error));
+	// NIXANI v38: the stream is closed by Oboe (a phone call / route change disconnects it): reopen it, otherwise the audio stays silent
+	audio_output->reopen_needed.store(true);
+	audio_output_request_reopen(audio_output, "Oboe closed the stream after an error");
 }

@@ -133,6 +133,8 @@ class TouchpadView @JvmOverloads constructor(
 					triggerStateChanged()
 				}
 			}
+			// NIXANI v26: a cancelled gesture used to leave the touches (and a held touchpad click) down.
+			MotionEvent.ACTION_CANCEL -> releaseTouch()
 			MotionEvent.ACTION_MOVE -> {
 				val changed = pointerTouches.entries.fold(false) { acc, it ->
 					val index = event.findPointerIndex(it.key)
@@ -149,6 +151,37 @@ class TouchpadView @JvmOverloads constructor(
 			}
 		}
 		return true
+	}
+
+	/** NIXANI v26: end every touch and the held click (cancel, detach, pause, focus loss, hidden). */
+	fun releaseTouch()
+	{
+		if(pointerTouches.isEmpty() && !buttonHeld && shortPressingTouches.isEmpty())
+			return
+		pointerTouches.values.forEach {
+			removeCallbacks(it.startButtonHoldRunnable)
+			state.stopTouch(it.stateId)
+		}
+		pointerTouches.clear()
+		removeCallbacks(shortButtonPressLiftRunnable)
+		shortPressingTouches.forEach { state.stopTouch(it.stateId) }
+		shortPressingTouches = listOf()
+		buttonHeld = false
+		state.buttons = state.buttons and ControllerState.BUTTON_TOUCHPAD.inv()
+		triggerStateChanged()
+	}
+
+	override fun onDetachedFromWindow()
+	{
+		releaseTouch()
+		super.onDetachedFromWindow()
+	}
+
+	override fun onWindowFocusChanged(hasWindowFocus: Boolean)
+	{
+		super.onWindowFocusChanged(hasWindowFocus)
+		if(!hasWindowFocus)
+			releaseTouch()
 	}
 
 	private fun triggerShortButtonPress(touch: Touch)

@@ -2,7 +2,41 @@
 
 package com.hdrdualcontroller.app.stream
 
+import android.view.View
+import android.media.AudioDeviceInfo
+import android.media.AudioDeviceCallback
+import com.hdrdualcontroller.app.lib.PsnHolepunch
+import com.hdrdualcontroller.app.ui.stream.StreamAutoPauseInfo
+import com.hdrdualcontroller.app.session.AutoPauseLogic
+import android.view.InputDevice
+import android.hardware.input.InputManager
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
+import android.os.Looper
+import android.os.Handler
+import android.os.PowerManager
+import android.app.KeyguardManager
+import android.media.AudioManager
+import androidx.activity.OnBackPressedCallback
+import android.os.SystemClock
+import android.hardware.display.DisplayManager
+import android.app.ActivityManager
 import android.Manifest
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.graphics.drawable.Icon
+import android.util.Rational
+import androidx.core.content.ContextCompat
+import com.hdrdualcontroller.app.ui.stream.StreamPipInfo
+import com.hdrdualcontroller.app.ui.stream.StreamLightbarInfo
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.*
@@ -27,6 +61,7 @@ import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.common.ext.viewModelFactory
 import com.hdrdualcontroller.app.databinding.ActivityStreamBinding
+import com.hdrdualcontroller.app.dualsense.DualSenseEdgeMonitor
 import com.hdrdualcontroller.app.lib.Codec
 import com.hdrdualcontroller.app.lib.ConnectInfo
 import com.hdrdualcontroller.app.session.*
@@ -34,6 +69,8 @@ import com.hdrdualcontroller.app.touchcontrols.TouchControlsFragment
 import com.hdrdualcontroller.app.touchcontrols.TouchpadOnlyFragment
 import com.hdrdualcontroller.app.ui.stream.StreamOptions
 import com.hdrdualcontroller.app.ui.stream.StreamOverlay
+import com.hdrdualcontroller.app.ui.stream.StreamMappingInfo
+import com.hdrdualcontroller.app.ui.stream.StreamStatusInfo
 import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
@@ -47,6 +84,9 @@ class StreamActivity : AppCompatActivity()
 		const val EXTRA_CONNECT_INFO = "connect_info"
 		const val EXTRA_CONSOLE_NAME = "console_name"
 		private const val HIDE_SYSTEM_UI_TIMEOUT_MS = 2000L
+	private const val STATUS_REFRESH_MS = 1000L // NIXANI: status overlay
+		private const val INPUT_DIAG_MS = 5000L // NIXANI v31: "DualSense: input" diagnostic line
+		private const val PIP_ACTION_END = "com.hdrdualcontroller.app.action.PIP_END_SESSION"
 	}
 
 	private lateinit var viewModel: StreamViewModel
@@ -61,6 +101,26 @@ class StreamActivity : AppCompatActivity()
 	private var displayMode by mutableStateOf(TransformMode.FIT)
 	private var controlsOpacity by mutableIntStateOf(100)
 	private var systemBarsWereHidden = false
+
+	// NIXANI: status overlay ("Stream status" panel), remembered in preferences.
+	private var statusOverlayOn by mutableStateOf(false)
+	private var statusLines by mutableStateOf<List<String>>(emptyList())
+	private var statusCompactLines by mutableStateOf<List<String>>(emptyList())
+	private var statusSize by mutableIntStateOf(1)
+	private var statusCorner by mutableIntStateOf(0)
+	private var statusPrevSample: StreamStatsSample? = null
+	private var statusRates: StreamRates? = null
+	private var statusRaw: LongArray? = null // NIXANI v36: last native counters, for the performance stats
+	private var statusPerfLogged = false
+	private val statusRefreshRunnable = object: Runnable {
+		override fun run()
+		{
+			if(!statusOverlayOn)
+				return
+			updateStatusLines()
+			uiVisibilityHandler.postDelayed(this, STATUS_REFRESH_MS)
+		}
+	}
 
 	override fun onCreate(savedInstanceState: Bundle?)
 	{
@@ -79,11 +139,24 @@ class StreamActivity : AppCompatActivity()
 		})[StreamViewModel::class.java]
 
 		viewModel.input.observe(this)
+		viewModel.input.setGameInputSuppressed(false, "stream screen created") // never inherit a suppressed state
 
 		binding = ActivityStreamBinding.inflate(layoutInflater)
 		setContentView(binding.root)
 
 		controlsOpacity = viewModel.preferences.touchControlsOpacity
+
+		// NIXANI v34: background / PiP / keep awake
+		StreamBackground.logSink = { viewModel.session.backgroundLog(it) }
+		StreamBackground.endHandler = { reason -> runOnUiThread { endSession(reason) } }
+		setSessionActive(true, "stream screen opened")
+		binding.surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> if(!inPip) updatePipParams() }
+		if(keepBackground() && Build.VERSION.SDK_INT >= 33 && !viewModel.preferences.notificationPermissionAsked &&
+			checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+		{
+			viewModel.preferences.notificationPermissionAsked = true
+			notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+		}
 
 		// DUALPLAY: sin COLOR_MODE_HDR la ventana se compone en SDR y el HDR10 sale lavado. Solo si el stream es HDR
 		// (el perfil ya pasó por HdrSupport.adjust, así que la pantalla lo soporta).
@@ -110,31 +183,70 @@ class StreamActivity : AppCompatActivity()
 			insets
 		}
 
+		// NIXANI: Low latency mode: keep a high-refresh panel at the highest refresh rate that is a multiple of the stream fps
+		if(Preferences(this).lowLatency)
+		{
+			val choice = runCatching { LatencyDisplay.choose(this, connectInfo.videoProfile.maxFPS) }.getOrNull()
+			if(choice != null)
+			{
+				viewModel.session.displayRefreshHint = choice.refresh
+				applyHighRefresh(choice)
+				logStatus("Latency: " + choice.description)
+				// NIXANI v33: check what really took effect, and ask again if the panel is still slower
+				for(delay in listOf(5000L, 10000L, 20000L))
+					uiVisibilityHandler.postDelayed({ checkHighRefresh(choice, delay) }, delay)
+			}
+			else
+				logStatus("Latency: display refresh unchanged (no mode with an exact multiple of " + connectInfo.videoProfile.maxFPS + " fps at the current size)")
+		}
+		else
+			logStatus("Latency: Low latency mode is off")
 		viewModel.session.attachToSurfaceView(binding.surfaceView)
 
 		// DUALPLAY: el touchpad del DualSense llega como puntero; con la captura no sale el cursor y entrega los dedos.
 		binding.surfaceView.isFocusable = true
 		binding.surfaceView.isFocusableInTouchMode = true
 		binding.surfaceView.setOnCapturedPointerListener { _, event -> viewModel.input.onCapturedPointerEvent(event) }
+		binding.surfaceView.addOnAttachStateChangeListener(object: View.OnAttachStateChangeListener {
+			override fun onViewAttachedToWindow(v: View)
+			{
+				if(::viewModel.isInitialized)
+				{
+					StreamBackground.log("input: stream view attached to the window")
+					scheduleCaptureRequest("view attached", true)
+				}
+			}
+			override fun onViewDetachedFromWindow(v: View)
+			{
+				if(::viewModel.isInitialized)
+					StreamBackground.log("input: stream view detached from the window")
+			}
+		})
+		onBackPressedDispatcher.addCallback(this, backGuard)
 
 		viewModel.session.state.observe(this, Observer {
 			// Una salida normal (no error) cierra la pantalla; los errores los muestra el overlay.
 			if(it is StreamStateQuit && !it.reason.isError)
 				finish()
+			onSessionStateChanged(it)
 		})
 		applyDisplayMode(TransformMode.FIT)
 
+		statusOverlayOn = Preferences(this).statusOverlayEnabled
+		statusSize = Preferences(this).statusOverlaySize
+		statusCorner = Preferences(this).statusOverlayCorner
+		viewModel.session.sessionStartedCallback = { uiVisibilityHandler.post { flushStatusLog() } }
 		binding.composeOverlay.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
 		binding.composeOverlay.setContent {
 			DualPlayTheme {
 				val state by viewModel.session.state.observeAsState(StreamStateIdle)
 				val onScreenControls by viewModel.onScreenControlsEnabled.observeAsState(true)
 				val touchpadOnly by viewModel.touchpadOnlyEnabled.observeAsState(false)
-				StreamOverlay(
+				if(!inPip) StreamOverlay(
 					consoleName = consoleName,
 					state = state,
 					panelOpen = panelOpen,
-					onPanelOpenChange = { panelOpen = it },
+					onPanelOpenChange = { panelOpen = it; updatePointerCapture(if(it) "options panel opened" else "options panel closed") },
 					options = StreamOptions(
 						onScreenControls = onScreenControls,
 						touchpadOnly = touchpadOnly,
@@ -160,7 +272,32 @@ class StreamActivity : AppCompatActivity()
 						}),
 					onReconnect = ::reconnect,
 					onQuit = { finish() },
-					onSubmitPin = { viewModel.session.setLoginPin(it) })
+					onSubmitPin = { viewModel.session.setLoginPin(it) },
+					status = StreamStatusInfo(
+						visible = statusOverlayOn,
+						lines = statusLines,
+						compactLines = statusCompactLines,
+						size = statusSize,
+						corner = statusCorner,
+						onToggle = { setStatusOverlay(!statusOverlayOn, log = true) },
+						onCycleSize = ::cycleStatusSize,
+						onMoveCorner = ::moveStatusCorner),
+					mapping = StreamMappingInfo(
+						visible = mappingOpen,
+						onOpen = { mappingOpen = true; panelOpen = false },
+						onClose = { mappingOpen = false },
+						onShown = ::onMappingShown,
+						onHidden = ::onMappingHidden,
+						live = { viewModel.input.liveSnapshot() },
+						onChanged = { _, _, what -> viewModel.input.profileChanged(what) }),
+					pip = if(pipAllowed()) StreamPipInfo(onEnter = { enterPip() }) else null,
+					autoPause = autoPauseInfo,
+					lightbar = StreamLightbarInfo(
+						visible = lightbarOpen,
+						onOpen = { lightbarOpen = true; panelOpen = false },
+						onClose = { lightbarOpen = false },
+						onShown = ::onLightbarShown,
+						onHidden = ::onLightbarHidden))
 			}
 		}
 
@@ -168,6 +305,8 @@ class StreamActivity : AppCompatActivity()
 		{
 			val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
 			viewModel.session.rumbleState.observe(this, Observer {
+				if(viewModel.session.controllerHandlesRumble)
+					return@Observer
 				val amplitude = min(255, (it.left.toInt() + it.right.toInt()) / 2)
 				vibrator.cancel()
 				if(amplitude == 0)
@@ -180,7 +319,538 @@ class StreamActivity : AppCompatActivity()
 		}
 	}
 
-	private var controlsJob: Job? = null
+	private val controlsJobs = HashMap<String, Job>()
+	private val touchLayers = HashMap<String, TouchControlsFragment>()
+	private var mappingOpen by mutableStateOf(false) // NIXANI v29: button mapping sheet over the stream
+	private var lightbarOpen by mutableStateOf(false) // NIXANI lightbar sheet
+
+	// ---- NIXANI v34: keep streaming in the background, picture-in-picture, keep awake (DeX), dim ----
+	private var inPip by mutableStateOf(false)
+	@Volatile private var resumedNow = false
+	@Volatile private var pipHid = false
+	/** A call took the screen (this screen paused) while the stream keeps running in the background: the HID poller and the watchdog stay on. */
+	@Volatile private var callHold = false
+	private var pipReceiver: BroadcastReceiver? = null
+	private var endingSession = false
+	private var sessionActive = false
+	private var serviceStarted = false
+	private var ownDimmed = false
+	private var blackPending = false
+	private var lastAwakeMethod = ""
+	private val dimHandler = Handler(Looper.getMainLooper())
+	private val redimRunnable = Runnable { if(ownDimmed) { applyOwnBrightness(true); StreamBackground.log("dim: on again") } }
+	private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+		StreamBackground.log("notification permission " + (if(granted) "granted" else "denied (the stream still runs in the background; the notification may be hidden)"))
+	}
+
+	private fun keepBackground() = viewModel.preferences.keepBackground
+	private fun pipAllowed() = viewModel.preferences.pictureInPicture && viewModel.preferences.keepBackground &&
+		packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+	private fun consoleLabel() = if(viewModel.connectInfo.ps5) "PS5" else "PS4"
+	private fun isInteractive() = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
+
+	private fun displayId(): Int = runCatching { display?.displayId }.getOrNull() ?: Display.DEFAULT_DISPLAY
+
+	/** Samsung DeX / Android desktop mode. */
+	private fun isDesktopMode(): Boolean
+	{
+		val sem = runCatching { Configuration::class.java.getField("semDesktopModeEnabled").getInt(resources.configuration) == 1 }.getOrDefault(false)
+		val desk = (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK
+		return sem || desk
+	}
+
+	private fun displayDescription(): String =
+		"display id " + displayId() + (if(displayId() == Display.DEFAULT_DISPLAY) " (built-in)" else " (external)") + ", DeX/desktop mode " +
+			(if(isDesktopMode()) "yes" else "no") + ", multi-window " + (if(isInMultiWindowMode) "yes" else "no") + ", PiP " + (if(inPip) "yes" else "no")
+
+	private fun onSessionStateChanged(state: StreamState)
+	{
+		when(state)
+		{
+			StreamStateConnecting, StreamStateConnected ->
+			{
+				setSessionActive(true, "session " + (if(state === StreamStateConnected) "connected" else "connecting"))
+				if(keepBackground() && resumedNow && !serviceStarted)
+					serviceStarted = StreamBackground.start(this, consoleLabel())
+			}
+			is StreamStateQuit, is StreamStateCreateError, is StreamStatePsnError ->
+			{
+				setSessionActive(false, "session ended")
+				if(serviceStarted)
+				{
+					StreamBackground.stop(this)
+					serviceStarted = false
+				}
+			}
+			else -> {}
+		}
+		updatePipParams()
+	}
+
+	/** Keep-screen-on flag on the stream window and its views while a session is active; cleared when it ends. */
+	private fun setSessionActive(active: Boolean, why: String)
+	{
+		val changed = active != sessionActive
+		sessionActive = active
+		binding.mainStreamLayout.keepScreenOn = active
+		binding.surfaceView.keepScreenOn = active
+		if(active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+		if(changed)
+			StreamBackground.log("keep-screen-on " + (if(active) "set" else "cleared") + " (" + why + "): " + displayDescription())
+		updateKeepAwake()
+	}
+
+	/**
+	 * What keeps the PHONE's built-in display on (Android stops delivering the controller when it is off). Stream on the phone: the window
+	 * flag above, plus the optional dim. Stream on an external monitor (DeX): that flag does not hold the built-in display, so a black,
+	 * minimum-brightness screen is shown on display 0 automatically (never on the monitor); if that cannot be shown, a SCREEN_DIM wake
+	 * lock is held instead.
+	 */
+	private fun updateKeepAwake()
+	{
+		if(!::viewModel.isInitialized || !::binding.isInitialized)
+			return
+		val did = displayId()
+		val external = did != Display.DEFAULT_DISPLAY
+		if(!sessionActive || isFinishing)
+		{
+			stopKeepAwake("session not active")
+			return
+		}
+		if(external)
+		{
+			setOwnDim(false)
+			// NIXANI v37: no second activity on the built-in display (v34 launched a non-focusable black activity there; the system could
+			// make that display the focused one, and the app then had no focused window: "Input dispatching timed out"). A SCREEN_DIM
+			// wake lock keeps the built-in display on, dimmed, without any window.
+			val held = StreamDim.acquireWakeLock(this)
+			dimDecisionLog(true, "stream is on external display " + did + " (DeX): the built-in display is kept on, dimmed, by the SCREEN_DIM wake lock; the monitor is not dimmed", false)
+			awakeLog("wake lock", "stream is on display " + did + " (external/DeX): SCREEN_DIM wake lock " + (if(held) "held" else "NOT available") + " keeps the built-in display on, no extra window or activity; " + StreamDim.defaultDisplayState(this))
+		}
+		else if(isDesktopMode())
+		{
+			// NIXANI v41: Samsung DeX on the built-in display counts as DeX: keep-awake wake lock, and the dim setting may dim the phone screen
+			val held = StreamDim.acquireWakeLock(this)
+			awakeLog("desktop wake lock", "desktop mode on the built-in display: keep-screen-on flag plus SCREEN_DIM wake lock " + (if(held) "held" else "NOT available") + "; " + StreamDim.defaultDisplayState(this))
+			val dim = viewModel.preferences.dimPhoneScreen
+			setOwnDim(dim)
+			dimDecisionLog(true, "Samsung desktop mode on the built-in display", dim)
+		}
+		else
+		{
+			// NIXANI v41: normal on-phone streaming: no dimming and no wake lock, normal brightness; the screen stays awake with FLAG_KEEP_SCREEN_ON
+			if(StreamDim.close())
+				StreamBackground.log("keep-awake: wake lock released (the stream is on the phone, not in DeX)")
+			awakeLog("window flag", "keep-screen-on flag on the stream window, no dim (not Samsung DeX) (" + displayDescription() + "); " + StreamDim.defaultDisplayState(this))
+			setOwnDim(false)
+			dimDecisionLog(false, "normal on-phone streaming (display " + did + ", no desktop mode)", false)
+		}
+	}
+
+	private var lastDimDecision = ""
+
+	/** NIXANI v41: logs the dim decision under Background: whenever it changes. */
+	private fun dimDecisionLog(dex: Boolean, why: String, dimApplied: Boolean)
+	{
+		val text = (if(dex) "DeX" else "not DeX") + ": " + why + "; dim setting " + (if(viewModel.preferences.dimPhoneScreen) "on" else "off") +
+			"; phone screen dim " + (if(dimApplied) "applied" else "not applied (normal brightness)")
+		if(text == lastDimDecision)
+			return
+		lastDimDecision = text
+		StreamBackground.log("dim decision: " + text)
+	}
+
+	private fun awakeLog(method: String, text: String)
+	{
+		if(method == lastAwakeMethod)
+			return
+		lastAwakeMethod = method
+		StreamBackground.log("keep-awake: method = " + method + ": " + text)
+	}
+
+	private fun useWakeLockFallback(why: String)
+	{
+		val held = StreamDim.acquireWakeLock(this)
+		lastAwakeMethod = "wake lock"
+		StreamBackground.log("keep-awake: " + why + "; fallback SCREEN_DIM wake lock " + (if(held) "held" else "NOT available") + ", " + StreamDim.defaultDisplayState(this))
+	}
+
+	private fun stopKeepAwake(why: String)
+	{
+		blackPending = false
+		dimHandler.removeCallbacksAndMessages(null)
+		val had = StreamDim.close()
+		setOwnDim(false)
+		if(had || lastAwakeMethod.isNotEmpty())
+			StreamBackground.log("keep-awake: released (" + why + "), " + StreamDim.defaultDisplayState(this))
+		lastAwakeMethod = ""
+	}
+
+	private fun setOwnDim(on: Boolean)
+	{
+		if(on == ownDimmed)
+			return
+		ownDimmed = on
+		dimHandler.removeCallbacks(redimRunnable)
+		applyOwnBrightness(on)
+		StreamBackground.log("dim " + (if(on) "on: window brightness 0.01 on display " + displayId() + ", tap the screen to light it up for 10 s" else "off: brightness back to the system setting"))
+	}
+
+	private fun applyOwnBrightness(dim: Boolean)
+	{
+		window.attributes = window.attributes.also { it.screenBrightness = if(dim) StreamDim.DIM_BRIGHTNESS else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+	}
+
+	override fun dispatchTouchEvent(ev: MotionEvent): Boolean
+	{
+		if(::viewModel.isInitialized && ownDimmed && ev.actionMasked == MotionEvent.ACTION_DOWN)
+		{
+			applyOwnBrightness(false)
+			dimHandler.removeCallbacks(redimRunnable)
+			dimHandler.postDelayed(redimRunnable, StreamDim.RESTORE_MS)
+			StreamBackground.log("dim: screen restored for 10 s (tap)")
+		}
+		return super.dispatchTouchEvent(ev)
+	}
+
+	private var lastDisplayId = -1
+
+	/** The window may be moved between the phone and a DeX monitor; the configuration change tells us. */
+	override fun onConfigurationChanged(newConfig: Configuration)
+	{
+		super.onConfigurationChanged(newConfig)
+		if(!::viewModel.isInitialized || !::binding.isInitialized)
+			return
+		val id = displayId()
+		if(lastDisplayId != -1 && id != lastDisplayId)
+		{
+			StreamBackground.log("stream window moved from display " + lastDisplayId + " to " + id + " (" + displayDescription() + ")")
+			lastAwakeMethod = ""
+		}
+		lastDisplayId = id
+		updateKeepAwake()
+	}
+
+	/** Ends the session for real: from End session (notification, PiP), swipe-away or a closed PiP window. */
+	private fun endSession(reason: String)
+	{
+		if(endingSession)
+			return
+		endingSession = true
+		StreamBackground.log("ending the session: " + reason)
+		runCatching { releaseAllControls("session ended: " + reason) }
+		runCatching { viewModel.session.shutdown() }
+		runCatching { stopKeepAwake("session ended") }
+		runCatching { StreamBackground.stop(this) }
+		serviceStarted = false
+		finishAndRemoveTask()
+	}
+
+	/** The monitor that reads the controller's HID report runs for the Edge buttons / Mute / the mapping sheet and for PiP input. */
+	private fun updateMonitor()
+	{
+		// NIXANI v37: also always while the stream is on screen (or in PiP): the DualSense touchpad is read from the HID report
+		val want = resumedNow || pipHid || callHold
+		if(want) edgeMonitor.start() else edgeMonitor.stop()
+	}
+
+	// ---- picture-in-picture ----
+
+	private fun pipParams(): PictureInPictureParams
+	{
+		val b = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+		val rect = Rect()
+		if(binding.surfaceView.getGlobalVisibleRect(rect) && !rect.isEmpty)
+			b.setSourceRectHint(rect)
+		val end = PendingIntent.getBroadcast(this, 2, Intent(PIP_ACTION_END).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+		b.setActions(listOf(RemoteAction(Icon.createWithResource(this, R.drawable.ic_stream_end), getString(R.string.pip_action_end), getString(R.string.pip_action_end_desc), end)))
+		b.setAutoEnterEnabled(pipAllowed() && viewModel.session.state.value === StreamStateConnected)
+		b.setSeamlessResizeEnabled(false)
+		return b.build()
+	}
+
+	private fun updatePipParams()
+	{
+		if(!::viewModel.isInitialized || !::binding.isInitialized)
+			return
+		runCatching { setPictureInPictureParams(pipParams()) }
+	}
+
+	private fun enterPip()
+	{
+		if(!pipAllowed())
+			return
+		panelOpen = false
+		mappingOpen = false
+		lightbarOpen = false
+		val ok = runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false)
+		StreamBackground.log("PiP requested from the options panel: " + (if(ok) "entering" else "refused"))
+	}
+
+	override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration)
+	{
+		super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+		if(!::viewModel.isInitialized)
+			return
+		inPip = isInPictureInPictureMode
+		if(isInPictureInPictureMode)
+		{
+			StreamBackground.log("PiP entered (" + displayDescription() + "): overlays hidden, video, audio and controller input keep going")
+			panelOpen = false
+			mappingOpen = false
+		lightbarOpen = false
+			updatePointerCapture("PiP entered")
+			applyPipLayout(true)
+			if(pipReceiver == null)
+			{
+				val receiver = object: BroadcastReceiver() {
+					override fun onReceive(context: Context, intent: Intent)
+					{
+						if(intent.action == PIP_ACTION_END)
+							endSession("PiP End session action")
+					}
+				}
+				ContextCompat.registerReceiver(this, receiver, IntentFilter(PIP_ACTION_END), ContextCompat.RECEIVER_NOT_EXPORTED)
+				pipReceiver = receiver
+			}
+			// Android sends the controller to the focused app, not to the PiP window: read it from the HID report instead
+			pipHid = true
+			viewModel.input.hidAlways = true
+			StreamBackground.log("PiP: controller input is read from the DualSense HID report (Android gives key and joystick events to the focused app); other controllers are not supported in PiP")
+			updateMonitor()
+		}
+		else
+		{
+			val dismissed = lifecycle.currentState == Lifecycle.State.CREATED
+			StreamBackground.log("PiP exited (" + (if(dismissed) "window closed" else "expanded back to the full screen") + ")")
+			pipReceiver?.let { runCatching { unregisterReceiver(it) } }
+			pipReceiver = null
+			pipHid = false
+			viewModel.input.hidAlways = false
+			viewModel.input.onHidState(null)
+			updateMonitor()
+			applyPipLayout(false)
+			updatePointerCapture("PiP exited")
+			if(dismissed && isInteractive())
+				endSession("PiP window closed")
+		}
+	}
+
+	private fun applyPipLayout(pip: Boolean)
+	{
+		val controls = binding.root.findViewById<View>(R.id.controlsFragment)
+		val pad = binding.root.findViewById<View>(R.id.touchpadOnlyFragment)
+		if(pip)
+		{
+			controls?.visibility = View.GONE
+			pad?.visibility = View.GONE
+			touchLayers.values.forEach { it.releaseTouches() }
+		}
+		else
+		{
+			controls?.visibility = if(viewModel.onScreenControlsEnabled.value != false) View.VISIBLE else View.GONE
+			pad?.visibility = if(viewModel.touchpadOnlyEnabled.value == true) View.VISIBLE else View.GONE
+			hideSystemUI()
+			binding.surfaceView.requestFocus()
+		}
+	}
+
+	override fun onStop()
+	{
+		super.onStop()
+		if(!::viewModel.isInitialized)
+			return
+		StreamBackground.log("stopped (finishing=" + isFinishing + ", PiP=" + isInPictureInPictureMode + ", screen " + (if(isInteractive()) "on" else "off") + "); the stream " + (if(isFinishing) "ends" else "keeps running"))
+		// the PiP window was closed with its X (the screen is on): that ends the session
+		if(isInPictureInPictureMode && !isFinishing && isInteractive())
+			endSession("PiP window closed")
+	}
+
+	// NIXANI: DualSense Edge extra buttons; only polled while the stream is on screen and a mapping is set.
+	private val edgeMonitor by lazy { DualSenseEdgeMonitor(this, { viewModel.input.onEdgeButtons(it) }, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) }) }
+
+	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
+	/**
+	 * NIXANI v31: the mapping sheet is on screen (called by the sheet itself, so it holds however it is opened). The console gets no
+	 * controller input meanwhile; the live highlight keeps working (it reads the physical state) and needs the HID report for the Edge
+	 * back/Fn buttons and Mute.
+	 */
+	private fun onMappingShown()
+	{
+		viewModel.input.edgeLog("Button mapping: sheet opened in stream")
+		touchLayers.values.forEach { it.releaseTouches() }
+		viewModel.input.setGameInputSuppressed(true, "mapping sheet opened")
+		edgeMonitor.start()
+		updatePointerCapture("mapping sheet opened")
+	}
+
+	// NIXANI lightbar: the lightbar sheet blocks game input exactly like the mapping sheet.
+	private fun onLightbarShown()
+	{
+		touchLayers.values.forEach { it.releaseTouches() }
+		viewModel.input.setGameInputSuppressed(true, "lightbar sheet opened")
+		updatePointerCapture("lightbar sheet opened")
+	}
+
+	private fun onLightbarHidden()
+	{
+		touchLayers.values.forEach { it.releaseTouches() }
+		viewModel.input.setGameInputSuppressed(false, "lightbar sheet closed")
+		binding.surfaceView.requestFocus()
+		updatePointerCapture("lightbar sheet closed")
+	}
+
+	/** The sheet is gone (Done, back, tap outside, or it left the screen): game input resumes with nothing held over. */
+	private fun onMappingHidden()
+	{
+		viewModel.input.edgeLog("Button mapping: sheet closed in stream")
+		touchLayers.values.forEach { it.releaseTouches() }
+		viewModel.input.setGameInputSuppressed(false, "mapping sheet closed")
+		updateMonitor()
+		binding.surfaceView.requestFocus() // joystick events go to the focused view: make sure it is the stream, not the overlay
+		updatePointerCapture("mapping sheet closed")
+	}
+
+	// ---- NIXANI v37: pointer capture ----
+	private var pointerCaptured: Boolean? = null
+	private var windowHasFocusNow = true
+	private var touchpadPathLogged = false
+
+	/**
+	 * Captures the pointer while streaming so the system pointer (the DualSense touchpad shows up as a mouse over Bluetooth, and a DeX
+	 * mouse) is hidden and its events reach onCapturedPointerEvent. Released while the options panel or the mapping sheet is open, so a real
+	 * mouse can click them, and on pause / end.
+	 */
+	private fun wantPointerCapture() = resumedNow && windowHasFocusNow && !panelOpen && !mappingOpen && !lightbarOpen && !inPip && !isFinishing
+
+	private var captureRetryStep = 0
+	private var capturePendingWhy: String? = null
+	private var captureFailuresLogged = 0
+	private val captureRetryDelays = longArrayOf(300, 1000, 2500, 5000, 10000)
+
+	private val captureRetryRunnable = Runnable {
+		val why = capturePendingWhy
+		capturePendingWhy = null
+		if(why != null)
+			requestCaptureNow(why)
+	}
+
+	/**
+	 * NIXANI v39: asks for the pointer capture only when it is wanted and not held, and only a few times with growing delays (0.3, 1, 2.5, 5,
+	 * 10 s) after a loss or a failed request. v37 asked again every 500 ms for as long as the capture stayed off (59 requests in one session).
+	 */
+	private fun scheduleCaptureRequest(why: String, resetSteps: Boolean)
+	{
+		if(!::binding.isInitialized || !wantPointerCapture() || binding.surfaceView.hasPointerCapture())
+			return
+		if(resetSteps)
+		{
+			captureRetryStep = 0
+			uiVisibilityHandler.removeCallbacks(captureRetryRunnable)
+			capturePendingWhy = null
+		}
+		if(capturePendingWhy != null)
+			return
+		if(captureRetryStep >= captureRetryDelays.size)
+		{
+			if(captureFailuresLogged < 3)
+			{
+				captureFailuresLogged++
+				StreamBackground.log("input: pointer capture still not granted after " + captureRetryDelays.size + " tries (" + why + "); no more requests until the focus changes or the window is attached again")
+			}
+			return
+		}
+		capturePendingWhy = why
+		uiVisibilityHandler.postDelayed(captureRetryRunnable, captureRetryDelays[captureRetryStep])
+		captureRetryStep++
+	}
+
+	private fun requestCaptureNow(why: String)
+	{
+		if(!::binding.isInitialized || !wantPointerCapture() || binding.surfaceView.hasPointerCapture())
+			return
+		val focused = binding.surfaceView.hasFocus()
+		val attached = binding.surfaceView.isAttachedToWindow
+		val result = runCatching { binding.surfaceView.requestFocus(); binding.surfaceView.requestPointerCapture() }
+		StreamBackground.log("input: pointer capture requested (" + why + ", try " + captureRetryStep + "), view focus " + (if(focused) "yes" else "no") +
+			", attached " + (if(attached) "yes" else "no") + (if(result.isFailure) ", FAILED: " + result.exceptionOrNull()?.javaClass?.simpleName else "") +
+			"; the grant is reported by the capture callback")
+		// no grant within 1.5 s counts as a failure: try again later (with a longer delay)
+		uiVisibilityHandler.postDelayed({
+			if(wantPointerCapture() && !binding.surfaceView.hasPointerCapture())
+			{
+				StreamBackground.log("input: pointer capture request not granted within 1.5 s (" + why + ")")
+				scheduleCaptureRequest("retry after " + why, false)
+			}
+		}, 1500)
+	}
+
+	override fun onPointerCaptureChanged(hasCapture: Boolean)
+	{
+		super.onPointerCaptureChanged(hasCapture)
+		if(!::viewModel.isInitialized)
+			return
+		StreamBackground.log("input: pointer capture " + (if(hasCapture) "GRANTED" else "lost") + " (window focus " + (if(windowHasFocusNow) "yes" else "no") +
+			", wanted " + (if(wantPointerCapture()) "yes" else "no") + ", display " + displayId() + ")")
+		if(hasCapture)
+		{
+			captureRetryStep = 0
+			captureFailuresLogged = 0
+			uiVisibilityHandler.removeCallbacks(captureRetryRunnable)
+			capturePendingWhy = null
+		}
+		else if(wantPointerCapture())
+			scheduleCaptureRequest("capture lost while wanted", true)
+	}
+
+	private fun updatePointerCapture(reason: String)
+	{
+		if(!::viewModel.isInitialized || !::binding.isInitialized)
+			return
+		val want = wantPointerCapture()
+		if(want)
+		{
+			// a fresh request on focus / resume / panel closed: allowed again even if earlier tries gave up
+			captureRetryStep = 0
+			captureFailuresLogged = 0
+			if(!binding.surfaceView.hasPointerCapture())
+			{
+				val result = runCatching { binding.surfaceView.requestFocus(); binding.surfaceView.requestPointerCapture() }
+				if(result.isFailure)
+					StreamBackground.log("input: pointer capture request FAILED (" + reason + "): " + result.exceptionOrNull()?.javaClass?.simpleName)
+			}
+		}
+		else
+		{
+			uiVisibilityHandler.removeCallbacks(captureRetryRunnable)
+			capturePendingWhy = null
+			runCatching { binding.surfaceView.releasePointerCapture() }
+		}
+		if(pointerCaptured != want)
+		{
+			pointerCaptured = want
+			viewModel.input.edgeLog("DualSense: pointer capture " + (if(want) "requested" else "released") + " (" + reason + ")")
+		}
+		if(!touchpadPathLogged && resumedNow)
+		{
+			touchpadPathLogged = true
+			viewModel.input.edgeLog("DualSense: touchpad path: HID input report (click + touch points, poller) plus captured pointer events; pointer capture hides the system pointer while streaming")
+		}
+	}
+
+	private val inputDiagRunnable = object: Runnable {
+		override fun run()
+		{
+			runCatching { viewModel.input.logInputState((currentFocus?.javaClass?.simpleName ?: "none") + ", window focus " + (if(windowHasFocusNow) "yes" else "no") + ", display " + displayId()) }
+			uiVisibilityHandler.postDelayed(this, INPUT_DIAG_MS)
+		}
+	}
+
+	private fun releaseAllControls(reason: String)
+	{
+		touchLayers.values.forEach { it.releaseTouches() }
+		viewModel.input.releaseAll(reason)
+	}
 
 	// DUALPLAY: micrófono del teléfono para el chat de voz de la PS5
 	private val micPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -225,9 +895,14 @@ class StreamActivity : AppCompatActivity()
 		super.onAttachFragment(fragment)
 		if(fragment is TouchControlsFragment)
 		{
-			controlsJob?.cancel()
-			controlsJob = fragment.controllerState
-				.onEach { viewModel.input.touchControllerState = it }
+			// NIXANI: every touch layer is listened to under its own name. Since the Rx -> Flow migration a single controlsJob was
+			// cancelled and replaced by each fragment that attached, so only the last one (the hidden touchpad-only layer) was
+			// heard and the on-screen buttons and sticks never reached the console.
+			val source = if(fragment is TouchpadOnlyFragment) "touchpad-only" else "on-screen"
+			touchLayers[source] = fragment
+			controlsJobs.remove(source)?.cancel()
+			controlsJobs[source] = fragment.controllerState
+				.onEach { viewModel.input.setTouchState(source, it) }
 				.launchIn(lifecycleScope)
 			fragment.onScreenControlsEnabled = viewModel.onScreenControlsEnabled
 			if(fragment is TouchpadOnlyFragment)
@@ -238,27 +913,290 @@ class StreamActivity : AppCompatActivity()
 	override fun onResume()
 	{
 		super.onResume()
+		if(!::viewModel.isInitialized) // NIXANI: onCreate returned early (no connect info)
+			return
+		viewModel.input.reloadProfile() // changes made in Settings apply at once
+		highRefreshChoice?.let { applyHighRefresh(it) } // NIXANI v33: the system may reset the refresh rate while paused
+		resumedNow = true
+		callHold = false
+		inPip = isInPictureInPictureMode
+		viewModel.input.watchdogReset()
+		viewModel.input.onEventsLost = { regainFocus("joystick and key events lost while the controller is used") }
+		uiVisibilityHandler.removeCallbacks(watchdogRunnable)
+		uiVisibilityHandler.postDelayed(watchdogRunnable, 500)
+		startAutoPauseSources()
+		viewModel.session.checkAudioOutput("stream screen resumed")
+		runCatching {
+			val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+			dm.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+			StreamBackground.log("focus: displays at resume: " + displaysSummary() + "; stream window focus " + (if(hasWindowFocus()) "yes" else "no"))
+		}
+		updateMonitor()
+		StreamBackground.log("resumed (stream kept running: " + (if(viewModel.session.session != null) "yes" else "no, reconnecting") + ", " + displayDescription() + ")")
+		uiVisibilityHandler.removeCallbacks(inputDiagRunnable)
+		uiVisibilityHandler.postDelayed(inputDiagRunnable, INPUT_DIAG_MS)
 		micEnabled = false // la sesión arranca con el micrófono silenciado
 		applyControlsOpacity()
 		hideSystemUI()
 		viewModel.session.resume()
+		updatePointerCapture("resumed")
+		updateKeepAwake()
+		updatePipParams()
+		if(keepBackground() && !serviceStarted && sessionActive && viewModel.session.session != null)
+			serviceStarted = StreamBackground.start(this, consoleLabel())
+		if(statusOverlayOn)
+			setStatusOverlay(true, log = true) // NIXANI: logs "Status overlay: on" once the stream screen is shown
 	}
 
 	override fun onPause()
 	{
 		super.onPause()
-		viewModel.session.pause()
+		uiVisibilityHandler.removeCallbacksAndMessages(null)
+		if(!::viewModel.isInitialized)
+			return
+		resumedNow = false
+		callHold = keepBackground() && !isFinishing && !isInPictureInPictureMode && sessionActive && callActive()
+		if(sessionActive)
+			uiVisibilityHandler.postDelayed(watchdogRunnable, 500)
+		if(callHold)
+		{
+			StreamBackground.log("focus: stream screen paused behind a call (" + audioModeName() + "): the stream keeps running; the controller is neutral, and is fed from the HID report only if the watchdog finds key events stopped while the pad is used; the system call UI itself cannot be blocked")
+		}
+		runCatching { (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener) }
+		runCatching { updatePointerCapture("paused") }
+		runCatching { viewModel.input.onHidTouchpad(null) }
+		runCatching { updateMonitor() }
+		runCatching { releaseAllControls("stream paused") } // nothing stays held and a neutral state goes to the console
+		if(keepBackground() && !isFinishing)
+			StreamBackground.log("paused (PiP=" + isInPictureInPictureMode + ", " + displayDescription() + "): the stream keeps running in the background")
+		else
+		{
+			StreamBackground.log("paused: the stream is stopped (" + (if(isFinishing) "closing" else "Keep streaming in background is off") + ")")
+			viewModel.session.pause()
+		}
 	}
 
 	override fun onDestroy()
 	{
 		super.onDestroy()
-		controlsJob?.cancel()
+		// NIXANI: no runnable may fire on a destroyed window; and viewModel is a lateinit that does not exist when onCreate
+		// finished the activity because the intent had no connect info (this used to throw UninitializedPropertyAccessException).
+		uiVisibilityHandler.removeCallbacksAndMessages(null)
+		if(::viewModel.isInitialized)
+		{
+			runCatching { flushStatusLog() }
+			runCatching { updatePointerCapture("stream closed") }
+			runCatching { releaseAllControls("stream closed") }
+			runCatching { viewModel.input.setGameInputSuppressed(false, "stream closed") }
+			runCatching { StreamBackground.log("stream screen closed (finishing=" + isFinishing + "); stopping background service, keep-awake and dim") }
+			runCatching { stopKeepAwake("stream closed") }
+			runCatching { stopAutoPauseSources() }
+			runCatching { pipReceiver?.let { unregisterReceiver(it) } }
+			pipReceiver = null
+			if(!isChangingConfigurations)
+			{
+				runCatching { StreamBackground.stop(this) }
+				StreamBackground.endHandler = null
+				StreamBackground.logSink = null
+			}
+			viewModel.session.sessionStartedCallback = null // the session outlives this activity for a moment (background teardown)
+		}
+		controlsJobs.values.forEach { it.cancel() }
+		controlsJobs.clear()
+		touchLayers.clear()
+	}
+
+	// ---- NIXANI: status overlay ----
+
+	private fun setStatusOverlay(enabled: Boolean, log: Boolean)
+	{
+		statusOverlayOn = enabled
+		Preferences(this).statusOverlayEnabled = enabled
+		uiVisibilityHandler.removeCallbacks(statusRefreshRunnable)
+		statusPrevSample = null
+		statusRates = null
+		if(enabled)
+		{
+			updateStatusLines()
+			uiVisibilityHandler.postDelayed(statusRefreshRunnable, STATUS_REFRESH_MS)
+		}
+		if(log)
+			logStatus("Status overlay: " + (if(enabled) "on" else "off") + ", size=" + arrayOf("small", "medium", "large")[statusSize])
+	}
+
+	/** Small -> Medium -> Large -> Small. */
+	private fun cycleStatusSize()
+	{
+		statusSize = (statusSize + 1) % 3
+		Preferences(this).statusOverlaySize = statusSize
+		logStatus("Status overlay: size=" + arrayOf("small", "medium", "large")[statusSize])
+		if(statusOverlayOn)
+			updateStatusLines()
+	}
+
+	private fun moveStatusCorner()
+	{
+		statusCorner = (statusCorner + 1) % 4
+		Preferences(this).statusOverlayCorner = statusCorner
+		logStatus("Status overlay: corner=" + arrayOf("top-left", "top-right", "bottom-right", "bottom-left")[statusCorner])
+	}
+
+	// NIXANI v33: layered request for a high refresh rate (window mode id + window refresh rate + surface frame-rate vote)
+	private var highRefreshChoice: LatencyDisplay.Choice? = null
+
+	@Suppress("DEPRECATION")
+	private fun applyHighRefresh(choice: LatencyDisplay.Choice)
+	{
+		highRefreshChoice = choice
+		runCatching {
+			window.attributes = window.attributes.also {
+				it.preferredDisplayModeId = choice.modeId
+				it.preferredRefreshRate = choice.refresh
+			}
+		}
+		runCatching {
+			binding.surfaceView.holder.surface?.takeIf { it.isValid }?.setFrameRate(
+				choice.refresh, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS)
+		}
+		runCatching { viewModel.session.reapplyDisplayRefreshHint() }
+	}
+
+	@Suppress("DEPRECATION")
+	private fun checkHighRefresh(choice: LatencyDisplay.Choice, delayMs: Long)
+	{
+		val d = display ?: return
+		val mode = d.mode
+		val power = runCatching { (getSystemService(POWER_SERVICE) as PowerManager) }.getOrNull()
+		val save = power?.isPowerSaveMode ?: false
+		val sustained = runCatching { power?.isSustainedPerformanceModeSupported ?: false }.getOrNull()
+		val ok = d.refreshRate >= choice.refresh - 1f
+		logStatus("Latency: display after " + (delayMs / 1000) + " s: " + Math.round(d.refreshRate) + " Hz (mode " + mode.modeId + ", "
+			+ mode.physicalWidth + "x" + mode.physicalHeight + "), wanted " + Math.round(choice.refresh) + " Hz (mode " + choice.modeId + ")"
+			+ ", window preferred mode " + window.attributes.preferredDisplayModeId + " / refresh " + Math.round(window.attributes.preferredRefreshRate)
+			+ ", battery saver " + (if(save) "on" else "off")
+			+ ", window colorMode " + (if(window.colorMode == ActivityInfo.COLOR_MODE_HDR) "HDR" else "default") + ", Samsung refresh_rate_mode "
+			+ (runCatching { android.provider.Settings.System.getString(contentResolver, "refresh_rate_mode") }.getOrNull() ?: "n/a")
+			+ ", modes " + (runCatching { d.supportedModes.joinToString("/") { Math.round(it.refreshRate).toString() + "@" + it.physicalWidth + "x" + it.physicalHeight } }.getOrNull() ?: "?")
+			+ (if(ok) ": applied" else ": not applied" + (if(save) " (battery saver can cap the refresh rate)" else " (the system kept its own choice; asking again. Samsung only allows 120 Hz when Settings > Display > Motion smoothness is Adaptive, and may hold HDR video at 60 Hz)")))
+		if(!ok && delayMs < 20000L)
+			applyHighRefresh(choice)
+	}
+
+	private val pendingStatusLog = ArrayList<String>()
+
+	private fun logStatus(text: String)
+	{
+		android.util.Log.i("DualPlay", text)
+		pendingStatusLog += text
+		flushStatusLog()
+	}
+
+	/** The native session may not exist yet (connecting); lines wait until it does. */
+	private fun flushStatusLog()
+	{
+		val session = viewModel.session.session ?: return
+		for(line in pendingStatusLog)
+			runCatching { session.log(0, line) }
+		pendingStatusLog.clear()
+	}
+
+	private fun updateStatusLines()
+	{
+		flushStatusLog()
+		val connectInfo = viewModel.session.connectInfo
+		val state = viewModel.session.state.value ?: StreamStateIdle
+		val connected = state is StreamStateConnected
+		val raw = if(connected) runCatching { viewModel.session.session?.getStreamStats() }.getOrNull() else null
+		if(raw != null && raw.size >= 7)
+		{
+			val now = StreamStatsSample(
+				timeMs = android.os.SystemClock.elapsedRealtime(),
+				rttUs = raw[0], videoBytes = raw[1], framesAssembled = raw[2], framesLost = raw[3],
+				framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6])
+			val rates = StreamStatsMath.rates(statusPrevSample, now)
+			// keep the previous rates for the first tick after turning the overlay on
+			if(rates.bitrateKbps != null || statusRates == null)
+				statusRates = rates
+			statusPrevSample = now
+			statusRaw = raw
+		}
+		else if(!connected)
+		{
+			statusPrevSample = null
+			statusRates = null
+		}
+		val rates = statusRates
+		val unknown = getString(R.string.stream_status_unknown)
+		fun f1(v: Double?) = v?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: unknown
+		fun f2(v: Double?) = v?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: unknown
+		val profile = connectInfo.videoProfile
+		val stateLabel = getString(when(state)
+		{
+			is StreamStateConnected -> R.string.stream_status_state_connected
+			is StreamStateConnecting, is StreamStateIdle -> R.string.stream_status_state_connecting
+			is StreamStateLoginPinRequest -> R.string.stream_status_state_waiting_pin
+			else -> R.string.stream_status_state_error
+		})
+		val stability = StreamStatsMath.stability(connected, rates?.lossPercent ?: 0.0, rates?.lostFps)
+		val dropped = rates?.let { (it.lostFps ?: 0.0) + (it.decoderDroppedFps ?: 0.0) }
+		statusLines = listOf(
+			getString(R.string.stream_status_line_state, stateLabel),
+			getString(R.string.stream_status_line_mode, getString(if(connectInfo.psnDuid != null) R.string.stream_status_mode_internet else R.string.stream_status_mode_remote_play)),
+			getString(R.string.stream_status_line_target, if(connectInfo.ps5) "PS5" else "PS4"),
+			getString(R.string.stream_status_line_video, profile.width, profile.height, profile.maxFPS),
+			getString(R.string.stream_status_line_codec, when(profile.codec) { Codec.CODEC_H264 -> "H264"; Codec.CODEC_H265 -> "H265"; else -> "H265 HDR" }),
+			getString(R.string.stream_status_line_bitrate, f2(rates?.bitrateKbps?.let { it / 1000.0 })),
+			getString(R.string.stream_status_line_latency, rates?.rttMs?.let { if(it < 10) String.format(java.util.Locale.US, "%.1f", it) else Math.round(it).toString() } ?: unknown),
+			getString(R.string.stream_status_line_loss, f1(if(connected) rates?.lossPercent else null)),
+			getString(R.string.stream_status_line_fps, f1(rates?.decodedFps), f1(dropped)),
+			getString(R.string.stream_status_line_stability, getString(when(stability) {
+				StreamStability.GOOD -> R.string.stream_status_stability_good
+				StreamStability.FAIR -> R.string.stream_status_stability_fair
+				StreamStability.POOR -> R.string.stream_status_stability_poor })),
+			getString(R.string.stream_status_line_audio, getString(if(micEnabled) R.string.stream_status_audio_android_mic else R.string.stream_status_audio_android)),
+		)
+		// Small size: bitrate, latency, packet loss and fps only
+		statusCompactLines = statusLines.subList(5, 9)
+
+		// NIXANI v36: performance stats (Settings "Show performance stats in status overlay", default on)
+		if(viewModel.preferences.statusPerformanceEnabled)
+		{
+			val rawNow = if(connected) statusRaw else null
+			fun ext(i: Int): Long? = rawNow?.takeIf { it.size > i }?.get(i)
+			val perf = PerfStats(
+				reqWidth = profile.width, reqHeight = profile.height, reqFps = profile.maxFPS,
+				streamWidth = ext(9)?.toInt(), streamHeight = ext(10)?.toInt(),
+				decodedWidth = ext(11)?.toInt(), decodedHeight = ext(12)?.toInt(),
+				decodedFps = rates?.decodedFps, receivedFps = rates?.receivedFps,
+				bitrateKbps = rates?.bitrateKbps, requestedKbps = profile.bitrate, bitrateAuto = viewModel.preferences.bitrate == null,
+				rttMs = rates?.rttMs, lossPercent = if(connected) rates?.lossPercent else null,
+				fecRecovered = ext(7), fecFailed = ext(8), framesLost = ext(3),
+				decodeAvgMs = ext(13)?.takeIf { it > 0 }?.let { it / 1000.0 }, decodeP95Ms = ext(14)?.takeIf { it > 0 }?.let { it / 1000.0 },
+				displayHz = runCatching { display?.refreshRate?.toDouble() }.getOrNull(),
+				audioBufferMs = ext(15)?.takeIf { it > 0 }?.let { it / 10.0 })
+			val labels = PerfLabels(
+				unknown = unknown, auto = getString(R.string.stream_perf_auto),
+				resolution = getString(R.string.stream_perf_resolution), fps = getString(R.string.stream_perf_fps),
+				bitrate = getString(R.string.stream_perf_bitrate), rtt = getString(R.string.stream_perf_rtt),
+				loss = getString(R.string.stream_perf_loss), decode = getString(R.string.stream_perf_decode),
+				display = getString(R.string.stream_perf_display))
+			val old = statusLines
+			statusLines = if(statusSize == 2) old + StatusPerformance.largeLines(perf, labels) else old + StatusPerformance.mediumLines(perf, labels)
+			statusCompactLines = listOf(StatusPerformance.compactLine(perf, unknown))
+			if(connected && rawNow != null && rawNow.size >= 16 && !statusPerfLogged)
+			{
+				statusPerfLogged = true
+				logStatus("Status overlay: performance stats available: resolution requested " + profile.width + "x" + profile.height +
+					", received " + (if(rawNow[9] > 0) rawNow[9].toString() + "x" + rawNow[10] else "not yet") + ", decoded " + (if(rawNow[11] > 0) rawNow[11].toString() + "x" + rawNow[12] else "not yet") +
+					"; fps requested/decoded/received; bitrate measured and requested " + profile.bitrate + " kbps (Auto " + (if(viewModel.preferences.bitrate == null) "on" else "off") +
+					"); RTT senkusha only (no live RTT in chiaki); packet loss + FEC recovered/failed + lost frames; decode time avg/p95 (last 5 s window); display Hz; audio buffer ms")
+			}
+		}
 	}
 
 	private fun reconnect()
 	{
-		viewModel.session.shutdown()
+		viewModel.session.shutdown(background = false)
 		viewModel.session.resume()
 	}
 
@@ -267,14 +1205,370 @@ class StreamActivity : AppCompatActivity()
 	override fun onWindowFocusChanged(hasFocus: Boolean)
 	{
 		super.onWindowFocusChanged(hasFocus)
+		if(!::viewModel.isInitialized)
+			return
+		windowHasFocusNow = hasFocus
+		StreamBackground.log("focus: stream window " + (if(hasFocus) "GAINED" else "LOST") + " the input focus on display " + displayId() + " (" + displaysSummary() + "); likely cause: " + focusCause(hasFocus))
+		// NIXANI v31: input routing changes are logged ("Button mapping:") so a dead stick can be traced
+		viewModel.input.edgeLog("Button mapping: window focus " + (if(hasFocus) "gained" else "lost") + ", focused view " + (currentFocus?.javaClass?.simpleName ?: "none") +
+			", game input " + (if(viewModel.input.gameInputSuppressed) "off (mapping sheet)" else "on"))
 		if(hasFocus)
 		{
 			hideSystemUI()
 			binding.surfaceView.requestFocus()
-			binding.surfaceView.requestPointerCapture()
+			updatePointerCapture("window focus gained")
+			viewModel.input.watchdogReset()
+			// the system drops the pointer capture with the focus: take it back now and again shortly after
+			scheduleCaptureRequest("focus regained", true)
 		}
 		else
-			binding.surfaceView.releasePointerCapture()
+		{
+			// nothing may stay held: sticks, triggers, buttons and the D-pad go neutral and a neutral state is sent to the console now
+			updatePointerCapture("window focus lost")
+			releaseAllControls("window focus lost")
+		}
+	}
+
+	/** NIXANI v37: which display holds the system's top resumed activity (per-display focus) is logged; helps trace "no focused window" ANRs. */
+	override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean)
+	{
+		super.onTopResumedActivityChanged(isTopResumedActivity)
+		topResumed = isTopResumedActivity
+		if(::viewModel.isInitialized)
+			StreamBackground.log("focus: stream is " + (if(isTopResumedActivity) "now" else "no longer") + " the top resumed activity of display " + displayId() + " (" + displaysSummary() + ")")
+	}
+
+	private var topResumed = true
+
+	private fun audioModeName(): String = when(runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).mode }.getOrDefault(AudioManager.MODE_NORMAL))
+	{
+		AudioManager.MODE_RINGTONE -> "incoming call ringing"
+		AudioManager.MODE_IN_CALL -> "phone call active"
+		AudioManager.MODE_IN_COMMUNICATION -> "voice/video call active"
+		else -> ""
+	}
+
+	/** A phone or voice call is ringing or active (system audio mode), so the call screen may take the focus. */
+	private fun callActive(): Boolean =
+		if(callMode.startsWith("telephony")) telephonyState != TelephonyManager.CALL_STATE_IDLE else audioModeName().isNotEmpty()
+
+	private fun callDescription(): String =
+		if(callMode.startsWith("telephony"))
+			(if(telephonyState == TelephonyManager.CALL_STATE_RINGING) "incoming call ringing" else if(telephonyState == TelephonyManager.CALL_STATE_OFFHOOK) "phone call active" else "")
+		else audioModeName()
+
+	// ---- NIXANI v37: auto-pause (phone call, controller disconnected) ----
+
+	private val autoPauseLogic = AutoPauseLogic()
+	private var autoPauseInfo by mutableStateOf<StreamAutoPauseInfo?>(null)
+	@Volatile private var telephonyState = TelephonyManager.CALL_STATE_IDLE
+	private var callMode = ""
+	private var telephonyCallback: Any? = null
+	private var phoneListener: Any? = null
+	private var inputListenerOn = false
+
+	private val phonePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+		StreamBackground.log("auto-pause: Phone permission " + (if(granted) "granted: call state comes from the telephony service" else "denied: only the audio mode is used to see calls"))
+		stopCallDetection()
+		callMode = ""
+		startCallDetection()
+	}
+
+	/** Which source sees phone calls: the telephony service when the Phone permission is granted, otherwise the audio mode (ringtone / in call / in communication). */
+	@Suppress("DEPRECATION")
+	private fun startCallDetection()
+	{
+		if(callMode.isNotEmpty())
+			return
+		if(checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED)
+		{
+			val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+			try
+			{
+				if(tm == null)
+					throw IllegalStateException("no telephony service")
+				if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+				{
+					val cb = object: TelephonyCallback(), TelephonyCallback.CallStateListener {
+						override fun onCallStateChanged(state: Int) { telephonyState = state }
+					}
+					tm.registerTelephonyCallback(mainExecutor, cb)
+					telephonyCallback = cb
+					callMode = "telephony (TelephonyCallback.CallStateListener)"
+				}
+				else
+				{
+					val l = object: PhoneStateListener() {
+						override fun onCallStateChanged(state: Int, phoneNumber: String?) { telephonyState = state }
+					}
+					tm.listen(l, PhoneStateListener.LISTEN_CALL_STATE)
+					phoneListener = l
+					callMode = "telephony (PhoneStateListener)"
+				}
+			}
+			catch(e: Throwable)
+			{
+				callMode = "audio mode (telephony failed: " + e.javaClass.simpleName + ")"
+			}
+		}
+		else
+			callMode = "audio mode (Phone permission not granted)"
+		StreamBackground.log("auto-pause: call detection = " + callMode + "; auto-pause " + (if(viewModel.preferences.autoPause) "on" else "off") +
+			", pause game with Options " + (if(viewModel.preferences.pauseWithOptions) "on" else "off"))
+	}
+
+	@Suppress("DEPRECATION")
+	private fun stopCallDetection()
+	{
+		runCatching {
+			val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+				(telephonyCallback as? TelephonyCallback)?.let { tm?.unregisterTelephonyCallback(it) }
+			else
+				(phoneListener as? PhoneStateListener)?.let { tm?.listen(it, PhoneStateListener.LISTEN_NONE) }
+		}
+		telephonyCallback = null
+		phoneListener = null
+		telephonyState = TelephonyManager.CALL_STATE_IDLE
+	}
+
+	private val inputDeviceListener = object: InputManager.InputDeviceListener {
+		override fun onInputDeviceAdded(deviceId: Int)
+		{
+			val d = InputDevice.getDevice(deviceId)
+			StreamBackground.log("auto-pause: input device added: id " + deviceId + " " + (d?.name ?: "?") + " (sources 0x" + Integer.toHexString(d?.sources ?: 0) + ")")
+		}
+		override fun onInputDeviceRemoved(deviceId: Int)
+		{
+			val active = deviceId == viewModel.input.activeDeviceId
+			StreamBackground.log("auto-pause: input device removed: id " + deviceId + (if(active) " (the active controller; pauses after 1 s unless it comes back)" else ""))
+			if(active)
+				uiVisibilityHandler.postDelayed({ autoPauseTick() }, AutoPauseLogic.DEBOUNCE_MS + 50)
+		}
+		override fun onInputDeviceChanged(deviceId: Int) {}
+	}
+
+	private fun startAutoPauseSources()
+	{
+		startCallDetection()
+		startAudioDeviceWatch()
+		if(!inputListenerOn)
+		{
+			inputListenerOn = true
+			runCatching { (getSystemService(Context.INPUT_SERVICE) as InputManager).registerInputDeviceListener(inputDeviceListener, uiVisibilityHandler) }
+		}
+		viewModel.input.onControllerButton = { uiVisibilityHandler.post { autoPauseButton() } }
+		if(viewModel.preferences.autoPause && !viewModel.preferences.autoPausePermissionAsked &&
+			checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED)
+		{
+			viewModel.preferences.autoPausePermissionAsked = true
+			StreamBackground.log("auto-pause: asking for the Phone permission (to see calls)")
+			phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+		}
+	}
+
+	// NIXANI v38: audio route changes (a call, a headset) can disconnect the audio output; the output is checked after every change
+	private var audioDeviceCallback: AudioDeviceCallback? = null
+
+	private fun startAudioDeviceWatch()
+	{
+		if(audioDeviceCallback != null)
+			return
+		val cb = object: AudioDeviceCallback() {
+			override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) { audioDevicesChanged("added " + addedDevices.size) }
+			override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) { audioDevicesChanged("removed " + removedDevices.size) }
+		}
+		audioDeviceCallback = cb
+		runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).registerAudioDeviceCallback(cb, uiVisibilityHandler) }
+	}
+
+	private fun audioDevicesChanged(what: String)
+	{
+		if(!::viewModel.isInitialized || !sessionActive)
+			return
+		StreamBackground.log("audio: audio devices changed (" + what + "): checking the audio output")
+		viewModel.session.checkAudioOutput("audio devices changed")
+		uiVisibilityHandler.postDelayed({ viewModel.session.checkAudioOutput("audio devices changed, 2 s later") }, 2000)
+	}
+
+	private fun stopAutoPauseSources()
+	{
+		audioDeviceCallback?.let { cb -> runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).unregisterAudioDeviceCallback(cb) } }
+		audioDeviceCallback = null
+		stopCallDetection()
+		callMode = ""
+		if(inputListenerOn)
+		{
+			inputListenerOn = false
+			runCatching { (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(inputDeviceListener) }
+		}
+		runCatching { PsnHolepunch.setAudioMuted(false) }
+	}
+
+	/** Evaluated about every 500 ms (also while this screen is paused or in picture-in-picture) and when the active controller is removed. */
+	private fun autoPauseTick()
+	{
+		if(!::viewModel.isInitialized || isFinishing)
+			return
+		val connected = viewModel.session.state.value === StreamStateConnected
+		val ev = autoPauseLogic.update(SystemClock.elapsedRealtime(), callActive(), viewModel.input.controllerPresent(), viewModel.preferences.autoPause && connected)
+		when(ev)
+		{
+			AutoPauseLogic.Event.PAUSED -> enterAutoPause()
+			AutoPauseLogic.Event.REASON_CHANGED -> { updateAutoPauseUi(); StreamBackground.log("auto-pause: still paused, reason now: " + autoPauseReasonText()) }
+			AutoPauseLogic.Event.CLEARED ->
+			{
+				// NIXANI v38: the call is over: unmute and check the audio output now, without waiting for the button press
+				runCatching { PsnHolepunch.setAudioMuted(false) }
+				viewModel.session.checkAudioOutput("auto-pause cause ended")
+				uiVisibilityHandler.postDelayed({ viewModel.session.checkAudioOutput("auto-pause cause ended, 2 s later") }, 2000)
+				updateAutoPauseUi()
+				StreamBackground.log("auto-pause: " + autoPauseReasonText() + " is over, waiting for a button press to resume")
+			}
+			AutoPauseLogic.Event.RESUMED -> exitAutoPause("auto-pause switched off")
+			AutoPauseLogic.Event.NONE -> {}
+		}
+	}
+
+	private fun autoPauseReasonText() = when(autoPauseLogic.reason) { AutoPauseLogic.Reason.CALL -> "phone call (" + callDescription().ifEmpty { "call" } + ", " + callMode + ")"
+		AutoPauseLogic.Reason.CONTROLLER -> "controller disconnected"; null -> "no cause" }
+
+	private fun updateAutoPauseUi()
+	{
+		val reason = autoPauseLogic.reason
+		val ready = autoPauseLogic.waiting
+		autoPauseInfo = if(!autoPauseLogic.paused) null else StreamAutoPauseInfo(
+			reasonRes = if(reason == AutoPauseLogic.Reason.CALL) R.string.auto_pause_reason_call else R.string.auto_pause_reason_controller,
+			hintRes = if(ready) R.string.auto_pause_hint_ready else if(reason == AutoPauseLogic.Reason.CALL) R.string.auto_pause_hint_call else R.string.auto_pause_hint_controller,
+			onResume = { if(autoPauseLogic.forceResume()) exitAutoPause("Resume pressed on the Paused screen") })
+	}
+
+	private fun enterAutoPause()
+	{
+		val tap = viewModel.preferences.pauseWithOptions
+		val why = autoPauseReasonText()
+		viewModel.input.setAutoPaused(true, tap, why)
+		runCatching { PsnHolepunch.setAudioMuted(true) }
+		updateAutoPauseUi()
+		StreamBackground.log("auto-pause: PAUSED, reason: " + why + "; neutral state sent, audio muted, Paused screen shown, " +
+			(if(tap) "OPTIONS tapped once (100 ms) so the game pauses" else "OPTIONS not tapped (setting off)") + "; the connection stays up")
+	}
+
+	private fun exitAutoPause(why: String)
+	{
+		viewModel.input.setAutoPaused(false, false, why)
+		runCatching { PsnHolepunch.setAudioMuted(false) }
+		autoPauseInfo = null
+		runCatching { viewModel.session.checkAudioOutput("auto-pause resumed") }
+		StreamBackground.log("auto-pause: RESUMED (" + why + "); audio unmuted, OPTIONS not pressed")
+	}
+
+	/** A controller button went down. While paused and the cause is gone, it resumes the stream. */
+	private fun autoPauseButton()
+	{
+		if(!autoPauseLogic.paused)
+			return
+		autoPauseTick()
+		if(autoPauseLogic.onButton())
+			exitAutoPause("button pressed after the cause ended")
+	}
+
+	/** Best guess why the stream window gained or lost the focus, for the "Background:" log. Android does not say. */
+	private fun focusCause(gained: Boolean): String
+	{
+		val parts = ArrayList<String>()
+		callDescription().takeIf { it.isNotEmpty() }?.let { parts.add("call: " + it + " [" + callMode + "]") }
+		runCatching { if((getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked) parts.add("lock screen") }
+		runCatching { if(!(getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive) parts.add("screen off") }
+		if(inPip) parts.add("picture-in-picture")
+		if(isInMultiWindowMode) parts.add("multi-window / DeX window")
+		if(!topResumed) parts.add("another app or display is the top resumed activity")
+		if(!resumedNow) parts.add("stream screen is paused (another screen on top)")
+		if(parts.isEmpty())
+			parts.add(if(gained) "the overlay (notification shade, heads-up call or notification, volume panel, dialog) was dismissed or the window was clicked" else "a system overlay (notification shade, heads-up incoming-call or notification banner, volume panel, dialog) or another window took it")
+		return parts.joinToString("; ")
+	}
+
+	private fun displaysSummary(): String = runCatching {
+		val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+		dm.displays.joinToString(", ") { "display " + it.displayId + (if(it.displayId == Display.DEFAULT_DISPLAY) " built-in " else " ") + (if(it.state == Display.STATE_ON) "ON" else "state " + it.state) }
+	}.getOrDefault("displays unknown")
+
+	private val displayListener = object: DisplayManager.DisplayListener {
+		override fun onDisplayAdded(displayId: Int) { StreamBackground.log("focus: display " + displayId + " added (" + displaysSummary() + ")"); runCatching { updateKeepAwake() } }
+		override fun onDisplayRemoved(displayId: Int) { StreamBackground.log("focus: display " + displayId + " removed (" + displaysSummary() + ")"); runCatching { updateKeepAwake() } }
+		override fun onDisplayChanged(displayId: Int)
+		{
+			val st = runCatching { (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(displayId)?.state }.getOrNull()
+			if(st != lastDisplayStates[displayId])
+			{
+				lastDisplayStates[displayId] = st
+				StreamBackground.log("focus: display " + displayId + " state changed to " + (if(st == Display.STATE_ON) "ON" else "state " + st) + " (" + displaysSummary() + ")")
+			}
+		}
+	}
+	private val lastDisplayStates = HashMap<Int, Int?>()
+	private var lastRegainAt = 0L
+	private var lastFocusHeldLogAt = 0L
+
+	/**
+	 * NIXANI v37: the controller is being used (HID report changes) but the stream window is not getting the events. Ask for the focus
+	 * back: focus the stream view and bring the task to the front (this makes its display the focused one). At most once per 3 s.
+	 */
+	private fun regainFocus(why: String)
+	{
+		val now = SystemClock.elapsedRealtime()
+		if(!resumedNow || inPip || isFinishing || now - lastRegainAt < 3000)
+			return
+		if(windowHasFocusNow && hasWindowFocus())
+		{
+			// NIXANI v39: the window has the focus; the events are lost for another reason, bringing the task to the front cannot help
+			if(now - lastFocusHeldLogAt > 10000)
+			{
+				lastFocusHeldLogAt = now
+				StreamBackground.log("focus: not asking for the input focus back (" + why + "): the stream window already has the focus, display " + displayId())
+			}
+			return
+		}
+		lastRegainAt = now
+		runCatching { binding.surfaceView.requestFocus() }
+		val moved = runCatching { (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).moveTaskToFront(taskId, 0) }
+		StreamBackground.log("focus: asking for the input focus back (" + why + "), window focus " + (if(windowHasFocusNow) "yes" else "no") + ", display " + displayId() +
+			", task to front " + (if(moved.isSuccess) "requested" else "failed: " + moved.exceptionOrNull()?.javaClass?.simpleName) + " (" + displaysSummary() + ")")
+	}
+
+	private val watchdogRunnable = object: Runnable {
+		override fun run()
+		{
+			if(isFinishing || !::viewModel.isInitialized)
+				return
+			runCatching { autoPauseTick() }
+			if(!resumedNow)
+			{
+				// paused behind another screen, or in picture-in-picture: auto-pause keeps watching while the session lives
+				if(callHold && !callActive())
+				{
+					callHold = false
+					viewModel.input.watchdogReset()
+					if(!autoPauseLogic.paused)
+						releaseAllControls("call ended while paused")
+					updateMonitor()
+					StreamBackground.log("focus: call ended while the stream screen was paused: HID poller stopped" + (if(autoPauseLogic.paused) "" else ", neutral state sent"))
+				}
+				else if(callHold)
+					runCatching { viewModel.input.watchdogTick() }
+				if(sessionActive)
+					uiVisibilityHandler.postDelayed(this, 500)
+				return
+			}
+			if(!inPip)
+				runCatching {
+					viewModel.input.watchdogTick()
+					if(!windowHasFocusNow && viewModel.input.hidChangedWithin(1000))
+						regainFocus("controller is used while the stream window has no focus")
+				}
+			uiVisibilityHandler.postDelayed(this, 500)
+		}
 	}
 
 	private fun hideSystemUI()
@@ -297,7 +1591,57 @@ class StreamActivity : AppCompatActivity()
 		supportFragmentManager.fragments.filterIsInstance<TouchControlsFragment>().forEach { it.view?.alpha = alpha }
 	}
 
-	override fun dispatchKeyEvent(event: KeyEvent) = viewModel.input.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+	/**
+	 * NIXANI v37: while the stream window has the focus every controller key is consumed here (mapped keys go to the console, the others
+	 * are swallowed) so the system never acts on them: B/Back, the PS (MODE) button, Select/Start, the Edge Fn and back buttons.
+	 */
+	override fun dispatchKeyEvent(event: KeyEvent): Boolean
+	{
+		if(!::viewModel.isInitialized)
+			return super.dispatchKeyEvent(event)
+		val controller = viewModel.input.isControllerKey(event)
+		if(controller && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE))
+			lastControllerBackAt = SystemClock.elapsedRealtime()
+		if(viewModel.input.dispatchKeyEvent(event))
+			return true
+		if(controller)
+		{
+			viewModel.input.logConsumedKey(event)
+			return true
+		}
+		return super.dispatchKeyEvent(event)
+	}
+
+	override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+		(::viewModel.isInitialized && viewModel.input.isControllerKey(event)) || super.onKeyDown(keyCode, event)
+
+	override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+		(::viewModel.isInitialized && viewModel.input.isControllerKey(event)) || super.onKeyUp(keyCode, event)
+
+	private var lastControllerBackAt = 0L
+
+	/** A Back that came from the controller never leaves the stream screen (it is consumed in dispatchKeyEvent; this guards the other routes). */
+	private val backGuard = object: OnBackPressedCallback(true) {
+		override fun handleOnBackPressed()
+		{
+			if(SystemClock.elapsedRealtime() - lastControllerBackAt < 600)
+			{
+				StreamBackground.log("input: Back from the controller ignored (the controller never closes the stream screen)")
+				return
+			}
+			isEnabled = false
+			onBackPressedDispatcher.onBackPressed()
+			isEnabled = true
+		}
+	}
+	/**
+	 * NIXANI v31: stick, trigger and D-pad (hat) events of the controller are taken here, before the view hierarchy. Android hands joystick
+	 * events to the FOCUSED view first; once the Compose overlay (the mapping sheet, the options panel) had the focus it swallowed
+	 * them (they arrive as a pointer MOVE at about (0,0)) and the activity's fallback below never ran: buttons (dispatchKeyEvent) kept
+	 * working while movement was dead. Touch and touchpad events are not joystick class and are untouched.
+	 */
+	override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+		(::viewModel.isInitialized && viewModel.input.onGenericMotionEvent(event)) || super.dispatchGenericMotionEvent(event)
 	override fun onGenericMotionEvent(event: MotionEvent) = viewModel.input.onGenericMotionEvent(event) || super.onGenericMotionEvent(event)
 }
 

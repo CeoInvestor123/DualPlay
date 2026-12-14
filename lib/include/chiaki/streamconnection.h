@@ -78,6 +78,8 @@ typedef struct chiaki_stream_connection_t
 	char *remote_disconnect_reason;
 
 	double measured_bitrate;
+	// NIXANI v37: the console's own target bitrate from its connection-quality messages (0 = none received yet), raw value
+	volatile int32_t nixani_target_bitrate;
 } ChiakiStreamConnection;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnection *stream_connection, ChiakiSession *session, double packet_loss_max);
