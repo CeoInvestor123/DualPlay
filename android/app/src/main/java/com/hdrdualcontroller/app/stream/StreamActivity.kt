@@ -97,6 +97,7 @@ class StreamActivity : AppCompatActivity()
 
 	// Estado del overlay en Compose.
 	private var panelOpen by mutableStateOf(false)
+	private var physicalMicPressed = false
 	private var micEnabled by mutableStateOf(false)
 	private var displayMode by mutableStateOf(TransformMode.FIT)
 	private var controlsOpacity by mutableIntStateOf(100)
@@ -667,7 +668,15 @@ class StreamActivity : AppCompatActivity()
 	}
 
 	// NIXANI: DualSense Edge extra buttons; only polled while the stream is on screen and a mapping is set.
-	private val edgeMonitor by lazy { DualSenseEdgeMonitor(this, { viewModel.input.onEdgeButtons(it) }, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) }) }
+	private val edgeMonitor by lazy { DualSenseEdgeMonitor(this, { bits ->
+		viewModel.input.onEdgeButtons(bits)
+		runOnUiThread {
+			val pressed = bits and com.hdrdualcontroller.app.input.MapSource.MUTE.polledBit != 0
+			if(pressed && !physicalMicPressed && resumedNow && !mappingOpen && !lightbarOpen && !isFinishing)
+				setMicrophone(!micEnabled)
+			physicalMicPressed = pressed
+		}
+	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) }) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
 	/**
