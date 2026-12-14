@@ -1,8 +1,8 @@
-name: DualPlay v42 Test APK
+name: DualPlay v43 Test APK
 
 on:
   push:
-    branches: [main]
+    branches: [v43-development]
   workflow_dispatch:
 
 permissions:
@@ -39,31 +39,31 @@ jobs:
             "ndk;28.2.13676358" \
             "cmake;3.22.1"
 
-      - name: Build DualPlay v42 Test APK
+      - name: Build DualPlay v43 Test APK
         working-directory: android
         run: |
-          bash ./gradlew :app:assembleV42Test --no-daemon --stacktrace
+          bash ./gradlew :app:assembleV43Test --no-daemon --stacktrace
 
       - name: Verify APK signature and packaging
         run: |
           set -euo pipefail
 
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          apk="android/app/build/outputs/apk/v42Test/app-v42Test.apk"
+          apk="android/app/build/outputs/apk/v43Test/app-v43Test.apk"
 
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/zipalign" -c -P 16 -v 4 "$apk"
           "$tools/aapt" dump badging "$apk" | tee apk-info.txt
 
-          grep -F "package: name='com.hdrdualcontroller.app.test42'" apk-info.txt
+          grep -F "package: name='com.hdrdualcontroller.app.test43'" apk-info.txt
 
           mkdir -p verified-apk
-          cp "$apk" verified-apk/DualPlay-v42-Test.apk
-          sha256sum verified-apk/DualPlay-v42-Test.apk
+          cp "$apk" verified-apk/DualPlay-v43-Test.apk
+          sha256sum verified-apk/DualPlay-v43-Test.apk
 
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: DualPlay-v42-Test
-          path: verified-apk/DualPlay-v42-Test.apk
+          name: DualPlay-v43-Test
+          path: verified-apk/DualPlay-v43-Test.apk
           if-no-files-found: error
