@@ -97,6 +97,14 @@ android {
             signingConfig signingConfigs.debug
             resValue 'string', 'app_name', 'DualPlay v42 Test'
         }
+        v43Test {
+            initWith debug
+            applicationIdSuffix '.test43'
+            versionNameSuffix '-v43-test'
+            matchingFallbacks = ['debug']
+            signingConfig signingConfigs.debug
+            resValue 'string', 'app_name', 'DualPlay v43 Test'
+        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
