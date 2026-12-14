@@ -89,6 +89,14 @@ android {
     }
 
     buildTypes {
+        test42 {
+            initWith debug
+            applicationIdSuffix '.test42'
+            versionNameSuffix '-v42-test'
+            matchingFallbacks = ['debug']
+            signingConfig signingConfigs.debug
+            resValue 'string', 'app_name', 'DualPlay v42 Test'
+        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
