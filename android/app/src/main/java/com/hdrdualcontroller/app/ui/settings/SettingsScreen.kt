@@ -180,7 +180,7 @@ fun SettingsScreen(
 				R.drawable.ic_bitrate, R.string.preferences_home_upload_title,
 				homeUpload.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }?.let {
 					stringResource(R.string.preferences_home_upload_value, homeUpload, String.format(java.util.Locale.US, "%.1f", it * 0.7))
-				} ?: stringResource(R.string.preferences_home_upload_not_set)
+				} ?: "Auto (learned streaming bandwidth)"
 			) { showHomeUpload = true }
 
 			HorizontalDivider()
@@ -515,9 +515,9 @@ private fun HomeUploadDialog(current: String, onDismiss: () -> Unit, onSave: (St
 				singleLine = true,
 				isError = !valid,
 				placeholder = { Text(stringResource(R.string.preferences_home_upload_dialog_hint)) },
-				supportingText = { Text(stringResource(R.string.preferences_home_upload_summary)) },
+				supportingText = { Text("Leave empty for Auto. Enter your home upload speed for a manual cap. Auto learns available streaming bandwidth between sessions, not total ISP upload speed.") },
 				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
 		},
-		confirmButton = { TextButton(enabled = valid, onClick = { onSave(text.trim()) }) { Text(stringResource(R.string.preferences_home_upload_save)) } },
+		confirmButton = { TextButton(enabled = valid, onClick = { onSave(text.trim()) }) { Text(if(text.isBlank()) "Use Auto" else stringResource(R.string.preferences_home_upload_save)) } },
 		dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.preferences_home_upload_cancel)) } })
 }
