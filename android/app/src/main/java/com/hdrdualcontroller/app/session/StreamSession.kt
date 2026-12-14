@@ -118,6 +118,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			session.micToggle(false)
 			micMuted = true
 		}
+		triggerFeedback?.setMuteLed(micMuted)
 		Log.i("DualPlay", "Micrófono: ${if(micMuted) "silenciado" else "activo"}")
 		return true
 	}
@@ -353,6 +354,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			else if(!connectInfo.enableDualSense)
 				session.log(0, "DualSense: adaptive triggers/haptics are off in Settings (PS5 sends classic rumble only)")
 				LightbarController.attach(context, triggerFeedback) { session.log(0, it) }
+				triggerFeedback?.setMuteLed(micMuted)
 			val startCode = session.start()
 			if(!startCode.isSuccess)
 				throw CreateError(startCode) // the thread could not start; shutdown() still frees the session (without joining)
