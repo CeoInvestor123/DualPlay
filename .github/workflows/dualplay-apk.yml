@@ -1,44 +1,70 @@
-name: DualPlay APK
+
+name: DualPlay v42 Test APK
+
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   apk:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - name: Install native protobuf compiler
         run: |
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler
           protoc --version
+
       - name: Install Python protobuf
         run: python3 -m pip install protobuf grpcio-tools
+
       - name: Install Android SDK components
-        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.22.1"'
-      - name: Build debug APK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;28.2.13676358" \
+            "cmake;3.22.1"
+
+      - name: Build DualPlay v42 Test APK
         working-directory: android
-        run: bash ./gradlew :app:assembleDebug --stacktrace
+        run: |
+          bash ./gradlew :app:assembleTest42 --no-daemon --stacktrace
+
       - name: Verify APK signature and packaging
         run: |
           set -euo pipefail
+
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          apk="android/app/build/outputs/apk/test42/app-test42.apk"
+
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/zipalign" -c -P 16 -v 4 "$apk"
-          "$tools/aapt" dump badging "$apk"
-          sha256sum "$apk"
-      - uses: actions/upload-artifact@v4
+          "$tools/aapt" dump badging "$apk" | tee apk-info.txt
+
+          grep -F "package: name='com.hdrdualcontroller.app.test42'" apk-info.txt
+
+          mkdir -p verified-apk
+          cp "$apk" verified-apk/DualPlay-v42-Test.apk
+          sha256sum verified-apk/DualPlay-v42-Test.apk
+
+      - name: Upload verified APK
+        uses: actions/upload-artifact@v4
         with:
-          name: DualPlay-debug-APK
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: DualPlay-v42-Test
+          path: verified-apk/DualPlay-v42-Test.apk
           if-no-files-found: error
