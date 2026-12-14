@@ -23,14 +23,21 @@ class TouchTracker
 		{
 			MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
 			{
-				if(pointerId == null)
+				if(event.actionMasked == MotionEvent.ACTION_DOWN || pointerId == null)
 				{
+					if(pointerId != null) currentPosition = null
 					pointerId = event.getPointerId(event.actionIndex)
 					currentPosition = Vector(event.getX(event.actionIndex), event.getY(event.actionIndex))
 				}
 			}
 
-			MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
+			MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP ->
+			{
+				pointerId = null
+				currentPosition = null
+			}
+
+			MotionEvent.ACTION_POINTER_UP ->
 			{
 				if(event.getPointerId(event.actionIndex) == pointerId)
 				{
@@ -47,6 +54,11 @@ class TouchTracker
 					val pointerIndex = event.findPointerIndex(pointerId)
 					if(pointerIndex >= 0)
 						currentPosition = Vector(event.getX(pointerIndex), event.getY(pointerIndex))
+					else
+					{
+						this.pointerId = null
+						currentPosition = null
+					}
 				}
 			}
 		}
