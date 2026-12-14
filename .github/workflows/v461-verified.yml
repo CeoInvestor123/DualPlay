@@ -1,0 +1,48 @@
+name: DualPlay v46.1 verified APK
+on:
+  push:
+    branches: [v46.1-test]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Protobuf dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+          python3 -m pip install --user protobuf grpcio-tools
+      - name: Install Android tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1" "build-tools;35.0.0" "platforms;android-35"
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          test -f "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/zipalign" -c -P 16 -v 4 "$apk"
+          "$tools/aapt" dump badging "$apk" | tee /tmp/apk-badging.txt
+          grep -F "package: name='com.hdrdualcontroller.app.test461'" /tmp/apk-badging.txt
+          mkdir -p verified
+          cp "$apk" verified/DualPlay-v46.1-Test.apk
+          sha256sum verified/DualPlay-v46.1-Test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DualPlay-v46.1-Verified
+          path: verified/DualPlay-v46.1-Test.apk
+          if-no-files-found: error
