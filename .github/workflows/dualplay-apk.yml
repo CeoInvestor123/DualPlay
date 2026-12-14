@@ -19,7 +19,7 @@ jobs:
       - name: Install Python protobuf
         run: python3 -m pip install protobuf grpcio-tools
       - name: Install Android SDK components
-        run: sdkmanager "platforms;android-35" "ndk;28.2.13676358" "cmake;3.22.1"
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "ndk;28.2.13676358" "cmake;3.22.1"'
       - name: Build debug APK
         working-directory: android
         run: bash ./gradlew :app:assembleDebug --stacktrace
