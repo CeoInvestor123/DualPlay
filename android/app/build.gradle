@@ -89,7 +89,7 @@ android {
     }
 
     buildTypes {
-        test42 {
+        v42Test {
             initWith debug
             applicationIdSuffix '.test42'
             versionNameSuffix '-v42-test'
