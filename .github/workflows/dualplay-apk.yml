@@ -1,0 +1,30 @@
+name: DualPlay APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Python protobuf
+        run: python3 -m pip install protobuf grpcio-tools
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-35" "ndk;28.2.13676358" "cmake;3.22.1"
+      - name: Build debug APK
+        working-directory: android
+        run: bash ./gradlew :app:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DualPlay-debug-APK
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
