@@ -1,4 +1,3 @@
-
 name: DualPlay v42 Test APK
 
 on:
@@ -43,14 +42,14 @@ jobs:
       - name: Build DualPlay v42 Test APK
         working-directory: android
         run: |
-          bash ./gradlew :app:assembleTest42 --no-daemon --stacktrace
+          bash ./gradlew :app:assembleV42Test --no-daemon --stacktrace
 
       - name: Verify APK signature and packaging
         run: |
           set -euo pipefail
 
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          apk="android/app/build/outputs/apk/test42/app-test42.apk"
+          apk="android/app/build/outputs/apk/v42Test/app-v42Test.apk"
 
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/zipalign" -c -P 16 -v 4 "$apk"
