@@ -155,7 +155,7 @@ object BitrateAutoLogic
 	}
 
 	/**
-	 * NIXANI v39: the estimate stored after an away session. Clean session: clamp(0.9 x delivered p90 of the good periods, 3-20 Mbps), but it may
+	 * NIXANI v39: the estimate stored after an away session. Clean session with demonstrated demand: increase cautiously, but it may
 	 * rise by at most 2.5 Mbps over the requested rate and only after a clean session. Lost frames over 20/min or many FEC failures: 0.8 x requested.
 	 * Otherwise the estimate stays at the requested rate.
 	 */
@@ -174,25 +174,15 @@ object BitrateAutoLogic
 			next = (requestedKbps * 0.8).toInt()
 			why = "bad session (" + fmt1(lostPerMin) + " lost frames/min, " + fecFailed + " FEC failures): 0.8 x requested " + requestedKbps + " = " + next
 		}
-		else if(verdict == AutoVerdict.GOOD && p90GoodKbps > 0)
+		else if(verdict == AutoVerdict.GOOD && p90GoodKbps >= requestedKbps * 0.7)
 		{
-			next = (p90GoodKbps * 0.9).toInt()
-			why = "clean session: 0.9 x delivered p90 of the good periods (" + p90GoodKbps + " kbps) = " + next
-			if(next > requestedKbps + AWAY_STEP_UP_KBPS)
-			{
-				next = requestedKbps + AWAY_STEP_UP_KBPS
-				why += "; step up limited to 2.5 Mbps over the requested " + requestedKbps
-			}
+			next = requestedKbps + AWAY_STEP_UP_KBPS
+			why = "clean session with demonstrated demand: cautiously increasing requested bitrate"
 		}
 		else
 		{
 			next = requestedKbps
-			why = "session not clean enough to step up (" + verdict.name.lowercase() + "): keeping " + requestedKbps
-			if(p90GoodKbps > 0 && (p90GoodKbps * 0.9).toInt() < requestedKbps)
-			{
-				next = (p90GoodKbps * 0.9).toInt()
-				why = "0.9 x delivered p90 of the good periods (" + p90GoodKbps + " kbps) = " + next + " is below the requested " + requestedKbps
-			}
+			why = "no confirmed congestion or headroom: keeping requested bitrate; low scene demand is not a bandwidth limit"
 		}
 		next = next.coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
 		return Pair(next, why + "; learned " + next + " kbps (range 3000-20000)")
