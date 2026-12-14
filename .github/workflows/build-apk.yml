@@ -2,6 +2,8 @@ name: Build DualPlay APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [v44-test]
 
 permissions:
   contents: read
@@ -24,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler
-          python3 -m pip install --user protobuf grpcio-tools
+          python3 -m pip install --user --break-system-packages protobuf grpcio-tools
           protoc --version
 
       - name: Install Android NDK and CMake
@@ -38,9 +40,17 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
+      - name: Verify APK signature
+        run: |
+          APK=$(find android/app/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -n "$APK"
+          TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$TOOLS/apksigner" verify --verbose "$APK"
+          "$TOOLS/zipalign" -c -P 16 -v 4 "$APK"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DualPlay-APK
-          path: android/app/build/outputs/apk/**/*.apk
+          name: DualPlay-v44-Test-APK
+          path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
