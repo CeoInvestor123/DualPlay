@@ -25,11 +25,11 @@ android {
     ndkVersion "28.2.13676358"
 
     defaultConfig {
-        applicationId "com.hdrdualcontroller.app.v462test"
+        applicationId "com.hdrdualcontroller.app.v47test"
         minSdk 31
         targetSdk 35
-        versionCode 462
-        versionName "46.2-Recovery" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
+        versionCode 470
+        versionName "47-Test" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
         ndk {
             abiFilters "arm64-v8a"
         }
@@ -91,7 +91,7 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', 'DualPlay v46.2 Recovery'
+            resValue 'string', 'app_name', 'DualPlay v47 Test'
         }
         release {
             minifyEnabled true
