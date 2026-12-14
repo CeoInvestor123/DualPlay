@@ -345,6 +345,21 @@ class ControllerFeedback(
         rumblePeakIn = 0; rumblePeakOut = 0; rumbleStatsAt = now
     }
 
+    /** Send only the microphone indicator using the existing Bluetooth output queue. */
+    fun setMuteLed(muted: Boolean)
+    {
+        if (closed) return
+        try {
+            executor.execute {
+                if (!closed && route == Route.BLUETOOTH) {
+                    val device = sender.connectedController()
+                    if (device != null)
+                        sender.send(device, OutputReportBuilder.muteLedBluetooth(muted, sender.nextSequence()))
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {}
+    }
+
     private fun submit()
     {
         if (closed) return
