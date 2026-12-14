@@ -89,6 +89,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix '.test461'
+            versionNameSuffix '-v46.1-test'
+            signingConfig signingConfigs.debug
+            resValue 'string', 'app_name', 'DualPlay v46.1 Test'
+        }
         v42Test {
             initWith debug
             applicationIdSuffix '.test42'
@@ -111,7 +117,7 @@ android {
 
     // DUALPLAY: dos claves distintas. La de depuración (chiaki*) firma los builds debug; la de release (dualplayRelease*) es
     // propia del proyecto y vive FUERA del repositorio. Ambas se leen de android/local.properties (ignorado por git).
-    if(properties.containsKey("chiakiKeystore")) {
+    if(properties.containsKey("chiakiKeystore") && System.getenv("CI") != "true") {
         println("Enabling Local Signing (debug)")
         buildTypes.debug.signingConfig = signingConfigs.release
         signingConfigs.release.storeFile = file(properties.get("chiakiKeystore"))
@@ -119,7 +125,7 @@ android {
         signingConfigs.release.keyAlias = properties.get("chiakiKeyAlias")
         signingConfigs.release.keyPassword = properties.get("chiakiKeyPW")
     } else {
-        println("Debug signing not configured")
+        println("Using Android standard debug signing")
     }
 
     if(properties.containsKey("dualplayReleaseKeystore")) {
