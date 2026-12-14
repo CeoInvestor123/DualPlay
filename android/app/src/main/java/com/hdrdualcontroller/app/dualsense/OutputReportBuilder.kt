@@ -255,6 +255,18 @@ object OutputReportBuilder
 		return withCrc(out)
 	}
 
+	/** Bluetooth mute indicator only; leaves triggers, motors and lightbar unchanged. */
+	fun muteLedBluetooth(muted: Boolean, sequence: Int = 0): ByteArray
+	{
+		val report = ByteArray(BT_REPORT_SIZE)
+		report[0] = REPORT_ID_BT.toByte()
+		report[1] = ((sequence and 0x0f) shl 4).toByte()
+		report[2] = BT_TAG.toByte()
+		report[3 + OFFSET_ENABLE_BITS_2] = 0x01
+		report[3 + 8] = if(muted) 1 else 0
+		return withCrc(report)
+	}
+
 	private fun withCrc(report: ByteArray): ByteArray
 	{
 		val crc = java.util.zip.CRC32()
