@@ -88,7 +88,7 @@ object PsnDiag
 	/** One Sony HTTP call from Kotlin. url is logged with the token path segment redacted; body is cut to 2000 characters. */
 	fun http(method: String, url: String, status: Int, body: String?)
 	{
-		val shown = (body ?: "").replace('\n', ' ').replace('\r', ' ').take(2000)
+		val shown = redact(body ?: "").replace('\n', ' ').replace('\r', ' ').take(2000)
 		log("HTTP " + method + " " + url + " -> " + status + (if(shown.isNotEmpty()) " body: " + shown else ""))
 	}
 
@@ -96,7 +96,7 @@ object PsnDiag
 	fun publish(context: Context)
 	{
 		val file = privateFile ?: return
-		val bytes = synchronized(lock) { runCatching { file.readBytes() }.getOrNull() } ?: return
+		val bytes = synchronized(lock) { runCatching { redact(file.readText()).toByteArray(Charsets.UTF_8) }.getOrNull() } ?: return
 		runCatching { context.getExternalFilesDir(null)?.let { File(it, FILE_NAME).writeBytes(bytes) } }
 		try
 		{
