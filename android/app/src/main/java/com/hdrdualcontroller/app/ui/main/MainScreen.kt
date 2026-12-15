@@ -263,17 +263,6 @@ fun MainScreen(
 			IconButton(onClick = onOpenSettings) {
 				DrawableIcon(R.drawable.ic_settings, stringResource(R.string.action_settings))
 			}
-		},
-		floatingActionButton = {
-			// NIXANI: lift the Add button above the DualSense card.
-			Box(Modifier.padding(bottom = DualSenseCardHeight + 20.dp)) {
-			if(hosts.isNotEmpty())
-				AddConsoleMenu(
-					expanded = fabExpanded,
-					onToggle = { fabExpanded = !fabExpanded },
-					onAddManual = { fabExpanded = false; onAddManual() },
-					onRegister = { fabExpanded = false; onRegister() })
-			}
 		}
 	) { padding ->
 		Box(Modifier.fillMaxSize().padding(padding))
@@ -283,9 +272,15 @@ fun MainScreen(
 					onAwayFromHome = { psnRequested = true; if(psnSignedIn) refreshPsn() else onPsnLogin() })
 			else
 				LazyColumn(
-					contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp + DualSenseCardHeight + 20.dp),
+					modifier = Modifier.fillMaxSize().padding(bottom = DualSenseCardHeight + 16.dp),
+					contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
 					verticalArrangement = Arrangement.spacedBy(12.dp)
 				) {
+					item {
+						AddConsoleMenu(expanded = fabExpanded, onToggle = { fabExpanded = !fabExpanded },
+							onAddManual = { fabExpanded = false; onAddManual() },
+							onRegister = { fabExpanded = false; onRegister() })
+					}
 					items(hosts) { host ->
 						val autoTarget = autoRegisterTarget(host)
 						HostCard(
@@ -316,8 +311,6 @@ fun MainScreen(
 				modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
 					.fillMaxWidth().height(DualSenseCardHeight))
 
-			if(fabExpanded)
-				Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable { fabExpanded = false })
 		}
 	}
 
