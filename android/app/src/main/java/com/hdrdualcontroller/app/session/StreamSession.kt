@@ -499,6 +499,9 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int)
 			{
 				val surface = holder.surface
+				// During PIN entry, ignore repeated callbacks for the same live surface.
+				if(state.value is StreamStateLoginPinRequest && !surfaceLost && this@StreamSession.surface === surface && surface.isValid)
+					return
 				// DUALPLAY: el stream es de ritmo fijo (30/60 fps); sin esto la pantalla de 120 Hz puede hacer judder.
 				// Solo cambia de modo si es sin parpadeo.
 				val hint = displayRefreshHint
