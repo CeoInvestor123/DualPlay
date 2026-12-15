@@ -144,12 +144,7 @@ object BitrateAutoLogic
 				why += "; capped at 70% of the home upload speed (" + uploadCap + " kbps)"
 			}
 		}
-		val h = i.history
-		if(i.consoleTargetKbps > 0 && h != null && i.consoleTargetKbps < h.level && kbps > i.consoleTargetKbps)
-		{
-			kbps = max(AWAY_MIN_KBPS, i.consoleTargetKbps)
-			why += "; clamped to the console target_bitrate of the last session (" + i.consoleTargetKbps + " kbps)"
-		}
+		// Historical encoder targets reflect scene demand, not a persistent path limit.
 		kbps = kbps.coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
 		return AutoDecision(kbps, why + " [away, home upload " + (if(uploadCap > 0) String.format(java.util.Locale.US, "%.1f", i.homeUploadMbps) + " Mbps -> cap " + uploadCap + " kbps" else "not set") + "]")
 	}

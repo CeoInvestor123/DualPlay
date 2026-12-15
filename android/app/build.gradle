@@ -28,8 +28,8 @@ android {
         applicationId "com.hdrdualcontroller.app.v48test"
         minSdk 31
         targetSdk 35
-        versionCode 483
-        versionName "48.3-Test" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
+        versionCode 484
+        versionName "48.4-Test" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
         ndk {
             abiFilters "arm64-v8a"
         }
@@ -91,7 +91,7 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', 'DualPlay v48.3 Test'
+            resValue 'string', 'app_name', 'DualPlay v48.4 Test'
         }
         release {
             minifyEnabled true

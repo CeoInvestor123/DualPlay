@@ -652,7 +652,7 @@ class StreamActivity : AppCompatActivity()
 			controls?.visibility = if(viewModel.onScreenControlsEnabled.value != false) View.VISIBLE else View.GONE
 			pad?.visibility = if(viewModel.touchpadOnlyEnabled.value == true) View.VISIBLE else View.GONE
 			hideSystemUI()
-			binding.surfaceView.requestFocus()
+			if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus()
 		}
 	}
 
@@ -705,7 +705,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		touchLayers.values.forEach { it.releaseTouches() }
 		viewModel.input.setGameInputSuppressed(false, "lightbar sheet closed")
-		binding.surfaceView.requestFocus()
+		if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus()
 		updatePointerCapture("lightbar sheet closed")
 	}
 
@@ -716,7 +716,7 @@ class StreamActivity : AppCompatActivity()
 		touchLayers.values.forEach { it.releaseTouches() }
 		viewModel.input.setGameInputSuppressed(false, "mapping sheet closed")
 		updateMonitor()
-		binding.surfaceView.requestFocus() // joystick events go to the focused view: make sure it is the stream, not the overlay
+		if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus() // joystick events go to the focused view: make sure it is the stream, not the overlay
 		updatePointerCapture("mapping sheet closed")
 	}
 
@@ -730,7 +730,7 @@ class StreamActivity : AppCompatActivity()
 	 * mouse) is hidden and its events reach onCapturedPointerEvent. Released while the options panel or the mapping sheet is open, so a real
 	 * mouse can click them, and on pause / end.
 	 */
-	private fun wantPointerCapture() = resumedNow && windowHasFocusNow && !panelOpen && !mappingOpen && !lightbarOpen && !inPip && !isFinishing
+	private fun wantPointerCapture() = viewModel.session.state.value !is StreamStateLoginPinRequest && resumedNow && windowHasFocusNow && !panelOpen && !mappingOpen && !lightbarOpen && !inPip && !isFinishing
 
 	private var captureRetryStep = 0
 	private var capturePendingWhy: String? = null
@@ -780,7 +780,7 @@ class StreamActivity : AppCompatActivity()
 			return
 		val focused = binding.surfaceView.hasFocus()
 		val attached = binding.surfaceView.isAttachedToWindow
-		val result = runCatching { binding.surfaceView.requestFocus(); binding.surfaceView.requestPointerCapture() }
+		val result = runCatching { if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus(); binding.surfaceView.requestPointerCapture() }
 		StreamBackground.log("input: pointer capture requested (" + why + ", try " + captureRetryStep + "), view focus " + (if(focused) "yes" else "no") +
 			", attached " + (if(attached) "yes" else "no") + (if(result.isFailure) ", FAILED: " + result.exceptionOrNull()?.javaClass?.simpleName else "") +
 			"; the grant is reported by the capture callback")
@@ -824,7 +824,7 @@ class StreamActivity : AppCompatActivity()
 			captureFailuresLogged = 0
 			if(!binding.surfaceView.hasPointerCapture())
 			{
-				val result = runCatching { binding.surfaceView.requestFocus(); binding.surfaceView.requestPointerCapture() }
+				val result = runCatching { if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus(); binding.surfaceView.requestPointerCapture() }
 				if(result.isFailure)
 					StreamBackground.log("input: pointer capture request FAILED (" + reason + "): " + result.exceptionOrNull()?.javaClass?.simpleName)
 			}
@@ -1224,7 +1224,7 @@ class StreamActivity : AppCompatActivity()
 		if(hasFocus)
 		{
 			hideSystemUI()
-			binding.surfaceView.requestFocus()
+			if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus()
 			updatePointerCapture("window focus gained")
 			viewModel.input.watchdogReset()
 			// the system drops the pointer capture with the focus: take it back now and again shortly after
@@ -1540,7 +1540,7 @@ class StreamActivity : AppCompatActivity()
 			return
 		}
 		lastRegainAt = now
-		runCatching { binding.surfaceView.requestFocus() }
+		runCatching { if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus() }
 		val moved = runCatching { (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).moveTaskToFront(taskId, 0) }
 		StreamBackground.log("focus: asking for the input focus back (" + why + "), window focus " + (if(windowHasFocusNow) "yes" else "no") + ", display " + displayId() +
 			", task to front " + (if(moved.isSuccess) "requested" else "failed: " + moved.exceptionOrNull()?.javaClass?.simpleName) + " (" + displaysSummary() + ")")

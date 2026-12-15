@@ -64,9 +64,14 @@ object LogRedactor
 
 	private fun redactLine(line: String): String
 	{
+		// Fail closed for structured payloads, including escaped nested JSON.
+		if(line.contains('{') || line.contains("\\\""))
+			return "[structured diagnostic payload omitted]"
 		var s = Regex("""(?i)\b((?:set-cookie|cookie|authorization)\s*[:=]\s*).*""").replace(line) { it.groupValues[1] + MASK }
 		s = sessionId.replace(s) { it.groupValues[1] + MASK }
 		s = keyValue.replace(s) { it.groupValues[1] + MASK }
+		s = Regex("""(?i)(?:[0-9a-f]{2}:){5}[0-9a-f]{2}""").replace(s, MASK)
+		s = Regex("""(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)""").replace(s, MASK)
 		s = longHex.replace(s, MASK)
 		return s
 	}

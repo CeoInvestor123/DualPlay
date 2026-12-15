@@ -567,6 +567,6 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 
 	fun setLoginPin(pin: String)
 	{
-		session?.setLoginPin(pin)
+		if(pin.length == 4 && pin.all { it in '0'..'9' }) session?.setLoginPin(pin)
 	}
 }
