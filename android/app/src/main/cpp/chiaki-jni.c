@@ -824,7 +824,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 		results[6] = (jlong)(s->stream_connection.congestion_control.packet_loss * 10000.0);
 	}
 	if(session)
-		results[16] = (jlong)session->session.stream_connection.nixani_target_bitrate;
+		results[16] = (jlong)session->session.stream_connection.nixani_target_bitrate / 1000;
 	jlongArray ret = (*env)->NewLongArray(env, 20);
 	if(ret)
 		(*env)->SetLongArrayRegion(env, ret, 0, 20, results);
