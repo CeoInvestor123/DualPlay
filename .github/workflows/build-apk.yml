@@ -3,7 +3,7 @@ name: Build DualPlay APK
 on:
   workflow_dispatch:
   push:
-    branches: [v44-test]
+    branches: [v48.1-test]
 
 permissions:
   contents: read
@@ -45,12 +45,12 @@ jobs:
           APK=$(find android/app/build/outputs/apk/debug -name '*.apk' -print -quit)
           test -n "$APK"
           TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$TOOLS/apksigner" verify --verbose "$APK"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK"
           "$TOOLS/zipalign" -c -P 16 -v 4 "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DualPlay-v44-Test-APK
+          name: DualPlay-v48.1-Test-APK
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
