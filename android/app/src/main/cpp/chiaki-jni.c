@@ -878,7 +878,12 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetLoginPin)(JNIEnv *env, jobject obj, jlo
 	const char *pin = E->GetStringUTFChars(env, pin_java, NULL);
 	if(!pin)
 		return;
-	chiaki_session_set_login_pin(&session->session, (const uint8_t *)pin, strlen(pin));
+	size_t pin_len = strlen(pin);
+	bool valid_pin = pin_len == 4;
+	for(size_t i = 0; valid_pin && i < pin_len; i++)
+		valid_pin = pin[i] >= '0' && pin[i] <= '9';
+	if(valid_pin)
+		chiaki_session_set_login_pin(&session->session, (const uint8_t *)pin, pin_len);
 	E->ReleaseStringUTFChars(env, pin_java, pin);
 }
 
