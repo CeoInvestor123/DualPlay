@@ -406,7 +406,7 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 		text = {
 			OutlinedTextField(
 				value = pin,
-				onValueChange = { pin = it.filter(Char::isDigit).take(4); submitted = false },
+				onValueChange = { pin = it.filter { digit -> digit in '0'..'9' }.take(4); submitted = false },
 				singleLine = true,
 				isError = incorrect,
 				supportingText = if(incorrect) ({ Text(stringResource(R.string.stream_pin_incorrect)) }) else null,
@@ -414,7 +414,7 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
 		},
 		confirmButton = {
-			Button(onClick = { submitted = true; onSubmit(pin) }, enabled = pin.length == 4 && !submitted, modifier = Modifier.heightIn(min = 48.dp)) {
+			Button(onClick = { submitted = true; val enteredPin = pin; pin = ""; onSubmit(enteredPin) }, enabled = pin.length == 4 && !submitted, modifier = Modifier.heightIn(min = 48.dp)) {
 				Text(stringResource(R.string.action_login_pin_connect))
 			}
 		},
