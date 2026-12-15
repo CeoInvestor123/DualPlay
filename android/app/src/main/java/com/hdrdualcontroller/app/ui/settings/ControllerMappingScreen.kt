@@ -75,7 +75,7 @@ private val FACE = listOf(MapSource.CROSS, MapSource.MOON, MapSource.BOX, MapSou
 private val SHOULDERS = listOf(MapSource.L1, MapSource.R1, MapSource.L2, MapSource.R2)
 private val STICKS = listOf(MapSource.L3, MapSource.R3, MapSource.DPAD_UP, MapSource.DPAD_DOWN, MapSource.DPAD_LEFT, MapSource.DPAD_RIGHT)
 private val SYSTEM = listOf(MapSource.SHARE, MapSource.OPTIONS, MapSource.TOUCHPAD, MapSource.PS, MapSource.MUTE)
-private val EDGE = listOf(MapSource.EDGE_RIGHT_BACK, MapSource.EDGE_LEFT_BACK, MapSource.EDGE_RIGHT_FN, MapSource.EDGE_LEFT_FN)
+private val EDGE = listOf(MapSource.EDGE_LEFT_BACK, MapSource.EDGE_RIGHT_BACK, MapSource.EDGE_LEFT_FN, MapSource.EDGE_RIGHT_FN)
 
 /**
  * NIXANI v28: Settings > Controller > Button mapping. The content ([ControllerMappingContent]) is shared with the in-stream sheet
