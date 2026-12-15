@@ -145,7 +145,10 @@ object BitrateAutoLogic
 			}
 		}
 		// Historical encoder targets reflect scene demand, not a persistent path limit.
-		kbps = kbps.coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
+		val pathCap = min(AWAY_MAX_KBPS, min(ceilingKbps(i.width, i.height, i.fps), linkCapKbps(i, ceilingKbps(i.width, i.height, i.fps)).first))
+		val effectiveCap = if(uploadCap > 0) min(pathCap, uploadCap) else pathCap
+		kbps = kbps.coerceIn(min(AWAY_MIN_KBPS, effectiveCap), effectiveCap)
+		why += "; current path cap " + effectiveCap + " kbps"
 		return AutoDecision(kbps, why + " [away, home upload " + (if(uploadCap > 0) String.format(java.util.Locale.US, "%.1f", i.homeUploadMbps) + " Mbps -> cap " + uploadCap + " kbps" else "not set") + "]")
 	}
 
