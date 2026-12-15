@@ -64,12 +64,12 @@ class StreamQualityMonitor(
 		if(consoleTarget > 0 && (minConsoleTarget == 0 || consoleTarget < minConsoleTarget))
 			minConsoleTarget = consoleTarget.toInt()
 		fecFailedLast = if(raw.size > 8) raw[8] else 0L
-		lastExtra = " console target_bitrate=" + consoleTarget + ", fec recovered " + (if(raw.size > 7) raw[7] else 0) + " / failed " + (if(raw.size > 8) raw[8] else 0) +
+		lastExtra = " console target_bitrate=" + (if(consoleTarget > 0) "$consoleTarget kbps" else "unknown") + ", fec recovered " + (if(raw.size > 7) raw[7] else 0) + " / failed " + (if(raw.size > 8) raw[8] else 0) +
 			", keyframe requests " + idrRequests
 		if(ticks == 6) // after 30 s: evidence of what the console really delivers
 			log("Bitrate: after 30 s the stream delivers avg " + acc.avgKbps + " kbps, peak " + acc.peakKbps + " kbps (requested " + requestedKbps +
 				" kbps), avg loss " + String.format(java.util.Locale.US, "%.2f", acc.avgLoss) + "%, lost frames " + acc.lostFrames + "," + lastExtra)
-		if(ticks == 6 && acc.avgKbps > 0)
+		if(ticks == 6 && acc.avgKbps > 0 && requestedKbps > 0)
 		{
 			val pct = acc.avgKbps * 100 / requestedKbps
 			if(pct < 60)
