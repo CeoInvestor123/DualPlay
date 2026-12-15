@@ -20,7 +20,7 @@ object LogRedactor
 	private val sessionId = Regex("""(Session Id\s*:?\s*)(\S+)""", RegexOption.IGNORE_CASE)
 
 	private const val keys = """regist[_\s-]?key|rp[_-]?regist[_-]?key|rp[_-]?key(?:[_-]?type)?|morning|nonce|pin|login[_\s-]?pin|""" +
-		"""(?:psn[_\s-]?)?account[_\s-]?id|(?:access|refresh|id|auth)?[_\s-]?token|authorization|password|secret"""
+		"""(?:psn[_\s-]?)?account[_\s-]?id|(?:access|refresh|id|auth)?[_\s-]?token|authorization|password|secret|session[_-]?id|cookie|psn[_-]?token"""
 	private val keyValue = Regex(
 		"""(?<![A-Za-z0-9_])((?:$keys)["']?\s*[:=]\s*["']?)(\[REDACTED\]|[^\s,;&"'}\]]+)""",
 		RegexOption.IGNORE_CASE)
@@ -64,7 +64,8 @@ object LogRedactor
 
 	private fun redactLine(line: String): String
 	{
-		var s = sessionId.replace(line) { it.groupValues[1] + MASK }
+		var s = Regex("""(?i)\b((?:set-cookie|cookie|authorization)\s*[:=]\s*).*""").replace(line) { it.groupValues[1] + MASK }
+		s = sessionId.replace(s) { it.groupValues[1] + MASK }
 		s = keyValue.replace(s) { it.groupValues[1] + MASK }
 		s = longHex.replace(s, MASK)
 		return s
