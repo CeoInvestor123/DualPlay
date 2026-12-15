@@ -72,7 +72,7 @@ object BitrateAuto
 		if(manual != null)
 		{
 			currentClassKey = null
-			pendingLog = listOf("Bitrate: manual setting " + manual + " kbps (Auto is off); " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " " + profile.codec)
+			pendingLog = listOf("Bitrate: manual setting " + manual + " kbps (Auto is off); " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec)
 			return profile
 		}
 		val link = readLink(context)
@@ -89,7 +89,7 @@ object BitrateAuto
 		val decision = BitrateAutoLogic.decide(inputs)
 		prefs.bitrateAutoLast = decision.kbps
 		val lines = ArrayList<String>()
-		lines += "Bitrate: Auto chose " + decision.kbps + " kbps for " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " " + profile.codec +
+		lines += "Bitrate: Auto chose " + decision.kbps + " kbps for " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
 			" (" + (if(away) "away from home over PSN" else "local network") + ", " + link.transport.name.lowercase() + ")"
 		lines += "Bitrate: inputs: link=" + link.transport.name.lowercase() + " linkSpeed=" + (link.linkMbps ?: -1) + " Mbps rssi=" + (link.rssi ?: 0) + " dBm freq=" + (link.freqMhz ?: 0) +
 			" MHz; history=" + (if(history == null) "none for this network" else ("last " + history.level + " kbps, " + history.durationSec + " s, avg loss " +
