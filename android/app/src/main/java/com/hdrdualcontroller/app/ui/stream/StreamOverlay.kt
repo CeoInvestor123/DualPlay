@@ -398,14 +398,15 @@ private fun ErrorDialog(kind: StreamErrorKind, detail: String, onReconnect: (() 
 @Composable
 private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: () -> Unit)
 {
-	var pin by remember { mutableStateOf("") }
+	var pin by remember(incorrect) { mutableStateOf("") }
+	var submitted by remember(incorrect) { mutableStateOf(false) }
 	AlertDialog(
 		onDismissRequest = onQuit,
 		title = { Text(stringResource(R.string.alert_message_login_pin_request)) },
 		text = {
 			OutlinedTextField(
 				value = pin,
-				onValueChange = { pin = it.filter(Char::isDigit).take(8) },
+				onValueChange = { pin = it.filter(Char::isDigit).take(4); submitted = false },
 				singleLine = true,
 				isError = incorrect,
 				supportingText = if(incorrect) ({ Text(stringResource(R.string.stream_pin_incorrect)) }) else null,
@@ -413,7 +414,7 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
 		},
 		confirmButton = {
-			Button(onClick = { onSubmit(pin) }, enabled = pin.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) {
+			Button(onClick = { submitted = true; onSubmit(pin) }, enabled = pin.length == 4 && !submitted, modifier = Modifier.heightIn(min = 48.dp)) {
 				Text(stringResource(R.string.action_login_pin_connect))
 			}
 		},
