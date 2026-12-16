@@ -119,11 +119,12 @@ class StreamQualityMonitor(
 			runCatching { BitrateAuto.store(context, key, h) }
 			runCatching { BitrateAuto.storeConsoleTarget(context, key, minConsoleTarget) }
 		}
-		if(away && awayType != null && classKey != null)
+		if(away && classKey != null)
 		{
+			val learningType: String = awayType ?: return
 			val (next, why) = BitrateAutoLogic.learnAway(requestedKbps, acc.goodP90Kbps, acc.lostPerMin, fecFailedLast.toInt(), verdict, acc.durationSec)
-			runCatching { BitrateAuto.storeLearned(context, awayType, next) }
-			log("Bitrate: away learning (" + awayType + "): delivered p90 of " + acc.goodPeriods + " good period(s) = " + acc.goodP90Kbps + " kbps; " + why)
+			runCatching { BitrateAuto.storeLearned(context, learningType, next) }
+			log("Bitrate: away learning (" + learningType + "): delivered p90 of " + acc.goodPeriods + " good period(s) = " + acc.goodP90Kbps + " kbps; " + why)
 		}
 	}
 }
