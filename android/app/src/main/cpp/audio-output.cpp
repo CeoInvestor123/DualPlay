@@ -56,6 +56,7 @@ struct AudioOutput
 	// NIXANI: Latency: bytes pushed by the decoder thread / taken by the audio callback; their difference is the buffered audio
 	std::atomic<uint64_t> pushed_bytes { 0 };
 	std::atomic<uint64_t> popped_bytes { 0 };
+	uint64_t stage_received_bytes = 0; // audio callback only; includes bytes pulled from the ring
 	std::atomic<uint32_t> trims { 0 };
 
 	// NIXANI v33: gradual audio catch-up (audio callback thread only). Samples read from buf wait in stage[] and are
@@ -297,7 +298,9 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
 
 	// NIXANI: Latency: how much audio is waiting to be played (average / max, every 5 s)
 	uint64_t now_us = chiaki_time_now_monotonic_us();
-	uint64_t fill = ao->pushed_bytes.load(std::memory_order_relaxed) - ao->popped_bytes.load(std::memory_order_relaxed);
+	uint64_t pushed_now = ao->pushed_bytes.load(std::memory_order_relaxed);
+	uint64_t popped_now = ao->popped_bytes.load(std::memory_order_relaxed);
+	uint64_t fill = pushed_now > popped_now ? pushed_now - popped_now : 0;
 	if(ao->stat_start_us == 0)
 		ao->stat_start_us = now_us;
 	ao->stat_sum_bytes += fill;
@@ -332,6 +335,7 @@ static void stage_fill(AudioOutput *ao)
 		if(got == 0)
 			break;
 		ao->stage_len += got / sizeof(int16_t);
+		ao->stage_received_bytes += got;
 	}
 }
 
@@ -380,8 +384,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	uint64_t now_us = chiaki_time_now_monotonic_us();
 	double fill_ms = fill_ms_of(ao, channels, rate);
 
-	// NIXANI v33: decide whether to catch up. Only when the buffer stayed above 120 ms for 500 ms (short bursts are left
-	// alone), then play 4 % faster (inaudible) until it is back at 60 ms. No samples are cut.
+	// NIXANI v33: decide whether to catch up. When the buffer stays above 120 ms for 250 ms or reaches 160 ms, then play 4 % faster (inaudible) until it is back at 60 ms. No samples are cut.
 	if(low)
 	{
 		if(!ao->catching_up)
@@ -390,7 +393,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 			{
 				if(ao->high_since_us == 0)
 					ao->high_since_us = now_us;
-				else if(now_us - ao->high_since_us >= 500000)
+				else if(fill_ms >= 160.0 || now_us - ao->high_since_us >= 250000)
 				{
 					ao->catching_up = true;
 					ao->catchup_start_us = now_us;
@@ -414,12 +417,12 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	else
 		ao->catching_up = false;
 
-	// Safety net only: the staging buffer is full (about 340 ms). Drop whole frames at the front down to 100 ms and
-	// crossfade 5 ms so there is no click. This should not happen in normal play.
-	if(low && ao->stage_len >= AudioOutput::STAGE_CAP)
+	// Bound severe audio backlog before the staging buffer fills. Keep 120 ms
+	// for jitter, crossfade the skipped region, and leave normal buffering unchanged.
+	if(low && (fill_ms >= 220.0 || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
-		size_t keep = (size_t)(100.0 * rate / 1000.0);
+		size_t keep = (size_t)(120.0 * rate / 1000.0);
 		size_t fade = (size_t)(5.0 * rate / 1000.0);
 		if(avail > keep + fade + 1)
 		{
@@ -439,7 +442,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 			ao->stage_len -= (drop - fade) * (size_t)channels;
 			ao->stage_pos = 0.0;
 			ao->trims.fetch_add(1, std::memory_order_relaxed);
-			CHIAKI_LOGW(ao->log, "Latency: audio staging buffer full: skipped %.1f ms with a 5 ms crossfade (method: crossfaded skip, emergency only)",
+			CHIAKI_LOGW(ao->log, "Latency: audio staging high-water trim: skipped %.1f ms with a 5 ms crossfade",
 				(drop - fade) * 1000.0 / rate);
 		}
 	}
@@ -483,9 +486,8 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		memset(out, 0, (size_t)num_frames * (size_t)channels * sizeof(int16_t));
 	// bytes really played (used by the "audio buffered" log in the producer)
 	{
-		uint64_t pushed_now = ao->pushed_bytes.load(std::memory_order_relaxed);
-		uint64_t left_bytes = (uint64_t)(fill_ms_of(ao, channels, rate) * ao->bytes_per_ms);
-		ao->popped_bytes.store(pushed_now > left_bytes ? pushed_now - left_bytes : 0, std::memory_order_relaxed);
+		uint64_t left_bytes = ao->stage_len * sizeof(int16_t);
+		ao->popped_bytes.store(ao->stage_received_bytes > left_bytes ? ao->stage_received_bytes - left_bytes : 0, std::memory_order_relaxed);
 	}
 
 	return oboe::DataCallbackResult::Continue;

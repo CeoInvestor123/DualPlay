@@ -66,6 +66,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receive
 	video_receiver->nixani_frames_total = 0;
 	video_receiver->nixani_idr_requests = 0;
 	video_receiver->nixani_idr_request_ms = 0;
+	video_receiver->nixani_idr_wait_retries = 0;
 	memset(video_receiver->reference_frames, -1, sizeof(video_receiver->reference_frames));
 	chiaki_bitstream_init(&video_receiver->bitstream, video_receiver->log, video_receiver->session->connect_info.video_profile.codec);
 	chiaki_mutex_init(&video_receiver->waiting_for_idr_mutex, false);
@@ -175,7 +176,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 		if(err != CHIAKI_ERR_SUCCESS)
 			CHIAKI_LOGW(video_receiver->log, "Video receiver could not flush frame.");
 
-		ChiakiSeqNum16 next_frame_expected = (ChiakiSeqNum16)(video_receiver->frame_index_prev_complete + 1);
+		ChiakiSeqNum16 next_frame_expected = (ChiakiSeqNum16)(video_receiver->frame_index_prev + 1);
 		if(!chiaki_video_receiver_get_waiting_for_idr(video_receiver) && chiaki_seq_num_16_gt(frame_index, next_frame_expected)
 			&& !(frame_index == 1 && video_receiver->frame_index_cur < 0)) // ok for frame 1
 		{
@@ -244,7 +245,10 @@ CHIAKI_EXPORT void chiaki_video_receiver_get_totals(ChiakiVideoReceiver *video_r
 static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *why)
 {
 	uint64_t now = chiaki_time_now_monotonic_ms();
-	if(video_receiver->nixani_idr_request_ms && now - video_receiver->nixani_idr_request_ms < 1000)
+	// Retry a missing keyframe with bounded backoff, not every arriving P-frame.
+	bool waiting = chiaki_video_receiver_get_waiting_for_idr(video_receiver);
+	uint64_t cooldown_ms = waiting && video_receiver->nixani_idr_wait_retries >= 2 ? 1800 : 1000;
+	if(video_receiver->nixani_idr_request_ms && now - video_receiver->nixani_idr_request_ms < cooldown_ms)
 		return false;
 	ChiakiErrorCode err = stream_connection_send_idr_request(&video_receiver->session->stream_connection);
 	if(err != CHIAKI_ERR_SUCCESS)
@@ -253,6 +257,10 @@ static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *
 		return false;
 	}
 	video_receiver->nixani_idr_request_ms = now;
+	if(waiting && video_receiver->nixani_idr_wait_retries < 2)
+		video_receiver->nixani_idr_wait_retries++;
+	else if(!waiting)
+		video_receiver->nixani_idr_wait_retries = 0;
 	chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 	chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
 	video_receiver->nixani_idr_requests++;
@@ -403,6 +411,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			{
 				memset(video_receiver->reference_frames, -1, sizeof(video_receiver->reference_frames));
 				chiaki_video_receiver_set_waiting_for_idr(video_receiver, false);
+				video_receiver->nixani_idr_wait_retries = 0;
 				CHIAKI_LOGI(video_receiver->log, "Intra frame accepted, resuming decode");
 			}
 			add_ref_frame(video_receiver, video_receiver->frame_index_cur);

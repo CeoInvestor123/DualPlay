@@ -138,6 +138,11 @@ object BitrateAutoLogic
 		}
 		if(h.durationSec >= 45 && verdict(h, true) == AutoVerdict.GOOD && p90 >= requested * 0.7)
 			return max(baseline, min(requested + AWAY_STEP_UP_KBPS, baseline + AWAY_STEP_UP_KBPS)).coerceAtMost(AWAY_MAX_KBPS)
+		// A quiet but continuously delivered clean session is not a capacity test.
+		// Permit a small next-session probe only after 60 s with nonzero good payload,
+		// not during a poor or short radio segment. Launch remains path/upload capped.
+		if(previous != null && previous <= requested && fecFailed == 0 && h.durationSec >= 60 && h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 && p90 > 0 && p90 < requested * 0.7 && (h.rttMs <= 0 || h.rttMs < 100))
+			return (baseline + 500).coerceAtMost(AWAY_MAX_KBPS)
 		return previous
 	}
 

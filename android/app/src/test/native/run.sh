@@ -18,3 +18,8 @@ gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \
   -I"$LIB/include" "$HERE/packet_stats_test.c" "$LIB/src/packetstats.c" \
   "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" -o "$OUT/packet_stats_test" -lpthread
 "$OUT/packet_stats_test"
+
+gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \
+  -I"$LIB/include" "$HERE/frame_processor_test.c" "$LIB/src/frameprocessor.c" "$LIB/src/packetstats.c" \
+  "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" -o "$OUT/frame_processor_test" -lpthread
+"$OUT/frame_processor_test"

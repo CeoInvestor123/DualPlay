@@ -18,6 +18,7 @@ static void *congestion_control_thread_func(void *user)
 	unsigned successful = 0, failed = 0, intervals = 0, stale_intervals = 0;
 	uint64_t wire_received = 0, wire_lost = 0;
 	unsigned expired = 0;
+	bool severe_loss = false;
 	while(true)
 	{
 		err = chiaki_bool_pred_cond_timedwait(&control->stop_cond, CONGESTION_CONTROL_INTERVAL_MS);
@@ -35,6 +36,18 @@ static void *congestion_control_thread_func(void *user)
 		ChiakiTakionCongestionPacket packet = { 0 };
 		uint64_t total = received + lost;
 		control->packet_loss = total > 0 ? (double)lost / total : 0;
+		// Detect the first severe interval at the actual 200 ms feedback cadence,
+		// not at the five-second Android summary. Keep the protocol cadence intact.
+		if(total && control->packet_loss >= 0.10 && !severe_loss)
+		{
+			severe_loss = true;
+			CHIAKI_LOGI(control->takion->log, "Congestion burst: %.1f%% loss in current 200 ms interval", control->packet_loss * 100.0);
+		}
+		else if(total && control->packet_loss < 0.03 && severe_loss)
+		{
+			severe_loss = false;
+			CHIAKI_LOGI(control->takion->log, "Congestion burst cleared: %.1f%% interval loss", control->packet_loss * 100.0);
+		}
 		received = measured_received;
 		lost = measured_lost;
 		total = received + lost;
@@ -73,9 +86,9 @@ static void *congestion_control_thread_func(void *user)
 			failed++;
 			pending_received = measured_received;
 			pending_lost = measured_lost;
-			// Retain at most one second of feedback; stale counts from a previous
+			// Retain at most 600 ms of feedback; stale counts from a previous
 			// cellular path must not dominate a recovered path.
-			if(++stale_intervals >= 5)
+			if(++stale_intervals >= 3)
 			{
 				pending_received = pending_lost = 0;
 				stale_intervals = 0;

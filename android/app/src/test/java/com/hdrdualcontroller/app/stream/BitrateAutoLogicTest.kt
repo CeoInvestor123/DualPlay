@@ -170,6 +170,8 @@ class BitrateAutoLogicTest
 		assertEquals(4800, BitrateAutoLogic.learnCellularSegment(8000, 8000, hist(8000, loss = 15.0), 1000, 0))
 		assertEquals(8000, BitrateAutoLogic.learnCellularSegment(8000, 2000, hist(2000, peak = 500), 500, 0))
 		assertEquals(10500, BitrateAutoLogic.learnCellularSegment(8000, 8000, hist(8000), 8000, 0))
+		assertEquals(2500, BitrateAutoLogic.learnCellularSegment(2000, 2000, hist(2000, dur = 65, peak = 800), 800, 0))
+		assertEquals(2000, BitrateAutoLogic.learnCellularSegment(2000, 2000, hist(2000, dur = 65, peak = 0), 0, 0))
 	}
 
 	@Test fun accumulatorSummarises()

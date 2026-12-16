@@ -4,8 +4,6 @@
 #include <chiaki/fec.h>
 #include <chiaki/video.h>
 
-#include <jerasure.h>
-
 #include <string.h>
 #include <assert.h>
 
@@ -75,8 +73,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_frame_processor_alloc_frame(ChiakiFrameProc
 	frame_processor->flushed = false;
 	frame_processor->units_source_expected = packet->units_in_frame_total - packet->units_in_frame_fec;
 	frame_processor->units_fec_expected = packet->units_in_frame_fec;
-	if(frame_processor->units_fec_expected < 1)
-		frame_processor->units_fec_expected = 1;
+
 
 	frame_processor->buf_size_per_unit = packet->data_size;
 	if(packet->is_video && packet->unit_index < frame_processor->units_source_expected)
@@ -212,6 +209,9 @@ static ChiakiErrorCode chiaki_frame_processor_fec(ChiakiFrameProcessor *frame_pr
 
 	size_t erasures_count = (frame_processor->units_source_expected + frame_processor->units_fec_expected)
 			- (frame_processor->units_source_received + frame_processor->units_fec_received);
+	// No decoder can recover more missing units than the advertised parity count.
+	if(erasures_count > frame_processor->units_fec_expected || !frame_processor->units_fec_expected)
+		return CHIAKI_ERR_FEC_FAILED;
 	unsigned int *erasures = calloc(erasures_count, sizeof(unsigned int));
 	if(!erasures)
 		return CHIAKI_ERR_MEMORY;
@@ -260,6 +260,7 @@ static ChiakiErrorCode chiaki_frame_processor_fec(ChiakiFrameProcessor *frame_pr
 				CHIAKI_LOGE(frame_processor->log, "Padding in unit (%#x) is larger or equals to the whole unit size (%#llx)",
 							(unsigned int)padding, frame_processor->buf_size_per_unit);
 				chiaki_log_hexdump(frame_processor->log, CHIAKI_LOG_DEBUG, buf_ptr, 0x50);
+				err = CHIAKI_ERR_FEC_FAILED;
 				continue;
 			}
 			slot->data_size = frame_processor->buf_size_per_unit - padding;
@@ -275,6 +276,7 @@ CHIAKI_EXPORT ChiakiFrameProcessorFlushResult chiaki_frame_processor_flush(Chiak
 	if(frame_processor->units_source_expected == 0 || frame_processor->flushed)
 		return CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FAILED;
 
+	frame_processor->flushed = true;
 	//CHIAKI_LOGD(NULL, "source: %u, fec: %u",
 	//		frame_processor->units_source_expected,
 	//		frame_processor->units_fec_expected);

@@ -8,8 +8,10 @@ int main(void)
 {
     assert(chiaki_video_reorder_deadline(16000, 5000) == 16000);
     assert(chiaki_video_reorder_deadline(16000, 14000) == 28000);
-    assert(chiaki_video_reorder_deadline(28000, 1000000) == 32000);
-    uint32_t timeout = 32000;
+    assert(chiaki_video_reorder_deadline(28000, 1000000) == 40000);
+    assert(chiaki_video_reorder_budget(40000, 95) == 40000);
+    assert(chiaki_video_reorder_budget(40000, 96) == 8000);
+    uint32_t timeout = 40000;
     for(int i = 0; i < 100; i++) timeout = chiaki_video_reorder_deadline(timeout, 1000);
     assert(timeout == 16000);
     ChiakiPacketStats stats;

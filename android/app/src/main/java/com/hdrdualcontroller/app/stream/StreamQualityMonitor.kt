@@ -34,6 +34,7 @@ class StreamQualityMonitor(
 	private var segmentFecStart = 0L
 	private var segmentFecLast = 0L
 	private var networkChanged = false
+	private var handoverSamples = 0
 	private val livePath = LivePathEstimate(requestedKbps)
 	private var previousFec: Long? = null
 	private var previousIdr: Long? = null
@@ -80,6 +81,7 @@ class StreamQualityMonitor(
 		val fecNow = raw.getOrNull(8) ?: 0L
 		if(link?.networkHandle != old?.networkHandle || link?.family != old?.family) {
 			networkChanged = true
+			handoverSamples = 5
 			if(old != null) {
 				saveCellularSegment(old.family)
 				log("Network: handover " + old.label + " -> " + (link?.label ?: "unknown") +
@@ -114,10 +116,12 @@ class StreamQualityMonitor(
 			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, (previousFecValue != null && fecNow > previousFecValue) || idrIncreased, rates.bitrateKbps)
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
-		if(classKey != null && link != null && networkChanged && ticks % 5 == 0)
+		if(classKey != null && link != null && handoverSamples > 0 && prior != null && old?.networkHandle == link.networkHandle && old?.family == link.family) {
+			handoverSamples--
 			log("Bitrate: handover reassessment: " + link.label + ", measured " + (rates.bitrateKbps?.toInt()?.toString() ?: "unknown") +
 				" kbps; estimated safe rate " + estimate + " kbps (advisory); loss " + String.format(java.util.Locale.US, "%.2f", rates.lossPercent) +
 				"%; lost frames/s " + (rates.lostFps ?: 0.0) + "; console controls live encoder target")
+		}
 		val consoleTarget = if(raw.size > 16) raw[16] else 0L
 		val idrRequests = idrNow
 		if(consoleTarget > 0 && consoleTarget != previousConsoleTarget) {

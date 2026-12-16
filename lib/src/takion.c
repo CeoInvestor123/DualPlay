@@ -44,7 +44,7 @@
 #define TAKION_INBOUND_STREAMS 0x64
 
 #define TAKION_REORDER_QUEUE_SIZE_EXP 4 // => 16 entries
-#define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 7 // 128 packets, bounded by the adaptive 16–32 ms deadline
+#define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 7 // 128 packets, bounded by the adaptive 16–40 ms deadline
 #define TAKION_SEND_BUFFER_SIZE 16
 
 #define TAKION_POSTPONE_PACKETS_SIZE 32
@@ -1009,7 +1009,7 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 			break;
 		}
 
-		if(now - *head_wait_start_us < takion->video_reorder_timeout_us)
+		if(now - *head_wait_start_us < chiaki_video_reorder_budget(takion->video_reorder_timeout_us, queue->count))
 			break;
 
 		// Timeout exceeded: skip directly to the first buffered packet so startup
@@ -1059,7 +1059,7 @@ static uint64_t takion_av_queues_next_timeout_ms(ChiakiTakion *takion)
 		if(head_wait_start_us == 0)
 			continue;
 
-		int64_t remaining_us = takion->video_reorder_timeout_us - (now - head_wait_start_us);
+		int64_t remaining_us = (int64_t)chiaki_video_reorder_budget(takion->video_reorder_timeout_us, takion->video_queue.count) - (now - head_wait_start_us);
 		if(remaining_us <= 0)
 			return 0;
 

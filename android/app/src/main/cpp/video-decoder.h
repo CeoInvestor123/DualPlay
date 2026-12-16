@@ -20,6 +20,7 @@ typedef struct android_chiaki_video_decoder_t
 	AMediaCodec *output_codec; // NIXANI v42: the codec the output thread uses (valid from thread creation until the thread was joined)
 	ANativeWindow *window;
 	uint64_t timestamp_cur;
+	uint64_t codec_generation; // guarded by codec_mutex; invalidates retries after detach
 	ChiakiThread output_thread;
 	volatile bool shutdown_output;
 	bool stopping; // atomic permanent session stop, not temporary surface detach

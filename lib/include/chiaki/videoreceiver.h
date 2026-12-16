@@ -46,6 +46,7 @@ typedef struct chiaki_video_receiver_t
 	uint64_t nixani_bytes_total;
 	uint64_t nixani_frames_total;
 	uint32_t nixani_idr_requests;
+	uint32_t nixani_idr_wait_retries;
 	uint64_t nixani_idr_request_ms; // monotonic ms of the last IDR request sent by the receiver (0 = none)
 } ChiakiVideoReceiver;
 

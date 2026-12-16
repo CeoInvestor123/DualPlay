@@ -73,7 +73,8 @@ static void lat_report(AndroidChiakiVideoDecoder *decoder, uint64_t now_us, bool
 	decoder->lat_report_us = now_us;
 }
 
-#define INPUT_BUFFER_TIMEOUT_MS 10
+#define INPUT_BUFFER_TIMEOUT_US 10000
+#define INPUT_RETRY_SLEEP_US 1000
 #define OUTPUT_POLL_SLEEP_US 2000 // Poll without blocking input or surface changes under codec_mutex.
 
 static void *android_chiaki_video_decoder_output_thread_func(void *user);
@@ -84,6 +85,7 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	decoder->codec = NULL;
 	decoder->output_codec = NULL;
 	decoder->timestamp_cur = 0;
+	decoder->codec_generation = 0;
 	decoder->frames_decoded = 0;
 	decoder->frames_submitted = 0;
 	decoder->target_width = target_width;
@@ -128,6 +130,7 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 static void kill_decoder_locked(AndroidChiakiVideoDecoder *decoder)
 {
 	AMediaCodec *codec = decoder->codec;
+	decoder->codec_generation++;
 	ANativeWindow *window = decoder->window;
 	decoder->codec = NULL;
 	decoder->window = NULL;
@@ -376,7 +379,21 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 	{
 		if(__atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))
 			goto beach;
-		ssize_t codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, INPUT_BUFFER_TIMEOUT_MS * 1000);
+		// Do not hold codec_mutex during an input wait: the output thread must
+		// release decoded buffers to free codec capacity. Revalidate after each yield.
+		uint64_t generation = decoder->codec_generation;
+		uint64_t start_us = chiaki_time_now_monotonic_us();
+		ssize_t codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, 0);
+		for(unsigned int retry = 0; codec_buf_index == AMEDIACODEC_INFO_TRY_AGAIN_LATER && retry < 10
+			&& chiaki_time_now_monotonic_us() - start_us < INPUT_BUFFER_TIMEOUT_US; retry++)
+		{
+			chiaki_mutex_unlock(&decoder->codec_mutex);
+			usleep(INPUT_RETRY_SLEEP_US);
+			chiaki_mutex_lock(&decoder->codec_mutex);
+			if(!decoder->codec || decoder->codec_generation != generation || __atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))
+				goto beach;
+			codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, 0);
+		}
 		if(codec_buf_index < 0)
 		{
 			if(__atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))

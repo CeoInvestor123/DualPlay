@@ -53,7 +53,8 @@ media_status_t AMediaCodec_delete(AMediaCodec *c)
 	free(c); // AddressSanitizer flags any later use (and a second delete)
 	return 0;
 }
-ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c, int64_t t) { (void)t; ENTER(c); usleep(200); ssize_t r = atomic_load(&c->stopped) ? -1 : 0; LEAVE(c); return r; }
+static atomic_int g_input_calls, g_input_retries;
+ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c, int64_t t) { if(t != 0) FAIL("blocking input dequeue"); ENTER(c); usleep(200); int call = atomic_fetch_add(&g_input_calls, 1); ssize_t r = atomic_load(&c->stopped) || call % 3 == 0 ? -1 : 0; if(r < 0) atomic_fetch_add(&g_input_retries, 1); LEAVE(c); return r; }
 uint8_t *AMediaCodec_getInputBuffer(AMediaCodec *c, size_t i, size_t *sz) { (void)i; ENTER(c); *sz = sizeof(g_buf); LEAVE(c); return g_buf; }
 media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *c, size_t i, int32_t o, size_t s, uint64_t t, uint32_t f) { (void)i; (void)o; (void)s; (void)t; (void)f; ENTER(c); usleep(100); LEAVE(c); return 0; }
 ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *c, AMediaCodecBufferInfo *info, int64_t t) { (void)t; ENTER(c); usleep(300); int n = atomic_fetch_add(&g_output_calls, 1); ssize_t r = AMEDIACODEC_INFO_TRY_AGAIN_LATER; if(n % 3 == 0) { memset(info, 0, sizeof(*info)); info->size = 100; r = 0; } LEAVE(c); return r; }
@@ -101,6 +102,7 @@ int main(void)
 	android_chiaki_video_decoder_fini(&dec); // session end while attached
 	int leaked_codecs = atomic_load(&g_codecs) - atomic_load(&g_deleted);
 	printf("cycles=%d codecs=%d deleted=%d windows_leaked=%d failures=%d\n", cycles, atomic_load(&g_codecs), atomic_load(&g_deleted), atomic_load(&g_windows), atomic_load(&g_failures));
+	if(atomic_load(&g_input_retries) == 0) FAIL("input backpressure path not exercised");
 	if(atomic_load(&g_rendered) == 0 || atomic_load(&g_swaps) == 0) FAIL("expected rendered frames and surface swaps");
 	if(atomic_load(&g_named_attempts) < 2 || atomic_load(&g_runtime_params) == 0) FAIL("preferred/fallback paths or runtime parameters not exercised");
 	if(leaked_codecs != 0) FAIL("%d codec(s) leaked", leaked_codecs);
