@@ -128,6 +128,19 @@ class BitrateAutoLogicTest
 		assertEquals(8000, live.estimateKbps)
 	}
 
+	@Test fun handoverUsesDestinationHistoryAndDoesNotResetUnknownPath() {
+		val live = LivePathEstimate(8000)
+		live.handover(4800)
+		assertEquals(4800, live.estimateKbps)
+		assertEquals(3120, live.update(5.0, 0.0, false, 4000.0))
+		live.handover(null)
+		assertEquals(3120, live.estimateKbps)
+		live.handover(6400)
+		assertEquals(6400, live.estimateKbps)
+		live.handover(12000)
+		assertEquals(8000, live.estimateKbps)
+	}
+
 	@Test fun cellularSegmentLearningIsConservative() {
 		assertEquals(null, BitrateAutoLogic.learnCellularSegment(8000, 8000, hist(8000, dur = 5, loss = 20.0), 0, 20))
 		assertEquals(4800, BitrateAutoLogic.learnCellularSegment(8000, 8000, hist(8000, loss = 15.0), 1000, 0))

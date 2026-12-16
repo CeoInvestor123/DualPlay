@@ -1173,7 +1173,8 @@ class StreamActivity : AppCompatActivity()
 			val consoleTarget = raw?.getOrNull(16)?.takeIf { it > 0 }?.let { "$it kbps" } ?: unknown
 			statusLines = statusLines + listOf(
 				getString(R.string.stream_v487_network, link?.label ?: unknown, hint),
-				getString(R.string.stream_v487_bitrate_target, profile.bitrate, consoleTarget))
+				getString(R.string.stream_v487_bitrate_target, profile.bitrate, consoleTarget),
+				getString(R.string.stream_v489_advisory, viewModel.session.advisoryKbps?.let { "$it kbps" } ?: unknown))
 		}
 
 		// NIXANI v36: performance stats (Settings "Show performance stats in status overlay", default on)

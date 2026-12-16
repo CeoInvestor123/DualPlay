@@ -295,6 +295,12 @@ static bool state_cond_check(void *user)
 		|| feedback_sender->controller_state_changed;
 }
 
+static bool urgent_feedback_pending(void *user)
+{
+	ChiakiFeedbackSender *sender = user;
+	return sender->should_stop || sender->history_packet_len > 0;
+}
+
 static void *feedback_sender_thread_func(void *user)
 {
 	ChiakiFeedbackSender *feedback_sender = user;
@@ -307,7 +313,18 @@ static void *feedback_sender_thread_func(void *user)
 	uint64_t last_feedback_state_ms = chiaki_time_now_monotonic_ms();
 	while(true)
 	{
-		if(feedback_sender->history_packet_len == 0)
+		if(feedback_sender->controller_state_changed && feedback_sender->history_packet_len == 0)
+		{
+			uint64_t elapsed = chiaki_time_now_monotonic_ms() - last_feedback_state_ms;
+			if(elapsed < FEEDBACK_STATE_TIMEOUT_MIN_MS)
+			{
+				err = chiaki_cond_timedwait_pred(&feedback_sender->state_cond, &feedback_sender->state_mutex,
+					FEEDBACK_STATE_TIMEOUT_MIN_MS - elapsed, urgent_feedback_pending, feedback_sender);
+				if(err != CHIAKI_ERR_SUCCESS && err != CHIAKI_ERR_TIMEOUT)
+					break;
+			}
+		}
+		else if(feedback_sender->history_packet_len == 0)
 		{
 			uint64_t now_ms = chiaki_time_now_monotonic_ms();
 			uint64_t next_timeout = FEEDBACK_STATE_TIMEOUT_MAX_MS;
@@ -333,14 +350,13 @@ static void *feedback_sender_thread_func(void *user)
 		uint8_t history_buf[CHIAKI_FEEDBACK_HISTORY_PACKET_BUF_SIZE];
 		size_t history_buf_size = 0;
 
-		if(feedback_sender->controller_state_changed)
+		if(feedback_sender->controller_state_changed && now_ms - last_feedback_state_ms >= FEEDBACK_STATE_TIMEOUT_MIN_MS)
 		{
-			// TODO: FEEDBACK_STATE_TIMEOUT_MIN_MS
 			feedback_sender->controller_state_changed = false;
 			send_feedback_state = true;
 
 			// don't need to send feedback state if nothing relevant changed
-			if(controller_state_equals_for_feedback_state(&state_now, &feedback_sender->controller_state_prev))
+			if(now_ms - last_feedback_state_ms < FEEDBACK_STATE_TIMEOUT_MAX_MS && controller_state_equals_for_feedback_state(&state_now, &feedback_sender->controller_state_prev))
 				send_feedback_state = false;
 		} // else: timeout
 

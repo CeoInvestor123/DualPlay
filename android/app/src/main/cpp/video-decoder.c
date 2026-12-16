@@ -90,6 +90,7 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	decoder->target_height = target_height;
 	decoder->target_codec = codec;
 	decoder->shutdown_output = false;
+	__atomic_store_n(&decoder->stopping, false, __ATOMIC_RELAXED);
 	memset(decoder->submit_us, 0, sizeof(decoder->submit_us));
 	memset(decoder->submit_pts, 0, sizeof(decoder->submit_pts));
 	decoder->lat_count = 0;
@@ -172,7 +173,7 @@ static void set_surface_locked(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, 
 {
 	chiaki_mutex_lock(&decoder->codec_mutex);
 
-	if(!surface)
+	if(!surface || __atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))
 	{
 		if(decoder->codec)
 		{
@@ -325,8 +326,11 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 {
 	bool r = true;
 	AndroidChiakiVideoDecoder *decoder = user;
-	__atomic_add_fetch(&decoder->frames_submitted, 1, __ATOMIC_RELAXED); // NIXANI: status overlay
+	if(__atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))
+		return true; // intentional discard during permanent teardown
 	chiaki_mutex_lock(&decoder->codec_mutex);
+	if(__atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))
+		goto beach;
 
 	if(!decoder->codec)
 	{
@@ -338,12 +342,17 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 		goto beach;
 	}
 
+	__atomic_add_fetch(&decoder->frames_submitted, 1, __ATOMIC_RELAXED);
 	while(buf_size > 0)
 	{
+		if(__atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))
+			goto beach;
 		ssize_t codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, INPUT_BUFFER_TIMEOUT_MS * 1000);
 		if(codec_buf_index < 0)
 		{
-			CHIAKI_LOGE(decoder->log, "Failed to get input buffer");
+			if(__atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))
+				goto beach;
+			CHIAKI_LOGW(decoder->log, "Video decoder input buffer unavailable");
 			r = false;
 			goto beach;
 		}

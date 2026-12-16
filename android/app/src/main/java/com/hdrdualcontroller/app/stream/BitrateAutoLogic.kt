@@ -365,11 +365,18 @@ class LivePathEstimate(private val launchKbps: Int) {
 	var estimateKbps = launchKbps.coerceAtLeast(BitrateAutoLogic.MIN_KBPS)
 		private set
 	private var clean = 0
-	fun reset() { estimateKbps = launchKbps.coerceAtLeast(BitrateAutoLogic.MIN_KBPS); clean = 0 }
+	fun reset(learnedKbps: Int? = null) {
+		estimateKbps = (learnedKbps ?: launchKbps).coerceIn(1000, launchKbps.coerceAtLeast(1000))
+		clean = 0
+	}
+	fun handover(learnedKbps: Int?) {
+		// Unknown paths retain the conservative prior estimate; identified paths reuse their own history.
+		reset(learnedKbps ?: estimateKbps)
+	}
 	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?): Int {
-		if(loss >= 2.0 || lostFps >= 2.0 || fecFailed) {
+		if(loss >= 1.0 || lostFps >= 1.0 || fecFailed) {
 			clean = 0
-			val factor = if(loss >= 10.0 || lostFps >= 8.0) 0.65 else 0.85
+			val factor = if(loss >= 5.0 || lostFps >= 5.0) 0.65 else 0.85
 			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(1000)
 		} else if(loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps >= estimateKbps * 0.7) {
 			if(++clean >= 8) { estimateKbps = (estimateKbps + 250).coerceAtMost(launchKbps.coerceAtLeast(1000)); clean = 0 }

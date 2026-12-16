@@ -22,7 +22,7 @@ class LogRedactorTest
 			"PIN: 12345678\naccount_id=ZmFrZWFjY291bnQ=\nAccess_Token = tok_fake_999")
 		for(secret in listOf("AAAA1111", "BBBB2222", "CCCC3333", "DDDD4444", "12345678", "ZmFrZWFjY291bnQ=", "tok_fake_999"))
 			assertFalse(secret, r.contains(secret))
-		assertTrue(r.contains("{\"morning\":\"[REDACTED]\""))
+		assertTrue(r.contains("[structured diagnostic payload omitted]"))
 		assertTrue(r.contains("regist_key: [REDACTED] x"))
 	}
 
@@ -48,6 +48,16 @@ class LogRedactorTest
 		assertEquals(text, LogRedactor.redact(text))
 	}
 
+	@Test
+	fun transportSecrets()
+	{
+		val text = "[I] curl IPv6: 2001:db8::cafe\nGET /sessions/12345678-1234-1234-1234-123456789abc\nSec-WebSocket-Key: fakeKey==\n  \"deviceUniqueId\":\"fake-device\"\n[I] 13:54:10"
+		val result = LogRedactor.redact(text)
+		for(secret in listOf("2001:db8::cafe", "12345678-1234-1234-1234-123456789abc", "fakeKey", "fake-device"))
+			assertFalse(result.contains(secret))
+		assertTrue(result.contains("13:54:10"))
+		assertEquals(result, LogRedactor.redact(result))
+	}
 	@Test
 	fun idempotent()
 	{

@@ -112,4 +112,5 @@
     <string name="dualsense_card_charging">Cargando</string>
     <string name="dualsense_card_icon_description">Mando DualSense</string>
     <string name="dualsense_card_battery_description">Batería %1$s%%</string>
+    <string name="stream_v489_advisory">Tasa segura estimada (orientativa): %1$s</string>
 </resources>

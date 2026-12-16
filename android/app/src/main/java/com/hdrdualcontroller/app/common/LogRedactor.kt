@@ -65,9 +65,16 @@ object LogRedactor
 	private fun redactLine(line: String): String
 	{
 		// Fail closed for structured payloads, including escaped nested JSON.
-		if(line.contains('{') || line.contains("\\\""))
+		if(line.contains('{') || line.contains("\\\"") || line.trimStart().startsWith("\"") || line.trimStart().startsWith("}"))
 			return "[structured diagnostic payload omitted]"
 		var s = Regex("""(?i)\b((?:set-cookie|cookie|authorization)\s*[:=]\s*).*""").replace(line) { it.groupValues[1] + MASK }
+		s = Regex("""(?i)\b((?:sec-websocket-key|sec-websocket-accept)\s*:\s*).*""").replace(s) { it.groupValues[1] + MASK }
+		s = Regex("""(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b""").replace(s, MASK)
+		s = Regex("""(?i)\b\d{1,3}(?:-\d{1,3}){3}(?=-pushcl\b)""").replace(s, MASK)
+		s = Regex("""(?i)(?<![0-9a-f:])(?:[0-9a-f]{0,4}:){2,}[0-9a-f]{0,4}(?![0-9a-f:])""").replace(s) {
+			// Avoid ordinary clock timestamps; redact compressed or long IPv6 forms.
+			if(it.value.contains("::") || it.value.count { ch -> ch == ':' } >= 3) MASK else it.value
+		}
 		s = sessionId.replace(s) { it.groupValues[1] + MASK }
 		s = keyValue.replace(s) { it.groupValues[1] + MASK }
 		s = Regex("""(?i)(?:[0-9a-f]{2}:){5}[0-9a-f]{2}""").replace(s, MASK)

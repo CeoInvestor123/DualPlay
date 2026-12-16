@@ -701,6 +701,7 @@ JNIEXPORT jint JNICALL JNI_FCN(sessionStop)(JNIEnv *env, jobject obj, jlong ptr)
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	if(!session)
 		return CHIAKI_ERR_INVALID_DATA;
+	__atomic_store_n(&session->video_decoder.stopping, true, __ATOMIC_RELEASE);
 	CHIAKI_LOGI(session->log, "Stop JNI Session");
 	return chiaki_session_stop(&session->session);
 }

@@ -156,7 +156,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	}
 
 	// NIXANI: Auto bitrate: samples the stream every 5 s and stores the outcome for the next session
-	private var qualityMonitor: StreamQualityMonitor? = null
+	@Volatile private var qualityMonitor: StreamQualityMonitor? = null
+	val advisoryKbps: Int? get() = qualityMonitor?.advisoryKbps
 
 	// NIXANI: the previous session being stopped, joined and freed off the main thread (see shutdown)
 	@Volatile private var teardownThread: Thread? = null
@@ -190,8 +191,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		if(feedback != null || old != null)
 		{
 			val teardown = {
-				runCatching { feedback?.clearAndClose() }.onFailure { Log.w("DualPlay", "Closing the DualSense feedback failed", it) }
 				runCatching { old?.stop() }.onFailure { Log.w("DualPlay", "Stopping the session failed", it) }
+				runCatching { feedback?.clearAndClose() }.onFailure { Log.w("DualPlay", "Closing the DualSense feedback failed", it) }
 				runCatching { old?.dispose() }.onFailure { Log.w("DualPlay", "Disposing the session failed", it) }
 				Unit
 			}

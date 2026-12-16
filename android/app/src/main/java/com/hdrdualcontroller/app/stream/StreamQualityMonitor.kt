@@ -36,6 +36,10 @@ class StreamQualityMonitor(
 	private var networkChanged = false
 	private val livePath = LivePathEstimate(requestedKbps)
 	private var previousFec: Long? = null
+	private var previousIdr: Long? = null
+	private var previousConsoleTarget = 0L
+	@Volatile var advisoryKbps: Int? = null
+		private set
 
 	private val tick = object: Runnable
 	{
@@ -81,7 +85,10 @@ class StreamQualityMonitor(
 					"; reassessing live loss/throughput; console receives native congestion feedback, launch request unchanged")
 			}
 			segment = null
-			livePath.reset()
+			val learned = if(away && classKey != null && link != null && link.family in setOf("mobile-lte", "mobile-nr", "wifi"))
+				runCatching { BitrateAuto.loadLearned(context, link.family) }.getOrNull() else null
+			livePath.handover(learned)
+			log("Bitrate: new path advisory baseline " + livePath.estimateKbps + " kbps; learned=" + (learned ?: "none"))
 			previousLink = link
 		}
 		// Baseline on a new path: never assign the interval spanning handover to either radio.
@@ -95,17 +102,26 @@ class StreamQualityMonitor(
 			segmentFecLast = fecNow
 
 		}
+		val idrNow = raw.getOrNull(17) ?: 0L
+		val idrIncreased = previousIdr?.let { idrNow > it } ?: false
+		previousIdr = idrNow
 		val previousFecValue = previousFec
 		previousFec = fecNow
 		val estimate = if(prior != null && link != null && old != null && link.networkHandle == old.networkHandle && link.family == old.family)
-			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, previousFecValue != null && fecNow > previousFecValue, rates.bitrateKbps)
+			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, (previousFecValue != null && fecNow > previousFecValue) || idrIncreased, rates.bitrateKbps)
 		else livePath.estimateKbps
+		advisoryKbps = if(classKey != null) estimate else null
 		if(link != null && networkChanged && ticks % 5 == 0)
 			log("Bitrate: handover reassessment: " + link.label + ", measured " + (rates.bitrateKbps?.toInt()?.toString() ?: "unknown") +
 				" kbps; estimated safe rate " + estimate + " kbps (advisory); loss " + String.format(java.util.Locale.US, "%.2f", rates.lossPercent) +
 				"%; lost frames/s " + (rates.lostFps ?: 0.0) + "; console controls live encoder target")
 		val consoleTarget = if(raw.size > 16) raw[16] else 0L
-		val idrRequests = if(raw.size > 17) raw[17] else 0L
+		val idrRequests = idrNow
+		if(consoleTarget > 0 && consoleTarget != previousConsoleTarget) {
+			log("Bitrate: console-reported target changed " + previousConsoleTarget + " -> " + consoleTarget +
+				" kbps; this is console telemetry, not a client encoder command")
+			previousConsoleTarget = consoleTarget
+		}
 		if(consoleTarget > 0 && (minConsoleTarget == 0 || consoleTarget < minConsoleTarget))
 			minConsoleTarget = consoleTarget.toInt()
 		fecFailedLast = if(raw.size > 8) raw[8] else 0L
@@ -113,7 +129,7 @@ class StreamQualityMonitor(
 			(link?.takeIf { it.transport == AutoTransport.CELLULAR }?.linkMbps?.let { "$it Mbps" } ?: "unknown") + ", console target_bitrate=" + (if(consoleTarget > 0) "$consoleTarget kbps" else "unknown") + ", fec recovered " + (if(raw.size > 7) raw[7] else 0) + " / failed " + (if(raw.size > 8) raw[8] else 0) +
 			", keyframe requests " + idrRequests
 		if(ticks % 5 == 0)
-			log("Bitrate: live sample: launch request " + requestedKbps + " kbps, received " +
+			log("Bitrate: live sample: launch request " + requestedKbps + " kbps, advisory safe rate " + estimate + " kbps, received " +
 				(rates.bitrateKbps?.toInt()?.let { "$it kbps" } ?: "unknown") + ", interval loss " +
 				String.format(java.util.Locale.US, "%.2f", rates.lossPercent) + "%," + lastExtra)
 		if(ticks == 31) // after 30 s: evidence of what the console really delivers

@@ -13,6 +13,7 @@ static void *congestion_control_thread_func(void *user)
 	if(err != CHIAKI_ERR_SUCCESS)
 		return NULL;
 
+	uint64_t pending_received = 0, pending_lost = 0;
 	while(true)
 	{
 		err = chiaki_bool_pred_cond_timedwait(&control->stop_cond, CONGESTION_CONTROL_INTERVAL_MS);
@@ -22,13 +23,20 @@ static void *congestion_control_thread_func(void *user)
 		uint64_t received;
 		uint64_t lost;
 		chiaki_packet_stats_get(control->stats, true, &received, &lost);
+		// Preserve real counts across failed sends; leave local interval loss unchanged.
+		uint64_t measured_received = received + pending_received;
+		uint64_t measured_lost = lost + pending_lost;
 		ChiakiTakionCongestionPacket packet = { 0 };
 		uint64_t total = received + lost;
 		control->packet_loss = total > 0 ? (double)lost / total : 0;
-		if(control->packet_loss > control->packet_loss_max)
+		received = measured_received;
+		lost = measured_lost;
+		total = received + lost;
+		double report_loss = total > 0 ? (double)lost / total : 0;
+		if(report_loss > control->packet_loss_max)
 		{
 			CHIAKI_LOGD(control->takion->log, "Clamping reported packet loss: measured=%.1f%% reported_max=%.1f%%",
-				control->packet_loss * 100.0, control->packet_loss_max * 100.0);
+				report_loss * 100.0, control->packet_loss_max * 100.0);
 			lost = total * control->packet_loss_max;
 			received = total - lost;
 		}
@@ -43,7 +51,19 @@ static void *congestion_control_thread_func(void *user)
 		packet.lost = (uint16_t)lost;
 		CHIAKI_LOGV(control->takion->log, "Sending Congestion Control Packet, received: %u, lost: %u",
 			(unsigned int)packet.received, (unsigned int)packet.lost);
-		chiaki_takion_send_congestion(control->takion, &packet);
+		// The protocol accepts packet counts, not a direct encoder bitrate command.
+		ChiakiErrorCode send_err = chiaki_takion_send_congestion(control->takion, &packet);
+		if(send_err == CHIAKI_ERR_SUCCESS)
+		{
+			pending_received = 0;
+			pending_lost = 0;
+		}
+		else
+		{
+			pending_received = measured_received;
+			pending_lost = measured_lost;
+			CHIAKI_LOGW(control->takion->log, "Congestion feedback send failed: %s", chiaki_error_string(send_err));
+		}
 	}
 
 	chiaki_bool_pred_cond_unlock(&control->stop_cond);
