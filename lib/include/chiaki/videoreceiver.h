@@ -33,6 +33,7 @@ typedef struct chiaki_video_receiver_t
 
 	int32_t frames_lost;
 	int32_t frames_lost_total;
+	uint32_t recovery_skipped_total; // included in lost total, but not missing packets/frames
 	int32_t reference_frames[16];
 	ChiakiBitstream bitstream;
 	ChiakiMutex waiting_for_idr_mutex;
@@ -74,6 +75,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 CHIAKI_EXPORT void chiaki_video_receiver_set_waiting_for_idr(ChiakiVideoReceiver *video_receiver, bool waiting_for_idr);
 CHIAKI_EXPORT bool chiaki_video_receiver_get_waiting_for_idr(ChiakiVideoReceiver *video_receiver);
 CHIAKI_EXPORT int32_t chiaki_video_receiver_get_frames_lost_total(ChiakiVideoReceiver *video_receiver);
+CHIAKI_EXPORT uint32_t chiaki_video_receiver_get_recovery_skipped_total(ChiakiVideoReceiver *video_receiver);
 
 static inline ChiakiVideoReceiver *chiaki_video_receiver_new(struct chiaki_session_t *session, ChiakiPacketStats *packet_stats)
 {
@@ -97,3 +99,4 @@ static inline void chiaki_video_receiver_free(ChiakiVideoReceiver *video_receive
 #endif
 
 #endif // CHIAKI_VIDEORECEIVER_H
+

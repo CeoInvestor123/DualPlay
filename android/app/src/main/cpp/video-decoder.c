@@ -75,7 +75,7 @@ static void lat_report(AndroidChiakiVideoDecoder *decoder, uint64_t now_us, bool
 
 #define INPUT_BUFFER_TIMEOUT_US 10000
 #define INPUT_RETRY_SLEEP_US 1000
-#define OUTPUT_POLL_SLEEP_US 2000 // Poll without blocking input or surface changes under codec_mutex.
+#define OUTPUT_POLL_SLEEP_US 1000 // Poll without blocking input or surface changes under codec_mutex.
 
 static void *android_chiaki_video_decoder_output_thread_func(void *user);
 
@@ -88,6 +88,7 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	decoder->codec_generation = 0;
 	decoder->frames_decoded = 0;
 	decoder->frames_submitted = 0;
+	decoder->input_rejected = 0;
 	decoder->target_width = target_width;
 	decoder->target_height = target_height;
 	decoder->target_codec = codec;
@@ -193,6 +194,11 @@ static void set_surface_locked(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, 
 #if __ANDROID_API__ >= 23
 		CHIAKI_LOGI(decoder->log, "Video decoder already initialized, swapping surface");
 		ANativeWindow *new_window = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
+		if(new_window == decoder->window && new_window)
+		{
+			ANativeWindow_release(new_window);
+			goto beach;
+		}
 		if(new_window)
 		{
 			media_status_t result = AMediaCodec_setOutputSurface(decoder->codec, new_window);
@@ -424,7 +430,11 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 			decoder->submit_us[lat_idx] = chiaki_time_now_monotonic_us();
 			decoder->submit_pts[lat_idx] = decoder->timestamp_cur;
 		}
-		media_status_t queue_result = AMediaCodec_queueInputBuffer(decoder->codec, (size_t)codec_buf_index, 0, codec_sample_size, decoder->timestamp_cur++, 0); // timestamp just raised by 1 for maximum realtime
+		// Buffer fragments of a single access unit must share a PTS and be flagged partial.
+		bool partial = codec_sample_size < buf_size;
+		const uint32_t partial_frame_flag = 8; // MediaCodec BUFFER_FLAG_PARTIAL_FRAME
+		media_status_t queue_result = AMediaCodec_queueInputBuffer(decoder->codec, (size_t)codec_buf_index, 0, codec_sample_size, decoder->timestamp_cur, partial ? partial_frame_flag : 0);
+		if(!partial) decoder->timestamp_cur++;
 		if(queue_result != AMEDIA_OK)
 		{
 			CHIAKI_LOGE(decoder->log, "AMediaCodec_queueInputBuffer() failed: %d", (int)queue_result);
@@ -437,6 +447,7 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 	}
 
 beach:
+	if(!r) __atomic_add_fetch(&decoder->input_rejected, 1, __ATOMIC_RELAXED);
 	chiaki_mutex_unlock(&decoder->codec_mutex);
 	return r;
 }
@@ -482,7 +493,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 					AMediaCodec_releaseOutputBuffer(codec, (size_t)status, false);
 					__atomic_add_fetch(&decoder->frames_decoded, 1, __ATOMIC_RELAXED);
 					decoder->lat_dropped++;
-					decoder->lat_dropped_total++;
+					__atomic_add_fetch(&decoder->lat_dropped_total, 1, __ATOMIC_RELAXED);
 					status = next_status;
 					info = next;
 				}

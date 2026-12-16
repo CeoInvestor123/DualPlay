@@ -9,6 +9,11 @@
 static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *video_receiver);
 static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *why);
 
+CHIAKI_EXPORT uint32_t chiaki_video_receiver_get_recovery_skipped_total(ChiakiVideoReceiver *vr)
+{
+	return __atomic_load_n(&vr->recovery_skipped_total, __ATOMIC_RELAXED);
+}
+
 static void count_lost_frames(ChiakiVideoReceiver *vr, uint16_t lost)
 {
 	chiaki_mutex_lock(&vr->frames_lost_mutex);
@@ -60,6 +65,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receive
 
 	video_receiver->frames_lost = 0;
 	video_receiver->frames_lost_total = 0;
+	video_receiver->recovery_skipped_total = 0;
 	video_receiver->nixani_fec_recovered_total = 0;
 	video_receiver->nixani_fec_failed_total = 0;
 	video_receiver->nixani_bytes_total = 0;
@@ -355,6 +361,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			{
 				CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
 				nixani_request_idr(video_receiver, "keyframe still missing after 1 s"); // rate limited to one per second
+				__atomic_add_fetch(&video_receiver->recovery_skipped_total, 1, __ATOMIC_RELAXED);
 				count_lost_frames(video_receiver, 1);
 				video_receiver->frame_index_prev = video_receiver->frame_index_cur;
 				return CHIAKI_ERR_SUCCESS;
@@ -382,6 +389,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				if(!recovered)
 				{
 					succ = false;
+					__atomic_add_fetch(&video_receiver->recovery_skipped_total, 1, __ATOMIC_RELAXED);
 					count_lost_frames(video_receiver, 1);
 					if(video_receiver->session->connect_info.enable_idr_on_fec_failure)
 						nixani_request_idr(video_receiver, "missing unrecoverable reference frame");
@@ -402,7 +410,10 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			succ = false;
 			// Decoder rejection is not network frame loss; decoder counters track it separately.
 			if(video_receiver->session->connect_info.enable_idr_on_fec_failure)
+			{
+				chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 				nixani_request_idr(video_receiver, "decoder rejected frame");
+			}
 			CHIAKI_LOGW(video_receiver->log, "Video callback did not process frame successfully.");
 		}
 		else
@@ -426,3 +437,4 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 
 	return CHIAKI_ERR_SUCCESS;
 }
+

@@ -212,7 +212,12 @@ object BitrateAuto
 		if(p.size < 6)
 			return null
 		return runCatching {
-			AutoHistory(p[0].toInt(), p[1].toInt(), p[2].toDouble(), p[3].toDouble(), p[4].toInt(), p[5].toInt())
+			val history = AutoHistory(p[0].toInt(), p[1].toInt(), p[2].toDouble(), p[3].toDouble(), p[4].toInt(), p[5].toInt())
+			// Legacy totals mixed missing frames with keyframe skips. Retain valid history,
+			// but do not penalize a clean LAN from an ambiguous legacy counter.
+			if(key.startsWith("local:") && p.getOrNull(6) != "v53" && history.avgLossPercent < 0.5 && history.lostFramesPerMin > 30.0)
+				history.copy(lostFramesPerMin = 5.0)
+			else history
 		}.getOrNull()
 	}
 
@@ -230,7 +235,8 @@ object BitrateAuto
 	{
 		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
 			.putLong(key + "|historyAt", System.currentTimeMillis())
-			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs)
+			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs + "|v53")
 			.apply()
 	}
 }
+

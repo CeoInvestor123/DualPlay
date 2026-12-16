@@ -37,7 +37,10 @@ class StreamQualityMonitor(
 	private var handoverSamples = 0
 	private val livePath = LivePathEstimate(requestedKbps)
 	private var previousFec: Long? = null
-	private var previousIdr: Long? = null
+	private var lastFecPenaltyMs = -10000L
+	private var recoverySkipped = 0L
+	private var decoderRejected = 0L
+	private var renderDropped = 0L
 	private var cleanSegmentSamples = 0
 	private var previousConsoleTarget = 0L
 	@Volatile var advisoryKbps: Int? = null
@@ -67,8 +70,12 @@ class StreamQualityMonitor(
 		val raw = runCatching { statsProvider() }.getOrNull() ?: return
 		if(raw.size < 7)
 			return
+		recoverySkipped = raw.getOrNull(20) ?: 0L
+		decoderRejected = raw.getOrNull(21) ?: 0L
+		renderDropped = raw.getOrNull(22) ?: 0L
+		val networkLost = (raw[3] - recoverySkipped).coerceAtLeast(0)
 		val now = StreamStatsSample(
-			timeMs = SystemClock.elapsedRealtime(), rttUs = raw[0], videoBytes = raw[1], framesAssembled = raw[2], framesLost = raw[3],
+			timeMs = SystemClock.elapsedRealtime(), rttUs = raw[0], videoBytes = raw[1], framesAssembled = raw[2], framesLost = networkLost,
 			framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6],
 				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19))
 		val prior = prev
@@ -113,12 +120,13 @@ class StreamQualityMonitor(
 				cleanSegmentSamples++
 		}
 		val idrNow = raw.getOrNull(17) ?: 0L
-		val idrIncreased = previousIdr?.let { idrNow > it } ?: false
-		previousIdr = idrNow
+		// IDR requests also arise from local codec pressure. They are not capacity evidence.
 		val previousFecValue = previousFec
 		previousFec = fecNow
+		val newFecBurst = previousFecValue != null && fecNow > previousFecValue && now.timeMs - lastFecPenaltyMs >= 3000
+		if(newFecBurst) lastFecPenaltyMs = now.timeMs
 		val estimate = if(prior != null && rates.bitrateKbps != null && link != null && old != null && link.networkHandle == old.networkHandle && link.family == old.family)
-			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, (previousFecValue != null && fecNow > previousFecValue) || idrIncreased, rates.bitrateKbps)
+			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps)
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
 		if(classKey != null && link != null && handoverSamples > 0 && prior != null && old?.networkHandle == link.networkHandle && old?.family == link.family) {
@@ -139,7 +147,7 @@ class StreamQualityMonitor(
 		fecFailedLast = if(raw.size > 8) raw[8] else 0L
 		lastExtra = " network=" + (link?.label ?: "unknown") + ", cellular downstream link hint=" +
 			(link?.takeIf { it.transport == AutoTransport.CELLULAR }?.linkMbps?.let { "$it Mbps" } ?: "unknown") + ", console target_bitrate=" + (if(consoleTarget > 0) "$consoleTarget kbps" else "unknown") + ", fec recovered " + (if(raw.size > 7) raw[7] else 0) + " / failed " + (if(raw.size > 8) raw[8] else 0) +
-			", keyframe requests " + idrRequests + ", video demand=" +
+			", keyframe requests " + idrRequests + ", recovery skips " + recoverySkipped + ", decoder input rejects " + decoderRejected + ", late render drops " + renderDropped + ", video demand=" +
 			(if(rates.bitrateKbps == null) "unknown" else if(rates.lossPercent < 0.5 && rates.bitrateKbps < requestedKbps * 0.7) "low payload (scene or console limited; capacity unproven)" else "active or impaired")
 		if(ticks % 5 == 0)
 			log("Bitrate: live sample: launch request " + requestedKbps + " kbps, advisory safe rate " + (advisoryKbps?.let { "$it kbps" } ?: "off (manual)") + ", received " +
@@ -185,7 +193,7 @@ class StreamQualityMonitor(
 		val verdict = BitrateAutoLogic.verdict(h, away)
 		log("Bitrate: session summary: " + acc.durationSec + " s, requested " + requestedKbps + " kbps, delivered avg " + acc.avgKbps + " / peak " + acc.peakKbps +
 			" kbps, packet loss avg " + String.format(java.util.Locale.US, "%.2f", acc.avgLoss) + "% (max " + String.format(java.util.Locale.US, "%.2f", acc.maxLoss) +
-			"%), lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + acc.rttMs + " ms," + lastExtra + ", verdict " + verdict.name.lowercase() +
+			"%), network/assembly lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + acc.rttMs + " ms," + lastExtra + ", verdict " + verdict.name.lowercase() +
 			(if(classKey == null) " (manual bitrate, not stored)" else if(networkChanged) " (Auto bitrate, mixed-path summary not stored)" else " (stored for the next Auto decision on this network)"))
 		if(networkChanged) {
 			previousLink?.let { saveCellularSegment(it.family) }
@@ -215,3 +223,4 @@ class StreamQualityMonitor(
 		}
 	}
 }
+

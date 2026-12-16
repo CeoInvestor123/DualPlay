@@ -787,7 +787,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	// NIXANI v36: [7..15] performance stats for the status overlay (older callers only read the first 7)
-	jlong results[20] = { 0 };
+	jlong results[23] = { 0 };
 	if(session)
 	{
 		ChiakiSession *s = &session->session;
@@ -804,6 +804,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 			results[2] = (jlong)frames_total;
 			results[17] = (jlong)idr_requests;
 			results[3] = (jlong)chiaki_video_receiver_get_frames_lost_total(vr);
+			results[20] = (jlong)chiaki_video_receiver_get_recovery_skipped_total(vr);
 			uint32_t fec_ok = 0, fec_bad = 0;
 			chiaki_video_receiver_get_fec_totals(vr, &fec_ok, &fec_bad);
 			results[7] = (jlong)fec_ok;
@@ -822,6 +823,8 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 		results[15] = (jlong)android_chiaki_audio_output_buffered_tenths_ms(session->audio_output);
 		results[4] = (jlong)__atomic_load_n(&session->video_decoder.frames_submitted, __ATOMIC_RELAXED);
 		results[5] = (jlong)__atomic_load_n(&session->video_decoder.frames_decoded, __ATOMIC_RELAXED);
+		results[21] = (jlong)__atomic_load_n(&session->video_decoder.input_rejected, __ATOMIC_RELAXED);
+		results[22] = (jlong)__atomic_load_n(&session->video_decoder.lat_dropped_total, __ATOMIC_RELAXED);
 		results[6] = (jlong)(s->stream_connection.congestion_control.packet_loss * 10000.0);
 		uint64_t packet_received = 0, packet_lost = 0;
 		chiaki_packet_stats_get_totals(&s->stream_connection.packet_stats, &packet_received, &packet_lost);
@@ -830,9 +833,9 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	}
 	if(session)
 		results[16] = (jlong)__atomic_load_n(&session->session.stream_connection.nixani_target_bitrate, __ATOMIC_RELAXED) / 1000;
-	jlongArray ret = (*env)->NewLongArray(env, 20);
+	jlongArray ret = (*env)->NewLongArray(env, 23);
 	if(ret)
-		(*env)->SetLongArrayRegion(env, ret, 0, 20, results);
+		(*env)->SetLongArrayRegion(env, ret, 0, 23, results);
 	return ret;
 }
 
@@ -1746,3 +1749,4 @@ JNIEXPORT void JNICALL JNI_FCN(holepunchFree)(JNIEnv *env, jobject obj, jlong pt
 	if(ptr)
 		chiaki_holepunch_session_fini((ChiakiHolepunchSession)ptr);
 }
+

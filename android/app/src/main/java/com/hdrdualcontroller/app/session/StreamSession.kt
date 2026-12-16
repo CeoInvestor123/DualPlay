@@ -344,7 +344,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			PsnHolepunch.setPacketLossMax(lossMax)
 			val keyframeOnLoss = Preferences(context).keyframeOnLoss
 			PsnHolepunch.setIdrOnLoss(keyframeOnLoss)
-			val wifiNote = if(tuning) acquireWifiLock() else "Wi-Fi low-latency lock off (Fast connect off)"
+			val localAutoWifi = connectInfo.psnDuid == null && autoClassKey != null && autoLaunchLink?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
+			val wifiNote = if(tuning || localAutoWifi) acquireWifiLock() else "Wi-Fi low-latency lock off (Fast connect off)"
 			val session = Session(connectInfo, (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
 			for(line in BitrateAuto.pendingLog)
@@ -537,8 +538,9 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 						connectInfo.videoProfile.maxFPS.toFloat(),
 						Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
 						Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+				val sameSurface = this@StreamSession.surface === surface && !surfaceLost
 				this@StreamSession.surface = surface
-				session?.setSurface(surface)
+				if(!sameSurface) session?.setSurface(surface)
 				if(surfaceLost)
 				{
 					surfaceLost = false
@@ -567,7 +569,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					return
 				surfaceTexture = surface
 				this@StreamSession.surface = Surface(surfaceTexture)
-				session?.setSurface(Surface(surface))
+				session?.setSurface(this@StreamSession.surface)
 			}
 
 			override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean

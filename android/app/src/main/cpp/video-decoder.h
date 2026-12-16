@@ -24,6 +24,7 @@ typedef struct android_chiaki_video_decoder_t
 	ChiakiThread output_thread;
 	volatile bool shutdown_output;
 	bool stopping; // atomic permanent session stop, not temporary surface detach
+	uint64_t input_rejected; // atomic, real codec submission failures
 	uint64_t frames_decoded; // NIXANI: status overlay, output buffers with picture data (atomic)
 	uint64_t frames_submitted; // NIXANI: status overlay, frames handed to the decoder (atomic)
 	int32_t target_width;

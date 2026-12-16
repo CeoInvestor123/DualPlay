@@ -412,7 +412,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 		if(loss >= 1.0 || lostFps >= 1.0 || fecFailed) {
 			clean = 0
 			quietClean = 0
-			val factor = if(loss >= 5.0 || lostFps >= 5.0) 0.65 else 0.85
+			val factor = if(loss >= 5.0 || lostFps >= 5.0) 0.65 else if(fecFailed && loss < 1.0 && lostFps < 1.0) 0.95 else 0.85
 			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(1000)
 		} else if(loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps > 0) {
 			// Quiet video is not evidence of congestion. Recover cautiously after a longer clean
@@ -429,3 +429,4 @@ class LivePathEstimate(private val launchKbps: Int) {
 		return estimateKbps
 	}
 }
+

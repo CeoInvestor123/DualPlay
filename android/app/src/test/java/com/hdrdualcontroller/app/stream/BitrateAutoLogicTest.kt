@@ -140,6 +140,20 @@ class BitrateAutoLogicTest
 		assertEquals(8000, live.estimateKbps)
 	}
 
+	@Test fun v53IsolatedFecBurstDoesNotCollapseHealthyPath() {
+		val live = LivePathEstimate(30000)
+		assertEquals(28500, live.update(0.02, 0.0, true, 25000.0))
+		repeat(5) { live.update(0.0, 0.0, false, 25000.0) }
+		assertEquals(30000, live.estimateKbps)
+		assertEquals(19500, live.update(5.0, 6.0, false, 18000.0))
+	}
+
+	@Test fun v53HomeWifiHistoryWithSeparatedRecoverySkips() {
+		val h = hist(30000, dur = 124, loss = 0.02, lost = 6.0 * 60 / 124, peak = 25352, rtt = 3)
+		assertEquals(AutoVerdict.GOOD, BitrateAutoLogic.verdict(h, false))
+		assertEquals(30000, BitrateAutoLogic.decide(inputs(history = h)).kbps)
+	}
+
 	@Test fun cellularLogRecoveryWithLowMotion() {
 		val live = LivePathEstimate(2880)
 		assertEquals(1872, live.update(37.12, 37.8, false, 391.0))
@@ -211,3 +225,4 @@ class BitrateAutoLogicTest
 		assertEquals(AutoVerdict.GOOD, BitrateAutoLogic.verdict(a.toHistory(), false))
 	}
 }
+
