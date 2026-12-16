@@ -72,7 +72,13 @@ object BitrateAutoLogic
 		return when(i.transport)
 		{
 			AutoTransport.ETHERNET -> Pair(ceiling, "ethernet")
-			AutoTransport.CELLULAR -> Pair(round500(ceiling * 2 / 3), "mobile data")
+			AutoTransport.CELLULAR ->
+			{
+				// Android's bandwidth estimate is a hint, not measured end-to-end throughput.
+				val hint = i.linkMbps?.takeIf { it > 0 }
+				val cap = if(hint == null) ceiling * 2 / 3 else min(ceiling, (hint.toLong() * 600L).coerceAtMost(ceiling.toLong()).toInt())
+				Pair(max(MIN_KBPS, round500(cap)), "mobile data; downstream hint " + (hint?.toString() ?: "unknown") + " Mbps")
+			}
 			AutoTransport.UNKNOWN -> Pair(round500(ceiling / 2), "unknown link")
 			AutoTransport.WIFI ->
 			{
