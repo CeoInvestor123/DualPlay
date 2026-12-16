@@ -125,6 +125,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stop_pipe_select_single(ChiakiStopPipe *sto
 #else
 	int stop_fd = stop_pipe->fds[0];
 #endif
+	if(stop_fd < 0 || stop_fd >= FD_SETSIZE)
+		return CHIAKI_ERR_UNKNOWN;
 	FD_SET(stop_fd, &rfds);
 	int nfds = stop_fd;
 
@@ -132,6 +134,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stop_pipe_select_single(ChiakiStopPipe *sto
 	FD_ZERO(&wfds);
 	if(!CHIAKI_SOCKET_IS_INVALID(fd))
 	{
+		if(fd >= FD_SETSIZE)
+			return CHIAKI_ERR_UNKNOWN;
 		FD_SET(fd, write ? &wfds : &rfds);
 		if(fd > nfds)
 			nfds = fd;

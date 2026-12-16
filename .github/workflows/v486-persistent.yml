@@ -93,6 +93,9 @@ jobs:
           "$tools/zipalign" -c -P 16 -v 4 "$apk"
           "$tools/aapt" dump badging "$apk" | tee /tmp/apk-badging.txt
           grep -F "package: name='com.hdrdualcontroller.app.v48test'" /tmp/apk-badging.txt
+          grep -F "versionCode='486'" /tmp/apk-badging.txt
+          grep -F "versionName='48.6-Test'" /tmp/apk-badging.txt
+          grep -F "application-label:'DualPlay v48.6 Test'" /tmp/apk-badging.txt
           expected=$(printf '%s' "$EXPECTED_CERT" | tr -d '[:space:]:')
           test -n "$expected"
           "$tools/apksigner" verify --print-certs "$apk" | grep -Fi "certificate SHA-256 digest: $expected"

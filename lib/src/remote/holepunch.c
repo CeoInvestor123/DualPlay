@@ -2765,15 +2765,17 @@ ws_after_recovery:
     assert(err == CHIAKI_ERR_SUCCESS);
 
     // Get the socket curl uses for the websocket so we can select() on it
-    curl_socket_t sockfd;
+    curl_socket_t sockfd = CURL_SOCKET_BAD;
     res = curl_easy_getinfo(curl, CURLINFO_ACTIVESOCKET, &sockfd);
     if(res != CURLE_OK) {
         CHIAKI_LOGE(session->log, "websocket_thread_func: Getting active socket failed with CURL error %s", curl_easy_strerror(res));
         goto cleanup;
     }
-    fd_set fds;
-    FD_ZERO(&fds);
-    FD_SET(sockfd, &fds);
+    if(sockfd == CURL_SOCKET_BAD)
+    {
+        CHIAKI_LOGE(session->log, "websocket_thread_func: No active WebSocket socket");
+        goto cleanup;
+    }
 
     // Need to send a ping every 5secs
     uint64_t timeout = WEBSOCKET_PING_INTERVAL_SEC * 1000;
