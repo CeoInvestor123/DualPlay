@@ -17,6 +17,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_packet_stats_init(ChiakiPacketStats *stats)
 	stats->seq_max = 0;
 	stats->seq_received = 0;
 	stats->seq_initialized = false;
+	stats->video_seq_initialized = false;
+	stats->video_seq_max = 0;
 	stats->total_received = 0;
 	stats->total_lost = 0;
 	err = chiaki_mutex_unlock(&stats->mutex);
@@ -48,6 +50,27 @@ CHIAKI_EXPORT void chiaki_packet_stats_push_generation(ChiakiPacketStats *stats,
 	chiaki_mutex_lock(&stats->mutex);
 	stats->gen_received += received;
 	stats->gen_lost += lost;
+	chiaki_mutex_unlock(&stats->mutex);
+}
+
+// Ordered video packet indices expose entirely missing frames as well as partial frames.
+// Ignore duplicates/late packets and preserve the last index across feedback resets.
+CHIAKI_EXPORT void chiaki_packet_stats_push_video_seq(ChiakiPacketStats *stats, ChiakiSeqNum16 seq_num)
+{
+	chiaki_mutex_lock(&stats->mutex);
+	if(!stats->video_seq_initialized)
+	{
+		stats->video_seq_initialized = true;
+		stats->video_seq_max = seq_num;
+		stats->gen_received++;
+	}
+	else if(chiaki_seq_num_16_gt(seq_num, stats->video_seq_max))
+	{
+		uint16_t distance = (uint16_t)(seq_num - stats->video_seq_max);
+		stats->gen_received++;
+		stats->gen_lost += distance - 1;
+		stats->video_seq_max = seq_num;
+	}
 	chiaki_mutex_unlock(&stats->mutex);
 }
 

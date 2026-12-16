@@ -48,6 +48,9 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	// DUALPLAY: efectos de gatillo hacia el DualSense (solo si se activó en Ajustes).
 	private var triggerFeedback: ControllerFeedback? = null
 	private var hapticLogged = false
+	private val autoClassKey = BitrateAuto.currentClassKey
+	private val autoAway = BitrateAuto.currentAway
+	private val autoLaunchLink = BitrateAuto.currentLaunchLink
 
 	// DUALPLAY: micrófono del teléfono -> PS5. La sesión arranca silenciada (la lib manda dos toggle(false) al conectar).
 	private var micCapture: MicrophoneCapture? = null
@@ -396,8 +399,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				Handler(Looper.getMainLooper()).post {
 					if(qualityMonitor == null && session != null)
 					{
-						val monitor = StreamQualityMonitor(context, connectInfo.videoProfile.bitrate, BitrateAuto.currentClassKey, BitrateAuto.currentAway,
-							{ line -> runCatching { session?.log(0, line) } }) { session?.getStreamStats() }
+						val monitor = StreamQualityMonitor(context, connectInfo.videoProfile.bitrate, autoClassKey, autoAway,
+							{ line -> runCatching { session?.log(0, line) } }, autoLaunchLink) { session?.getStreamStats() }
 						qualityMonitor = monitor
 						monitor.start()
 					}

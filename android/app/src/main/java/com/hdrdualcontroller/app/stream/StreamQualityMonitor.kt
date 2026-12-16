@@ -6,7 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 
 /**
- * NIXANI: samples the native stream counters every 5 s while a session is connected, logs "Bitrate:" lines (measured vs requested,
+ * NIXANI: samples the native stream counters every second while a session is connected, logs "Bitrate:" lines (measured vs requested,
  * loss, lost frames) and, when the session ends, stores the result for the next Auto bitrate decision.
  */
 class StreamQualityMonitor(
@@ -15,6 +15,7 @@ class StreamQualityMonitor(
 	private val classKey: String?,
 	private val away: Boolean,
 	private val log: (String) -> Unit,
+	private val launchLink: BitrateAuto.Link? = BitrateAuto.currentLaunchLink,
 	private val statsProvider: () -> LongArray?
 )
 {
@@ -27,9 +28,14 @@ class StreamQualityMonitor(
 	private var lastExtra = ""
 	private var minConsoleTarget = 0
 	private var fecFailedLast = 0L
-	private val awayType = BitrateAuto.currentAwayType
-	private var previousLink = runCatching { BitrateAuto.readLink(context) }.getOrNull()
+	private val awayType = launchLink?.family
+	private var previousLink = launchLink
+	private var segment: SessionQualityAccumulator? = null
+	private var segmentFecStart = 0L
+	private var segmentFecLast = 0L
 	private var networkChanged = false
+	private val livePath = LivePathEstimate(requestedKbps)
+	private var previousFec: Long? = null
 
 	private val tick = object: Runnable
 	{
@@ -38,7 +44,7 @@ class StreamQualityMonitor(
 			if(!running)
 				return
 			sample()
-			handler.postDelayed(this, 5000)
+			handler.postDelayed(this, 1000)
 		}
 	}
 
@@ -47,7 +53,7 @@ class StreamQualityMonitor(
 		if(running || finished)
 			return
 		running = true
-		handler.postDelayed(tick, 5000)
+		handler.post(tick)
 	}
 
 	private fun sample()
@@ -59,19 +65,45 @@ class StreamQualityMonitor(
 			timeMs = SystemClock.elapsedRealtime(), rttUs = raw[0], videoBytes = raw[1], framesAssembled = raw[2], framesLost = raw[3],
 			framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6],
 				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19))
-		val rates = StreamStatsMath.rates(prev, now)
+		val prior = prev
+		val rates = StreamStatsMath.rates(prior, now)
 		prev = now
 		acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs)
 		ticks++
 		val link = runCatching { BitrateAuto.readLink(context) }.getOrNull()
-		if(link != null) {
-			val old = previousLink
-			if(old != null && (link.networkHandle != old.networkHandle || link.family != old.family)) {
-				networkChanged = true
-				log("Network: changed from " + old.label + " to " + link.label + "; current session kept, mixed-path learning disabled")
+		val old = previousLink
+		val fecNow = raw.getOrNull(8) ?: 0L
+		if(link == null || old == null || link.networkHandle != old.networkHandle || link.family != old.family) {
+			networkChanged = true
+			if(old != null) {
+				saveCellularSegment(old.family)
+				log("Network: handover " + old.label + " -> " + (link?.label ?: "unknown") +
+					"; reassessing live loss/throughput; console receives native congestion feedback, launch request unchanged")
 			}
+			segment = null
+			livePath.reset()
 			previousLink = link
 		}
+		// Baseline on a new path: never assign the interval spanning handover to either radio.
+		if(segment == null) {
+			segment = SessionQualityAccumulator(requestedKbps, now.timeMs)
+			segmentFecStart = fecNow
+			segmentFecLast = fecNow
+			segment?.add(now.timeMs, 0.0, null, now.framesLost, null)
+		} else if(prior != null && link != null) {
+			segment?.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs)
+			segmentFecLast = fecNow
+
+		}
+		val previousFecValue = previousFec
+		previousFec = fecNow
+		val estimate = if(prior != null && link != null && old != null && link.networkHandle == old.networkHandle && link.family == old.family)
+			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, previousFecValue != null && fecNow > previousFecValue, rates.bitrateKbps)
+		else livePath.estimateKbps
+		if(link != null && networkChanged && ticks % 5 == 0)
+			log("Bitrate: handover reassessment: " + link.label + ", measured " + (rates.bitrateKbps?.toInt()?.toString() ?: "unknown") +
+				" kbps; estimated safe rate " + estimate + " kbps (advisory); loss " + String.format(java.util.Locale.US, "%.2f", rates.lossPercent) +
+				"%; lost frames/s " + (rates.lostFps ?: 0.0) + "; console controls live encoder target")
 		val consoleTarget = if(raw.size > 16) raw[16] else 0L
 		val idrRequests = if(raw.size > 17) raw[17] else 0L
 		if(consoleTarget > 0 && (minConsoleTarget == 0 || consoleTarget < minConsoleTarget))
@@ -80,18 +112,32 @@ class StreamQualityMonitor(
 		lastExtra = " network=" + (link?.label ?: "unknown") + ", cellular downstream link hint=" +
 			(link?.takeIf { it.transport == AutoTransport.CELLULAR }?.linkMbps?.let { "$it Mbps" } ?: "unknown") + ", console target_bitrate=" + (if(consoleTarget > 0) "$consoleTarget kbps" else "unknown") + ", fec recovered " + (if(raw.size > 7) raw[7] else 0) + " / failed " + (if(raw.size > 8) raw[8] else 0) +
 			", keyframe requests " + idrRequests
-		if(ticks % 3 == 0)
+		if(ticks % 5 == 0)
 			log("Bitrate: live sample: launch request " + requestedKbps + " kbps, received " +
 				(rates.bitrateKbps?.toInt()?.let { "$it kbps" } ?: "unknown") + ", interval loss " +
 				String.format(java.util.Locale.US, "%.2f", rates.lossPercent) + "%," + lastExtra)
-		if(ticks == 6) // after 30 s: evidence of what the console really delivers
+		if(ticks == 31) // after 30 s: evidence of what the console really delivers
 			log("Bitrate: after 30 s the stream delivers avg " + acc.avgKbps + " kbps, peak " + acc.peakKbps + " kbps (requested " + requestedKbps +
 				" kbps), avg loss " + String.format(java.util.Locale.US, "%.2f", acc.avgLoss) + "%, lost frames " + acc.lostFrames + "," + lastExtra)
-		if(ticks == 6 && acc.avgKbps > 0 && requestedKbps > 0)
+		if(ticks == 31 && acc.avgKbps > 0 && requestedKbps > 0)
 		{
 			val pct = acc.avgKbps * 100 / requestedKbps
 			if(pct < 60)
 				log("Bitrate: the console delivers only " + pct + "% of the requested " + requestedKbps + " kbps (it may cap or adapt the bitrate, or the picture is simple); the requested value is what was sent in the launch request")
+		}
+	}
+
+	/** Learn only identified LTE/NR segments, never unknown NSA or a mixed interval. */
+	private fun saveCellularSegment(family: String) {
+		if(!away || classKey == null || family !in setOf("mobile-lte", "mobile-nr")) return
+		val a = segment ?: return
+		val h = a.toHistory()
+		val failed = (segmentFecLast - segmentFecStart).coerceAtLeast(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+		val previous = runCatching { BitrateAuto.loadLearned(context, family) }.getOrNull()
+		val next = BitrateAutoLogic.learnCellularSegment(previous, requestedKbps, h, a.goodP90Kbps, failed)
+		if(next != null) {
+			runCatching { BitrateAuto.storeLearned(context, family, next) }
+			log("Bitrate: separate " + family + " segment learning: " + h.durationSec + " s, " + next + " kbps for next launch")
 		}
 	}
 
@@ -110,9 +156,10 @@ class StreamQualityMonitor(
 		log("Bitrate: session summary: " + acc.durationSec + " s, requested " + requestedKbps + " kbps, delivered avg " + acc.avgKbps + " / peak " + acc.peakKbps +
 			" kbps, packet loss avg " + String.format(java.util.Locale.US, "%.2f", acc.avgLoss) + "% (max " + String.format(java.util.Locale.US, "%.2f", acc.maxLoss) +
 			"%), lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + acc.rttMs + " ms," + lastExtra + ", verdict " + verdict.name.lowercase() +
-			(if(classKey != null && !networkChanged) " (stored for the next Auto decision on this network)" else " (manual bitrate, not stored)"))
+			(if(classKey == null) " (manual bitrate, not stored)" else if(networkChanged) " (Auto bitrate, mixed-path summary not stored)" else " (stored for the next Auto decision on this network)"))
 		if(networkChanged) {
-			log("Bitrate: skipped historical learning because the network changed during streaming")
+			previousLink?.let { saveCellularSegment(it.family) }
+			log("Bitrate: skipped mixed-path aggregate; only eligible identified radio segments were learned")
 			return
 		}
 		classKey?.let { key ->

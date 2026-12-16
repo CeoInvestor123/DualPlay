@@ -28,6 +28,7 @@ object BitrateAuto
 	@Volatile var currentAway: Boolean = false
 	/** Network family for historical path learning; identified LTE and NR are tracked separately. */
 	@Volatile var currentAwayType: String? = null
+	@Volatile var currentLaunchLink: Link? = null
 
 	fun awayType(transport: AutoTransport) = if(transport == AutoTransport.CELLULAR) "mobile" else "wifi"
 
@@ -137,6 +138,7 @@ object BitrateAuto
 		val prefs = Preferences(context)
 		val manual = prefs.bitrate
 		currentAway = away
+		currentLaunchLink = readLink(context)
 		if(manual != null)
 		{
 			currentClassKey = null
@@ -144,7 +146,7 @@ object BitrateAuto
 			pendingLog = listOf("Bitrate: manual setting " + manual + " kbps (Auto is off); " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec)
 			return profile
 		}
-		val link = readLink(context)
+		val link = currentLaunchLink ?: readLink(context)
 		val net = runCatching { NetworkProfile.current(context) }.getOrNull()
 		val classKey = (if(away) "away:" else "local:") + (if(link.transport == AutoTransport.CELLULAR) link.family else (net?.key ?: link.transport.name))
 		currentClassKey = classKey

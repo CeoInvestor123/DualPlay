@@ -118,6 +118,23 @@ class BitrateAutoLogicTest
 		assertEquals(10000, BitrateAutoLogic.learnAway(10000, 15000, 0.0, 0, AutoVerdict.GOOD, 15).first)
 	}
 
+	@Test fun liveEstimateFallsQuicklyAndRecoversOnlyAfterSustainedDemand() {
+		val live = LivePathEstimate(8000)
+		assertEquals(5200, live.update(12.0, 0.0, false, 6000.0))
+		repeat(7) { assertEquals(5200, live.update(0.0, 0.0, false, 5000.0)) }
+		assertEquals(5450, live.update(0.0, 0.0, false, 5000.0))
+		repeat(10) { assertEquals(5450, live.update(0.0, 0.0, false, 100.0)) }
+		live.reset()
+		assertEquals(8000, live.estimateKbps)
+	}
+
+	@Test fun cellularSegmentLearningIsConservative() {
+		assertEquals(null, BitrateAutoLogic.learnCellularSegment(8000, 8000, hist(8000, dur = 5, loss = 20.0), 0, 20))
+		assertEquals(4800, BitrateAutoLogic.learnCellularSegment(8000, 8000, hist(8000, loss = 15.0), 1000, 0))
+		assertEquals(8000, BitrateAutoLogic.learnCellularSegment(8000, 2000, hist(2000, peak = 500), 500, 0))
+		assertEquals(10500, BitrateAutoLogic.learnCellularSegment(8000, 8000, hist(8000), 8000, 0))
+	}
+
 	@Test fun accumulatorSummarises()
 	{
 		val a = SessionQualityAccumulator(10000, 0)

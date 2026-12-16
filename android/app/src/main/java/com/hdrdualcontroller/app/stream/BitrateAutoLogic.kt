@@ -122,6 +122,24 @@ object BitrateAutoLogic
 	const val AWAY_STEP_UP_KBPS = 2500
 
 	/**
+	 * Learn from a known radio segment without crediting the previous network or
+	 * treating a low-demand picture as a measured capacity. A mixed transition
+	 * interval is excluded by the monitor. Never increase an untested estimate.
+	 */
+	fun learnCellularSegment(previous: Int?, requested: Int, h: AutoHistory, p90: Int, fecFailed: Int): Int? {
+		if(h.durationSec < 10) return null
+		val bad = h.avgLossPercent > 2.0 || h.lostFramesPerMin > 20.0 || fecFailed >= 5
+		val baseline = (previous ?: requested).coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
+		if(bad) {
+			val factor = if(h.lostFramesPerMin > 60 || fecFailed >= 15 || h.avgLossPercent > 10) 0.6 else 0.8
+			return (min(baseline, requested) * factor).toInt().coerceAtLeast(AWAY_MIN_KBPS)
+		}
+		if(h.durationSec >= 45 && verdict(h, true) == AutoVerdict.GOOD && p90 >= requested * 0.7)
+			return max(baseline, min(requested + AWAY_STEP_UP_KBPS, baseline + AWAY_STEP_UP_KBPS)).coerceAtMost(AWAY_MAX_KBPS)
+		return previous
+	}
+
+	/**
 	 * NIXANI v39: away-from-home Auto learns from the previous away session of the same network type (Wi-Fi or mobile data). The learned value is
 	 * the estimate stored after that session; the request for the next session is derived from it here.
 	 */
@@ -340,4 +358,22 @@ class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
 	val lostPerMin get() = if(durationSec > 0) lostFrames * 60.0 / durationSec else 0.0
 
 	fun toHistory() = AutoHistory(requestedKbps, durationSec, avgLoss, lostPerMin, peakKbps, rttMs)
+}
+
+/** Diagnostic path estimate; only genuine congestion is sent to the console. */
+class LivePathEstimate(private val launchKbps: Int) {
+	var estimateKbps = launchKbps.coerceAtLeast(BitrateAutoLogic.MIN_KBPS)
+		private set
+	private var clean = 0
+	fun reset() { estimateKbps = launchKbps.coerceAtLeast(BitrateAutoLogic.MIN_KBPS); clean = 0 }
+	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?): Int {
+		if(loss >= 2.0 || lostFps >= 2.0 || fecFailed) {
+			clean = 0
+			val factor = if(loss >= 10.0 || lostFps >= 8.0) 0.65 else 0.85
+			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(1000)
+		} else if(loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps >= estimateKbps * 0.7) {
+			if(++clean >= 8) { estimateKbps = (estimateKbps + 250).coerceAtMost(launchKbps.coerceAtLeast(1000)); clean = 0 }
+		} else clean = 0
+		return estimateKbps
+	}
 }

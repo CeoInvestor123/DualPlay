@@ -7,6 +7,15 @@
 #include <string.h>
 
 static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *video_receiver);
+static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *why);
+
+static void count_lost_frames(ChiakiVideoReceiver *vr, uint16_t lost)
+{
+	chiaki_mutex_lock(&vr->frames_lost_mutex);
+	vr->frames_lost += lost;
+	vr->frames_lost_total += lost;
+	chiaki_mutex_unlock(&vr->frames_lost_mutex);
+}
 
 static void add_ref_frame(ChiakiVideoReceiver *video_receiver, int32_t frame)
 {
@@ -120,6 +129,9 @@ CHIAKI_EXPORT void chiaki_video_receiver_stream_info(ChiakiVideoReceiver *video_
 
 CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_receiver, ChiakiTakionAVPacket *packet)
 {
+	// The reorder queue has finalized packet gaps before delivering video.
+	if(video_receiver->packet_stats)
+		chiaki_packet_stats_push_video_seq(video_receiver->packet_stats, packet->packet_index);
 	// old frame?
 	ChiakiSeqNum16 frame_index = packet->frame_index;
 	ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
@@ -154,8 +166,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 	if(video_receiver->frame_index_cur < 0 ||
 		chiaki_seq_num_16_gt(frame_index, (ChiakiSeqNum16)video_receiver->frame_index_cur))
 	{
-		if(video_receiver->packet_stats)
-			chiaki_frame_processor_report_packet_stats(&video_receiver->frame_processor, video_receiver->packet_stats);
+		// Do not also count frame generations: packet-index gaps already cover them.
 
 		// last frame not flushed yet?
 		if(video_receiver->frame_index_cur >= 0 && video_receiver->frame_index_prev != video_receiver->frame_index_cur)
@@ -174,6 +185,17 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 				CHIAKI_LOGW(video_receiver->log, "Error sending corrupt frame.");
 		}
 
+		// Count only wholly absent frames here; flush failures count their own frame.
+		if(video_receiver->frame_index_cur >= 0)
+		{
+			uint16_t gap = (uint16_t)(frame_index - video_receiver->frame_index_cur - 1);
+			if(gap)
+			{
+				count_lost_frames(video_receiver, gap);
+				if(gap >= 4 && video_receiver->session->connect_info.enable_idr_on_fec_failure)
+					nixani_request_idr(video_receiver, "burst of missing video frames");
+			}
+		}
 		video_receiver->frame_index_cur = frame_index;
 		err = chiaki_frame_processor_alloc_frame(&video_receiver->frame_processor, packet);
 		if(err != CHIAKI_ERR_SUCCESS)
@@ -297,13 +319,11 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				event.video_fec_failure.idr_request_sent = idr_request_sent;
 				chiaki_session_send_event(video_receiver->session, &event);
 			}
-		int32_t lost = video_receiver->frame_index_cur - next_frame_expected + 1;
-		chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
-		video_receiver->frames_lost += lost;
-		video_receiver->frames_lost_total += lost;
-		chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
+		}
+		count_lost_frames(video_receiver, 1);
 		video_receiver->frame_index_prev = video_receiver->frame_index_cur;
-	}
+		if(flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FAILED && video_receiver->session->connect_info.enable_idr_on_fec_failure)
+			nixani_request_idr(video_receiver, "video frame assembly failed");
 		CHIAKI_LOGW(video_receiver->log, "Failed to complete frame %d", (int)video_receiver->frame_index_cur);
 		return CHIAKI_ERR_UNKNOWN;
 	}
@@ -311,7 +331,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 	bool succ = flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED;
 	bool recovered = false;
 
-	ChiakiBitstreamSlice slice;
+	ChiakiBitstreamSlice slice = { 0 };
 	if(chiaki_bitstream_slice(&video_receiver->bitstream, frame, frame_size, &slice))
 	{
 		if(chiaki_video_receiver_get_waiting_for_idr(video_receiver))
@@ -325,6 +345,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			{
 				CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
 				nixani_request_idr(video_receiver, "keyframe still missing after 1 s"); // rate limited to one per second
+				count_lost_frames(video_receiver, 1);
 				video_receiver->frame_index_prev = video_receiver->frame_index_cur;
 				return CHIAKI_ERR_SUCCESS;
 			}
@@ -351,10 +372,9 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				if(!recovered)
 				{
 					succ = false;
-					chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
-					video_receiver->frames_lost++;
-					video_receiver->frames_lost_total++;
-					chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
+					count_lost_frames(video_receiver, 1);
+					if(video_receiver->session->connect_info.enable_idr_on_fec_failure)
+						nixani_request_idr(video_receiver, "missing unrecoverable reference frame");
 					CHIAKI_LOGW(video_receiver->log, "Missing reference frame %d for decoding frame %d", (int)ref_frame_index, (int)video_receiver->frame_index_cur);
 				}
 			}

@@ -27,6 +27,16 @@ int main(void)
     assert(received == 80 && lost == 20);
     chiaki_packet_stats_get_totals(&stats, &received, &lost);
     assert(received == 85 && lost == 21);
+    // Video gap covers whole absent frames and survives congestion resets.
+    chiaki_packet_stats_push_video_seq(&stats, 65534);
+    chiaki_packet_stats_push_video_seq(&stats, 65535);
+    chiaki_packet_stats_get(&stats, true, &received, &lost);
+    assert(received == 2 && lost == 0);
+    chiaki_packet_stats_push_video_seq(&stats, 9);
+    chiaki_packet_stats_push_video_seq(&stats, 9);
+    chiaki_packet_stats_push_video_seq(&stats, 8);
+    chiaki_packet_stats_get(&stats, true, &received, &lost);
+    assert(received == 1 && lost == 9);
     chiaki_packet_stats_fini(&stats);
     puts("Packet stats rollover, duplicate, generation, and cumulative count tests: OK");
     return 0;
