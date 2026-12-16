@@ -126,7 +126,7 @@ class StreamQualityMonitor(
 		val newFecBurst = previousFecValue != null && fecNow > previousFecValue && now.timeMs - lastFecPenaltyMs >= 3000
 		if(newFecBurst) lastFecPenaltyMs = now.timeMs
 		val estimate = if(prior != null && rates.bitrateKbps != null && link != null && old != null && link.networkHandle == old.networkHandle && link.family == old.family)
-			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps)
+			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs)
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
 		if(classKey != null && link != null && handoverSamples > 0 && prior != null && old?.networkHandle == link.networkHandle && old?.family == link.family) {
@@ -145,7 +145,7 @@ class StreamQualityMonitor(
 		if(consoleTarget > 0 && (minConsoleTarget == 0 || consoleTarget < minConsoleTarget))
 			minConsoleTarget = consoleTarget.toInt()
 		fecFailedLast = if(raw.size > 8) raw[8] else 0L
-		lastExtra = " network=" + (link?.label ?: "unknown") + ", cellular downstream link hint=" +
+		lastExtra = " control ACK RTT=" + (rates.rttMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ", startup RTT=" + (raw.getOrNull(23)?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f ms", it / 1000.0) } ?: "unavailable") + ", network=" + (link?.label ?: "unknown") + ", cellular downstream link hint=" +
 			(link?.takeIf { it.transport == AutoTransport.CELLULAR }?.linkMbps?.let { "$it Mbps" } ?: "unknown") + ", console target_bitrate=" + (if(consoleTarget > 0) "$consoleTarget kbps" else "unknown") + ", fec recovered " + (if(raw.size > 7) raw[7] else 0) + " / failed " + (if(raw.size > 8) raw[8] else 0) +
 			", keyframe requests " + idrRequests + ", recovery skips " + recoverySkipped + ", decoder input rejects " + decoderRejected + ", late render drops " + renderDropped + ", video demand=" +
 			(if(rates.bitrateKbps == null) "unknown" else if(rates.lossPercent < 0.5 && rates.bitrateKbps < requestedKbps * 0.7) "low payload (scene or console limited; capacity unproven)" else "active or impaired")

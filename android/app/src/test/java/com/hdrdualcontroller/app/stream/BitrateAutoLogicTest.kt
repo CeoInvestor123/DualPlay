@@ -224,5 +224,11 @@ class BitrateAutoLogicTest
 		assertEquals(14, a.rttMs)
 		assertEquals(AutoVerdict.GOOD, BitrateAutoLogic.verdict(a.toHistory(), false))
 	}
+	@Test fun v54SustainedAckDelayGatesRecoveryWithoutInventingLoss() {
+		val live = LivePathEstimate(10000)
+		assertEquals(6500, live.update(5.0, 0.0, false, 8000.0, 2.0))
+		repeat(8) { assertEquals(6500, live.update(0.0, 0.0, false, 8000.0, 20.0)) }
+		repeat(4) { assertEquals(6500, live.update(0.0, 0.0, false, 8000.0, 2.0)) }
+		assertEquals(7150, live.update(0.0, 0.0, false, 8000.0, 2.0))
+	}
 }
-

@@ -7,6 +7,8 @@
 #include <chiaki/common.h>
 #include <chiaki/log.h>
 #include <chiaki/session.h>
+#include <chiaki/time.h>
+#include <chiaki/controlrtt.h>
 #include <chiaki/videoreceiver.h> // NIXANI: status overlay
 #include <chiaki/frameprocessor.h> // NIXANI: status overlay
 #include <chiaki/discoveryservice.h>
@@ -780,18 +782,23 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetControllerState)(JNIEnv *env, jobject o
 // DUALPLAY: micrófono. Mismo orden que gui/src/streamsession.cpp: connect una vez y luego toggle(estado ACTUAL de mute).
 // NIXANI: Kotlin-side diagnostics (DualSense feedback) written to the session log.
 // NIXANI: status overlay. Cumulative counters read about once a second from Kotlin, which computes the rates:
-// [0] RTT in microseconds (senkusha), [1] video bytes received, [2] video frames assembled by the frame processor,
+// [0] fresh control ACK RTT in microseconds (zero when unavailable); [23] Senkusha startup RTT, [1] video bytes received, [2] video frames assembled by the frame processor,
 // [3] frames lost in total (video receiver), [4] frames handed to the decoder, [5] frames decoded and shown,
 // [6] packet loss in the last congestion-control interval, in hundredths of a percent.
 JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject obj, jlong ptr)
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	// NIXANI v36: [7..15] performance stats for the status overlay (older callers only read the first 7)
-	jlong results[23] = { 0 };
+	jlong results[24] = { 0 };
 	if(session)
 	{
 		ChiakiSession *s = &session->session;
-		results[0] = (jlong)s->rtt_us;
+		results[23] = (jlong)s->rtt_us;
+		ChiakiTakion *takion = &s->stream_connection.takion;
+		uint64_t observed = __atomic_load_n(&takion->control_rtt_at_us, __ATOMIC_ACQUIRE);
+		uint64_t now = chiaki_time_now_monotonic_us();
+		if(chiaki_control_rtt_fresh(observed, now))
+			results[0] = (jlong)__atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED);
 		ChiakiVideoReceiver *vr = s->stream_connection.video_receiver;
 		if(vr)
 		{
@@ -833,9 +840,9 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	}
 	if(session)
 		results[16] = (jlong)__atomic_load_n(&session->session.stream_connection.nixani_target_bitrate, __ATOMIC_RELAXED) / 1000;
-	jlongArray ret = (*env)->NewLongArray(env, 23);
+	jlongArray ret = (*env)->NewLongArray(env, 24);
 	if(ret)
-		(*env)->SetLongArrayRegion(env, ret, 0, 23, results);
+		(*env)->SetLongArrayRegion(env, ret, 0, 24, results);
 	return ret;
 }
 

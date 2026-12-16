@@ -159,6 +159,8 @@ typedef struct chiaki_takion_t
 	uint64_t video_queue_head_wait_seq_num;
 	uint32_t video_reorder_timeout_us; // adaptive bounded loss deadline, owned by Takion thread
 	ChiakiTakionSendBuffer send_buffer;
+	uint64_t control_rtt_us;
+	uint64_t control_rtt_at_us;
 
 	ChiakiTakionCallback cb;
 	void *cb_user;

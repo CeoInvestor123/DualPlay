@@ -1209,7 +1209,7 @@ class StreamActivity : AppCompatActivity()
 				logStatus("Status overlay: performance stats available: resolution requested " + profile.width + "x" + profile.height +
 					", received " + (if(rawNow[9] > 0) rawNow[9].toString() + "x" + rawNow[10] else "not yet") + ", decoded " + (if(rawNow[11] > 0) rawNow[11].toString() + "x" + rawNow[12] else "not yet") +
 					"; fps requested/decoded/received; bitrate measured and requested " + profile.bitrate + " kbps (Auto " + (if(viewModel.preferences.bitrate == null) "on" else "off") +
-					"); RTT senkusha only (no live RTT in chiaki); packet loss + FEC recovered/failed + lost frames; decode time avg/p95 (last 5 s window); display Hz; audio buffer ms")
+					"); RTT live control ACK (unavailable after 3 s without sample); startup probe separate; packet loss + FEC recovered/failed + lost frames; decode time avg/p95 (last 5 s window); display Hz; audio buffer ms")
 			}
 		}
 	}

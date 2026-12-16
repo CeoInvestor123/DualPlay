@@ -1,0 +1,112 @@
+name: DualPlay v54 persistent signing
+on:
+  push:
+    branches: [v54-test]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Protobuf dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+          python3 -m pip install --user protobuf grpcio-tools
+      - name: Install Android tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1" "build-tools;35.0.0" "platforms;android-35"
+      - name: Run native decoder and packet statistics regression tests
+        run: bash android/app/src/test/native/run.sh
+      - name: Restore permanent signing key
+        env:
+          EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
+          KEYSTORE_BASE64: ${{ secrets.DUALPLAY_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.DUALPLAY_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DUALPLAY_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.DUALPLAY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing signing key}"
+          : "${KEYSTORE_PASSWORD:?Missing store password}"
+          : "${KEY_ALIAS:?Missing alias}"
+          : "${KEY_PASSWORD:?Missing key password}"
+          umask 077
+          mkdir -p "$HOME/.android"
+          tmp=$(mktemp "$HOME/.android/dualplay.XXXXXX")
+          trap 'rm -f "$tmp"' EXIT
+          if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$tmp" || ! test -s "$tmp"; then
+            echo "::error::Invalid or empty signing secret. Restore the original keystore backup."
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/ValidateSigning.java" <<'JAVA'
+          import java.io.File;
+          import java.security.KeyStore;
+          import java.security.PrivateKey;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+          class ValidateSigning {
+              public static void main(String[] args) throws Exception {
+                  try {
+                      var store = KeyStore.getInstance(new File(args[0]), System.getenv("KEYSTORE_PASSWORD").toCharArray());
+                      var alias = System.getenv("KEY_ALIAS");
+                      if (!(store.getKey(alias, System.getenv("KEY_PASSWORD").toCharArray()) instanceof PrivateKey))
+                          throw new Exception("Missing private key");
+                      var cert = store.getCertificate(alias);
+                      var actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(cert.getEncoded()));
+                      var expected = System.getenv("EXPECTED_CERT").replace(":", "").replaceAll("\\s", "");
+                      if (!expected.matches("[a-fA-F0-9]{64}") || !actual.equalsIgnoreCase(expected))
+                          throw new Exception("Certificate mismatch or missing expected fingerprint");
+                      System.out.println("Signing certificate and private key validated.");
+                  } catch (Exception e) {
+                      System.err.println("::error::Keystore validation failed: check original backup, passwords, alias and expected certificate (" + e.getClass().getSimpleName() + ").");
+                      System.exit(1);
+                  }
+              }
+          }
+          JAVA
+          java "$RUNNER_TEMP/ValidateSigning.java" "$tmp"
+          mv -f "$tmp" "$HOME/.android/dualplay.jks"
+      - name: Build APK
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.DUALPLAY_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DUALPLAY_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.DUALPLAY_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --tests 'com.hdrdualcontroller.app.stream.BitrateAutoLogicTest' --tests 'com.hdrdualcontroller.app.stream.StreamStatsMathTest' --tests 'com.hdrdualcontroller.app.common.LogRedactorTest' --no-daemon --stacktrace -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+      - name: Verify APK
+        env:
+          EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          test -f "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/zipalign" -c -P 16 -v 4 "$apk"
+          "$tools/aapt" dump badging "$apk" | tee /tmp/apk-badging.txt
+          grep -F "package: name='com.hdrdualcontroller.app.v48test'" /tmp/apk-badging.txt
+          grep -F "versionCode='540'" /tmp/apk-badging.txt
+          grep -F "versionName='54-Test'" /tmp/apk-badging.txt
+          grep -F "application-label:'DualPlay v54 Test'" /tmp/apk-badging.txt
+          expected=$(printf '%s' "$EXPECTED_CERT" | tr -d '[:space:]:')
+          test -n "$expected"
+          "$tools/apksigner" verify --print-certs "$apk" | grep -Fi "certificate SHA-256 digest: $expected"
+          mkdir -p verified
+          cp "$apk" verified/DualPlay-v54-Test.apk
+          sha256sum verified/DualPlay-v54-Test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DualPlay-v54-Verified
+          path: verified/DualPlay-v54-Test.apk
+          if-no-files-found: error
+

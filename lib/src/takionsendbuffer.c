@@ -5,6 +5,7 @@
 #include <chiaki/takionsendbuffer.h>
 #include <chiaki/takion.h>
 #include <chiaki/time.h>
+#include <chiaki/controlrtt.h>
 
 #include <string.h>
 #include <assert.h>
@@ -21,6 +22,7 @@ struct chiaki_takion_send_buffer_packet_t
 	ChiakiSeqNum32 seq_num;
 	uint64_t tries;
 	uint64_t last_send_ms; // chiaki_time_now_monotonic_ms()
+	uint64_t first_send_us;
 	uint8_t *buf;
 	size_t buf_size;
 }; // ChiakiTakionSendBufferPacket
@@ -84,6 +86,11 @@ CHIAKI_EXPORT void chiaki_takion_send_buffer_fini(ChiakiTakionSendBuffer *send_b
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, uint8_t *buf, size_t buf_size)
 {
+	return chiaki_takion_send_buffer_push_timed(send_buffer, seq_num, buf, buf_size, 0);
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push_timed(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, uint8_t *buf, size_t buf_size, uint64_t sent_us)
+{
 	ChiakiErrorCode err = chiaki_mutex_lock(&send_buffer->mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
@@ -108,6 +115,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push(ChiakiTakionSendBuf
 	ChiakiTakionSendBufferPacket *packet = &send_buffer->packets[send_buffer->packets_count++];
 	packet->seq_num = seq_num;
 	packet->tries = 0;
+	packet->first_send_us = sent_us;
 	packet->last_send_ms = chiaki_time_now_monotonic_ms();
 	packet->buf = buf;
 	packet->buf_size = buf_size;
@@ -146,6 +154,18 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack(ChiakiTakionSendBuff
 			if(acked_seq_nums && acked_seq_nums_count)
 				acked_seq_nums[(*acked_seq_nums_count)++] = send_buffer->packets[i].seq_num;
 
+			// Exact cumulative ACK of an original transmission only (Karn's rule).
+			ChiakiTakionSendBufferPacket *packet = &send_buffer->packets[i];
+			if(send_buffer->takion)
+			{
+				uint64_t now_us = chiaki_time_now_monotonic_us();
+				uint64_t sample = chiaki_control_rtt_sample(packet->first_send_us, now_us, packet->tries, packet->seq_num == seq_num);
+				if(sample)
+				{
+					__atomic_store_n(&send_buffer->takion->control_rtt_us, sample, __ATOMIC_RELAXED);
+					__atomic_store_n(&send_buffer->takion->control_rtt_at_us, now_us, __ATOMIC_RELEASE);
+				}
+			}
 			free(send_buffer->packets[i].buf);
 			if(shift_start == SIZE_MAX)
 			{

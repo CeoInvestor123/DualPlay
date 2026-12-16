@@ -23,3 +23,6 @@ gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \
   -I"$LIB/include" "$HERE/frame_processor_test.c" "$LIB/src/frameprocessor.c" "$LIB/src/packetstats.c" \
   "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" -o "$OUT/frame_processor_test" -lpthread
 "$OUT/frame_processor_test"
+
+gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/control_rtt_test.c" -o "$OUT/control_rtt_test"
+"$OUT/control_rtt_test"

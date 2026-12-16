@@ -32,7 +32,7 @@ data class StreamRates(
 	val decoderDroppedFps: Double?,
 	/** packet loss in percent, last congestion-control interval */
 	val lossPercent: Double,
-	/** RTT in milliseconds (senkusha) */
+	/** Fresh control ACK RTT in milliseconds (not end-to-end latency) */
 	val rttMs: Double?,
 )
 

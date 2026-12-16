@@ -384,29 +384,29 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	uint64_t now_us = chiaki_time_now_monotonic_us();
 	double fill_ms = fill_ms_of(ao, channels, rate);
 
-	// NIXANI v33: decide whether to catch up. When the buffer stays above 120 ms for 250 ms or reaches 160 ms, then play 4 % faster (inaudible) until it is back at 60 ms. No samples are cut.
+	// NIXANI v33: decide whether to catch up. When the buffer stays above 80 ms for 200 ms or reaches 120 ms, play 4 % faster until it is back at 45 ms. No samples are cut.
 	if(low)
 	{
 		if(!ao->catching_up)
 		{
-			if(fill_ms > 120.0)
+			if(fill_ms > 80.0)
 			{
 				if(ao->high_since_us == 0)
 					ao->high_since_us = now_us;
-				else if(fill_ms >= 160.0 || now_us - ao->high_since_us >= 250000)
+				else if(fill_ms >= 120.0 || now_us - ao->high_since_us >= 200000)
 				{
 					ao->catching_up = true;
 					ao->catchup_start_us = now_us;
 					ao->catchup_start_ms = fill_ms;
 					ao->trims.fetch_add(1, std::memory_order_relaxed);
-					CHIAKI_LOGI(ao->log, "Latency: audio catch-up #%u started: buffered %.1f ms for %llu ms, playing 4%% faster until 60 ms (gradual, no cut)",
+					CHIAKI_LOGI(ao->log, "Latency: audio catch-up #%u started: buffered %.1f ms for %llu ms, playing 4%% faster until 45 ms (gradual, no cut)",
 						(unsigned)ao->trims.load(std::memory_order_relaxed), fill_ms, (unsigned long long)((now_us - ao->high_since_us) / 1000));
 				}
 			}
 			else
 				ao->high_since_us = 0;
 		}
-		else if(fill_ms <= 60.0)
+		else if(fill_ms <= 45.0)
 		{
 			ao->catching_up = false;
 			ao->high_since_us = 0;
@@ -417,12 +417,12 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	else
 		ao->catching_up = false;
 
-	// Bound severe audio backlog before the staging buffer fills. Keep 120 ms
+	// Bound severe audio backlog before the staging buffer fills. Keep 80 ms
 	// for jitter, crossfade the skipped region, and leave normal buffering unchanged.
-	if(low && (fill_ms >= 220.0 || ao->stage_len >= AudioOutput::STAGE_CAP))
+	if(low && (fill_ms >= 170.0 || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
-		size_t keep = (size_t)(120.0 * rate / 1000.0);
+		size_t keep = (size_t)(80.0 * rate / 1000.0);
 		size_t fade = (size_t)(5.0 * rate / 1000.0);
 		if(avail > keep + fade + 1)
 		{

@@ -344,8 +344,9 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			PsnHolepunch.setPacketLossMax(lossMax)
 			val keyframeOnLoss = Preferences(context).keyframeOnLoss
 			PsnHolepunch.setIdrOnLoss(keyframeOnLoss)
+			val wifi = runCatching { BitrateAuto.readLink(context) }.getOrNull()?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
 			val localAutoWifi = connectInfo.psnDuid == null && autoClassKey != null && autoLaunchLink?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
-			val wifiNote = if(tuning || localAutoWifi) acquireWifiLock() else "Wi-Fi low-latency lock off (Fast connect off)"
+			val wifiNote = if(tuning || localAutoWifi || (wifi && Preferences(context).lowLatency)) acquireWifiLock() else "Wi-Fi low-latency lock off"
 			val session = Session(connectInfo, (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
 			for(line in BitrateAuto.pendingLog)

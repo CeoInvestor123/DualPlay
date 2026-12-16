@@ -14,6 +14,9 @@
 #include <errno.h>
 #include <string.h>
 #include <assert.h>
+#ifdef __ANDROID__
+#include <sys/resource.h>
+#endif
 
 #ifdef __APPLE__
 #include <TargetConditionals.h>
@@ -231,6 +234,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	if(ret != CHIAKI_ERR_SUCCESS)
 		goto error_gkcrypt_local_mutex;
 	takion->tag_remote = 0;
+	__atomic_store_n(&takion->control_rtt_us, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&takion->control_rtt_at_us, 0, __ATOMIC_RELEASE);
 
 	takion->enable_crypt = info->enable_crypt;
 	takion->postponed_packets = NULL;
@@ -257,7 +262,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 			CHIAKI_LOGE(takion->log, "Takion had problem reading extra messages from socket using PSN Connection with error: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
 			goto error_sock;
 		}
+		#ifdef __ANDROID__
+		const int rcvbuf_val = 262144; // absorb short UDP bursts
+#else
 		const int rcvbuf_val = takion->a_rwnd;
+#endif
 		int r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
 		if(r < 0)
 		{
@@ -345,7 +354,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 			ret = CHIAKI_ERR_NETWORK;
 			goto error_pipe;
 		}
+		#ifdef __ANDROID__
+		const int rcvbuf_val = 262144; // absorb short UDP bursts
+#else
 		const int rcvbuf_val = takion->a_rwnd;
+#endif
 		int r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
 		if(r < 0)
 		{
@@ -602,9 +615,12 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data(ChiakiTakion *taki
 
 	err = chiaki_mutex_lock(&takion->seq_num_local_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
+	{
+		free(packet_buf);
 		return err;
+	}
 	ChiakiSeqNum32 seq_num_val = takion->seq_num_local++;
-	chiaki_mutex_unlock(&takion->seq_num_local_mutex);
+	// Keep ACK handling behind initial send-buffer registration.
 
 	*((chiaki_unaligned_uint32_t *)(msg_payload + 0)) = htonl(seq_num_val);
 	*((chiaki_unaligned_uint16_t *)(msg_payload + 4)) = htons(channel);
@@ -612,15 +628,18 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data(ChiakiTakion *taki
 	*(msg_payload + 8) = 0;
 	memcpy(msg_payload + 9, buf, buf_size);
 
+	uint64_t sent_us = chiaki_time_now_monotonic_us();
 	err = chiaki_takion_send(takion, packet_buf, packet_size, key_pos); // will alter packet_buf with gmac
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(takion->log, "Takion failed to send data packet: %s", chiaki_error_string(err));
 		free(packet_buf);
+		chiaki_mutex_unlock(&takion->seq_num_local_mutex);
 		return err;
 	}
 
-	chiaki_takion_send_buffer_push(&takion->send_buffer, seq_num_val, packet_buf, packet_size);
+	chiaki_takion_send_buffer_push_timed(&takion->send_buffer, seq_num_val, packet_buf, packet_size, sent_us);
+	chiaki_mutex_unlock(&takion->seq_num_local_mutex);
 
 	if(seq_num)
 		*seq_num = seq_num_val;
@@ -650,24 +669,30 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data_cont(ChiakiTakion 
 
 	err = chiaki_mutex_lock(&takion->seq_num_local_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
+	{
+		free(packet_buf);
 		return err;
+	}
 	ChiakiSeqNum32 seq_num_val = takion->seq_num_local++;
-	chiaki_mutex_unlock(&takion->seq_num_local_mutex);
+	// Keep ACK handling behind initial send-buffer registration.
 
 	*((chiaki_unaligned_uint32_t *)(msg_payload + 0)) = htonl(seq_num_val);
 	*((chiaki_unaligned_uint16_t *)(msg_payload + 4)) = htons(channel);
 	*((chiaki_unaligned_uint16_t *)(msg_payload + 6)) = 0;
 	memcpy(msg_payload + 8, buf, buf_size);
 
+	uint64_t sent_us = chiaki_time_now_monotonic_us();
 	err = chiaki_takion_send(takion, packet_buf, packet_size, key_pos); // will alter packet_buf with gmac
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(takion->log, "Takion failed to send data packet: %s", chiaki_error_string(err));
 		free(packet_buf);
+		chiaki_mutex_unlock(&takion->seq_num_local_mutex);
 		return err;
 	}
 
-	chiaki_takion_send_buffer_push(&takion->send_buffer, seq_num_val, packet_buf, packet_size);
+	chiaki_takion_send_buffer_push_timed(&takion->send_buffer, seq_num_val, packet_buf, packet_size, sent_us);
+	chiaki_mutex_unlock(&takion->seq_num_local_mutex);
 
 	if(seq_num)
 		*seq_num = seq_num_val;
@@ -1075,6 +1100,10 @@ static void *takion_thread_func(void *user)
 {
 	ChiakiTakion *takion = user;
 	chiaki_thread_set_affinity(CHIAKI_THREAD_NAME_TAKION);
+#ifdef __ANDROID__
+	if(setpriority(PRIO_PROCESS, 0, -4) != 0)
+		CHIAKI_LOGD(takion->log, "Takion: elevated receive priority unavailable");
+#endif
 
 	takion->video_queue_initialized = false;
 	takion->video_queue_head_wait_start_us = 0;
@@ -1458,7 +1487,10 @@ static void takion_handle_packet_message_data_ack(ChiakiTakion *takion, uint8_t 
 
 	ChiakiSeqNum32 acked_seq_nums[TAKION_SEND_BUFFER_SIZE];
 	size_t acked_seq_nums_count = 0;
+	if(chiaki_mutex_lock(&takion->seq_num_local_mutex) != CHIAKI_ERR_SUCCESS)
+		return;
 	chiaki_takion_send_buffer_ack(&takion->send_buffer, cumulative_seq_num, acked_seq_nums, &acked_seq_nums_count);
+	chiaki_mutex_unlock(&takion->seq_num_local_mutex);
 
 	for(size_t i=0; i<acked_seq_nums_count; i++)
 	{

@@ -397,23 +397,37 @@ class LivePathEstimate(private val launchKbps: Int) {
 		private set
 	private var clean = 0
 	private var quietClean = 0
+	private var baselineRttMs: Double? = null
+	private var inflatedRttSamples = 0
 	private var pathLimit = launchKbps.coerceAtLeast(1000)
 	fun reset(learnedKbps: Int? = null) {
 		estimateKbps = (learnedKbps ?: launchKbps).coerceIn(1000, pathLimit)
 		clean = 0
 		quietClean = 0
+		baselineRttMs = null
+		inflatedRttSamples = 0
 	}
 	fun handover(learnedKbps: Int?, pathCap: Int? = null) {
 		// Unknown paths retain the conservative prior estimate; identified paths reuse their own history.
 		pathLimit = min(launchKbps.coerceAtLeast(1000), (pathCap ?: launchKbps).coerceAtLeast(1000))
 		reset(learnedKbps ?: estimateKbps)
 	}
-	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?): Int {
+	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, liveRttMs: Double? = null): Int {
+		// Compare fresh ACK samples with the path's observed minimum. RTT alone
+		// can reflect console scheduling, so it only gates upward probing.
+		if(liveRttMs != null && liveRttMs.isFinite() && liveRttMs > 0) {
+			val base = min(baselineRttMs ?: liveRttMs, liveRttMs)
+			baselineRttMs = base
+			inflatedRttSamples = if(liveRttMs > max(base * 2.0, base + 8.0)) inflatedRttSamples + 1 else 0
+		} else inflatedRttSamples = 0
 		if(loss >= 1.0 || lostFps >= 1.0 || fecFailed) {
 			clean = 0
 			quietClean = 0
 			val factor = if(loss >= 5.0 || lostFps >= 5.0) 0.65 else if(fecFailed && loss < 1.0 && lostFps < 1.0) 0.95 else 0.85
 			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(1000)
+		} else if(inflatedRttSamples >= 2) {
+			clean = 0
+			quietClean = 0
 		} else if(loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps > 0) {
 			// Quiet video is not evidence of congestion. Recover cautiously after a longer clean
 			// period, still bounded by the launch request and never commanding the encoder.
