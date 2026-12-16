@@ -231,4 +231,12 @@ class BitrateAutoLogicTest
 		repeat(4) { assertEquals(6500, live.update(0.0, 0.0, false, 8000.0, 2.0)) }
 		assertEquals(7150, live.update(0.0, 0.0, false, 8000.0, 2.0))
 	}
+	@Test fun v55MissingAckDoesNotClearSpikeOrInventCongestion() {
+		val live = LivePathEstimate(10000)
+		assertEquals(6500, live.update(5.0, 0.0, false, 8000.0, 2.0))
+		assertEquals(6500, live.update(0.0, 0.0, false, 8000.0, 73.65))
+		repeat(5) { assertEquals(6500, live.update(0.0, 0.0, false, 8000.0, null)) }
+		repeat(4) { assertEquals(6500, live.update(0.0, 0.0, false, 8000.0, 2.0)) }
+		assertEquals(7150, live.update(0.0, 0.0, false, 8000.0, 2.0))
+	}
 }

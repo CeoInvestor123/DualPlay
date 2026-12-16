@@ -43,6 +43,7 @@ class StreamQualityMonitor(
 	private var renderDropped = 0L
 	private var cleanSegmentSamples = 0
 	private var previousConsoleTarget = 0L
+	private var previousAckAt = 0L
 	@Volatile var advisoryKbps: Int? = null
 		private set
 
@@ -74,8 +75,12 @@ class StreamQualityMonitor(
 		decoderRejected = raw.getOrNull(21) ?: 0L
 		renderDropped = raw.getOrNull(22) ?: 0L
 		val networkLost = (raw[3] - recoverySkipped).coerceAtLeast(0)
+		val ackAt = raw.getOrNull(24) ?: 0L
+		// A fresh-but-repeated ACK may be displayed, but must not be counted as new evidence.
+		val newAck = ackAt == 0L || ackAt != previousAckAt
+		previousAckAt = ackAt
 		val now = StreamStatsSample(
-			timeMs = SystemClock.elapsedRealtime(), rttUs = raw[0], videoBytes = raw[1], framesAssembled = raw[2], framesLost = networkLost,
+			timeMs = SystemClock.elapsedRealtime(), rttUs = if(newAck) raw[0] else 0L, videoBytes = raw[1], framesAssembled = raw[2], framesLost = networkLost,
 			framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6],
 				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19))
 		val prior = prev
@@ -145,7 +150,7 @@ class StreamQualityMonitor(
 		if(consoleTarget > 0 && (minConsoleTarget == 0 || consoleTarget < minConsoleTarget))
 			minConsoleTarget = consoleTarget.toInt()
 		fecFailedLast = if(raw.size > 8) raw[8] else 0L
-		lastExtra = " control ACK RTT=" + (rates.rttMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ", startup RTT=" + (raw.getOrNull(23)?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f ms", it / 1000.0) } ?: "unavailable") + ", network=" + (link?.label ?: "unknown") + ", cellular downstream link hint=" +
+		lastExtra = " ACK observations=" + (raw.getOrNull(25) ?: 0L) + ", session max ACK RTT=" + (raw.getOrNull(26)?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f ms", it / 1000.0) } ?: "unavailable") + ", new control ACK RTT=" + (rates.rttMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ", startup RTT=" + (raw.getOrNull(23)?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f ms", it / 1000.0) } ?: "unavailable") + ", network=" + (link?.label ?: "unknown") + ", cellular downstream link hint=" +
 			(link?.takeIf { it.transport == AutoTransport.CELLULAR }?.linkMbps?.let { "$it Mbps" } ?: "unknown") + ", console target_bitrate=" + (if(consoleTarget > 0) "$consoleTarget kbps" else "unknown") + ", fec recovered " + (if(raw.size > 7) raw[7] else 0) + " / failed " + (if(raw.size > 8) raw[8] else 0) +
 			", keyframe requests " + idrRequests + ", recovery skips " + recoverySkipped + ", decoder input rejects " + decoderRejected + ", late render drops " + renderDropped + ", video demand=" +
 			(if(rates.bitrateKbps == null) "unknown" else if(rates.lossPercent < 0.5 && rates.bitrateKbps < requestedKbps * 0.7) "low payload (scene or console limited; capacity unproven)" else "active or impaired")

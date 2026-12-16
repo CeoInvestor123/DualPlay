@@ -236,6 +236,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	takion->tag_remote = 0;
 	__atomic_store_n(&takion->control_rtt_us, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&takion->control_rtt_at_us, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&takion->control_rtt_samples, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&takion->control_rtt_max_us, 0, __ATOMIC_RELAXED);
 
 	takion->enable_crypt = info->enable_crypt;
 	takion->postponed_packets = NULL;
@@ -1108,7 +1110,7 @@ static void *takion_thread_func(void *user)
 	takion->video_queue_initialized = false;
 	takion->video_queue_head_wait_start_us = 0;
 	takion->video_queue_head_wait_seq_num = 0;
-	takion->video_reorder_timeout_us = CHIAKI_VIDEO_REORDER_MIN_US;
+	takion->video_reorder_timeout_us = CHIAKI_VIDEO_REORDER_INITIAL_US;
 
 	uint32_t seq_num_remote_initial;
 	if(takion_handshake(takion, &seq_num_remote_initial) != CHIAKI_ERR_SUCCESS)

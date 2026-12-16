@@ -789,7 +789,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	// NIXANI v36: [7..15] performance stats for the status overlay (older callers only read the first 7)
-	jlong results[24] = { 0 };
+	jlong results[27] = { 0 };
 	if(session)
 	{
 		ChiakiSession *s = &session->session;
@@ -799,6 +799,9 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 		uint64_t now = chiaki_time_now_monotonic_us();
 		if(chiaki_control_rtt_fresh(observed, now))
 			results[0] = (jlong)__atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED);
+		results[24] = (jlong)observed;
+		results[25] = (jlong)__atomic_load_n(&takion->control_rtt_samples, __ATOMIC_ACQUIRE);
+		results[26] = (jlong)__atomic_load_n(&takion->control_rtt_max_us, __ATOMIC_RELAXED);
 		ChiakiVideoReceiver *vr = s->stream_connection.video_receiver;
 		if(vr)
 		{
@@ -840,9 +843,9 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	}
 	if(session)
 		results[16] = (jlong)__atomic_load_n(&session->session.stream_connection.nixani_target_bitrate, __ATOMIC_RELAXED) / 1000;
-	jlongArray ret = (*env)->NewLongArray(env, 24);
+	jlongArray ret = (*env)->NewLongArray(env, 27);
 	if(ret)
-		(*env)->SetLongArrayRegion(env, ret, 0, 24, results);
+		(*env)->SetLongArrayRegion(env, ret, 0, 27, results);
 	return ret;
 }
 

@@ -142,6 +142,8 @@ class ControllerFeedback(
             "rumble = 2 bands: heavy left motor / light right motor, update every 20 ms)")
         log("DualSense: HD haptics processing: gain x" + (hdGain * intensity.hdGain) + ", weak-signal compression ^" + intensity.hdExponent +
             ", rumble from haptics (transient-emphasis tone, noise-gated) " + (if (hapticsBoost > 0f) "%.0f%%".format(hapticsBoost * 100) else "off") + "; classic PS5 rumble events are routed to the controller")
+        if (!hdHaptics)
+            log("DualSense: HD haptics disabled in session configuration; classic rumble is not proof of HD transport")
         val opened = sender.open()
         val bt = if (opened) sender.connectedController() else null
         if (bt != null)
@@ -568,7 +570,8 @@ class ControllerFeedback(
                 }
                 vibrator?.stop()
                 log("DualSense: session summary: route=" + route + ", trigger events=" + triggerEvents + " (sent " + triggerSent + ", failed " + triggerFailed +
-                    ", dropped " + triggerDropped + "), rumble updates=" + rumbleUpdates + ", classic rumble events=" + classicRumbleEvents + ", haptics frames=" + hapticFrames)
+                    ", dropped " + triggerDropped + "), rumble updates=" + rumbleUpdates + ", classic rumble events=" + classicRumbleEvents + ", haptics frames=" + hapticFrames + ", HD requested=" + hdHaptics)
+                if (hdHaptics && hapticFrames == 0L) log("DualSense: no PS5 HD PCM frames received; Bluetooth delivery cannot be verified")
                 usbOut.close()
                 sender.close()
             }

@@ -137,6 +137,7 @@ beach:
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, ChiakiSeqNum32 *acked_seq_nums, size_t *acked_seq_nums_count)
 {
+	uint64_t ack_observed_us = chiaki_time_now_monotonic_us();
 	ChiakiErrorCode err = chiaki_mutex_lock(&send_buffer->mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
@@ -158,12 +159,15 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack(ChiakiTakionSendBuff
 			ChiakiTakionSendBufferPacket *packet = &send_buffer->packets[i];
 			if(send_buffer->takion)
 			{
-				uint64_t now_us = chiaki_time_now_monotonic_us();
+				uint64_t now_us = ack_observed_us;
 				uint64_t sample = chiaki_control_rtt_sample(packet->first_send_us, now_us, packet->tries, packet->seq_num == seq_num);
 				if(sample)
 				{
 					__atomic_store_n(&send_buffer->takion->control_rtt_us, sample, __ATOMIC_RELAXED);
 					__atomic_store_n(&send_buffer->takion->control_rtt_at_us, now_us, __ATOMIC_RELEASE);
+					if(sample > __atomic_load_n(&send_buffer->takion->control_rtt_max_us, __ATOMIC_RELAXED))
+						__atomic_store_n(&send_buffer->takion->control_rtt_max_us, sample, __ATOMIC_RELAXED);
+					__atomic_add_fetch(&send_buffer->takion->control_rtt_samples, 1, __ATOMIC_RELEASE);
 				}
 			}
 			free(send_buffer->packets[i].buf);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include "audio-output.h"
+#include "audio-latency-policy.h"
 
 #include "circular-buf.hpp"
 
@@ -66,6 +67,12 @@ struct AudioOutput
 	size_t stage_len = 0;   // samples in stage
 	double stage_pos = 0.0; // read position in frames (fractional)
 	bool catching_up = false;
+	double target_ms = 35.0; // callback-owned adaptive queue target
+	uint64_t last_underflow_us = 0;
+	uint64_t last_target_increase_us = 0;
+	uint64_t last_target_decay_us = 0;
+	std::atomic<uint32_t> underflows { 0 };
+	std::atomic<uint32_t> target_tenths_ms { 350 };
 	uint64_t high_since_us = 0;
 	uint64_t catchup_start_us = 0;
 	double catchup_start_ms = 0.0;
@@ -309,9 +316,9 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
 	ao->stat_samples++;
 	if(now_us - ao->stat_start_us >= 5000000)
 	{
-		CHIAKI_LOGI(ao->log, "Latency: audio buffered before the output: avg %.1f ms, max %.1f ms, %u audio catch-up(s) in total (low latency mode %s)",
+		CHIAKI_LOGI(ao->log, "Latency: audio buffered before the output: avg %.1f ms, max %.1f ms, %u audio catch-up(s) in total, target %.1f ms, underflow callbacks %u (low latency mode %s)",
 			(double)ao->stat_sum_bytes / ao->stat_samples / ao->bytes_per_ms, (double)ao->stat_max_bytes / ao->bytes_per_ms,
-			(unsigned)ao->trims.load(std::memory_order_relaxed), android_chiaki_low_latency() ? "on" : "off");
+			(unsigned)ao->trims.load(std::memory_order_relaxed), ao->target_tenths_ms.load(std::memory_order_relaxed) / 10.0, (unsigned)ao->underflows.load(std::memory_order_relaxed), android_chiaki_low_latency() ? "on" : "off");
 		ao->stat_start_us = now_us;
 		ao->stat_sum_bytes = 0;
 		ao->stat_max_bytes = 0;
@@ -383,30 +390,36 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	stage_fill(ao);
 	uint64_t now_us = chiaki_time_now_monotonic_us();
 	double fill_ms = fill_ms_of(ao, channels, rate);
+	if(low && now_us - ao->last_underflow_us >= 10000000 && now_us - ao->last_target_decay_us >= 10000000)
+	{
+		ao->target_ms = audio_latency_target_after_stability(ao->target_ms);
+		ao->last_target_decay_us = now_us;
+	}
+	ao->target_tenths_ms.store((uint32_t)(ao->target_ms * 10), std::memory_order_relaxed);
 
-	// NIXANI v33: decide whether to catch up. When the buffer stays above 80 ms for 200 ms or reaches 120 ms, play 4 % faster until it is back at 45 ms. No samples are cut.
+	// NIXANI v33: decide whether to catch up. Use a starvation-adaptive target; play 4 % faster only above the high watermark. No samples are cut.
 	if(low)
 	{
 		if(!ao->catching_up)
 		{
-			if(fill_ms > 80.0)
+			if(fill_ms > ao->target_ms + 15.0)
 			{
 				if(ao->high_since_us == 0)
 					ao->high_since_us = now_us;
-				else if(fill_ms >= 120.0 || now_us - ao->high_since_us >= 200000)
+				else if(audio_latency_should_catch_up(fill_ms, ao->target_ms, now_us - ao->high_since_us))
 				{
 					ao->catching_up = true;
 					ao->catchup_start_us = now_us;
 					ao->catchup_start_ms = fill_ms;
 					ao->trims.fetch_add(1, std::memory_order_relaxed);
-					CHIAKI_LOGI(ao->log, "Latency: audio catch-up #%u started: buffered %.1f ms for %llu ms, playing 4%% faster until 45 ms (gradual, no cut)",
+					CHIAKI_LOGI(ao->log, "Latency: audio catch-up #%u started: buffered %.1f ms for %llu ms, playing 4%% faster toward adaptive target (gradual, no cut)",
 						(unsigned)ao->trims.load(std::memory_order_relaxed), fill_ms, (unsigned long long)((now_us - ao->high_since_us) / 1000));
 				}
 			}
 			else
 				ao->high_since_us = 0;
 		}
-		else if(fill_ms <= 45.0)
+		else if(fill_ms <= ao->target_ms)
 		{
 			ao->catching_up = false;
 			ao->high_since_us = 0;
@@ -477,7 +490,19 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	}
 	if(produced < num_frames)
 	{
-		CHIAKI_LOGV(ao->log, "Audio Output Buffer Underflow!");
+		ao->underflows.fetch_add(1, std::memory_order_relaxed);
+		if(low)
+		{
+			// Back off immediately on starvation; at most one target increase per second.
+			if(now_us - ao->last_target_increase_us >= 1000000)
+			{
+				ao->target_ms = audio_latency_target_after_underflow(ao->target_ms);
+				ao->last_target_increase_us = now_us;
+			}
+			ao->last_underflow_us = now_us;
+			ao->catching_up = false;
+			ao->high_since_us = 0;
+		}
 		memset(out + (size_t)produced * (size_t)channels, 0, (size_t)(num_frames - produced) * (size_t)channels * sizeof(int16_t));
 	}
 	stage_compact(ao, channels);

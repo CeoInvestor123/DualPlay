@@ -246,14 +246,14 @@ CHIAKI_EXPORT void chiaki_video_receiver_get_totals(ChiakiVideoReceiver *video_r
 /**
  * NIXANI v37: asks the console for a keyframe after a frame was lost (FEC could not recover it) and drops the P-frames until it
  * arrives, so the broken reference chain is not decoded (that is what shows as blocky artifacts). Rate limited: only one request
- * is outstanding; it is repeated at most once per second while the keyframe has not arrived.
+ * is outstanding; retry after 500 ms initially, with bounded backoff while the keyframe has not arrived.
  */
 static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *why)
 {
 	uint64_t now = chiaki_time_now_monotonic_ms();
 	// Retry a missing keyframe with bounded backoff, not every arriving P-frame.
 	bool waiting = chiaki_video_receiver_get_waiting_for_idr(video_receiver);
-	uint64_t cooldown_ms = waiting && video_receiver->nixani_idr_wait_retries >= 2 ? 1800 : 1000;
+	uint64_t cooldown_ms = waiting ? (video_receiver->nixani_idr_wait_retries >= 2 ? 1800 : 500) : 250;
 	if(video_receiver->nixani_idr_request_ms && now - video_receiver->nixani_idr_request_ms < cooldown_ms)
 		return false;
 	ChiakiErrorCode err = stream_connection_send_idr_request(&video_receiver->session->stream_connection);
@@ -328,7 +328,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				else
 				{
 					CHIAKI_LOGW(video_receiver->log, "Video FEC failure, already waiting for requested IDR");
-					nixani_request_idr(video_receiver, "FEC failed again, keyframe still missing"); // repeats after 1 s at most
+					nixani_request_idr(video_receiver, "FEC failed again, keyframe still missing"); // bounded retry backoff
 				}
 				ChiakiEvent event = { 0 };
 				event.type = CHIAKI_EVENT_VIDEO_FEC_FAILURE;
@@ -360,7 +360,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			else
 			{
 				CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
-				nixani_request_idr(video_receiver, "keyframe still missing after 1 s"); // rate limited to one per second
+				nixani_request_idr(video_receiver, "keyframe still missing"); // bounded retry backoff
 				__atomic_add_fetch(&video_receiver->recovery_skipped_total, 1, __ATOMIC_RELAXED);
 				count_lost_frames(video_receiver, 1);
 				video_receiver->frame_index_prev = video_receiver->frame_index_cur;

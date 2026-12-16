@@ -68,6 +68,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnecti
 	stream_connection->nixani_target_bitrate = 0;
 	__atomic_store_n(&stream_connection->takion.control_rtt_us, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&stream_connection->takion.control_rtt_at_us, 0, __ATOMIC_RELEASE);
+	__atomic_store_n(&stream_connection->takion.control_rtt_samples, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&stream_connection->takion.control_rtt_max_us, 0, __ATOMIC_RELAXED);
 	stream_connection->log = session->log;
 	stream_connection->packet_loss_max = packet_loss_max;
 

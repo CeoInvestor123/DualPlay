@@ -419,13 +419,13 @@ class LivePathEstimate(private val launchKbps: Int) {
 			val base = min(baselineRttMs ?: liveRttMs, liveRttMs)
 			baselineRttMs = base
 			inflatedRttSamples = if(liveRttMs > max(base * 2.0, base + 8.0)) inflatedRttSamples + 1 else 0
-		} else inflatedRttSamples = 0
+		} // Missing ACK evidence neither repeats nor clears a prior spike.
 		if(loss >= 1.0 || lostFps >= 1.0 || fecFailed) {
 			clean = 0
 			quietClean = 0
 			val factor = if(loss >= 5.0 || lostFps >= 5.0) 0.65 else if(fecFailed && loss < 1.0 && lostFps < 1.0) 0.95 else 0.85
 			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(1000)
-		} else if(inflatedRttSamples >= 2) {
+		} else if(inflatedRttSamples >= 1) {
 			clean = 0
 			quietClean = 0
 		} else if(loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps > 0) {
