@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
+import android.telephony.TelephonyManager
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.lib.ConnectVideoProfile
 import com.hdrdualcontroller.app.psn.NetworkProfile
@@ -42,7 +43,7 @@ object BitrateAuto
 		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(learnedKey("wifi")).remove(learnedKey("mobile")).apply()
 	}
 
-	private class Link(val transport: AutoTransport, val linkMbps: Int?, val rssi: Int?, val freqMhz: Int?)
+	private class Link(val transport: AutoTransport, val linkMbps: Int?, val rssi: Int?, val freqMhz: Int?, val radio: String = "unknown")
 
 	private fun readLink(context: Context): Link
 	{
@@ -58,7 +59,16 @@ object BitrateAuto
 				Link(AutoTransport.WIFI, rx, info?.rssi?.takeIf { it > -127 }, info?.frequency?.takeIf { it > 0 })
 			}
 			caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Link(AutoTransport.ETHERNET, null, null, null)
-			caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Link(AutoTransport.CELLULAR, null, null, null)
+			caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {
+				val radio = runCatching {
+					when(context.getSystemService(TelephonyManager::class.java)?.dataNetworkType) {
+						TelephonyManager.NETWORK_TYPE_NR -> "5G"
+						TelephonyManager.NETWORK_TYPE_LTE -> "4G LTE"
+						else -> "cellular"
+					}
+				}.getOrDefault("cellular")
+				Link(AutoTransport.CELLULAR, caps.linkDownstreamBandwidthKbps.takeIf { it > 0 }?.let { (it / 1000).coerceAtLeast(1) }, null, null, radio)
+			}
 			else -> Link(AutoTransport.UNKNOWN, null, null, null)
 		}
 	}
@@ -91,7 +101,7 @@ object BitrateAuto
 		val lines = ArrayList<String>()
 		lines += "Bitrate: Auto chose " + decision.kbps + " kbps for " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
 			" (" + (if(away) "away from home over PSN" else "local network") + ", " + link.transport.name.lowercase() + ")"
-		lines += "Bitrate: inputs: link=" + link.transport.name.lowercase() + " linkSpeed=" + (link.linkMbps ?: -1) + " Mbps rssi=" + (link.rssi ?: 0) + " dBm freq=" + (link.freqMhz ?: 0) +
+		lines += "Bitrate: inputs: link=" + link.transport.name.lowercase() + " radio=" + link.radio + " linkSpeed=" + (link.linkMbps ?: -1) + " Mbps rssi=" + (link.rssi ?: 0) + " dBm freq=" + (link.freqMhz ?: 0) +
 			" MHz; history=" + (if(history == null) "none for this network" else ("last " + history.level + " kbps, " + history.durationSec + " s, avg loss " +
 			String.format(java.util.Locale.US, "%.2f", history.avgLossPercent) + "%, " + String.format(java.util.Locale.US, "%.1f", history.lostFramesPerMin) + " lost frames/min, peak " + history.peakMeasuredKbps + " kbps, rtt " + history.rttMs + " ms"))
 		lines += "Bitrate: reason: " + decision.reason
