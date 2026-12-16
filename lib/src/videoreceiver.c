@@ -276,7 +276,8 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 	uint8_t *frame;
 	size_t frame_size;
 	ChiakiFrameProcessorFlushResult flush_result = chiaki_frame_processor_flush(&video_receiver->frame_processor, &frame, &frame_size);
-	if(flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FAILED)
+	// Failed FEC does not prove usable video payload or capacity.
+	if(flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FAILED && flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED)
 	{
 		chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
 		video_receiver->nixani_bytes_total += (uint64_t)frame_size;

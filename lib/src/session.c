@@ -681,7 +681,7 @@ ctrl_failed:
 	}
 
 	if(err == CHIAKI_ERR_SUCCESS)
-		CHIAKI_LOGI(session->log, "Senkusha completed successfully");
+		CHIAKI_LOGI(session->log, "Senkusha completed successfully: measured MTU in=%u out=%u, RTT=%.2f ms (startup probe)", (unsigned)session->mtu_in, (unsigned)session->mtu_out, session->rtt_us / 1000.0);
 	else if(err == CHIAKI_ERR_CANCELED)
 		QUIT(quit_ctrl);
 	else

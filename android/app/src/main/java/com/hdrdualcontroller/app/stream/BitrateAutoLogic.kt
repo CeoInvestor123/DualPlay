@@ -28,7 +28,9 @@ data class AutoInputs(
 	/** NIXANI v39: lowest console target_bitrate (kbps) reported in the previous away session, 0 if unknown */
 	val consoleTargetKbps: Int = 0,
 	/** NIXANI v39: away: the learned estimate (kbps) stored after the previous away session of this network type, null if none */
-	val learnedKbps: Int? = null
+	val learnedKbps: Int? = null,
+	/** Identified radio family; never infer capacity just from the 5G label. */
+	val radioFamily: String? = null
 )
 
 /** What the previous session on this kind of network used and measured. */
@@ -150,8 +152,14 @@ object BitrateAutoLogic
 		var why: String
 		if(learned == null || learned <= 0)
 		{
-			kbps = AWAY_START_KBPS
-			why = "first away session on this kind of network: start at 8000 kbps"
+			// A strong Android hint is not a throughput test. A modest 12 Mbps
+			// cold start is allowed only for identified 5G at 1080p60; all caps
+			// and learned history still take precedence.
+			val strong5g = i.transport == AutoTransport.CELLULAR &&
+				i.radioFamily in setOf("mobile-nr", "mobile-nsa") &&
+				(i.linkMbps ?: 0) >= 30 && i.height >= 1080 && i.fps >= 60
+			kbps = if(strong5g) 12000 else AWAY_START_KBPS
+			why = "first away session on this kind of network: start at $kbps kbps"
 		}
 		else
 		{

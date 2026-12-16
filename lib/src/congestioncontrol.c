@@ -15,7 +15,9 @@ static void *congestion_control_thread_func(void *user)
 
 	uint64_t pending_received = 0, pending_lost = 0;
 	uint64_t report_received = 0, report_lost = 0;
-	unsigned successful = 0, failed = 0, intervals = 0;
+	unsigned successful = 0, failed = 0, intervals = 0, stale_intervals = 0;
+	uint64_t wire_received = 0, wire_lost = 0;
+	unsigned expired = 0;
 	while(true)
 	{
 		err = chiaki_bool_pred_cond_timedwait(&control->stop_cond, CONGESTION_CONTROL_INTERVAL_MS);
@@ -60,6 +62,9 @@ static void *congestion_control_thread_func(void *user)
 		if(send_err == CHIAKI_ERR_SUCCESS)
 		{
 			successful++;
+			wire_received += packet.received;
+			wire_lost += packet.lost;
+			stale_intervals = 0;
 			pending_received = 0;
 			pending_lost = 0;
 		}
@@ -68,12 +73,21 @@ static void *congestion_control_thread_func(void *user)
 			failed++;
 			pending_received = measured_received;
 			pending_lost = measured_lost;
+			// Retain at most one second of feedback; stale counts from a previous
+			// cellular path must not dominate a recovered path.
+			if(++stale_intervals >= 5)
+			{
+				pending_received = pending_lost = 0;
+				stale_intervals = 0;
+				expired++;
+			}
 			CHIAKI_LOGW(control->takion->log, "Congestion feedback send failed: %s", chiaki_error_string(send_err));
 		}
 		if(++intervals >= 25) {
-			CHIAKI_LOGI(control->takion->log, "Congestion feedback: %u sent / %u failed; measured packets received=%llu lost=%llu (not an encoder command)", successful, failed, (unsigned long long)report_received, (unsigned long long)report_lost);
+			CHIAKI_LOGI(control->takion->log, "Congestion feedback: %u sent / %u failed; measured received=%llu lost=%llu; wire received=%llu lost=%llu; expired batches=%u (not an encoder command)", successful, failed, (unsigned long long)report_received, (unsigned long long)report_lost, (unsigned long long)wire_received, (unsigned long long)wire_lost, expired);
 			intervals = successful = failed = 0;
-			report_received = report_lost = 0;
+			report_received = report_lost = wire_received = wire_lost = 0;
+			expired = 0;
 		}
 	}
 

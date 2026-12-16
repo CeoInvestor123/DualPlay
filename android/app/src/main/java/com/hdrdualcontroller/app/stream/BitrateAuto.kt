@@ -181,7 +181,7 @@ object BitrateAuto
 		val awayTypeNow = link.family
 		currentAwayType = if(away) awayTypeNow else null
 		val learned = if(away) loadLearned(context, awayTypeNow) else null
-		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned)
+		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned, link.family)
 		val decision = BitrateAutoLogic.decide(inputs)
 		prefs.bitrateAutoLast = decision.kbps
 		val lines = ArrayList<String>()
@@ -192,9 +192,9 @@ object BitrateAuto
 			String.format(java.util.Locale.US, "%.2f", history.avgLossPercent) + "%, " + String.format(java.util.Locale.US, "%.1f", history.lostFramesPerMin) + " lost frames/min, peak " + history.peakMeasuredKbps + " kbps, rtt " + history.rttMs + " ms"))
 		lines += "Bitrate: reason: " + decision.reason
 		if(away)
-			lines += "Bitrate: home upload speed setting: " + (if(upload == null) "not set (away Auto starts at 8000 kbps)" else String.format(java.util.Locale.US, "%.1f", upload) + " Mbps, 70% = " + (upload * 700.0).toInt() + " kbps cap") +
+			lines += "Bitrate: home upload speed setting: " + (if(upload == null) "not set (Auto uses path evidence and a conservative startup request)" else String.format(java.util.Locale.US, "%.1f", upload) + " Mbps, 70% = " + (upload * 700.0).toInt() + " kbps cap") +
 				"; console target_bitrate from the previous session: " + (if(consoleTarget > 0) "" + consoleTarget + " kbps" else "unknown") +
-				"; learned away estimate (" + awayTypeNow + "): " + (learned?.let { "" + it + " kbps" } ?: "none, starting at 8000 kbps")
+				"; learned away estimate (" + awayTypeNow + "): " + (learned?.let { "" + it + " kbps" } ?: "none; see startup decision")
 		if(away) lines += "Bitrate: observed home upload lower bound (video payload only, not a capacity cap): " + (uploadEvidence(context)?.let { "$it kbps" } ?: "unknown")
 		pendingLog = lines
 		return profile.copy(bitrate = decision.kbps)

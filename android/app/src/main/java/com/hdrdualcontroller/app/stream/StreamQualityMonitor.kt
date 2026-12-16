@@ -78,7 +78,7 @@ class StreamQualityMonitor(
 		val link = runCatching { BitrateAuto.readLink(context) }.getOrNull()
 		val old = previousLink
 		val fecNow = raw.getOrNull(8) ?: 0L
-		if(link == null || old == null || link.networkHandle != old.networkHandle || link.family != old.family) {
+		if(link?.networkHandle != old?.networkHandle || link?.family != old?.family) {
 			networkChanged = true
 			if(old != null) {
 				saveCellularSegment(old.family)
@@ -99,7 +99,7 @@ class StreamQualityMonitor(
 			segmentFecStart = fecNow
 			segmentFecLast = fecNow
 			segment?.add(now.timeMs, 0.0, null, now.framesLost, null)
-		} else if(prior != null && link != null) {
+		} else if(prior != null && link != null && link.transport != AutoTransport.UNKNOWN) {
 			segment?.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs)
 			segmentFecLast = fecNow
 			if(rates.lossPercent < 0.5 && (rates.lostFps ?: 1.0) < 0.5 && (rates.bitrateKbps ?: 0.0) > 0)
@@ -188,6 +188,12 @@ class StreamQualityMonitor(
 		}
 		if(away && classKey != null)
 		{
+			// Use the same conservative short-burst policy for a stationary cellular
+			// session as for handovers. Unidentified radios retain the generic history.
+			if(launchLink?.family in setOf("mobile-lte", "mobile-nsa", "mobile-nr")) {
+				previousLink?.let { saveCellularSegment(it.family) }
+				return
+			}
 			if(acc.goodPeriods >= 15) runCatching { BitrateAuto.recordUploadEvidence(context, acc.goodP90Kbps) }
 			val learningType: String = awayType ?: return
 			val (next, why) = BitrateAutoLogic.learnAway(requestedKbps, acc.goodP90Kbps, acc.lostPerMin, fecFailedLast.toInt(), verdict, acc.durationSec)

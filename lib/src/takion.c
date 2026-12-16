@@ -3,6 +3,7 @@
 #include "chiaki/feedback.h"
 #include <chiaki/takion.h>
 #include <chiaki/congestioncontrol.h>
+#include <chiaki/reorderdeadline.h>
 #include <chiaki/random.h>
 #include <chiaki/gkcrypt.h>
 #include <chiaki/time.h>
@@ -43,8 +44,7 @@
 #define TAKION_INBOUND_STREAMS 0x64
 
 #define TAKION_REORDER_QUEUE_SIZE_EXP 4 // => 16 entries
-#define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 6 // => 64 entries
-#define TAKION_AV_REORDER_TIMEOUT_US 16000 // ~1 frame at 60fps
+#define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 7 // 128 packets, bounded by the adaptive 16–32 ms deadline
 #define TAKION_SEND_BUFFER_SIZE 16
 
 #define TAKION_POSTPONE_PACKETS_SIZE 32
@@ -936,7 +936,7 @@ static void takion_av_drop(uint64_t seq_num, void *elem_user, void *cb_user)
 
 /**
  * Pull and dispatch all in-order entries from the given AV queue.
- * If the head packet is missing, wait up to TAKION_AV_REORDER_TIMEOUT_US before
+ * If the head packet is missing, wait for the bounded adaptive deadline before
  * skipping it, then retry. This handles WiFi jitter without stalling on lost packets.
  */
 static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReorderQueue *queue,
@@ -954,6 +954,18 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 		while(chiaki_reorder_queue_pull(queue, &seq_num, (void **)&entry))
 		{
 			made_progress = true;
+			if(*head_wait_start_us != 0 && seq_num == *head_wait_seq_num)
+			{
+				int64_t elapsed = chiaki_time_now_monotonic_us() - *head_wait_start_us;
+				if(elapsed >= 0)
+				{
+					uint32_t prev = takion->video_reorder_timeout_us;
+					takion->video_reorder_timeout_us = chiaki_video_reorder_deadline(prev, (uint64_t)elapsed);
+					if(takion->video_reorder_timeout_us > prev + 2000)
+						CHIAKI_LOGD(takion->log, "Video reorder deadline increased: %u -> %u us (gap recovered)", prev, takion->video_reorder_timeout_us);
+				}
+				*head_wait_start_us = 0;
+			}
 			if(takion->cb)
 			{
 				ChiakiTakionEvent event = { 0 };
@@ -967,6 +979,7 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 
 		if(made_progress)
 			*head_wait_start_us = 0;
+		now = chiaki_time_now_monotonic_us();
 
 		if(chiaki_reorder_queue_count(queue) == 0)
 			break;
@@ -996,7 +1009,7 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 			break;
 		}
 
-		if(now - *head_wait_start_us <= TAKION_AV_REORDER_TIMEOUT_US)
+		if(now - *head_wait_start_us < takion->video_reorder_timeout_us)
 			break;
 
 		// Timeout exceeded: skip directly to the first buffered packet so startup
@@ -1046,7 +1059,7 @@ static uint64_t takion_av_queues_next_timeout_ms(ChiakiTakion *takion)
 		if(head_wait_start_us == 0)
 			continue;
 
-		int64_t remaining_us = TAKION_AV_REORDER_TIMEOUT_US - (now - head_wait_start_us);
+		int64_t remaining_us = takion->video_reorder_timeout_us - (now - head_wait_start_us);
 		if(remaining_us <= 0)
 			return 0;
 
@@ -1066,6 +1079,7 @@ static void *takion_thread_func(void *user)
 	takion->video_queue_initialized = false;
 	takion->video_queue_head_wait_start_us = 0;
 	takion->video_queue_head_wait_seq_num = 0;
+	takion->video_reorder_timeout_us = CHIAKI_VIDEO_REORDER_MIN_US;
 
 	uint32_t seq_num_remote_initial;
 	if(takion_handshake(takion, &seq_num_remote_initial) != CHIAKI_ERR_SUCCESS)

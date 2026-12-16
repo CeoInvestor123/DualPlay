@@ -217,13 +217,22 @@ static void set_surface_locked(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, 
 	const char *mime = chiaki_codec_is_h265(decoder->target_codec) ? "video/hevc" : "video/avc";
 	CHIAKI_LOGI(decoder->log, "Initializing decoder with mime %s (codec %s)", mime, chiaki_codec_name(decoder->target_codec));
 
-	bool vendor_extras = nixani_low_latency; // NIXANI: Latency: vendor keys; if the codec refuses to configure with them, it is retried without
+	// v50: prefer the dedicated Qualcomm component only in low-latency mode.
+	// Every creation/configure/start failure falls back to platform selection.
+	const bool low_latency = android_chiaki_low_latency();
+	const char *preferred_name = chiaki_codec_is_h265(decoder->target_codec)
+		? "c2.qti.hevc.decoder.low_latency" : "c2.qti.avc.decoder.low_latency";
+	unsigned attempt = low_latency ? 0 : 3;
+	bool vendor_extras;
 	char codec_name_buf[96] = { 0 };
 create_codec:
-	decoder->codec = AMediaCodec_createDecoderByType(mime);
+	vendor_extras = attempt < 2;
+	codec_name_buf[0] = '\0';
+	decoder->codec = attempt == 0 ? AMediaCodec_createCodecByName(preferred_name) : AMediaCodec_createDecoderByType(mime);
 	if(!decoder->codec)
 	{
-		CHIAKI_LOGE(decoder->log, "Failed to create AMediaCodec for mime type %s", mime);
+		CHIAKI_LOGW(decoder->log, "Decoder creation failed (attempt %u, mime %s)", attempt, mime);
+		if(attempt < 3) { attempt++; goto create_codec; }
 		goto error_surface;
 	}
 	{
@@ -243,8 +252,11 @@ create_codec:
 
 	// DUALPLAY: baja latencia (docs/ARCHITECTURE.md 2.2). Claves en texto para no depender del API level del NDK;
 	// un decoder que no las conozca las ignora.
-	AMediaFormat_setInt32(format, "low-latency", 1); // MediaFormat.KEY_LOW_LATENCY
-	AMediaFormat_setInt32(format, "priority", 0); // MediaFormat.KEY_PRIORITY: 0 = tiempo real
+	if(low_latency && attempt < 3)
+	{
+		AMediaFormat_setInt32(format, "low-latency", 1);
+		AMediaFormat_setInt32(format, "priority", 0);
+	}
 	if(vendor_extras)
 	{
 		// NIXANI: Latency: vendor low-latency switches (unknown keys are ignored by other decoders), as used by other
@@ -279,15 +291,7 @@ create_codec:
 	{
 		CHIAKI_LOGE(decoder->log, "AMediaCodec_configure() failed: %d", (int)r);
 		AMediaFormat_delete(format);
-		if(vendor_extras)
-		{
-			CHIAKI_LOGW(decoder->log, "Latency: configuring with the vendor low-latency keys failed, retrying without them");
-			AMediaCodec_delete(decoder->codec);
-			decoder->codec = NULL;
-			vendor_extras = false;
-			goto create_codec;
-		}
-		goto error_codec;
+		goto retry_codec;
 	}
 
 	r = AMediaCodec_start(decoder->codec);
@@ -295,21 +299,46 @@ create_codec:
 	if(r != AMEDIA_OK)
 	{
 		CHIAKI_LOGE(decoder->log, "AMediaCodec_start() failed: %d", (int)r);
-		goto error_codec;
+		goto retry_codec;
 	}
 
+	if(low_latency && attempt < 3)
+	{
+		// Android 30+ standard runtime low-latency parameter. Rejection is nonfatal.
+		AMediaFormat *params = AMediaFormat_new();
+		if(params)
+		{
+			AMediaFormat_setInt32(params, "low-latency", 1);
+			media_status_t applied = AMediaCodec_setParameters(decoder->codec, params);
+			AMediaFormat_delete(params);
+			CHIAKI_LOGI(decoder->log, "Decoder post-start low-latency request: %s (%d)",
+				applied == AMEDIA_OK ? "accepted" : "not supported", (int)applied);
+		}
+	}
+	CHIAKI_LOGI(decoder->log, "Decoder selected: %s (attempt %u; low latency requested %s)",
+		codec_name_buf[0] ? codec_name_buf : "platform default", attempt, low_latency && attempt < 3 ? "yes" : "no");
 	decoder->output_codec = decoder->codec;
 	ChiakiErrorCode err = chiaki_thread_create(&decoder->output_thread, android_chiaki_video_decoder_output_thread_func, decoder);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(decoder->log, "Failed to create output thread for AMediaCodec");
 		decoder->output_codec = NULL;
+		AMediaCodec_stop(decoder->codec);
 		goto error_codec;
 	}
 
 	CHIAKI_LOGI(decoder->log, "Video decoder attach: codec created and started on the new surface");
 	goto beach;
 
+retry_codec:
+	if(attempt < 3)
+	{
+		AMediaCodec_delete(decoder->codec);
+		decoder->codec = NULL;
+		attempt++;
+		CHIAKI_LOGW(decoder->log, "Retrying decoder with compatibility fallback %u", attempt);
+		goto create_codec;
+	}
 error_codec:
 	AMediaCodec_delete(decoder->codec);
 	decoder->codec = NULL;
@@ -414,13 +443,19 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 		ssize_t status = AMediaCodec_dequeueOutputBuffer(codec, &info, 0);
 		if(status >= 0)
 		{
-			if(nixani_low_latency)
+			if(android_chiaki_low_latency())
 			{
-				// NIXANI: Latency: if a newer decoded frame is already waiting, the older one is released without being shown
-				// (it would only be displayed one refresh earlier, then replaced; queueing both adds a frame of delay).
-				// Bound work per lock acquisition so input and detach can make progress.
-				for(unsigned int drained = 0; drained < 8 && info.size != 0 && !(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM); drained++)
+				// v50: do not discard healthy frames merely because they arrived in a burst.
+				// Only drain an older picture when its decode age exceeds two 60fps frame periods
+				// and a newer output is actually ready. This is not a fixed two-frame queue.
+				for(unsigned int drained = 0; drained < 4 && info.size != 0 && !(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM); drained++)
 				{
+					size_t idx = (size_t)info.presentationTimeUs & 255;
+					uint64_t now_us = chiaki_time_now_monotonic_us();
+					if(info.presentationTimeUs < 0 || decoder->submit_pts[idx] != (uint64_t)info.presentationTimeUs
+						|| !decoder->submit_us[idx] || now_us < decoder->submit_us[idx]
+						|| now_us - decoder->submit_us[idx] <= 33334)
+						break;
 					AMediaCodecBufferInfo next;
 					ssize_t next_status = AMediaCodec_dequeueOutputBuffer(codec, &next, 0);
 					if(next_status < 0)

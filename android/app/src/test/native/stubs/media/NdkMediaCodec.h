@@ -14,6 +14,8 @@ typedef int media_status_t;
 #define AMEDIACODEC_INFO_TRY_AGAIN_LATER (-1)
 typedef struct { int32_t offset; int32_t size; int64_t presentationTimeUs; uint32_t flags; } AMediaCodecBufferInfo;
 AMediaCodec *AMediaCodec_createDecoderByType(const char *mime);
+AMediaCodec *AMediaCodec_createCodecByName(const char *name);
+media_status_t AMediaCodec_setParameters(AMediaCodec *c, const AMediaFormat *params);
 media_status_t AMediaCodec_getName(AMediaCodec *c, char **name);
 void AMediaCodec_releaseName(AMediaCodec *c, char *name);
 media_status_t AMediaCodec_configure(AMediaCodec *c, AMediaFormat *f, ANativeWindow *w, void *crypto, uint32_t flags);

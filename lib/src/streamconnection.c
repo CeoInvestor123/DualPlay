@@ -230,7 +230,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_run(ChiakiStreamConnectio
 
 	err = chiaki_cond_timedwait_pred(&stream_connection->state_cond, &stream_connection->state_mutex, EXPECT_TIMEOUT_MS, state_finished_cond_check, stream_connection);
 	assert(err == CHIAKI_ERR_SUCCESS || err == CHIAKI_ERR_TIMEOUT);
-	CHECK_STOP(close_takion);
+	CHECK_STOP(err_congestion_control);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(session->log, "StreamConnection Takion connect failed");
@@ -705,11 +705,19 @@ static void stream_connection_takion_data_idle(ChiakiStreamConnection *stream_co
 			 q.disable_upstream_audio, q.rtt, q.loss);
 		{
 			// NIXANI v37: log the console's own target bitrate when it first appears and whenever it moves by 10% or more
-			int32_t prev_target = stream_connection->nixani_target_bitrate;
-			if(prev_target == 0 || abs(q.target_bitrate - prev_target) * 10 >= prev_target)
-				CHIAKI_LOGI(stream_connection->log, "Bitrate: console connection quality: target_bitrate=%d (previous %d), rtt=%.4f, loss=%lld",
-					(int)q.target_bitrate, (int)prev_target, q.rtt, (long long)q.loss);
-			stream_connection->nixani_target_bitrate = q.target_bitrate;
+			// An absent target in a partial quality update is not a zero bitrate.
+			// Use signed wide arithmetic for the delta and synchronized reads in JNI.
+			if(q.has_target_bitrate && q.target_bitrate > 0 && q.target_bitrate <= INT32_MAX)
+			{
+				int32_t prev_target = __atomic_load_n(&stream_connection->nixani_target_bitrate, __ATOMIC_RELAXED);
+				int32_t target = (int32_t)q.target_bitrate;
+				int64_t delta = (int64_t)target - prev_target;
+				if(delta < 0) delta = -delta;
+				if(prev_target == 0 || delta * 10 >= prev_target)
+					CHIAKI_LOGI(stream_connection->log, "Bitrate: console connection quality: target_bitrate=%d (previous %d), rtt=%.4f, loss=%lld",
+						target, prev_target, q.rtt, (long long)q.loss);
+				__atomic_store_n(&stream_connection->nixani_target_bitrate, target, __ATOMIC_RELAXED);
+			}
 		}
 		stream_connection->measured_bitrate = chiaki_stream_stats_bitrate(&stream_connection->video_receiver->frame_processor.stream_stats, stream_connection->session->connect_info.video_profile.max_fps) / 1000000.0;
 		CHIAKI_LOGV(stream_connection->log, "StreamConnection measured bitrate: %.4f MBit/s", stream_connection->measured_bitrate);

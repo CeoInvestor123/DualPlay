@@ -112,6 +112,17 @@ class BitrateAutoLogicTest
 		assertEquals(7000, BitrateAutoLogic.decide(slow.copy(linkMbps = 100, homeUploadMbps = 10.0)).kbps)
 	}
 
+	@Test fun identifiedStrong5gColdStartIsBoundedAndRespectsHistory() {
+		val nr = awayInputs().copy(transport = AutoTransport.CELLULAR, linkMbps = 60, radioFamily = "mobile-nr")
+		assertEquals(12000, BitrateAutoLogic.decide(nr).kbps)
+		assertEquals(12000, BitrateAutoLogic.decide(nr.copy(radioFamily = "mobile-nsa")).kbps)
+		assertEquals(8000, BitrateAutoLogic.decide(nr.copy(radioFamily = "mobile-lte")).kbps)
+		assertEquals(8000, BitrateAutoLogic.decide(nr.copy(radioFamily = "mobile")).kbps)
+		assertEquals(8000, BitrateAutoLogic.decide(nr.copy(linkMbps = 20)).kbps)
+		assertEquals(6000, BitrateAutoLogic.decide(nr.copy(learnedKbps = 6000)).kbps)
+		assertEquals(7000, BitrateAutoLogic.decide(nr.copy(homeUploadMbps = 10.0)).kbps)
+	}
+
 	@Test fun shortSeverelyCongestedSessionReducesNextRequestButNeverRaisesIt()
 	{
 		assertEquals(6000, BitrateAutoLogic.learnAway(10000, 5000, 100.0, 20, AutoVerdict.TOO_SHORT, 15).first)

@@ -18,6 +18,7 @@ struct ANativeWindow { int dummy; };
 struct AMediaFormat { int dummy; };
 static atomic_int g_failures, g_codecs, g_deleted, g_windows, g_output_calls, g_rendered, g_swaps;
 static unsigned char g_buf[4096];
+static atomic_int g_named_attempts, g_runtime_params;
 
 #define FAIL(...) do { fprintf(stderr, "FAIL: " __VA_ARGS__); fprintf(stderr, "\n"); atomic_fetch_add(&g_failures, 1); } while(0)
 #define ENTER(c) do { if(atomic_fetch_add(&(c)->busy, 1) != 0) FAIL("%s overlaps another codec operation", __func__); if(atomic_load(&(c)->stopped)) FAIL("%s on stopped codec", __func__); if(atomic_load(&(c)->deleted)) FAIL("%s on a deleted codec", __func__); } while(0)
@@ -31,6 +32,13 @@ void AMediaFormat_setString(AMediaFormat *f, const char *k, const char *v) { (vo
 void AMediaFormat_setInt32(AMediaFormat *f, const char *k, int32_t v) { (void)f; (void)k; (void)v; }
 bool AMediaFormat_getInt32(AMediaFormat *f, const char *k, int32_t *v) { (void)f; (void)k; (void)v; return false; }
 AMediaCodec *AMediaCodec_createDecoderByType(const char *m) { (void)m; atomic_fetch_add(&g_codecs, 1); return calloc(1, sizeof(AMediaCodec)); }
+AMediaCodec *AMediaCodec_createCodecByName(const char *name) {
+	if(strcmp(name, "c2.qti.hevc.decoder.low_latency")) FAIL("unexpected preferred decoder %s", name);
+	// Alternate between present and absent to cover platform fallback.
+	if(atomic_fetch_add(&g_named_attempts, 1) % 2 == 0) return NULL;
+	return AMediaCodec_createDecoderByType(name);
+}
+media_status_t AMediaCodec_setParameters(AMediaCodec *c, const AMediaFormat *params) { (void)params; ENTER(c); atomic_fetch_add(&g_runtime_params, 1); LEAVE(c); return 0; }
 media_status_t AMediaCodec_getName(AMediaCodec *c, char **n) { (void)c; *n = NULL; return -1; }
 void AMediaCodec_releaseName(AMediaCodec *c, char *n) { (void)c; (void)n; }
 media_status_t AMediaCodec_configure(AMediaCodec *c, AMediaFormat *f, ANativeWindow *w, void *x, uint32_t fl) { (void)c; (void)f; (void)w; (void)x; (void)fl; return 0; }
@@ -94,6 +102,7 @@ int main(void)
 	int leaked_codecs = atomic_load(&g_codecs) - atomic_load(&g_deleted);
 	printf("cycles=%d codecs=%d deleted=%d windows_leaked=%d failures=%d\n", cycles, atomic_load(&g_codecs), atomic_load(&g_deleted), atomic_load(&g_windows), atomic_load(&g_failures));
 	if(atomic_load(&g_rendered) == 0 || atomic_load(&g_swaps) == 0) FAIL("expected rendered frames and surface swaps");
+	if(atomic_load(&g_named_attempts) < 2 || atomic_load(&g_runtime_params) == 0) FAIL("preferred/fallback paths or runtime parameters not exercised");
 	if(leaked_codecs != 0) FAIL("%d codec(s) leaked", leaked_codecs);
 	if(atomic_load(&g_windows) != 0) FAIL("%d window(s) leaked", atomic_load(&g_windows));
 	puts(atomic_load(&g_failures) ? "RESULT: FAILED" : "RESULT: OK");
