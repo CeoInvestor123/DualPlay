@@ -81,11 +81,23 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var surfaceTexture: SurfaceTexture? = null
 	private var surface: Surface? = null
 
+	// Native feedback sender already handles periodic keepalive and history packets.
+	// Only suppress exact duplicate JNI submissions within the same native session.
+	private val inputSubmitLock = Any()
+	private var lastSubmittedSession: Session? = null
+	private var lastSubmittedState: ControllerState? = null
+	private fun submitInput(state: ControllerState): Unit = synchronized(inputSubmitLock) {
+		val active = session ?: return@synchronized
+		if(lastSubmittedSession !== active || lastSubmittedState != state) {
+			active.setControllerState(state)
+			lastSubmittedSession = active
+			lastSubmittedState = state.copy(touches = state.touches.map { it.copy() }.toTypedArray())
+		}
+	}
+
 	init
 	{
-		input.controllerStateChangedCallback = {
-			session?.setControllerState(it)
-		}
+		input.controllerStateChangedCallback = { submitInput(it) }
 		// NIXANI: "Touch controls:" lines go to the session log once the native session exists.
 		input.touchLogSink = { line -> val s = session; if(s == null) false else { s.log(0, line); true } }
 	}
@@ -186,7 +198,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		LightbarController.detach()
 		triggerFeedback = null
 		val old = session
-		session = null // events and UI calls from now on see no session
+		synchronized(inputSubmitLock) {
+			session = null // events and UI calls from now on see no session
+			lastSubmittedSession = null
+			lastSubmittedState = null
+		}
 		releaseWifiLock()
 		if(feedback != null || old != null)
 		{

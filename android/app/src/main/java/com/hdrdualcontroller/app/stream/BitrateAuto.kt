@@ -32,20 +32,44 @@ object BitrateAuto
 
 	fun awayType(transport: AutoTransport) = if(transport == AutoTransport.CELLULAR) "mobile" else "wifi"
 
-	private fun learnedKey(type: String) = "awayLearned|" + type
+	// Old mobile-nr mixed NSA/SA samples; do not reuse them as SA evidence.
+	private fun learnedKey(type: String) = "awayLearned|" + (if(type == "mobile-nr") "mobile-nr-v49" else type)
+	private const val LEARNED_MAX_AGE_MS = 24L * 60 * 60 * 1000
+	private const val UPLOAD_EVIDENCE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
-	fun loadLearned(context: Context, type: String): Int? =
-		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(learnedKey(type), 0).takeIf { it > 0 }
+	// Clean received video payload is a lower bound, not a home upload speed test or cap.
+	fun recordUploadEvidence(context: Context, kbps: Int) {
+		if(kbps <= 0) return
+		val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+		val existing = uploadEvidence(context) ?: 0
+		if(kbps >= existing)
+			prefs.edit().putInt("uploadEvidence", kbps).putLong("uploadEvidenceAt", System.currentTimeMillis()).apply()
+	}
+	fun uploadEvidence(context: Context): Int? {
+		val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+		val age = System.currentTimeMillis() - prefs.getLong("uploadEvidenceAt", 0L)
+		return prefs.getInt("uploadEvidence", 0).takeIf { it > 0 && age in 0..UPLOAD_EVIDENCE_MAX_AGE_MS }
+	}
+
+	fun loadLearned(context: Context, type: String): Int? {
+		val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+		val key = learnedKey(type)
+		val value = prefs.getInt(key, 0).takeIf { it > 0 } ?: return null
+		val now = System.currentTimeMillis()
+		val at = prefs.getLong(key + "|at", 0L)
+		if(at == 0L) prefs.edit().putLong(key + "|at", now).apply()
+		return value.takeIf { at == 0L || now - at in 0..LEARNED_MAX_AGE_MS }
+	}
 
 	fun storeLearned(context: Context, type: String, kbps: Int)
 	{
-		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(learnedKey(type), kbps).apply()
+		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(learnedKey(type), kbps).putLong(learnedKey(type) + "|at", System.currentTimeMillis()).apply()
 	}
 
 	/** Settings: forget the learned away estimates. */
 	fun resetLearned(context: Context)
 	{
-		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(learnedKey("wifi")).remove(learnedKey("mobile")).remove(learnedKey("mobile-lte")).remove(learnedKey("mobile-nr")).apply()
+		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(learnedKey("wifi")).remove(learnedKey("mobile")).remove(learnedKey("mobile-lte")).remove(learnedKey("mobile-nr")).remove(learnedKey("mobile-nsa")).remove("awayLearned|mobile-nr").remove("uploadEvidence").remove("uploadEvidenceAt").apply()
 	}
 
 	// Android's display-info callback can distinguish LTE-anchored 5G NSA when the OS exposes it.
@@ -105,7 +129,8 @@ object BitrateAuto
 		}
 		val family get() = when {
 			transport != AutoTransport.CELLULAR -> BitrateAuto.awayType(transport)
-			radio == "5G NR" || radio == "5G NSA" -> "mobile-nr"
+			radio == "5G NR" -> "mobile-nr"
+			radio == "5G NSA" -> "mobile-nsa"
 			radio == "4G LTE" -> "mobile-lte"
 			else -> "mobile"
 		}
@@ -170,6 +195,7 @@ object BitrateAuto
 			lines += "Bitrate: home upload speed setting: " + (if(upload == null) "not set (away Auto starts at 8000 kbps)" else String.format(java.util.Locale.US, "%.1f", upload) + " Mbps, 70% = " + (upload * 700.0).toInt() + " kbps cap") +
 				"; console target_bitrate from the previous session: " + (if(consoleTarget > 0) "" + consoleTarget + " kbps" else "unknown") +
 				"; learned away estimate (" + awayTypeNow + "): " + (learned?.let { "" + it + " kbps" } ?: "none, starting at 8000 kbps")
+		if(away) lines += "Bitrate: observed home upload lower bound (video payload only, not a capacity cap): " + (uploadEvidence(context)?.let { "$it kbps" } ?: "unknown")
 		pendingLog = lines
 		return profile.copy(bitrate = decision.kbps)
 	}

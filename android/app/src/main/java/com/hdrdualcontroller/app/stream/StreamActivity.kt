@@ -1174,7 +1174,8 @@ class StreamActivity : AppCompatActivity()
 			statusLines = statusLines + listOf(
 				getString(R.string.stream_v487_network, link?.label ?: unknown, hint),
 				getString(R.string.stream_v487_bitrate_target, profile.bitrate, consoleTarget),
-				getString(R.string.stream_v489_advisory, viewModel.session.advisoryKbps?.let { "$it kbps" } ?: unknown))
+				getString(R.string.stream_v489_advisory, viewModel.session.advisoryKbps?.let { "$it kbps" } ?: if(viewModel.preferences.bitrate != null) getString(R.string.stream_v49_manual) else unknown),
+				getString(R.string.stream_v49_upload_evidence, BitrateAuto.uploadEvidence(this)?.let { "$it kbps" } ?: unknown))
 		}
 
 		// NIXANI v36: performance stats (Settings "Show performance stats in status overlay", default on)

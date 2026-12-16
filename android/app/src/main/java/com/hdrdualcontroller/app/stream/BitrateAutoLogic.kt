@@ -365,9 +365,11 @@ class LivePathEstimate(private val launchKbps: Int) {
 	var estimateKbps = launchKbps.coerceAtLeast(BitrateAutoLogic.MIN_KBPS)
 		private set
 	private var clean = 0
+	private var quietClean = 0
 	fun reset(learnedKbps: Int? = null) {
 		estimateKbps = (learnedKbps ?: launchKbps).coerceIn(1000, launchKbps.coerceAtLeast(1000))
 		clean = 0
+		quietClean = 0
 	}
 	fun handover(learnedKbps: Int?) {
 		// Unknown paths retain the conservative prior estimate; identified paths reuse their own history.
@@ -376,11 +378,20 @@ class LivePathEstimate(private val launchKbps: Int) {
 	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?): Int {
 		if(loss >= 1.0 || lostFps >= 1.0 || fecFailed) {
 			clean = 0
+			quietClean = 0
 			val factor = if(loss >= 5.0 || lostFps >= 5.0) 0.65 else 0.85
 			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(1000)
-		} else if(loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps >= estimateKbps * 0.7) {
-			if(++clean >= 8) { estimateKbps = (estimateKbps + 250).coerceAtMost(launchKbps.coerceAtLeast(1000)); clean = 0 }
-		} else clean = 0
+		} else if(loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps > 0) {
+			// Quiet video is not evidence of congestion. Recover cautiously after a longer clean
+			// period, still bounded by the launch request and never commanding the encoder.
+			quietClean++
+			clean = if(receivedKbps >= estimateKbps * 0.7) clean + 1 else 0
+			if(clean >= 8 || quietClean >= 15) {
+				estimateKbps = (estimateKbps + 250).coerceAtMost(launchKbps.coerceAtLeast(1000))
+				clean = 0
+				quietClean = 0
+			}
+		} else { clean = 0; quietClean = 0 }
 		return estimateKbps
 	}
 }

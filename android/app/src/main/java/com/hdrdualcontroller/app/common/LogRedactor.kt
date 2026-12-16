@@ -75,6 +75,10 @@ object LogRedactor
 			// Avoid ordinary clock timestamps; redact compressed or long IPv6 forms.
 			if(it.value.contains("::") || it.value.count { ch -> ch == ':' } >= 3) MASK else it.value
 		}
+		// Transport credentials may appear outside named headers (e.g. OAuth URL paths).
+		s = Regex("""(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]+""").replace(s) { it.groupValues[1] + MASK }
+		s = Regex("""(?i)([?&](?:code|state|access_token|refresh_token|id_token)=)[^&\s]+""").replace(s) { it.groupValues[1] + MASK }
+		s = Regex("""(?i)(/(?:remotePlaySessions|sessions)/)(?!\[REDACTED\])[^/\s?]+""").replace(s) { it.groupValues[1] + MASK }
 		s = sessionId.replace(s) { it.groupValues[1] + MASK }
 		s = keyValue.replace(s) { it.groupValues[1] + MASK }
 		s = Regex("""(?i)(?:[0-9a-f]{2}:){5}[0-9a-f]{2}""").replace(s, MASK)

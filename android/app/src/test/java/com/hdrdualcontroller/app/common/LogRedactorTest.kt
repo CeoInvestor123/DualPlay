@@ -59,6 +59,15 @@ class LogRedactorTest
 		assertEquals(result, LogRedactor.redact(result))
 	}
 	@Test
+	fun transportUrlAndBearerSecrets() {
+		val text = "Bearer secret-token-123\nGET /remotePlaySessions/opaqueSession123/members/me\nGET /callback?code=fakeCode&state=fakeState"
+		val result = LogRedactor.redact(text)
+		for(secret in listOf("secret-token-123", "opaqueSession123", "fakeCode", "fakeState"))
+			assertFalse(result.contains(secret))
+		assertEquals(result, LogRedactor.redact(result))
+	}
+
+	@Test
 	fun idempotent()
 	{
 		val text = "Session Id: FAKE123\nnonce=abc\noffset 0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f\n     0 de ad be ef 00 11 22 33 44 55 66 77 88 99 aa bb\nok"

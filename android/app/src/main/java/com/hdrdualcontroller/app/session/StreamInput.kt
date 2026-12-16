@@ -24,6 +24,19 @@ import com.hdrdualcontroller.app.touchcontrols.DPadMath
 class StreamInput(val context: Context, val preferences: Preferences)
 {
 	var controllerStateChangedCallback: ((ControllerState) -> Unit)? = null
+	private var lastSensorSubmissionNs = 0L
+
+	// Run filtering at the sensor source only. Keys, touch, HID and sticks still submit immediately.
+	@Synchronized
+	private fun sensorStateUpdated() {
+		val now = android.os.SystemClock.elapsedRealtimeNanos()
+		if(now - lastSensorSubmissionNs < 8_000_000L) {
+			statesSuppressed++
+			return
+		}
+		lastSensorSubmissionNs = now
+		controllerStateUpdated()
+	}
 
 	val controllerState: ControllerState get()
 	{
@@ -514,7 +527,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 						orientX = orientationTracker.orientX; orientY = orientationTracker.orientY
 						orientZ = orientationTracker.orientZ; orientW = orientationTracker.orientW
 					}
-					controllerStateUpdated()
+					sensorStateUpdated()
 				}
 			}
 		}
@@ -547,7 +560,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				}
 				else -> return
 			}
-			controllerStateUpdated()
+			sensorStateUpdated()
 		}
 
 		override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
@@ -752,7 +765,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(m == diagMotion && k == diagKeys && s == diagSent && sup == diagSuppressed && !offCentre)
 			return
 		val noJoystick = k > diagKeys && m == diagMotion && !gameInputSuppressed
-		touchLog("DualSense: input [5 s] joystick events=" + (m - diagMotion) + ", key events=" + (k - diagKeys) + ", states sent=" + (s - diagSent) +
+		touchLog("DualSense: input [5 s] joystick events=" + (m - diagMotion) + ", key events=" + (k - diagKeys) + ", input candidates=" + (s - diagSent) +
 			", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
 			rawPhysical().l2State + "/" + rawPhysical().r2State + " buttons=0x" + Integer.toHexString(rawPhysical().buttons.toInt()) +
 			" polled=0x" + Integer.toHexString(polledBits) + " | routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +

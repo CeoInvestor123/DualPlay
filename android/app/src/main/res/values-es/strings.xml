@@ -113,4 +113,6 @@
     <string name="dualsense_card_icon_description">Mando DualSense</string>
     <string name="dualsense_card_battery_description">Batería %1$s%%</string>
     <string name="stream_v489_advisory">Tasa segura estimada (orientativa): %1$s</string>
+    <string name="stream_v49_manual">Desactivada (manual)</string>
+    <string name="stream_v49_upload_evidence">Subida en casa: mínimo observado de vídeo (no capacidad): %1$s</string>
 </resources>

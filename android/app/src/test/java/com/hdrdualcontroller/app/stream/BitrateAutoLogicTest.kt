@@ -118,14 +118,27 @@ class BitrateAutoLogicTest
 		assertEquals(10000, BitrateAutoLogic.learnAway(10000, 15000, 0.0, 0, AutoVerdict.GOOD, 15).first)
 	}
 
-	@Test fun liveEstimateFallsQuicklyAndRecoversOnlyAfterSustainedDemand() {
+	@Test fun liveEstimateRecoversAfterSustainedStability() {
 		val live = LivePathEstimate(8000)
 		assertEquals(5200, live.update(12.0, 0.0, false, 6000.0))
 		repeat(7) { assertEquals(5200, live.update(0.0, 0.0, false, 5000.0)) }
 		assertEquals(5450, live.update(0.0, 0.0, false, 5000.0))
 		repeat(10) { assertEquals(5450, live.update(0.0, 0.0, false, 100.0)) }
+		repeat(4) { assertEquals(5450, live.update(0.0, 0.0, false, 100.0)) }
+		assertEquals(5700, live.update(0.0, 0.0, false, 100.0))
 		live.reset()
 		assertEquals(8000, live.estimateKbps)
+	}
+
+	@Test fun cellularLogRecoveryWithLowMotion() {
+		val live = LivePathEstimate(2880)
+		assertEquals(1872, live.update(37.12, 37.8, false, 391.0))
+		repeat(14) { assertEquals(1872, live.update(0.0, 0.0, false, 270.0)) }
+		assertEquals(2122, live.update(0.0, 0.0, false, 270.0))
+		repeat(45) { live.update(0.0, 0.0, false, 270.0) }
+		assertEquals(2872, live.estimateKbps)
+		repeat(15) { live.update(0.0, 0.0, false, 270.0) }
+		assertEquals(2880, live.estimateKbps)
 	}
 
 	@Test fun handoverUsesDestinationHistoryAndDoesNotResetUnknownPath() {

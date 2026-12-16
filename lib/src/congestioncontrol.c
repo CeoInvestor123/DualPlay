@@ -14,6 +14,8 @@ static void *congestion_control_thread_func(void *user)
 		return NULL;
 
 	uint64_t pending_received = 0, pending_lost = 0;
+	uint64_t report_received = 0, report_lost = 0;
+	unsigned successful = 0, failed = 0, intervals = 0;
 	while(true)
 	{
 		err = chiaki_bool_pred_cond_timedwait(&control->stop_cond, CONGESTION_CONTROL_INTERVAL_MS);
@@ -24,6 +26,8 @@ static void *congestion_control_thread_func(void *user)
 		uint64_t lost;
 		chiaki_packet_stats_get(control->stats, true, &received, &lost);
 		// Preserve real counts across failed sends; leave local interval loss unchanged.
+		report_received += received;
+		report_lost += lost;
 		uint64_t measured_received = received + pending_received;
 		uint64_t measured_lost = lost + pending_lost;
 		ChiakiTakionCongestionPacket packet = { 0 };
@@ -55,14 +59,21 @@ static void *congestion_control_thread_func(void *user)
 		ChiakiErrorCode send_err = chiaki_takion_send_congestion(control->takion, &packet);
 		if(send_err == CHIAKI_ERR_SUCCESS)
 		{
+			successful++;
 			pending_received = 0;
 			pending_lost = 0;
 		}
 		else
 		{
+			failed++;
 			pending_received = measured_received;
 			pending_lost = measured_lost;
 			CHIAKI_LOGW(control->takion->log, "Congestion feedback send failed: %s", chiaki_error_string(send_err));
+		}
+		if(++intervals >= 25) {
+			CHIAKI_LOGI(control->takion->log, "Congestion feedback: %u sent / %u failed; measured packets received=%llu lost=%llu (not an encoder command)", successful, failed, (unsigned long long)report_received, (unsigned long long)report_lost);
+			intervals = successful = failed = 0;
+			report_received = report_lost = 0;
 		}
 	}
 

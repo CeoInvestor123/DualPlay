@@ -192,7 +192,9 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 			if(gap)
 			{
 				count_lost_frames(video_receiver, gap);
-				if(gap >= 4 && video_receiver->session->connect_info.enable_idr_on_fec_failure)
+				// Two or more wholly absent frames warrant faster recovery on a handover.
+				// Existing IDR cooldown prevents flooding the console.
+				if(gap >= 2 && video_receiver->session->connect_info.enable_idr_on_fec_failure)
 					nixani_request_idr(video_receiver, "burst of missing video frames");
 			}
 		}
