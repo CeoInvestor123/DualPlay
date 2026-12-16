@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stream_v487_network">Network: %1$s · link speed hint: %2$s</string>
+    <string name="stream_v487_bitrate_target">Bitrate: %1$d kbps launch request · console target: %2$s</string>
+</resources>

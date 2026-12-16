@@ -55,7 +55,7 @@ class BitrateAutoLogicTest
 	@Test fun awayUsesTheLearnedEstimate()
 	{
 		assertEquals(12000, BitrateAutoLogic.decide(awayInputs(learned = 12000)).kbps)
-		assertEquals(3000, BitrateAutoLogic.decide(awayInputs(learned = 1000)).kbps)
+		assertEquals(2000, BitrateAutoLogic.decide(awayInputs(learned = 1000)).kbps)
 	}
 
 	@Test fun homeUploadCapsAwayStartAndMaximum()
@@ -64,15 +64,15 @@ class BitrateAutoLogicTest
 		assertEquals(8260, BitrateAutoLogic.decide(awayInputs(upload = 11.8, learned = 15000)).kbps) // 70% of 11.8 Mbps
 	}
 
-	@Test fun awayClampedToConsoleTargetWhenItFell()
+	@Test fun priorConsoleTargetIsNotAnEndToEndBandwidthLimit()
 	{
-		assertEquals(6354, BitrateAutoLogic.decide(awayInputs(history = hist(10000), target = 6354, learned = 10000)).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(awayInputs(history = hist(10000), target = 6354, learned = 10000)).kbps)
 		assertEquals(10000, BitrateAutoLogic.decide(awayInputs(history = hist(10000), target = 12000, learned = 10000)).kbps)
 	}
 
 	@Test fun learnAwayCleanStepsUpByAtMost2Point5Mbps()
 	{
-		assertEquals(9000, BitrateAutoLogic.learnAway(8000, 10000, 1.0, 0, AutoVerdict.GOOD, 300).first) // 0.9 x 10000
+		assertEquals(10500, BitrateAutoLogic.learnAway(8000, 10000, 1.0, 0, AutoVerdict.GOOD, 300).first) // clean, demonstrated demand
 		assertEquals(10500, BitrateAutoLogic.learnAway(8000, 20000, 1.0, 0, AutoVerdict.GOOD, 300).first) // limited to +2500
 	}
 
@@ -80,13 +80,13 @@ class BitrateAutoLogicTest
 	{
 		assertEquals(8000, BitrateAutoLogic.learnAway(10000, 9000, 25.0, 0, AutoVerdict.NEUTRAL, 300).first)
 		assertEquals(8000, BitrateAutoLogic.learnAway(10000, 9000, 1.0, 9, AutoVerdict.NEUTRAL, 300).first)
-		assertEquals(3000, BitrateAutoLogic.learnAway(3000, 9000, 25.0, 0, AutoVerdict.NEUTRAL, 300).first) // floor 3 Mbps
+		assertEquals(2400, BitrateAutoLogic.learnAway(3000, 9000, 25.0, 0, AutoVerdict.NEUTRAL, 300).first)
 	}
 
-	@Test fun learnAwayNeutralKeepsRequestedUnlessDeliveredIsLower()
+	@Test fun learnAwayNeutralDoesNotConfuseSceneDemandWithBandwidth()
 	{
 		assertEquals(10000, BitrateAutoLogic.learnAway(10000, 12000, 8.0, 0, AutoVerdict.NEUTRAL, 300).first)
-		assertEquals(5400, BitrateAutoLogic.learnAway(10000, 6000, 8.0, 0, AutoVerdict.NEUTRAL, 300).first)
+		assertEquals(10000, BitrateAutoLogic.learnAway(10000, 6000, 8.0, 0, AutoVerdict.NEUTRAL, 300).first)
 		assertEquals(10000, BitrateAutoLogic.learnAway(10000, 20000, 0.0, 0, AutoVerdict.GOOD, 20).first) // too short
 	}
 
@@ -101,6 +101,21 @@ class BitrateAutoLogicTest
 		val low = BitrateAutoLogic.decide(inputs(away = true, history = hist(3000, loss = 10.0)))
 		assertTrue(low.kbps >= BitrateAutoLogic.floorKbps(1920, 1080, 60))
 		assertTrue(BitrateAutoLogic.decide(inputs(transport = AutoTransport.ETHERNET, history = hist(49000))).kbps <= BitrateAutoLogic.MAX_KBPS)
+	}
+
+	@Test fun cellularBandwidthHintCapsInitialAndLearnedRequests()
+	{
+		val slow = awayInputs(learned = 20000).copy(transport = AutoTransport.CELLULAR, linkMbps = 5)
+		assertEquals(3000, BitrateAutoLogic.decide(slow).kbps)
+		assertEquals(2000, BitrateAutoLogic.decide(slow.copy(linkMbps = 1)).kbps)
+		assertEquals(28000, BitrateAutoLogic.decide(slow.copy(linkMbps = 100, learnedKbps = 28000)).kbps)
+		assertEquals(7000, BitrateAutoLogic.decide(slow.copy(linkMbps = 100, homeUploadMbps = 10.0)).kbps)
+	}
+
+	@Test fun shortSeverelyCongestedSessionReducesNextRequestButNeverRaisesIt()
+	{
+		assertEquals(6000, BitrateAutoLogic.learnAway(10000, 5000, 100.0, 20, AutoVerdict.TOO_SHORT, 15).first)
+		assertEquals(10000, BitrateAutoLogic.learnAway(10000, 15000, 0.0, 0, AutoVerdict.GOOD, 15).first)
 	}
 
 	@Test fun accumulatorSummarises()

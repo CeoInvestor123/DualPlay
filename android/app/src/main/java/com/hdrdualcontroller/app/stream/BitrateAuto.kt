@@ -5,6 +5,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.telephony.TelephonyManager
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyDisplayInfo
+import android.os.SystemClock
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.lib.ConnectVideoProfile
 import com.hdrdualcontroller.app.psn.NetworkProfile
@@ -22,7 +26,7 @@ object BitrateAuto
 	/** The class key of the session being started, so the summary is stored under the same key. */
 	@Volatile var currentClassKey: String? = null
 	@Volatile var currentAway: Boolean = false
-	/** NIXANI v39: "wifi" or "mobile": the network type of the away session being started, for the learned estimate. */
+	/** Network family for historical path learning; identified LTE and NR are tracked separately. */
 	@Volatile var currentAwayType: String? = null
 
 	fun awayType(transport: AutoTransport) = if(transport == AutoTransport.CELLULAR) "mobile" else "wifi"
@@ -40,12 +44,73 @@ object BitrateAuto
 	/** Settings: forget the learned away estimates. */
 	fun resetLearned(context: Context)
 	{
-		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(learnedKey("wifi")).remove(learnedKey("mobile")).apply()
+		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(learnedKey("wifi")).remove(learnedKey("mobile")).remove(learnedKey("mobile-lte")).remove(learnedKey("mobile-nr")).apply()
 	}
 
-	private class Link(val transport: AutoTransport, val linkMbps: Int?, val rssi: Int?, val freqMhz: Int?, val radio: String = "unknown")
+	// Android's display-info callback can distinguish LTE-anchored 5G NSA when the OS exposes it.
+	// Optional telemetry only: no extra permission prompt, and no subscriber identifiers are logged.
+	private class RadioObserver : TelephonyCallback(), TelephonyCallback.DisplayInfoListener {
+		@Volatile var info: TelephonyDisplayInfo? = null
+		override fun onDisplayInfoChanged(telephonyDisplayInfo: TelephonyDisplayInfo) {
+			info = telephonyDisplayInfo
+		}
+	}
+	private var observer: RadioObserver? = null
+	private var observedManager: TelephonyManager? = null
+	private var observedSubscription = Int.MIN_VALUE
+	private var attemptedAtMs = -10000L
 
-	private fun readLink(context: Context): Link
+	@Synchronized
+	fun beginRadioObservation(context: Context) {
+		val app = context.applicationContext
+		val subscription = runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }.getOrDefault(-1)
+		if(subscription == observedSubscription && observer != null) return
+		val now = SystemClock.elapsedRealtime()
+		if(subscription == observedSubscription && now - attemptedAtMs < 10000L) return
+		observer?.let { old -> runCatching { observedManager?.unregisterTelephonyCallback(old) } }
+		observer = null
+		observedManager = null
+		observedSubscription = subscription
+		attemptedAtMs = now
+		val manager = app.getSystemService(TelephonyManager::class.java) ?: return
+		val selected = if(subscription >= 0) runCatching { manager.createForSubscriptionId(subscription) }.getOrDefault(manager) else manager
+		observedManager = selected
+		val callback = RadioObserver()
+		if(runCatching { selected.registerTelephonyCallback(app.mainExecutor, callback) }.isSuccess)
+			observer = callback
+	}
+
+	@Synchronized
+	private fun readRadio(context: Context): String {
+		beginRadioObservation(context)
+		val display = observer?.info
+		val type = runCatching { observedManager?.dataNetworkType }.getOrNull()?.takeIf { it != TelephonyManager.NETWORK_TYPE_UNKNOWN } ?: display?.networkType
+		return when {
+			type == TelephonyManager.NETWORK_TYPE_NR -> "5G NR"
+			type == TelephonyManager.NETWORK_TYPE_LTE && (display?.overrideNetworkType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA ||
+				display?.overrideNetworkType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED) -> "5G NSA"
+			type == TelephonyManager.NETWORK_TYPE_LTE && display != null -> "4G LTE"
+			type == TelephonyManager.NETWORK_TYPE_LTE -> "LTE (NSA unknown)"
+			else -> "cellular"
+		}
+	}
+
+	data class Link(val transport: AutoTransport, val linkMbps: Int?, val rssi: Int?, val freqMhz: Int?, val radio: String = "unknown", val networkHandle: Long? = null) {
+		val label get() = when(transport) {
+			AutoTransport.WIFI -> "Wi-Fi"
+			AutoTransport.ETHERNET -> "Ethernet"
+			AutoTransport.CELLULAR -> radio
+			AutoTransport.UNKNOWN -> "Unknown"
+		}
+		val family get() = when {
+			transport != AutoTransport.CELLULAR -> BitrateAuto.awayType(transport)
+			radio == "5G NR" || radio == "5G NSA" -> "mobile-nr"
+			radio == "4G LTE" -> "mobile-lte"
+			else -> "mobile"
+		}
+	}
+
+	fun readLink(context: Context): Link
 	{
 		val cm = context.applicationContext.getSystemService(ConnectivityManager::class.java) ?: return Link(AutoTransport.UNKNOWN, null, null, null)
 		val net = cm.activeNetwork ?: return Link(AutoTransport.UNKNOWN, null, null, null)
@@ -56,18 +121,11 @@ object BitrateAuto
 			{
 				val info = caps.transportInfo as? WifiInfo
 				val rx = info?.rxLinkSpeedMbps?.takeIf { it > 0 } ?: info?.linkSpeed?.takeIf { it > 0 }
-				Link(AutoTransport.WIFI, rx, info?.rssi?.takeIf { it > -127 }, info?.frequency?.takeIf { it > 0 })
+				Link(AutoTransport.WIFI, rx, info?.rssi?.takeIf { it > -127 }, info?.frequency?.takeIf { it > 0 }, networkHandle = net.networkHandle)
 			}
-			caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Link(AutoTransport.ETHERNET, null, null, null)
+			caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Link(AutoTransport.ETHERNET, null, null, null, networkHandle = net.networkHandle)
 			caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {
-				val radio = runCatching {
-					when(context.getSystemService(TelephonyManager::class.java)?.dataNetworkType) {
-						TelephonyManager.NETWORK_TYPE_NR -> "5G"
-						TelephonyManager.NETWORK_TYPE_LTE -> "4G LTE"
-						else -> "cellular"
-					}
-				}.getOrDefault("cellular")
-				Link(AutoTransport.CELLULAR, caps.linkDownstreamBandwidthKbps.takeIf { it > 0 }?.let { (it / 1000).coerceAtLeast(1) }, null, null, radio)
+				Link(AutoTransport.CELLULAR, caps.linkDownstreamBandwidthKbps.takeIf { it > 0 }?.let { (it / 1000).coerceAtLeast(1) }, null, null, readRadio(context), net.networkHandle)
 			}
 			else -> Link(AutoTransport.UNKNOWN, null, null, null)
 		}
@@ -82,17 +140,18 @@ object BitrateAuto
 		if(manual != null)
 		{
 			currentClassKey = null
+			currentAwayType = null
 			pendingLog = listOf("Bitrate: manual setting " + manual + " kbps (Auto is off); " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec)
 			return profile
 		}
 		val link = readLink(context)
 		val net = runCatching { NetworkProfile.current(context) }.getOrNull()
-		val classKey = (if(away) "away:" else "local:") + (net?.key ?: link.transport.name)
+		val classKey = (if(away) "away:" else "local:") + (if(link.transport == AutoTransport.CELLULAR) link.family else (net?.key ?: link.transport.name))
 		currentClassKey = classKey
 		val history = loadHistory(context, classKey)
 		val upload = prefs.homeUploadMbps
 		val consoleTarget = if(away) loadConsoleTarget(context, classKey) else 0
-		val awayTypeNow = awayType(link.transport)
+		val awayTypeNow = link.family
 		currentAwayType = if(away) awayTypeNow else null
 		val learned = if(away) loadLearned(context, awayTypeNow) else null
 		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned)

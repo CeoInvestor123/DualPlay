@@ -822,6 +822,10 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 		results[4] = (jlong)__atomic_load_n(&session->video_decoder.frames_submitted, __ATOMIC_RELAXED);
 		results[5] = (jlong)__atomic_load_n(&session->video_decoder.frames_decoded, __ATOMIC_RELAXED);
 		results[6] = (jlong)(s->stream_connection.congestion_control.packet_loss * 10000.0);
+		uint64_t packet_received = 0, packet_lost = 0;
+		chiaki_packet_stats_get_totals(&s->stream_connection.packet_stats, &packet_received, &packet_lost);
+		results[18] = (jlong)packet_received;
+		results[19] = (jlong)packet_lost;
 	}
 	if(session)
 		results[16] = (jlong)session->session.stream_connection.nixani_target_bitrate / 1000;

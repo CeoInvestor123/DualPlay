@@ -22,6 +22,9 @@ typedef struct chiaki_packet_stats_t
 	ChiakiSeqNum16 seq_min; // sequence number that was max at the last reset
 	ChiakiSeqNum16 seq_max; // currently maximal sequence number
 	uint64_t seq_received; // total received packets since the last reset
+	bool seq_initialized;
+	uint64_t total_received; // completed congestion-feedback intervals
+	uint64_t total_lost;
 } ChiakiPacketStats;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_packet_stats_init(ChiakiPacketStats *stats);
@@ -30,6 +33,9 @@ CHIAKI_EXPORT void chiaki_packet_stats_reset(ChiakiPacketStats *stats);
 CHIAKI_EXPORT void chiaki_packet_stats_push_generation(ChiakiPacketStats *stats, uint64_t received, uint64_t lost);
 CHIAKI_EXPORT void chiaki_packet_stats_push_seq(ChiakiPacketStats *stats, ChiakiSeqNum16 seq_num);
 CHIAKI_EXPORT void chiaki_packet_stats_get(ChiakiPacketStats *stats, bool reset, uint64_t *received, uint64_t *lost);
+
+/** Cumulative unmodified packet counts for completed reporting intervals. */
+CHIAKI_EXPORT void chiaki_packet_stats_get_totals(ChiakiPacketStats *stats, uint64_t *received, uint64_t *lost);
 
 #ifdef __cplusplus
 }

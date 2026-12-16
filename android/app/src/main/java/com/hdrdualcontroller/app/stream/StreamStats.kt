@@ -15,6 +15,8 @@ data class StreamStatsSample(
 	val framesSubmitted: Long,
 	val framesDecoded: Long,
 	val lossHundredths: Long,
+	val packetsReceivedTotal: Long? = null,
+	val packetsLostTotal: Long? = null,
 )
 
 data class StreamRates(
@@ -40,7 +42,14 @@ object StreamStatsMath
 {
 	fun rates(prev: StreamStatsSample?, now: StreamStatsSample): StreamRates
 	{
-		val loss = now.lossHundredths / 100.0
+		// Aggregate every native feedback interval since the prior UI sample, not just the last 200 ms.
+		val prevReceived = prev?.packetsReceivedTotal
+		val prevLost = prev?.packetsLostTotal
+		val receivedDelta = if(now.packetsReceivedTotal != null && prevReceived != null) now.packetsReceivedTotal - prevReceived else null
+		val lostDelta = if(now.packetsLostTotal != null && prevLost != null) now.packetsLostTotal - prevLost else null
+		val loss = if(receivedDelta != null && lostDelta != null && receivedDelta >= 0 && lostDelta >= 0 && (receivedDelta > 0 || lostDelta > 0))
+			lostDelta.toDouble() * 100.0 / (receivedDelta.toDouble() + lostDelta.toDouble())
+		else (now.lossHundredths / 100.0).coerceIn(0.0, 100.0)
 		val rtt = if(now.rttUs > 0) now.rttUs / 1000.0 else null
 		if(prev == null || now.timeMs <= prev.timeMs || now.videoBytes < prev.videoBytes)
 			return StreamRates(null, null, null, null, null, loss, rtt)

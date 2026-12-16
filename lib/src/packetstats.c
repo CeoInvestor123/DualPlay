@@ -16,6 +16,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_packet_stats_init(ChiakiPacketStats *stats)
 	stats->seq_min = 0;
 	stats->seq_max = 0;
 	stats->seq_received = 0;
+	stats->seq_initialized = false;
+	stats->total_received = 0;
+	stats->total_lost = 0;
 	err = chiaki_mutex_unlock(&stats->mutex);
 	return err;
 }
@@ -50,9 +53,17 @@ CHIAKI_EXPORT void chiaki_packet_stats_push_generation(ChiakiPacketStats *stats,
 
 CHIAKI_EXPORT void chiaki_packet_stats_push_seq(ChiakiPacketStats *stats, ChiakiSeqNum16 seq_num)
 {
+	chiaki_mutex_lock(&stats->mutex);
+	if(!stats->seq_initialized)
+	{
+		stats->seq_initialized = true;
+		stats->seq_min = (ChiakiSeqNum16)(seq_num - 1);
+		stats->seq_max = seq_num;
+	}
 	stats->seq_received++;
 	if(chiaki_seq_num_16_gt(seq_num, stats->seq_max))
 		stats->seq_max = seq_num;
+	chiaki_mutex_unlock(&stats->mutex);
 }
 
 CHIAKI_EXPORT void chiaki_packet_stats_get(ChiakiPacketStats *stats, bool reset, uint64_t *received, uint64_t *lost)
@@ -68,8 +79,9 @@ CHIAKI_EXPORT void chiaki_packet_stats_get(ChiakiPacketStats *stats, bool reset,
 	//		(unsigned long long)stats->gen_lost);
 
 	// seq
-	uint64_t seq_diff = stats->seq_max - stats->seq_min; // overflow on purpose if max < min
-	uint64_t seq_lost = stats->seq_received > seq_diff ? seq_diff : seq_diff - stats->seq_received;
+	// Wrap in 16-bit sequence space before promoting to a packet count.
+	uint64_t seq_diff = (ChiakiSeqNum16)(stats->seq_max - stats->seq_min);
+	uint64_t seq_lost = stats->seq_received >= seq_diff ? 0 : seq_diff - stats->seq_received;
 	*received += stats->seq_received;
 	*lost += seq_lost;
 
@@ -78,6 +90,18 @@ CHIAKI_EXPORT void chiaki_packet_stats_get(ChiakiPacketStats *stats, bool reset,
 	//		(unsigned long long)seq_lost);
 
 	if(reset)
+	{
+		stats->total_received += *received;
+		stats->total_lost += *lost;
 		reset_stats(stats);
+	}
+	chiaki_mutex_unlock(&stats->mutex);
+}
+
+CHIAKI_EXPORT void chiaki_packet_stats_get_totals(ChiakiPacketStats *stats, uint64_t *received, uint64_t *lost)
+{
+	chiaki_mutex_lock(&stats->mutex);
+	*received = stats->total_received;
+	*lost = stats->total_lost;
 	chiaki_mutex_unlock(&stats->mutex);
 }

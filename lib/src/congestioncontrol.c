@@ -32,6 +32,13 @@ static void *congestion_control_thread_func(void *user)
 			lost = total * control->packet_loss_max;
 			received = total - lost;
 		}
+		// Keep the loss ratio intact if counters exceed the packet's 16-bit fields.
+		uint64_t max_count = received > lost ? received : lost;
+		if(max_count > UINT16_MAX)
+		{
+			received = (uint64_t)((double)received * UINT16_MAX / max_count);
+			lost = (uint64_t)((double)lost * UINT16_MAX / max_count);
+		}
 		packet.received = (uint16_t)received;
 		packet.lost = (uint16_t)lost;
 		CHIAKI_LOGV(control->takion->log, "Sending Congestion Control Packet, received: %u, lost: %u",

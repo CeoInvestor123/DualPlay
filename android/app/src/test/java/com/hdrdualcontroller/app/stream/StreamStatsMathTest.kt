@@ -48,6 +48,14 @@ class StreamStatsMathTest
 		assertNull(StreamStatsMath.rates(a, b).bitrateKbps)
 	}
 
+	@Test fun packetLossUsesAllIntervalsBetweenSamples()
+	{
+		val a = sample(1000, 1000, 10, 0, 10, 10).copy(packetsReceivedTotal = 100L, packetsLostTotal = 0L)
+		val b = sample(2000, 2000, 60, 0, 60, 60).copy(packetsReceivedTotal = 190L, packetsLostTotal = 10L)
+		assertEquals(10.0, StreamStatsMath.rates(a, b).lossPercent, 1e-9)
+		assertEquals(0.0, StreamStatsMath.rates(b, b.copy(timeMs = 3000, packetsReceivedTotal = 0L, packetsLostTotal = 0L)).lossPercent, 1e-9)
+	}
+
 	@Test fun stabilityLevels()
 	{
 		assertEquals(StreamStability.GOOD, StreamStatsMath.stability(true, 0.0, 0.0))

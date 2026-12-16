@@ -13,7 +13,7 @@ enum class AutoTransport { ETHERNET, WIFI, CELLULAR, UNKNOWN }
 data class AutoInputs(
 	val away: Boolean,
 	val transport: AutoTransport,
-	/** Wi-Fi downlink link speed in Mbps, null if unknown */
+	/** Wi-Fi link speed or OS cellular downstream bandwidth hint in Mbps, null if unknown */
 	val linkMbps: Int?,
 	/** Wi-Fi signal in dBm, null if unknown */
 	val rssi: Int?,
@@ -117,8 +117,8 @@ object BitrateAutoLogic
 	}
 
 	const val AWAY_START_KBPS = 8000
-	const val AWAY_MIN_KBPS = 3000
-	const val AWAY_MAX_KBPS = 20000
+	const val AWAY_MIN_KBPS = MIN_KBPS
+	const val AWAY_MAX_KBPS = 30000
 	const val AWAY_STEP_UP_KBPS = 2500
 
 	/**
@@ -160,23 +160,24 @@ object BitrateAutoLogic
 
 	/**
 	 * NIXANI v39: the estimate stored after an away session. Clean session with demonstrated demand: increase cautiously, but it may
-	 * rise by at most 2.5 Mbps over the requested rate and only after a clean session. Lost frames over 20/min or many FEC failures: 0.8 x requested.
-	 * Otherwise the estimate stays at the requested rate.
+	 * rise by at most 2.5 Mbps over the requested rate and only after a clean session. Congested sessions of at least 10 seconds
+	 * reduce the next request, more sharply for severe loss. Otherwise the estimate stays at the requested rate.
 	 */
 	fun learnAway(requestedKbps: Int, p90GoodKbps: Int, lostPerMin: Double, fecFailed: Int, verdict: AutoVerdict, durationSec: Int): Pair<Int, String>
 	{
 		val bad = lostPerMin > 20.0 || fecFailed >= 5 || verdict == AutoVerdict.BAD
 		var next: Int
 		var why: String
-		if(durationSec < 45)
+		if(bad && durationSec >= 10)
+		{
+			val factor = if(lostPerMin > 60.0 || fecFailed >= 15) 0.6 else 0.8
+			next = (requestedKbps * factor).toInt()
+			why = "congested session (" + fmt1(lostPerMin) + " lost frames/min, " + fecFailed + " FEC failures): " + factor + " x requested " + requestedKbps + " = " + next
+		}
+		else if(durationSec < 45)
 		{
 			next = requestedKbps
-			why = "session too short to learn (" + durationSec + " s): keeping " + requestedKbps
-		}
-		else if(bad)
-		{
-			next = (requestedKbps * 0.8).toInt()
-			why = "bad session (" + fmt1(lostPerMin) + " lost frames/min, " + fecFailed + " FEC failures): 0.8 x requested " + requestedKbps + " = " + next
+			why = "session too short for an increase (" + durationSec + " s): keeping " + requestedKbps
 		}
 		else if(verdict == AutoVerdict.GOOD && p90GoodKbps >= requestedKbps * 0.7)
 		{
@@ -189,7 +190,7 @@ object BitrateAutoLogic
 			why = "no confirmed congestion or headroom: keeping requested bitrate; low scene demand is not a bandwidth limit"
 		}
 		next = next.coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
-		return Pair(next, why + "; learned " + next + " kbps (range 3000-20000)")
+		return Pair(next, why + "; learned " + next + " kbps (range " + AWAY_MIN_KBPS + "-" + AWAY_MAX_KBPS + ")")
 	}
 
 	fun decide(i: AutoInputs): AutoDecision

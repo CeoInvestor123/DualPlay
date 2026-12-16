@@ -1121,7 +1121,8 @@ class StreamActivity : AppCompatActivity()
 			val now = StreamStatsSample(
 				timeMs = android.os.SystemClock.elapsedRealtime(),
 				rttUs = raw[0], videoBytes = raw[1], framesAssembled = raw[2], framesLost = raw[3],
-				framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6])
+				framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6],
+				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19))
 			val rates = StreamStatsMath.rates(statusPrevSample, now)
 			// keep the previous rates for the first tick after turning the overlay on
 			if(rates.bitrateKbps != null || statusRates == null)
@@ -1166,6 +1167,14 @@ class StreamActivity : AppCompatActivity()
 		)
 		// Small size: bitrate, latency, packet loss and fps only
 		statusCompactLines = statusLines.subList(5, 9)
+		if(connected) {
+			val link = runCatching { BitrateAuto.readLink(this) }.getOrNull()
+			val hint = link?.linkMbps?.let { "$it Mbps" } ?: unknown
+			val consoleTarget = raw?.getOrNull(16)?.takeIf { it > 0 }?.let { "$it kbps" } ?: unknown
+			statusLines = statusLines + listOf(
+				getString(R.string.stream_v487_network, link?.label ?: unknown, hint),
+				getString(R.string.stream_v487_bitrate_target, profile.bitrate, consoleTarget))
+		}
 
 		// NIXANI v36: performance stats (Settings "Show performance stats in status overlay", default on)
 		if(viewModel.preferences.statusPerformanceEnabled)

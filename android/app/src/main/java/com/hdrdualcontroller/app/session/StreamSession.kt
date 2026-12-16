@@ -317,10 +317,10 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	{
 		try
 		{
-			// NIXANI: Fast connect: report moderate packet loss to the console so it can lower the bitrate on a bad link
-			// (0 = old behaviour, the console was always told there was no loss), and keep Wi-Fi in low-latency mode.
+			// Auto bitrate needs genuine congestion feedback even with Fast Connect off.
+			// Manual bitrate keeps the previous feedback policy and the Wi-Fi lock stays separate.
 			val tuning = Preferences(context).fastConnect
-			val lossMax = if(!tuning) 0.0 else if(connectInfo.psnDuid != null) PSN_REPORTED_LOSS_MAX else LOCAL_REPORTED_LOSS_MAX
+			val lossMax = if(Preferences(context).bitrate == null) 1.0 else if(!tuning) 0.0 else if(connectInfo.psnDuid != null) PSN_REPORTED_LOSS_MAX else LOCAL_REPORTED_LOSS_MAX
 			PsnHolepunch.setPacketLossMax(lossMax)
 			val keyframeOnLoss = Preferences(context).keyframeOnLoss
 			PsnHolepunch.setIdrOnLoss(keyframeOnLoss)

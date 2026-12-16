@@ -4,6 +4,7 @@ package com.hdrdualcontroller.app
 
 import android.app.Application
 import com.hdrdualcontroller.app.common.CrashLogger
+import com.hdrdualcontroller.app.stream.BitrateAuto
 
 /** NIXANI: installs the crash logging before any activity exists. */
 class NixaniApp : Application()
@@ -13,5 +14,6 @@ class NixaniApp : Application()
 		super.onCreate()
 		CrashLogger.install(this)
 		CrashLogger.startupTasks(this)
+		runCatching { BitrateAuto.beginRadioObservation(this) }
 	}
 }
