@@ -132,11 +132,10 @@ class BitrateAutoLogicTest
 	@Test fun liveEstimateRecoversAfterSustainedStability() {
 		val live = LivePathEstimate(8000)
 		assertEquals(5200, live.update(12.0, 0.0, false, 6000.0))
-		repeat(7) { assertEquals(5200, live.update(0.0, 0.0, false, 5000.0)) }
-		assertEquals(5450, live.update(0.0, 0.0, false, 5000.0))
-		repeat(10) { assertEquals(5450, live.update(0.0, 0.0, false, 100.0)) }
-		repeat(4) { assertEquals(5450, live.update(0.0, 0.0, false, 100.0)) }
-		assertEquals(5700, live.update(0.0, 0.0, false, 100.0))
+		repeat(4) { assertEquals(5200, live.update(0.0, 0.0, false, 5000.0)) }
+		assertEquals(5720, live.update(0.0, 0.0, false, 5000.0))
+		repeat(9) { assertEquals(5720, live.update(0.0, 0.0, false, 100.0)) }
+		assertEquals(6220, live.update(0.0, 0.0, false, 100.0))
 		live.reset()
 		assertEquals(8000, live.estimateKbps)
 	}
@@ -144,12 +143,36 @@ class BitrateAutoLogicTest
 	@Test fun cellularLogRecoveryWithLowMotion() {
 		val live = LivePathEstimate(2880)
 		assertEquals(1872, live.update(37.12, 37.8, false, 391.0))
-		repeat(14) { assertEquals(1872, live.update(0.0, 0.0, false, 270.0)) }
-		assertEquals(2122, live.update(0.0, 0.0, false, 270.0))
-		repeat(45) { live.update(0.0, 0.0, false, 270.0) }
-		assertEquals(2872, live.estimateKbps)
-		repeat(15) { live.update(0.0, 0.0, false, 270.0) }
+		repeat(9) { assertEquals(1872, live.update(0.0, 0.0, false, 270.0)) }
+		assertEquals(2372, live.update(0.0, 0.0, false, 270.0))
+		repeat(20) { live.update(0.0, 0.0, false, 270.0) }
 		assertEquals(2880, live.estimateKbps)
+	}
+
+	@Test fun v52ReplaysLowBitrateSessionAndRespectsPathAndUpload() {
+		val nr = awayInputs(history = hist(2000, dur = 97, peak = 881, rtt = 36), learned = 2500)
+			.copy(transport = AutoTransport.CELLULAR, radioFamily = "mobile-nr", linkMbps = 8)
+		assertEquals(4500, BitrateAutoLogic.decide(nr).kbps)
+		assertEquals(6000, BitrateAutoLogic.decide(nr.copy(learnedKbps = 12000)).kbps)
+		assertEquals(6500, BitrateAutoLogic.decide(nr.copy(learnedKbps = 12000, qualityPriority = true)).kbps)
+		assertEquals(5000, BitrateAutoLogic.decide(nr.copy(learnedKbps = 12000, radioFamily = "mobile-lte")).kbps)
+		assertEquals(3500, BitrateAutoLogic.decide(nr.copy(homeUploadMbps = 5.0)).kbps)
+		assertEquals(2500, BitrateAutoLogic.decide(nr.copy(history = hist(6000, loss = 3.0))).kbps)
+		assertEquals(2500, BitrateAutoLogic.decide(nr.copy(history = null)).kbps)
+		assertEquals(4000, BitrateAutoLogic.learnCellularSegment(2000, 2000, nr.history!!, 804, 0))
+		assertEquals(2000, BitrateAutoLogic.learnCellularSegment(2000, 2000, nr.history!!, 804, 0, 5.0))
+		assertEquals(4000, BitrateAutoLogic.learnAway(2000, 804, 0.0, 0, AutoVerdict.NEUTRAL, 97, true).first)
+	}
+
+	@Test fun qualityPriorityColdStartAndHandoverAreBounded() {
+		val nr = awayInputs().copy(transport = AutoTransport.CELLULAR, radioFamily = "mobile-nr", linkMbps = 60, qualityPriority = true)
+		assertEquals(16000, BitrateAutoLogic.decide(nr).kbps)
+		assertEquals(7000, BitrateAutoLogic.decide(nr.copy(homeUploadMbps = 10.0)).kbps)
+		val live = LivePathEstimate(12000)
+		live.handover(10000, 5000)
+		assertEquals(5000, live.estimateKbps)
+		repeat(30) { live.update(0.0, 0.0, false, 5000.0) }
+		assertEquals(5000, live.estimateKbps)
 	}
 
 	@Test fun handoverUsesDestinationHistoryAndDoesNotResetUnknownPath() {
@@ -170,7 +193,7 @@ class BitrateAutoLogicTest
 		assertEquals(4800, BitrateAutoLogic.learnCellularSegment(8000, 8000, hist(8000, loss = 15.0), 1000, 0))
 		assertEquals(8000, BitrateAutoLogic.learnCellularSegment(8000, 2000, hist(2000, peak = 500), 500, 0))
 		assertEquals(10500, BitrateAutoLogic.learnCellularSegment(8000, 8000, hist(8000), 8000, 0))
-		assertEquals(2500, BitrateAutoLogic.learnCellularSegment(2000, 2000, hist(2000, dur = 65, peak = 800), 800, 0))
+		assertEquals(4000, BitrateAutoLogic.learnCellularSegment(2000, 2000, hist(2000, dur = 65, peak = 800), 800, 0))
 		assertEquals(2000, BitrateAutoLogic.learnCellularSegment(2000, 2000, hist(2000, dur = 65, peak = 0), 0, 0))
 	}
 

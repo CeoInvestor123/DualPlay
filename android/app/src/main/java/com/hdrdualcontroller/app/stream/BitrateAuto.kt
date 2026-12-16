@@ -181,7 +181,7 @@ object BitrateAuto
 		val awayTypeNow = link.family
 		currentAwayType = if(away) awayTypeNow else null
 		val learned = if(away) loadLearned(context, awayTypeNow) else null
-		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned, link.family)
+		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned, link.family, prefs.bitrateQualityPriority)
 		val decision = BitrateAutoLogic.decide(inputs)
 		prefs.bitrateAutoLast = decision.kbps
 		val lines = ArrayList<String>()
@@ -202,7 +202,12 @@ object BitrateAuto
 
 	private fun loadHistory(context: Context, key: String): AutoHistory?
 	{
-		val s = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null) ?: return null
+		val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+		val s = prefs.getString(key, null) ?: return null
+		val now = System.currentTimeMillis()
+		val at = prefs.getLong(key + "|historyAt", 0L)
+		if(at == 0L) prefs.edit().putLong(key + "|historyAt", now).apply()
+		else if(now - at !in 0..LEARNED_MAX_AGE_MS) return null
 		val p = s.split('|')
 		if(p.size < 6)
 			return null
@@ -224,6 +229,7 @@ object BitrateAuto
 	fun store(context: Context, key: String, h: AutoHistory)
 	{
 		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+			.putLong(key + "|historyAt", System.currentTimeMillis())
 			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs)
 			.apply()
 	}

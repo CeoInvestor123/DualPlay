@@ -122,9 +122,11 @@ fun SettingsScreen(
 	var fps by remember { mutableStateOf(prefs.fps) }
 	var codec by remember { mutableStateOf(prefs.codec) }
 	var bitrate by remember { mutableStateOf(prefs.bitrate) }
+	var qualityPriority by remember { mutableStateOf(prefs.bitrateQualityPriority) }
 	var awayLearnedReset by remember { mutableStateOf(0) } // NIXANI v39: bumped by the reset button so the summary is read again
 	val awayLearned = remember(awayLearnedReset) {
-		com.hdrdualcontroller.app.stream.BitrateAuto.loadLearned(context, "wifi") ?: com.hdrdualcontroller.app.stream.BitrateAuto.loadLearned(context, "mobile")
+		val family = runCatching { com.hdrdualcontroller.app.stream.BitrateAuto.readLink(context).family }.getOrNull()
+		family?.let { com.hdrdualcontroller.app.stream.BitrateAuto.loadLearned(context, it) }
 	}
 	val bitrateAuto by viewModel.bitrateAuto.observeAsState(prefs.bitrateAuto)
 	var homeUpload by remember { mutableStateOf(prefs.homeUploadText) } // NIXANI v39
@@ -171,10 +173,13 @@ fun SettingsScreen(
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_bitrate_title,
 				bitrate?.let { stringResource(R.string.preferences_bitrate_manual, it) }
-					?: awayLearned?.let { stringResource(R.string.preferences_bitrate_auto_away_learned, String.format(java.util.Locale.US, "%.1f", it / 1000.0)) }
 					?: prefs.bitrateAutoLast.takeIf { it > 0 }?.let { stringResource(R.string.preferences_bitrate_auto_last, it) }
+					?: awayLearned?.let { stringResource(R.string.preferences_bitrate_auto_away_learned, String.format(java.util.Locale.US, "%.1f", it / 1000.0)) }
 					?: stringResource(R.string.preferences_bitrate_auto_new)
 			) { showBitrate = true }
+			SwitchItem(R.drawable.ic_bitrate, R.string.preferences_bitrate_quality_title, R.string.preferences_bitrate_quality_summary, qualityPriority) {
+				qualityPriority = it; prefs.bitrateQualityPriority = it
+			}
 			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title)) { showCodec = true }
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_home_upload_title,

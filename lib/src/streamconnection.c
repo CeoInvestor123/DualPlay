@@ -714,7 +714,7 @@ static void stream_connection_takion_data_idle(ChiakiStreamConnection *stream_co
 				int64_t delta = (int64_t)target - prev_target;
 				if(delta < 0) delta = -delta;
 				if(prev_target == 0 || delta * 10 >= prev_target)
-					CHIAKI_LOGI(stream_connection->log, "Bitrate: console connection quality: target_bitrate=%d (previous %d), rtt=%.4f, loss=%lld",
+					CHIAKI_LOGI(stream_connection->log, "Bitrate: console connection quality: target_bitrate=%d bps (previous %d bps), rtt=%.4f, loss=%lld",
 						target, prev_target, q.rtt, (long long)q.loss);
 				__atomic_store_n(&stream_connection->nixani_target_bitrate, target, __ATOMIC_RELAXED);
 			}
@@ -1039,7 +1039,9 @@ static ChiakiErrorCode stream_connection_send_big(ChiakiStreamConnection *stream
 	}
 	launch_spec_json_size += 1; // we also want the trailing 0
 
-	CHIAKI_LOGV(stream_connection->log, "LaunchSpec: %s", launch_spec_buf.json);
+	// Log only the non-sensitive launch parameters; the full spec includes a handshake key.
+	CHIAKI_LOGI(stream_connection->log, "Bitrate: native LaunchSpec bwKbpsSent=%u, resolution=%ux%u, maxFps=%u (requested, not measured)",
+		(unsigned int)launch_spec.bw_kbps_sent, (unsigned int)launch_spec.width, (unsigned int)launch_spec.height, (unsigned int)launch_spec.max_fps);
 
 	uint8_t launch_spec_json_enc[LAUNCH_SPEC_JSON_BUF_SIZE];
 	memset(launch_spec_json_enc, 0, (size_t)launch_spec_json_size);

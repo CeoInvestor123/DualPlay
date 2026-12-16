@@ -30,7 +30,9 @@ data class AutoInputs(
 	/** NIXANI v39: away: the learned estimate (kbps) stored after the previous away session of this network type, null if none */
 	val learnedKbps: Int? = null,
 	/** Identified radio family; never infer capacity just from the 5G label. */
-	val radioFamily: String? = null
+	val radioFamily: String? = null,
+	/** Optional higher startup probe; never bypasses path or configured upload limits. */
+	val qualityPriority: Boolean = false
 )
 
 /** What the previous session on this kind of network used and measured. */
@@ -78,8 +80,14 @@ object BitrateAutoLogic
 			{
 				// Android's bandwidth estimate is a hint, not measured end-to-end throughput.
 				val hint = i.linkMbps?.takeIf { it > 0 }
-				val cap = if(hint == null) ceiling * 2 / 3 else min(ceiling, (hint.toLong() * 600L).coerceAtMost(ceiling.toLong()).toInt())
-				Pair(max(MIN_KBPS, round500(cap)), "mobile data; downstream hint " + (hint?.toString() ?: "unknown") + " Mbps")
+				val fraction = when(i.radioFamily) {
+					"mobile-nr", "mobile-nsa" -> if(i.qualityPriority) 850L else 750L
+					"mobile-lte" -> if(i.qualityPriority) 750L else 650L
+					else -> 600L
+				}
+				val cap = if(hint == null) ceiling * 2 / 3 else min(ceiling, (hint.toLong() * fraction).coerceAtMost(ceiling.toLong()).toInt())
+				// Floor the rounding so the hint-based budget is not inflated.
+				Pair(max(MIN_KBPS, cap / 500 * 500), "mobile data; downstream hint " + (hint?.toString() ?: "unknown") + " Mbps; budget " + fraction / 10 + "%")
 			}
 			AutoTransport.UNKNOWN -> Pair(round500(ceiling / 2), "unknown link")
 			AutoTransport.WIFI ->
@@ -123,12 +131,15 @@ object BitrateAutoLogic
 	const val AWAY_MAX_KBPS = 30000
 	const val AWAY_STEP_UP_KBPS = 2500
 
+	// A bounded next-launch experiment, not measured capacity. Larger step at very low requests.
+	private fun quietProbe(requested: Int) = (requested + if(requested < 4000) 2000 else 1000).coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
+
 	/**
 	 * Learn from a known radio segment without crediting the previous network or
 	 * treating a low-demand picture as a measured capacity. A mixed transition
-	 * interval is excluded by the monitor. Never increase an untested estimate.
+	 * interval is excluded by the monitor. Upward probes are not capacity measurements.
 	 */
-	fun learnCellularSegment(previous: Int?, requested: Int, h: AutoHistory, p90: Int, fecFailed: Int): Int? {
+	fun learnCellularSegment(previous: Int?, requested: Int, h: AutoHistory, p90: Int, fecFailed: Int, maxLoss: Double = h.avgLossPercent): Int? {
 		if(h.durationSec < 10) return null
 		val bad = h.avgLossPercent > 2.0 || h.lostFramesPerMin > 20.0 || fecFailed >= 5
 		val baseline = (previous ?: requested).coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
@@ -136,13 +147,13 @@ object BitrateAutoLogic
 			val factor = if(h.lostFramesPerMin > 60 || fecFailed >= 15 || h.avgLossPercent > 10) 0.6 else 0.8
 			return (min(baseline, requested) * factor).toInt().coerceAtLeast(AWAY_MIN_KBPS)
 		}
-		if(h.durationSec >= 45 && verdict(h, true) == AutoVerdict.GOOD && p90 >= requested * 0.7)
+		if(h.durationSec >= 45 && maxLoss < 2.0 && fecFailed == 0 && verdict(h, true) == AutoVerdict.GOOD && p90 >= requested * 0.7)
 			return max(baseline, min(requested + AWAY_STEP_UP_KBPS, baseline + AWAY_STEP_UP_KBPS)).coerceAtMost(AWAY_MAX_KBPS)
 		// A quiet but continuously delivered clean session is not a capacity test.
 		// Permit a small next-session probe only after 60 s with nonzero good payload,
 		// not during a poor or short radio segment. Launch remains path/upload capped.
-		if(previous != null && previous <= requested && fecFailed == 0 && h.durationSec >= 60 && h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 && p90 > 0 && p90 < requested * 0.7 && (h.rttMs <= 0 || h.rttMs < 100))
-			return (baseline + 500).coerceAtMost(AWAY_MAX_KBPS)
+		if((previous == null || previous <= requested) && fecFailed == 0 && maxLoss < 2.0 && h.durationSec >= 60 && h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 && p90 > 0 && p90 < requested * 0.7 && h.rttMs in 1..99)
+			return quietProbe(requested)
 		return previous
 	}
 
@@ -153,24 +164,26 @@ object BitrateAutoLogic
 	fun decideAway(i: AutoInputs): AutoDecision
 	{
 		val learned = i.learnedKbps
-		var kbps: Int
-		var why: String
-		if(learned == null || learned <= 0)
-		{
-			// A strong Android hint is not a throughput test. A modest 12 Mbps
-			// cold start is allowed only for identified 5G at 1080p60; all caps
-			// and learned history still take precedence.
-			val strong5g = i.transport == AutoTransport.CELLULAR &&
-				i.radioFamily in setOf("mobile-nr", "mobile-nsa") &&
-				(i.linkMbps ?: 0) >= 30 && i.height >= 1080 && i.fps >= 60
-			kbps = if(strong5g) 12000 else AWAY_START_KBPS
-			why = "first away session on this kind of network: start at $kbps kbps"
+		val strong5g = i.transport == AutoTransport.CELLULAR &&
+			i.radioFamily in setOf("mobile-nr", "mobile-nsa") &&
+			(i.linkMbps ?: 0) >= 30 && i.height >= 1080 && i.fps >= 60
+		val cold = when {
+			strong5g -> if(i.qualityPriority) 16000 else 12000
+			i.qualityPriority -> 10000
+			else -> AWAY_START_KBPS
 		}
-		else
-		{
-			kbps = learned
-			why = "learned from the previous away session: " + learned + " kbps"
+		var kbps = learned?.takeIf { it > 0 } ?: cold
+		var why = if(learned != null && learned > 0) "learned from previous away session: $learned kbps" else "first away session: $cold kbps"
+		// Repair legacy low estimates after a clean, active session. Do not override
+		// a recent congestion reduction (learned < prior request) or missing evidence.
+		val h = i.history
+		if(learned != null && learned in MIN_KBPS..3999 && h != null && learned > h.level &&
+			h.durationSec >= 60 && h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 &&
+			h.peakMeasuredKbps > 0 && h.rttMs in 1..99) {
+			kbps = max(kbps, min(cold, h.level + AWAY_STEP_UP_KBPS))
+			why += "; bounded low-history recovery probe"
 		}
+		if(i.qualityPriority) why += "; quality-priority Auto"
 		var uploadCap = 0
 		if(i.homeUploadMbps != null && i.homeUploadMbps > 0.0)
 		{
@@ -194,7 +207,7 @@ object BitrateAutoLogic
 	 * rise by at most 2.5 Mbps over the requested rate and only after a clean session. Congested sessions of at least 10 seconds
 	 * reduce the next request, more sharply for severe loss. Otherwise the estimate stays at the requested rate.
 	 */
-	fun learnAway(requestedKbps: Int, p90GoodKbps: Int, lostPerMin: Double, fecFailed: Int, verdict: AutoVerdict, durationSec: Int): Pair<Int, String>
+	fun learnAway(requestedKbps: Int, p90GoodKbps: Int, lostPerMin: Double, fecFailed: Int, verdict: AutoVerdict, durationSec: Int, cleanQuiet: Boolean = false, maxLoss: Double = 0.0): Pair<Int, String>
 	{
 		val bad = lostPerMin > 20.0 || fecFailed >= 5 || verdict == AutoVerdict.BAD
 		var next: Int
@@ -210,10 +223,15 @@ object BitrateAutoLogic
 			next = requestedKbps
 			why = "session too short for an increase (" + durationSec + " s): keeping " + requestedKbps
 		}
-		else if(verdict == AutoVerdict.GOOD && p90GoodKbps >= requestedKbps * 0.7)
+		else if(verdict == AutoVerdict.GOOD && maxLoss < 2.0 && fecFailed == 0 && p90GoodKbps >= requestedKbps * 0.7)
 		{
 			next = requestedKbps + AWAY_STEP_UP_KBPS
 			why = "clean session with demonstrated demand: cautiously increasing requested bitrate"
+		}
+		else if(cleanQuiet && fecFailed == 0 && durationSec >= 60 && lostPerMin < 5.0 && p90GoodKbps > 0 && p90GoodKbps < requestedKbps * 0.7)
+		{
+			next = quietProbe(requestedKbps)
+			why = "clean low-demand video: bounded next-launch probe, not measured capacity"
 		}
 		else
 		{
@@ -379,13 +397,15 @@ class LivePathEstimate(private val launchKbps: Int) {
 		private set
 	private var clean = 0
 	private var quietClean = 0
+	private var pathLimit = launchKbps.coerceAtLeast(1000)
 	fun reset(learnedKbps: Int? = null) {
-		estimateKbps = (learnedKbps ?: launchKbps).coerceIn(1000, launchKbps.coerceAtLeast(1000))
+		estimateKbps = (learnedKbps ?: launchKbps).coerceIn(1000, pathLimit)
 		clean = 0
 		quietClean = 0
 	}
-	fun handover(learnedKbps: Int?) {
+	fun handover(learnedKbps: Int?, pathCap: Int? = null) {
 		// Unknown paths retain the conservative prior estimate; identified paths reuse their own history.
+		pathLimit = min(launchKbps.coerceAtLeast(1000), (pathCap ?: launchKbps).coerceAtLeast(1000))
 		reset(learnedKbps ?: estimateKbps)
 	}
 	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?): Int {
@@ -399,8 +419,9 @@ class LivePathEstimate(private val launchKbps: Int) {
 			// period, still bounded by the launch request and never commanding the encoder.
 			quietClean++
 			clean = if(receivedKbps >= estimateKbps * 0.7) clean + 1 else 0
-			if(clean >= 8 || quietClean >= 15) {
-				estimateKbps = (estimateKbps + 250).coerceAtMost(launchKbps.coerceAtLeast(1000))
+			if(clean >= 5 || quietClean >= 10) {
+				val step = if(clean >= 5) max(500, estimateKbps / 10) else 500
+				estimateKbps = (estimateKbps + step).coerceAtMost(pathLimit)
 				clean = 0
 				quietClean = 0
 			}

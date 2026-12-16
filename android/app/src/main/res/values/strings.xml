@@ -133,4 +133,6 @@
     <string name="stream_v489_advisory">Estimated safe bitrate (advisory): %1$s</string>
     <string name="stream_v49_manual">Off (manual)</string>
     <string name="stream_v49_upload_evidence">Home upload: observed video lower bound (not capacity): %1$s</string>
+    <string name="preferences_bitrate_quality_title">Quality-priority Auto bitrate</string>
+    <string name="preferences_bitrate_quality_summary">Try higher startup bitrate on remote connections. May increase data use or instability; manual bitrate is unchanged.</string>
 </resources>

@@ -277,6 +277,9 @@ class Preferences(context: Context)
 	var bitrate
 		get() = sharedPreferences.getInt(bitrateKey, 0).let { if(it == 0) null else validateBitrate(it) }
 		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).apply() }
+	var bitrateQualityPriority: Boolean
+		get() = sharedPreferences.getBoolean("bitrate_quality_priority", false)
+		set(value) { sharedPreferences.edit().putBoolean("bitrate_quality_priority", value).apply() }
 	val bitrateAuto get() = videoProfileDefaultBitrate.bitrate
 	// NIXANI: the bitrate Auto chose for the last session (shown in Settings)
 	/** NIXANI v39: Settings "Home upload speed (Mbps)", empty = not set. */
