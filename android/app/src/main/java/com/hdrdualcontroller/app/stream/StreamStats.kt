@@ -17,6 +17,9 @@ data class StreamStatsSample(
 	val lossHundredths: Long,
 	val packetsReceivedTotal: Long? = null,
 	val packetsLostTotal: Long? = null,
+	val decoderRejectsTotal: Long? = null,
+	val lateRenderDropsTotal: Long? = null,
+	val releaseFailuresTotal: Long? = null,
 )
 
 data class StreamRates(
@@ -24,11 +27,11 @@ data class StreamRates(
 	val bitrateKbps: Double?,
 	/** frames assembled by the video receiver per second */
 	val receivedFps: Double?,
-	/** frames decoded and shown per second */
+	/** codec pictures decoded per second, including intentionally discarded pictures */
 	val decodedFps: Double?,
 	/** frames lost by the video receiver per second */
 	val lostFps: Double?,
-	/** frames handed to the decoder but not decoded per second (decoder drops) */
+	/** actual local rejects/discards/release failures when available; legacy backlog estimate otherwise */
 	val decoderDroppedFps: Double?,
 	/** packet loss in percent, last congestion-control interval */
 	val lossPercent: Double,
@@ -57,12 +60,16 @@ object StreamStatsMath
 		fun perSec(a: Long, b: Long) = (a - b).coerceAtLeast(0) / dt
 		val submitted = perSec(now.framesSubmitted, prev.framesSubmitted)
 		val decoded = perSec(now.framesDecoded, prev.framesDecoded)
+		val currentDrops = listOf(now.decoderRejectsTotal, now.lateRenderDropsTotal, now.releaseFailuresTotal)
+		val priorDrops = listOf(prev.decoderRejectsTotal, prev.lateRenderDropsTotal, prev.releaseFailuresTotal)
+		val measuredDrops = if(currentDrops.all { it != null } && priorDrops.all { it != null })
+			perSec(currentDrops.filterNotNull().sum(), priorDrops.filterNotNull().sum()) else null
 		return StreamRates(
 			bitrateKbps = (now.videoBytes - prev.videoBytes) * 8.0 / 1000.0 / dt,
 			receivedFps = perSec(now.framesAssembled, prev.framesAssembled),
 			decodedFps = decoded,
 			lostFps = perSec(now.framesLost, prev.framesLost),
-			decoderDroppedFps = (submitted - decoded).coerceAtLeast(0.0),
+			decoderDroppedFps = measuredDrops ?: (submitted - decoded).coerceAtLeast(0.0),
 			lossPercent = loss,
 			rttMs = rtt,
 		)

@@ -81,7 +81,7 @@ int main(void)
 {
 	ChiakiLog log;
 	chiaki_log_init(&log, 0, quiet_log, NULL);
-	if(android_chiaki_video_decoder_init(&dec, &log, 1920, 1080, CHIAKI_CODEC_H265) != CHIAKI_ERR_SUCCESS) return 2;
+	if(android_chiaki_video_decoder_init(&dec, &log, 1920, 1080, CHIAKI_CODEC_H265, 60) != CHIAKI_ERR_SUCCESS) return 2;
 	pthread_t th;
 	pthread_create(&th, NULL, feeder, NULL);
 	int cycles = 300;
@@ -103,6 +103,7 @@ int main(void)
 	int leaked_codecs = atomic_load(&g_codecs) - atomic_load(&g_deleted);
 	printf("cycles=%d codecs=%d deleted=%d windows_leaked=%d failures=%d\n", cycles, atomic_load(&g_codecs), atomic_load(&g_deleted), atomic_load(&g_windows), atomic_load(&g_failures));
 	if(atomic_load(&g_input_retries) == 0) FAIL("input backpressure path not exercised");
+	if(dec.frames_surface_released != (uint64_t)atomic_load(&g_rendered)) FAIL("surface-release count differs from actual successful calls");
 	if(atomic_load(&g_rendered) == 0 || atomic_load(&g_swaps) == 0) FAIL("expected rendered frames and surface swaps");
 	if(atomic_load(&g_named_attempts) < 2 || atomic_load(&g_runtime_params) == 0) FAIL("preferred/fallback paths or runtime parameters not exercised");
 	if(leaked_codecs != 0) FAIL("%d codec(s) leaked", leaked_codecs);

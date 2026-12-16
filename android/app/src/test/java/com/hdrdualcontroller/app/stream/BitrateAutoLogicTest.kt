@@ -239,4 +239,10 @@ class BitrateAutoLogicTest
 		repeat(4) { assertEquals(6500, live.update(0.0, 0.0, false, 8000.0, 2.0)) }
 		assertEquals(7150, live.update(0.0, 0.0, false, 8000.0, 2.0))
 	}
+	@Test fun v56ConsoleLimitedQuietVideoRecoversCautiously() {
+		val live = LivePathEstimate(10000)
+		assertEquals(6500, live.update(5.0, 0.0, false, 8000.0))
+		repeat(14) { assertEquals(6500, live.update(0.0, 0.0, false, 2500.0, null, 3000)) }
+		assertEquals(7000, live.update(0.0, 0.0, false, 2500.0, null, 3000))
+	}
 }

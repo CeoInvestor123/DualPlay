@@ -412,7 +412,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 		pathLimit = min(launchKbps.coerceAtLeast(1000), (pathCap ?: launchKbps).coerceAtLeast(1000))
 		reset(learnedKbps ?: estimateKbps)
 	}
-	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, liveRttMs: Double? = null): Int {
+	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, liveRttMs: Double? = null, consoleTargetKbps: Long? = null): Int {
 		// Compare fresh ACK samples with the path's observed minimum. RTT alone
 		// can reflect console scheduling, so it only gates upward probing.
 		if(liveRttMs != null && liveRttMs.isFinite() && liveRttMs > 0) {
@@ -433,7 +433,10 @@ class LivePathEstimate(private val launchKbps: Int) {
 			// period, still bounded by the launch request and never commanding the encoder.
 			quietClean++
 			clean = if(receivedKbps >= estimateKbps * 0.7) clean + 1 else 0
-			if(clean >= 5 || quietClean >= 10) {
+			// Console target below the advisory estimate is not evidence of link capacity.
+			// Keep slow upward recovery possible but demand longer observation.
+			val quietThreshold = if(consoleTargetKbps != null && consoleTargetKbps > 0 && consoleTargetKbps < estimateKbps * 0.7) 15 else 10
+			if(clean >= 5 || quietClean >= quietThreshold) {
 				val step = if(clean >= 5) max(500, estimateKbps / 10) else 500
 				estimateKbps = (estimateKbps + step).coerceAtMost(pathLimit)
 				clean = 0

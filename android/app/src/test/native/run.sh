@@ -29,3 +29,6 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/control_rtt_test.c" -
 
 g++ -std=c++11 -Wall -Wextra -Werror -I"$SRC" "$HERE/audio_latency_test.cpp" -o "$OUT/audio_latency_test"
 "$OUT/audio_latency_test"
+
+gcc -std=c11 -Wall -Wextra -Werror -I"$SRC" "$HERE/video_pacing_test.c" -o "$OUT/video_pacing_test"
+"$OUT/video_pacing_test"

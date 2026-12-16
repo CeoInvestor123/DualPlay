@@ -5,6 +5,8 @@ package com.hdrdualcontroller.app.ui.settings
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
+import com.hdrdualcontroller.app.stream.PerformanceCsv
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,7 +85,12 @@ fun LogsScreen(onBack: () -> Unit)
 					items(logs, key = { it.filename }) { logFile ->
 						ListItem(
 							headlineContent = { Text("${dateFormat.format(logFile.date)} ${timeFormat.format(logFile.date)}") },
-							supportingContent = { Text(logFile.filename) },
+							supportingContent = {
+								Column {
+									Text(logFile.filename)
+									TextButton(onClick = { sharePerformanceCsv(context, logFile) }) { Text("Share performance CSV") }
+								}
+							},
 							trailingContent = {
 								Row {
 									IconButton(onClick = { shareLogFile(context, logFile) }) {
@@ -162,4 +169,31 @@ private fun shareLogFile(context: Context, file: LogFile)
 		it.clipData = ClipData.newRawUri("", uri)
 	}
 	context.startActivity(Intent.createChooser(send, context.getString(R.string.action_share_log)))
+}
+
+
+private fun sharePerformanceCsv(context: Context, file: LogFile)
+{
+	val exported = File(File(context.cacheDir, "export_settings").also { it.mkdirs() }, "performance_${file.filename.removeSuffix(".log")}.csv")
+	val rows = try {
+		file.file.useLines { lines -> PerformanceCsv.extract(lines).toList() }
+	} catch(e: IOException) { emptyList() }
+	if(rows.isEmpty()) {
+		Toast.makeText(context, "No v56 performance samples in this session", Toast.LENGTH_SHORT).show()
+		return
+	}
+	try {
+		exported.bufferedWriter().use { out ->
+			out.appendLine(PerformanceCsv.header)
+			rows.forEach { out.appendLine(it) }
+		}
+	} catch(e: IOException) { return }
+	val uri = FileProvider.getUriForFile(context, fileProviderAuthority(context), exported)
+	val send = Intent(Intent.ACTION_SEND).also {
+		it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+		it.type = "text/csv"
+		it.putExtra(Intent.EXTRA_STREAM, uri)
+		it.clipData = ClipData.newRawUri("", uri)
+	}
+	context.startActivity(Intent.createChooser(send, "Share performance CSV"))
 }

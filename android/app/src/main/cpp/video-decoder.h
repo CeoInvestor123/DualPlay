@@ -25,7 +25,19 @@ typedef struct android_chiaki_video_decoder_t
 	volatile bool shutdown_output;
 	bool stopping; // atomic permanent session stop, not temporary surface detach
 	uint64_t input_rejected; // atomic, real codec submission failures
-	uint64_t frames_decoded; // NIXANI: status overlay, output buffers with picture data (atomic)
+	uint64_t frames_decoded; // codec pictures, including intentionally discarded pictures
+	uint64_t frames_surface_released; // successful render=true submissions (not display presentation)
+	uint64_t release_failures;
+	uint32_t target_fps;
+	uint64_t last_release_us;
+	uint32_t release_gaps_us[1024];
+	uint32_t gap_count;
+	uint64_t release_stutters; // gaps exceeding three requested frame periods
+	uint32_t release_gap_max_us;
+	uint32_t release_low1_millifps;
+	uint64_t sample_arrival_us[256];
+	uint32_t pipeline_max_window_us;
+	uint32_t pipeline_max_us; // sample received by decoder -> successful surface submission
 	uint64_t frames_submitted; // NIXANI: status overlay, frames handed to the decoder (atomic)
 	int32_t target_width;
 	int32_t target_height;
@@ -50,7 +62,7 @@ typedef struct android_chiaki_video_decoder_t
 void android_chiaki_set_low_latency(bool enabled);
 bool android_chiaki_low_latency(void);
 
-ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder, ChiakiLog *log, int32_t target_width, int32_t target_height, ChiakiCodec codec);
+ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder, ChiakiLog *log, int32_t target_width, int32_t target_height, ChiakiCodec codec, uint32_t fps);
 void android_chiaki_video_decoder_fini(AndroidChiakiVideoDecoder *decoder);
 void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, jobject surface);
 bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user);

@@ -112,6 +112,7 @@ class StreamActivity : AppCompatActivity()
 	private var statusPrevSample: StreamStatsSample? = null
 	private var statusRates: StreamRates? = null
 	private var statusRaw: LongArray? = null // NIXANI v36: last native counters, for the performance stats
+	private var statusSurfaceFps: Double? = null
 	private var statusPerfLogged = false
 	private val statusRefreshRunnable = object: Runnable {
 		override fun run()
@@ -1120,10 +1121,16 @@ class StreamActivity : AppCompatActivity()
 		{
 			val now = StreamStatsSample(
 				timeMs = android.os.SystemClock.elapsedRealtime(),
-				rttUs = raw[0], videoBytes = raw[1], framesAssembled = raw[2], framesLost = raw[3],
+				rttUs = raw[0], videoBytes = raw[1], framesAssembled = raw[2], framesLost = (raw[3] - (raw.getOrNull(20) ?: 0L)).coerceAtLeast(0L),
 				framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6],
-				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19))
+				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19),
+				decoderRejectsTotal = raw.getOrNull(21), lateRenderDropsTotal = raw.getOrNull(22), releaseFailuresTotal = raw.getOrNull(32))
 			val rates = StreamStatsMath.rates(statusPrevSample, now)
+			val oldRelease = statusRaw?.getOrNull(27)
+			val newRelease = raw.getOrNull(27)
+			val priorTime = statusPrevSample?.timeMs
+			statusSurfaceFps = if(oldRelease != null && newRelease != null && priorTime != null && now.timeMs > priorTime && newRelease >= oldRelease)
+				(newRelease - oldRelease) * 1000.0 / (now.timeMs - priorTime) else null
 			// keep the previous rates for the first tick after turning the overlay on
 			if(rates.bitrateKbps != null || statusRates == null)
 				statusRates = rates
@@ -1134,6 +1141,7 @@ class StreamActivity : AppCompatActivity()
 		{
 			statusPrevSample = null
 			statusRates = null
+			statusSurfaceFps = null
 		}
 		val rates = statusRates
 		val unknown = getString(R.string.stream_status_unknown)
@@ -1200,7 +1208,9 @@ class StreamActivity : AppCompatActivity()
 				bitrate = getString(R.string.stream_perf_bitrate), rtt = getString(R.string.stream_perf_rtt),
 				loss = getString(R.string.stream_perf_loss), decode = getString(R.string.stream_perf_decode),
 				display = getString(R.string.stream_perf_display))
-			val old = statusLines
+			val old = statusLines + listOf("Surface release: " + f1(statusSurfaceFps) + " fps; slowest 1%: " +
+				f1(ext(30)?.takeIf { it > 0 }?.div(1000.0)) + " fps; max gap: " +
+				f1(ext(29)?.takeIf { it > 0 }?.div(1000.0)) + " ms")
 			statusLines = if(statusSize == 2) old + StatusPerformance.largeLines(perf, labels) else old + StatusPerformance.mediumLines(perf, labels)
 			statusCompactLines = listOf(StatusPerformance.compactLine(perf, unknown))
 			if(connected && rawNow != null && rawNow.size >= 16 && !statusPerfLogged)

@@ -1,0 +1,22 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+static inline bool video_pacing_old(uint64_t age_us, uint32_t fps)
+{
+    return fps && age_us > 2000000u / fps;
+}
+static inline bool video_pacing_stutter(uint64_t gap_us, uint32_t fps)
+{
+    return fps && gap_us > 3000000u / fps;
+}
+// Sorted intervals: reciprocal mean of the slowest ceil(1%) release intervals, in milli-fps.
+static inline uint32_t video_pacing_low1_millifps(const uint32_t *sorted, uint32_t count)
+{
+    if(!count) return 0;
+    uint32_t n = (count + 99) / 100;
+    uint64_t sum = 0;
+    for(uint32_t i = count - n; i < count; ++i) sum += sorted[i];
+    if(!sum) return 0;
+    uint64_t value = (uint64_t)n * 1000000000u / sum;
+    return value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
+}

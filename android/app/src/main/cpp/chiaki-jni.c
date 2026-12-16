@@ -545,7 +545,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 	memset(session, 0, sizeof(AndroidChiakiSession));
 	session->log = log;
 	err = android_chiaki_video_decoder_init(&session->video_decoder, log, connect_info.video_profile.width, connect_info.video_profile.height,
-			connect_info.ps5 ? connect_info.video_profile.codec : CHIAKI_CODEC_H264);
+			connect_info.ps5 ? connect_info.video_profile.codec : CHIAKI_CODEC_H264, connect_info.video_profile.max_fps);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		free(session);
@@ -789,7 +789,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	// NIXANI v36: [7..15] performance stats for the status overlay (older callers only read the first 7)
-	jlong results[27] = { 0 };
+	jlong results[33] = { 0 };
 	if(session)
 	{
 		ChiakiSession *s = &session->session;
@@ -833,6 +833,12 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 		results[15] = (jlong)android_chiaki_audio_output_buffered_tenths_ms(session->audio_output);
 		results[4] = (jlong)__atomic_load_n(&session->video_decoder.frames_submitted, __ATOMIC_RELAXED);
 		results[5] = (jlong)__atomic_load_n(&session->video_decoder.frames_decoded, __ATOMIC_RELAXED);
+		results[27] = (jlong)__atomic_load_n(&session->video_decoder.frames_surface_released, __ATOMIC_RELAXED);
+		results[28] = (jlong)__atomic_load_n(&session->video_decoder.release_stutters, __ATOMIC_RELAXED);
+		results[29] = (jlong)__atomic_load_n(&session->video_decoder.release_gap_max_us, __ATOMIC_RELAXED);
+		results[30] = (jlong)__atomic_load_n(&session->video_decoder.release_low1_millifps, __ATOMIC_RELAXED);
+		results[31] = (jlong)__atomic_load_n(&session->video_decoder.pipeline_max_us, __ATOMIC_RELAXED);
+		results[32] = (jlong)__atomic_load_n(&session->video_decoder.release_failures, __ATOMIC_RELAXED);
 		results[21] = (jlong)__atomic_load_n(&session->video_decoder.input_rejected, __ATOMIC_RELAXED);
 		results[22] = (jlong)__atomic_load_n(&session->video_decoder.lat_dropped_total, __ATOMIC_RELAXED);
 		results[6] = (jlong)(s->stream_connection.congestion_control.packet_loss * 10000.0);
@@ -843,9 +849,9 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	}
 	if(session)
 		results[16] = (jlong)__atomic_load_n(&session->session.stream_connection.nixani_target_bitrate, __ATOMIC_RELAXED) / 1000;
-	jlongArray ret = (*env)->NewLongArray(env, 27);
+	jlongArray ret = (*env)->NewLongArray(env, 33);
 	if(ret)
-		(*env)->SetLongArrayRegion(env, ret, 0, 27, results);
+		(*env)->SetLongArrayRegion(env, ret, 0, 33, results);
 	return ret;
 }
 

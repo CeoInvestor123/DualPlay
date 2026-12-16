@@ -44,6 +44,8 @@ class StreamQualityMonitor(
 	private var cleanSegmentSamples = 0
 	private var previousConsoleTarget = 0L
 	private var previousAckAt = 0L
+	private val csvStartMs = SystemClock.elapsedRealtime()
+	private var previousReleaseCount: Long? = null
 	@Volatile var advisoryKbps: Int? = null
 		private set
 
@@ -82,9 +84,16 @@ class StreamQualityMonitor(
 		val now = StreamStatsSample(
 			timeMs = SystemClock.elapsedRealtime(), rttUs = if(newAck) raw[0] else 0L, videoBytes = raw[1], framesAssembled = raw[2], framesLost = networkLost,
 			framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6],
-				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19))
+				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19),
+				decoderRejectsTotal = raw.getOrNull(21), lateRenderDropsTotal = raw.getOrNull(22), releaseFailuresTotal = raw.getOrNull(32))
 		val prior = prev
 		val rates = StreamStatsMath.rates(prior, now)
+		val releaseCount = raw.getOrNull(27)
+		val oldRelease = previousReleaseCount
+		val releaseFps = if(releaseCount != null && oldRelease != null && prior != null && now.timeMs > prior.timeMs && releaseCount >= oldRelease)
+			(releaseCount - oldRelease) * 1000.0 / (now.timeMs - prior.timeMs) else null
+		previousReleaseCount = releaseCount
+		if(raw.size >= 33) log(PerformanceCsv.prefix + PerformanceCsv.row(now.timeMs - csvStartMs, rates, releaseFps, raw, networkLost))
 		prev = now
 		acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs)
 		ticks++
@@ -131,7 +140,7 @@ class StreamQualityMonitor(
 		val newFecBurst = previousFecValue != null && fecNow > previousFecValue && now.timeMs - lastFecPenaltyMs >= 3000
 		if(newFecBurst) lastFecPenaltyMs = now.timeMs
 		val estimate = if(prior != null && rates.bitrateKbps != null && link != null && old != null && link.networkHandle == old.networkHandle && link.family == old.family)
-			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs)
+			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16))
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
 		if(classKey != null && link != null && handoverSamples > 0 && prior != null && old?.networkHandle == link.networkHandle && old?.family == link.family) {
@@ -153,7 +162,7 @@ class StreamQualityMonitor(
 		lastExtra = " ACK observations=" + (raw.getOrNull(25) ?: 0L) + ", session max ACK RTT=" + (raw.getOrNull(26)?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f ms", it / 1000.0) } ?: "unavailable") + ", new control ACK RTT=" + (rates.rttMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ", startup RTT=" + (raw.getOrNull(23)?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f ms", it / 1000.0) } ?: "unavailable") + ", network=" + (link?.label ?: "unknown") + ", cellular downstream link hint=" +
 			(link?.takeIf { it.transport == AutoTransport.CELLULAR }?.linkMbps?.let { "$it Mbps" } ?: "unknown") + ", console target_bitrate=" + (if(consoleTarget > 0) "$consoleTarget kbps" else "unknown") + ", fec recovered " + (if(raw.size > 7) raw[7] else 0) + " / failed " + (if(raw.size > 8) raw[8] else 0) +
 			", keyframe requests " + idrRequests + ", recovery skips " + recoverySkipped + ", decoder input rejects " + decoderRejected + ", late render drops " + renderDropped + ", video demand=" +
-			(if(rates.bitrateKbps == null) "unknown" else if(rates.lossPercent < 0.5 && rates.bitrateKbps < requestedKbps * 0.7) "low payload (scene or console limited; capacity unproven)" else "active or impaired")
+			(if(rates.bitrateKbps == null) "unknown" else if(rates.lossPercent < 0.5 && consoleTarget > 0 && consoleTarget < requestedKbps * 0.7) "console target below launch request; capacity unproven" else if(rates.lossPercent < 0.5 && rates.bitrateKbps < requestedKbps * 0.7) "low payload (scene or console limited; capacity unproven)" else "active or impaired")
 		if(ticks % 5 == 0)
 			log("Bitrate: live sample: launch request " + requestedKbps + " kbps, advisory safe rate " + (advisoryKbps?.let { "$it kbps" } ?: "off (manual)") + ", received " +
 				(rates.bitrateKbps?.toInt()?.let { "$it kbps" } ?: "unknown") + ", interval loss " +
