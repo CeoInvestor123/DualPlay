@@ -856,7 +856,7 @@ class StreamActivity : AppCompatActivity()
                 controllerCardState = if(status.connected && status.transport == "Unknown" && feedbackTransport != null)
                     status.copy(transport = feedbackTransport) else status
             } } },
-		{ viewModel.input.windowInputActive }) }
+		{ viewModel.input.windowInputActive }, { viewModel.input.inputRoute() != "game" }) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
 	/**
@@ -1863,6 +1863,7 @@ class StreamActivity : AppCompatActivity()
 			}
 			if(!inPip)
 				runCatching {
+					edgeMonitor.start() // no-op while running; restart a failed monitor
 					viewModel.input.watchdogTick()
 					if(!windowHasFocusNow && viewModel.input.hidChangedWithin(1000))
 						regainFocus("controller is used while the stream window has no focus")

@@ -69,4 +69,22 @@ class InputWatchdogTest
 		for(t in listOf(7000L, 7050L, 7100L)) w.onHidChanged(t, true)
 		assertEquals(InputWatchdog.Change.STARTED, w.tick(7500))
 	}
+
+	@Test fun heldControlOrMissedReleaseUsesFreshMismatch() {
+		val w = InputWatchdog(); w.reset(0)
+		for(t in 600L..1000L step 100L) w.onHidSnapshot(t, true)
+		assertEquals(InputWatchdog.Change.STARTED, w.tick(1000))
+		assertEquals(InputWatchdog.Change.STOPPED, w.onRealEvent(1100))
+	}
+
+	@Test fun staleReportAndIdleNeverTriggerMismatchRecovery() {
+		val w = InputWatchdog(); w.reset(0)
+		w.onHidSnapshot(700, true)
+		assertEquals(InputWatchdog.Change.NONE, w.tick(1500))
+		for(t in 1600L..2000L step 100L) w.onHidSnapshot(t, true)
+		w.invalidateHid()
+		assertEquals(InputWatchdog.Change.NONE, w.tick(2000))
+		for(t in 2100L..2500L step 100L) w.onHidSnapshot(t, false)
+		assertEquals(InputWatchdog.Change.NONE, w.tick(2500))
+	}
 }

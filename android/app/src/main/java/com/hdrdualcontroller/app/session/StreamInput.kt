@@ -174,21 +174,39 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(state != null)
 		{
 			controllerSeen = true
+			val now = android.os.SystemClock.elapsedRealtime()
+			lastHidSnapshotAt = now
+			// Compare only gamepad buttons/axes; PS and touchpad can be routed
+			// through separate Android paths. Wide tolerance ignores stick noise.
+			val buttons = (keyControllerState.buttons or motionControllerState.buttons) and
+				(ControllerState.BUTTON_PS or ControllerState.BUTTON_TOUCHPAD).inv()
+			val hidButtons = state.buttons and (ControllerState.BUTTON_PS or ControllerState.BUTTON_TOUCHPAD).inv()
+			val m = motionControllerState
+			val mismatch = buttons != hidButtons ||
+				kotlin.math.abs(state.leftX.toInt() - m.leftX.toInt()) > 8000 ||
+				kotlin.math.abs(state.leftY.toInt() - m.leftY.toInt()) > 8000 ||
+				kotlin.math.abs(state.rightX.toInt() - m.rightX.toInt()) > 8000 ||
+				kotlin.math.abs(state.rightY.toInt() - m.rightY.toInt()) > 8000 ||
+				kotlin.math.abs(state.l2State.toInt() - maxOf(m.l2State.toInt(), keyControllerState.l2State.toInt())) > 48 ||
+				kotlin.math.abs(state.r2State.toInt() - maxOf(m.r2State.toInt(), keyControllerState.r2State.toInt())) > 48
+			synchronized(watchdog) { watchdog.onHidSnapshot(now, mismatch && !gameInputSuppressed && !autoPaused) }
 			val key = listOf<Any>(state.buttons, state.l2State, state.r2State, state.leftX, state.leftY, state.rightX, state.rightY)
 			if(key != lastHidKey)
 			{
 				if(state.buttons != 0U && state.buttons != (lastHidKey?.get(0) as? UInt ?: 0U))
 					onControllerButton?.invoke()
 				lastHidKey = key
-				val now = android.os.SystemClock.elapsedRealtime()
 				lastHidChangeAt = now
 				val inUse = state.buttons != 0U || state.l2State.toInt() != 0 || state.r2State.toInt() != 0 ||
 					!InputWatchdog.centred(state.leftX.toInt(), state.leftY.toInt(), state.rightX.toInt(), state.rightY.toInt())
 				synchronized(watchdog) { watchdog.onHidChanged(now, inUse) }
-			}
+			} else return // heartbeat only; no duplicate gameplay submission
 		}
-		else
+		else {
 			lastHidKey = null
+			lastHidSnapshotAt = 0L
+			synchronized(watchdog) { watchdog.invalidateHid() }
+		}
 		applyHidFeed()
 	}
 
@@ -201,6 +219,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		controllerStateUpdated()
 	}
 
+	@Volatile private var lastHidSnapshotAt = 0L
 	@Volatile private var hidLatest: ControllerState? = null
 	@Volatile private var lastHidKey: List<Any>? = null
 	@Volatile private var lastHidChangeAt = 0L
@@ -230,6 +249,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(!wanted) pipRouting.setWindowActive(false)
 		// Discard the launcher/dialog's cached physical state rather than replaying it into the game.
 		hidLatest = null
+		lastHidSnapshotAt = 0L
 		hidState = null
 		lastHidKey = null
 		lastHidChangeAt = 0L
@@ -338,7 +358,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	{
 		if(!pipRouting.allowsGameplay) return
 		// NIXANI v39: while auto-pause holds the stream the pad is meant to be idle / held back: never trip, and stop feeding from the HID report
-		if(autoPaused)
+		if(autoPaused || gameInputSuppressed)
 		{
 			if(synchronized(watchdog) { watchdog.feeding })
 			{
@@ -350,6 +370,15 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			return
 		}
 		val now = android.os.SystemClock.elapsedRealtime()
+		if(lastHidSnapshotAt == 0L || now - lastHidSnapshotAt > 350L) {
+			synchronized(watchdog) { watchdog.invalidateHid() }
+			if(hidLatest != null) {
+				hidLatest = null
+				lastHidKey = null
+				applyHidFeed()
+			}
+			return
+		}
 		val (change, quiet) = synchronized(watchdog) { Pair(watchdog.tick(now), watchdog.quietFor(now)) }
 		if(change == InputWatchdog.Change.STARTED)
 		{
@@ -779,6 +808,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		synchronized(hatByDevice) { hatByDevice.clear() }
 		polledBits = 0
 		hidLatest = null
+		lastHidSnapshotAt = 0L
 		lastHidKey = null
 		hidState = null
 		onHidTouchpad(null)
@@ -928,7 +958,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
 			rawPhysical().l2State + "/" + rawPhysical().r2State + " buttons=0x" + Integer.toHexString(rawPhysical().buttons.toInt()) +
 			" polled=0x" + Integer.toHexString(polledBits) + " | ownership=" + inputRoute() + ", routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +
-			", HID bridge=" + pipRouting.feedHid + ", HID report cached=" + (hidLatest != null) + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
+			", HID bridge=" + pipRouting.feedHid + ", HID report cached=" + (hidLatest != null) + ", HID report age ms=" +
+				(if(lastHidSnapshotAt == 0L) "unavailable" else (android.os.SystemClock.elapsedRealtime() - lastHidSnapshotAt).toString()) + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
 			(if(synchronized(watchdog) { watchdog.feeding }) " (HID watchdog: game fed from the HID report, events lost)" else ""))
 		diagMotion = m; diagKeys = k; diagSent = s; diagSuppressed = sup
 	}

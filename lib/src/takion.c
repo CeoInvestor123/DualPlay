@@ -2,6 +2,7 @@
 
 #include "chiaki/feedback.h"
 #include <chiaki/takion.h>
+#include <chiaki/takionack.h>
 #include <chiaki/congestioncontrol.h>
 #include <chiaki/reorderdeadline.h>
 #include <chiaki/random.h>
@@ -770,7 +771,7 @@ static ChiakiErrorCode takion_send_feedback_packet(ChiakiTakion *takion, uint8_t
 	if(err != CHIAKI_ERR_SUCCESS)
 		goto beach;
 
-	chiaki_takion_send_raw(takion, buf, buf_size);
+	err = chiaki_takion_send_raw(takion, buf, buf_size);
 
 beach:
 	chiaki_mutex_unlock(&takion->gkcrypt_local_mutex);
@@ -1453,15 +1454,24 @@ static void takion_handle_packet_message_data(ChiakiTakion *takion, uint8_t *pac
 	entry->channel = ntohs(*((chiaki_unaligned_uint16_t *)(payload + 4)));
 	ChiakiSeqNum32 seq_num = ntohl(*((chiaki_unaligned_uint32_t *)(payload + 0)));
 
+	// A retransmitted already-delivered DATA usually means our ACK was lost.
+	// Re-ACK the last contiguous sequence, never replay the payload or ACK a gap.
+	if(chiaki_seq_num_32_lt(seq_num, (ChiakiSeqNum32)takion->data_queue.begin))
+	{
+		chiaki_takion_send_message_data_ack(takion, (uint32_t)takion->data_queue.begin - 1u);
+		free(entry->packet_buf);
+		free(entry);
+		return;
+	}
 	chiaki_reorder_queue_push(&takion->data_queue, seq_num, entry);
 	takion_flush_data_queue(takion);
 }
 
 static void takion_handle_packet_message_data_ack(ChiakiTakion *takion, uint8_t flags, uint8_t *buf, size_t buf_size)
 {
-	if(buf_size != 0xc)
+	if(!chiaki_takion_ack_valid(buf, buf_size))
 	{
-		CHIAKI_LOGE(takion->log, "Takion received data ack with size %zx != %#x", buf_size, 0xc);
+		CHIAKI_LOGW(takion->log, "Takion received malformed data ACK (size %zu)", buf_size);
 		return;
 	}
 
@@ -1469,15 +1479,6 @@ static void takion_handle_packet_message_data_ack(ChiakiTakion *takion, uint8_t 
 	uint32_t a_rwnd = ntohl(*((chiaki_unaligned_uint32_t *)(buf + 4)));
 	uint16_t gap_ack_blocks_count = ntohs(*((chiaki_unaligned_uint16_t *)(buf + 8)));
 	uint16_t dup_tsns_count = ntohs(*((chiaki_unaligned_uint16_t *)(buf + 0xa)));
-
-	if(buf_size != gap_ack_blocks_count * 4 + 0xc)
-	{
-		CHIAKI_LOGW(takion->log, "Takion received data ack with invalid gap_ack_blocks_count");
-		return;
-	}
-
-	if(dup_tsns_count != 0)
-		CHIAKI_LOGW(takion->log, "Takion received data ack with nonzero dup_tsns_count %#x", dup_tsns_count);
 
 	CHIAKI_LOGV(takion->log, "Takion received data ack with cumulative_seq_num = %#x, a_rwnd = %#x, gap_ack_blocks_count = %#x, dup_tsns_count = %#x",
 			cumulative_seq_num, a_rwnd, gap_ack_blocks_count, dup_tsns_count);

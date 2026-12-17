@@ -16,6 +16,8 @@ class InputWatchdog(private val staleMs: Long = STALE_MS, private val confirmMs:
 	private var lastReal = 0L
 	private var firstChange = 0L
 	private var changes = 0
+	private var mismatchSince: Long? = null
+	private var lastMismatch = 0L
 
 	enum class Change { NONE, STARTED, STOPPED }
 
@@ -26,6 +28,8 @@ class InputWatchdog(private val staleMs: Long = STALE_MS, private val confirmMs:
 		lastReal = now
 		firstChange = 0L
 		changes = 0
+		mismatchSince = null
+		lastMismatch = 0L
 	}
 
 	/** Milliseconds since the last joystick or key event ([now] - last). */
@@ -37,6 +41,7 @@ class InputWatchdog(private val staleMs: Long = STALE_MS, private val confirmMs:
 		lastReal = now
 		firstChange = 0L
 		changes = 0
+		mismatchSince = null
 		if(feeding)
 		{
 			feeding = false
@@ -59,11 +64,29 @@ class InputWatchdog(private val staleMs: Long = STALE_MS, private val confirmMs:
 		changes++
 	}
 
+	/** Fresh snapshots can confirm a held control or missed release even when the
+	 * HID values stop changing. Never infer a failure just from an idle pad. */
+	fun onHidSnapshot(now: Long, mismatch: Boolean) {
+		if(!mismatch || now - lastReal < 600L) {
+			mismatchSince = null
+			return
+		}
+		if(mismatchSince == null || now - lastMismatch > 300L) mismatchSince = now
+		lastMismatch = now
+	}
+
+	fun invalidateHid() {
+		mismatchSince = null
+		firstChange = 0
+		changes = 0
+	}
+
 	/** Called every few hundred ms. Returns STARTED once when the events are judged lost. */
 	fun tick(now: Long): Change
 	{
-		if(feeding || changes < minChanges || now - lastReal <= staleMs || now - firstChange < confirmMs)
-			return Change.NONE
+		val confirmedMismatch = mismatchSince?.let { now - it >= 300L && now - lastMismatch <= 300L } == true
+		val confirmedChanges = changes >= minChanges && now - lastReal > staleMs && now - firstChange >= confirmMs
+		if(feeding || (!confirmedMismatch && !confirmedChanges)) return Change.NONE
 		feeding = true
 		return Change.STARTED
 	}

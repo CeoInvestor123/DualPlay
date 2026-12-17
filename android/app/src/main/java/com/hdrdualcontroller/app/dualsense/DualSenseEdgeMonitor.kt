@@ -42,7 +42,8 @@ class DualSenseEdgeMonitor(
 	 */
 	private val onTouchpad: ((DualSenseEdge.TouchpadState?) -> Unit)? = null,
 	private val onStatus: ((DualSenseCardMonitor.State) -> Unit)? = null,
-	private val interactivePolling: () -> Boolean = { true })
+	private val interactivePolling: () -> Boolean = { true },
+	private val recoveringInput: () -> Boolean = { true })
 {
 	private val appContext = context.applicationContext
 	@Volatile private var running = false
@@ -108,9 +109,11 @@ class DualSenseEdgeMonitor(
 		var deliveredGeneration = -1
 		var lastStateKey: List<Any>? = null
 		var stateEmitted = false
+		var lastStateAt = 0L
+		var lastTouchKey: List<Any>? = null
 		fun clearState() { if(stateEmitted) { stateEmitted = false; lastStateKey = null; onState?.invoke(null) } }
 		var touchEmitted = false
-		fun clearTouch() { if(touchEmitted) { touchEmitted = false; onTouchpad?.invoke(null) } }
+		fun clearTouch() { lastTouchKey = null; if(touchEmitted) { touchEmitted = false; onTouchpad?.invoke(null) } }
 		try
 		{
 			while(current(id))
@@ -234,7 +237,7 @@ class DualSenseEdgeMonitor(
 				{
 					cachedBt = null; btCheckedAt = 0L
 					failures++
-					if(failures % 10 == 0) {
+					if(failures % 4 == 0) {
 						log("DualSense Edge: " + failures + " failed reads (" + transport + "); renewing HID transport")
 						reader?.close(); reader = null; cachedBt = null; btCheckedAt = 0L
 						usbConnection?.close(); usbConnection = null
@@ -242,7 +245,7 @@ class DualSenseEdgeMonitor(
 					if(lastBits != 0) { lastBits = 0; onButtons(0) }
 					clearState()
 					clearTouch()
-					sleep(if(failures >= 10) 3000 else 100)
+					sleep(if(failures >= 12) 1000 else 100)
 					continue
 				}
 				failures = 0
@@ -269,10 +272,11 @@ class DualSenseEdgeMonitor(
 						if(st != null)
 						{
 							val key = listOf<Any>(st.buttons, st.l2State, st.r2State, st.leftX, st.leftY, st.rightX, st.rightY)
-							if(forceSnapshot || key != lastStateKey)
+							if(forceSnapshot || key != lastStateKey || started - lastStateAt >= 100L)
 							{
 								if(!current(id) || requestGeneration != refreshGeneration.get()) continue
 								lastStateKey = key
+								lastStateAt = started
 								stateEmitted = true
 								onState.invoke(st)
 							}
@@ -287,8 +291,14 @@ class DualSenseEdgeMonitor(
 					val tp = DualSenseEdge.parseTouchpad(report, if(transport == "USB") DualSenseEdge.REPORT_USB else DualSenseEdge.REPORT_BT)
 					if(tp != null)
 					{
-						touchEmitted = true
-						onTouchpad.invoke(tp)
+						val touchKey = listOf<Any>(tp.click) + tp.points.flatMap {
+							if(it.down) listOf(it.down, it.id, it.x, it.y) else listOf(false)
+						}
+						if(forceSnapshot || touchKey != lastTouchKey) {
+							lastTouchKey = touchKey
+							touchEmitted = true
+							onTouchpad.invoke(tp)
+						}
 					}
 				}
 				if(!current(id) || requestGeneration != refreshGeneration.get()) continue
@@ -307,7 +317,7 @@ class DualSenseEdgeMonitor(
 				deliveredGeneration = requestGeneration
 				val elapsed = SystemClock.elapsedRealtime() - started
 				if(requestGeneration == refreshGeneration.get())
-					sleep(HidPollCadence.delayMs(elapsed, interactivePolling()))
+					sleep(HidPollCadence.delayMs(elapsed, interactivePolling(), recoveringInput()))
 			}
 		}
 		finally

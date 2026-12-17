@@ -12,8 +12,8 @@
 #define FEEDBACK_HISTORY_RESEND_EVENT_COUNT 0x4
 
 static void *feedback_sender_thread_func(void *user);
-static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *state);
-static void feedback_sender_send_history_packet(ChiakiFeedbackSender *feedback_sender, const uint8_t *buf, size_t buf_size);
+static ChiakiErrorCode feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *state);
+static ChiakiErrorCode feedback_sender_send_history_packet(ChiakiFeedbackSender *feedback_sender, const uint8_t *buf, size_t buf_size);
 static void feedback_sender_flush_history_locked(ChiakiFeedbackSender *feedback_sender);
 static void feedback_sender_record_history(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *state_prev, const ChiakiControllerState *state_now);
 
@@ -144,7 +144,7 @@ static bool controller_state_equals_for_feedback_state(ChiakiControllerState *a,
 	return true;
 }
 
-static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *state)
+static ChiakiErrorCode feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *state)
 {
 	ChiakiFeedbackState feedback_state;
 	feedback_state.left_x = state->left_x;
@@ -166,13 +166,17 @@ static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, co
 	ChiakiErrorCode err = chiaki_takion_send_feedback_state(feedback_sender->takion, feedback_sender->state_seq_num++, &feedback_state);
 	if(err != CHIAKI_ERR_SUCCESS)
 		CHIAKI_LOGE(feedback_sender->log, "FeedbackSender failed to send Feedback State");
+	return err;
 }
 
-static void feedback_sender_send_history_packet(ChiakiFeedbackSender *feedback_sender, const uint8_t *buf, size_t buf_size)
+static ChiakiErrorCode feedback_sender_send_history_packet(ChiakiFeedbackSender *feedback_sender, const uint8_t *buf, size_t buf_size)
 {
 	//CHIAKI_LOGD(feedback_sender->log, "Feedback History:");
 	//chiaki_log_hexdump(feedback_sender->log, CHIAKI_LOG_DEBUG, buf, buf_size);
-	chiaki_takion_send_feedback_history(feedback_sender->takion, feedback_sender->history_seq_num++, (uint8_t *)buf, buf_size);
+	ChiakiErrorCode err = chiaki_takion_send_feedback_history(feedback_sender->takion, feedback_sender->history_seq_num++, (uint8_t *)buf, buf_size);
+	if(err != CHIAKI_ERR_SUCCESS)
+		CHIAKI_LOGE(feedback_sender->log, "FeedbackSender failed to send Feedback History");
+	return err;
 }
 
 static void feedback_sender_flush_history_locked(ChiakiFeedbackSender *feedback_sender)
@@ -375,11 +379,8 @@ static void *feedback_sender_thread_func(void *user)
 			feedback_sender->lat_pending_since_us = 0;
 		chiaki_mutex_unlock(&feedback_sender->state_mutex);
 
-		if(send_feedback_state)
-			feedback_sender_send_state(feedback_sender, &state_now);
-
-		if(send_feedback_history)
-			feedback_sender_send_history_packet(feedback_sender, history_buf, history_buf_size);
+		bool state_sent = send_feedback_state && feedback_sender_send_state(feedback_sender, &state_now) == CHIAKI_ERR_SUCCESS;
+		bool history_sent = send_feedback_history && feedback_sender_send_history_packet(feedback_sender, history_buf, history_buf_size) == CHIAKI_ERR_SUCCESS;
 
 		err = chiaki_mutex_lock(&feedback_sender->state_mutex);
 		if(err != CHIAKI_ERR_SUCCESS)
@@ -387,7 +388,7 @@ static void *feedback_sender_thread_func(void *user)
 		{
 			// NIXANI: Latency: time from the change arriving to the packet having been sent; report every 5 s
 			uint64_t now_us = chiaki_time_now_monotonic_us();
-			if(lat_pending_us)
+			if(lat_pending_us && (state_sent || history_sent))
 			{
 				uint64_t d = now_us - lat_pending_us;
 				feedback_sender->lat_sends++;
@@ -418,7 +419,11 @@ static void *feedback_sender_thread_func(void *user)
 		}
 		if(send_feedback_state)
 		{
-			feedback_sender->controller_state_prev = state_now;
+			if(state_sent)
+				feedback_sender->controller_state_prev = state_now;
+			else
+				// Retry the latest state on the normal paced worker, not the stale snapshot.
+				feedback_sender->controller_state_changed = true;
 			last_feedback_state_ms = chiaki_time_now_monotonic_ms();
 		}
 	}

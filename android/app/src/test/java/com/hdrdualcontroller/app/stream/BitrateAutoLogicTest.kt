@@ -299,4 +299,12 @@ class BitrateAutoLogicTest
         repeat(6) { assertEquals(5200, live.update(0.0, 0.0, false, 600.0, 24.0, 6000)) }
         assertEquals(5700, live.update(0.0, 0.0, false, 600.0, 24.0, 6000))
     }
+
+    @Test fun beta16MissingPreviouslyHealthyAckHoldsAdvisoryProbe() {
+        val live = LivePathEstimate(8000)
+        assertEquals(5200, live.update(5.0, 0.0, false, 5000.0, 30.0))
+        repeat(12) { assertEquals(5200, live.update(0.0, 0.0, false, 31.0, null, 3128)) }
+        repeat(4) { assertEquals(5200, live.update(0.0, 0.0, false, 5000.0, 30.0, 6000)) }
+        assertEquals(5720, live.update(0.0, 0.0, false, 5000.0, 30.0, 6000))
+    }
 }

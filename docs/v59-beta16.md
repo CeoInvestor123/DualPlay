@@ -1,0 +1,20 @@
+# First Sin v59 Beta 16 — input and control transport stabilization
+
+Base: Beta 15 e24fc1598a9d24db1fcb4f4377f8922106b82816, successful signed Actions run 50171067164. Application ID and existing signing verification are unchanged. Version code 606.
+
+## Reproduction and evidence
+User confirmed video kept moving while the Bluetooth DualSense stopped responding. In the 56-second away-via-Wi-Fi session, Android sample rate fell from ~52 Hz to ~14.5 Hz and maximum sample interval reached 900 ms. This measures Android event delivery, not controller hardware polling rate. Game window focus remained active until exit; controller submissions continued. Fresh control ACK RTT was unavailable for several final intervals; repeated Takion retransmissions, an unexpected hexadecimal ACK size 0x10 (16 bytes), and 25-try expiration were logged. The payload of that specific ACK was not captured, so its validity is unknown. No proof that ACK losses caused the controller issue. Feedback UDP sends are not console input acknowledgements. HD haptics reported no output failures; Bluetooth report reads averaged 38 ms, so contention remains plausible but unproven.
+
+## Changes
+- Detect sustained mismatches between fresh HID snapshots and Android events even when values stop changing (held button/stick or missed release). Ignore small axis differences, idle controls, stale snapshots, PS/touchpad routing, PiP/non-game ownership and suppressed input. Restore Android routing on meaningful events as before. Do not replay an old report into a new focus epoch.
+- HID report heartbeat with unchanged game state/touchpad deduplication, modest reduced polling pressure when Android routing is healthy, full-speed polling during recovery, shorter failure recovery and foreground restart of failed monitor. HD haptics, extra buttons, lightbar, mic, and custom profiles remain enabled.
+- Validate variable-length DATA ACKs with gap/duplicate entries; only apply the cumulative sequence, never acknowledge a missing gap from selective blocks. Re-ACK already-delivered DATA without redelivering payloads. Expiration removes exactly one packet, not a cumulative ACK; no synthetic RTT.
+- Propagate actual UDP feedback send errors and retry latest analog state on the paced feedback worker; history failures are logged. No guarantee that the console received a successful socket send.
+- Hold advisory rate growth when previously healthy ACK telemetry disappears; genuine congestion still reduces it and fresh ACKs permit recovery. The console-reported encoder target remains separate; no unverified live encoder command.
+- Keep audio target decay from reducing the safety margin while actual queue depth is materially below the target. 165 cumulative underflow callbacks were reported; this change is conservative and is not a measured end-to-end latency improvement.
+- Decoder stayed close to 60 FPS and had no decoder rejects, one late render drop, and 18 release gaps. Retain existing bounded stale-picture replacement and frame pacing pending hardware validation rather than introduce an unrelated frame-drop policy. Existing native pacing regression tests are retained.
+
+## Validation
+Host native regression suite passed with address/undefined behavior sanitizers and leak detection disabled locally (sandbox limitation); added extended ACK and isolated retry-expiry tests. C syntax checks passed for the modified native transport files. Android unit tests for watchdog, pacing and bitrate are wired into the existing signed APK workflow. Hardware reproduction remains required.
+
+Suggested device tests: 5–10 min away connection on home Wi-Fi; normal DualSense and Edge movement/buttons/touchpad/haptics; controller event starvation and reconnect; release a held stick/button; PiP entry/return; home screen music toggle; local Wi-Fi and away over cellular; export logs after a recurrence. Compare fresh report age, control ACK RTT, socket feedback failures, audio underflows and release gaps. Do not change PIN authentication.

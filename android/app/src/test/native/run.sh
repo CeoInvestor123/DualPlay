@@ -35,3 +35,10 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$SRC" "$HERE/video_pacing_test.c" -o "$OUT
 
 gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/recovery_policy_test.c" -o "$OUT/recovery_policy_test"
 "$OUT/recovery_policy_test"
+
+gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/takion_ack_test.c" -o "$OUT/takion_ack_test"
+"$OUT/takion_ack_test"
+
+gcc -g -O1 -Wall -Wextra -Wno-unused-parameter -I"$LIB/include" "$HERE/takion_send_expiry_test.c" \
+  "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" -o "$OUT/takion_send_expiry_test" -lpthread
+"$OUT/takion_send_expiry_test"

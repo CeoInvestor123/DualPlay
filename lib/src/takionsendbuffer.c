@@ -271,13 +271,12 @@ static void takion_send_buffer_resend(ChiakiTakionSendBuffer *send_buffer)
 			if(packet->tries >= TAKION_DATA_RESEND_TRIES_MAX)
 			{
 				CHIAKI_LOGI(send_buffer->log, "Hit max retries of %d tries... giving up on packet with seqnum %#llx", TAKION_DATA_RESEND_TRIES_MAX, (unsigned long long)packet->seq_num);
-				ChiakiSeqNum32 ack_seq_nums[TAKION_SEND_BUFFER_SIZE];
-				size_t ack_seq_nums_count;
-				chiaki_mutex_unlock(&send_buffer->mutex);
-				chiaki_takion_send_buffer_ack(send_buffer, packet->seq_num, ack_seq_nums, &ack_seq_nums_count);
-				chiaki_mutex_lock(&send_buffer->mutex);
-				if(i > 0)
-					i-= 1;
+				// Expiry is NOT a cumulative ACK. Remove only this packet under
+				// the existing mutex; other outstanding packets still need recovery.
+				free(packet->buf);
+				memmove(packet, packet + 1, (send_buffer->packets_count - i - 1) * sizeof(*packet));
+				send_buffer->packets_count--;
+				i--; // unsigned wrap at zero deliberately revisits index zero
 				continue;
 			}
 			CHIAKI_LOGI(send_buffer->log, "Takion Send Buffer re-sending packet with seqnum %#llx, tries: %llu", (unsigned long long)packet->seq_num, (unsigned long long)packet->tries);
