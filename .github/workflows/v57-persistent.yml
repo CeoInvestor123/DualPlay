@@ -1,4 +1,4 @@
-name: DualPlay v57 persistent signing
+name: DualPlay v57.2 persistent signing
 on:
   push:
     branches: [v57-test]
@@ -82,33 +82,33 @@ jobs:
           KEY_PASSWORD: ${{ secrets.DUALPLAY_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest --tests 'com.hdrdualcontroller.app.stream.BitrateAutoLogicTest' --tests 'com.hdrdualcontroller.app.stream.StreamStatsMathTest' --tests 'com.hdrdualcontroller.app.stream.PerformanceCsvTest' --tests 'com.hdrdualcontroller.app.common.LogRedactorTest' --tests 'com.hdrdualcontroller.app.input.SystemInputTest' --no-daemon --stacktrace -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-      - name: Verify APK
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --tests 'com.hdrdualcontroller.app.stream.BitrateAutoLogicTest' --tests 'com.hdrdualcontroller.app.stream.StreamStatsMathTest' --tests 'com.hdrdualcontroller.app.stream.PerformanceCsvTest' --tests 'com.hdrdualcontroller.app.common.LogRedactorTest' --tests 'com.hdrdualcontroller.app.input.SystemInputTest' --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+      - name: Verify Universal APK
         env:
           EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
         run: |
-          set -euo pipefail
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
-          test -f "$apk"
-          "$tools/apksigner" verify --verbose --print-certs "$apk"
-          "$tools/zipalign" -c -P 16 -v 4 "$apk"
-          "$tools/aapt" dump badging "$apk" | tee /tmp/apk-badging.txt
-          grep -F "package: name='com.hdrdualcontroller.app.v48test'" /tmp/apk-badging.txt
-          grep -F "versionCode='571'" /tmp/apk-badging.txt
-          grep -F "versionName='57.1-Test'" /tmp/apk-badging.txt
-          grep -F "application-label:'DualPlay v57.1 Test'" /tmp/apk-badging.txt
-          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F 'android.intent.category.LEANBACK_LAUNCHER'
-          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libchiaki-jni.so'
-          unzip -Z1 "$apk" | grep -Fx 'lib/armeabi-v7a/libchiaki-jni.so'
-          expected=$(printf '%s' "$EXPECTED_CERT" | tr -d '[:space:]:')
-          test -n "$expected"
-          "$tools/apksigner" verify --print-certs "$apk" | grep -Fi "certificate SHA-256 digest: $expected"
-          mkdir -p verified
-          cp "$apk" verified/DualPlay-v57.1-Test.apk
-          sha256sum verified/DualPlay-v57.1-Test.apk
+          bash android/ci/verify-v57.2-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/Universal/DualPlay-v57.2-Universal-Test.apk arm64-v8a armeabi-v7a
+      - name: Build ARM64 phone fallback APK
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.DUALPLAY_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DUALPLAY_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.DUALPLAY_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace -PdualplayArm64Only=true -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+      - name: Verify ARM64 APK
+        env:
+          EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
+        run: |
+          bash android/ci/verify-v57.2-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/ARM64/DualPlay-v57.2-ARM64-Test.apk arm64-v8a
       - uses: actions/upload-artifact@v4
         with:
-          name: DualPlay-v57.1-Verified
-          path: verified/DualPlay-v57.1-Test.apk
+          name: DualPlay-v57.2-Universal-Verified
+          path: verified/Universal/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DualPlay-v57.2-ARM64-Verified
+          path: verified/ARM64/
           if-no-files-found: error

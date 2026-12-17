@@ -28,10 +28,14 @@ android {
         applicationId "com.hdrdualcontroller.app.v48test"
         minSdk 31
         targetSdk 35
-        versionCode 571
-        versionName "57.1-Test" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
+        versionCode 572
+        versionName "57.2-Test" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
         ndk {
-            abiFilters "arm64-v8a", "armeabi-v7a"
+            // Phone-only fallback restores the v56 ABI set without removing TV support.
+            abiFilters "arm64-v8a"
+            if (!project.hasProperty("dualplayArm64Only")) {
+                abiFilters "armeabi-v7a"
+            }
         }
         externalNativeBuild {
             cmake {
@@ -91,7 +95,7 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', 'DualPlay v57.1 Test'
+            resValue 'string', 'app_name', 'DualPlay v57.2 Test'
         }
         release {
             minifyEnabled true
