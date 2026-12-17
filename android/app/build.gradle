@@ -91,7 +91,7 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', 'First Sin v59 Beta 17'
+            resValue 'string', 'app_name', 'First Sin v59 Beta 18'
         }
         release {
             minifyEnabled true
