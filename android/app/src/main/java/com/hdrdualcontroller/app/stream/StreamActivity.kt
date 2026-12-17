@@ -663,6 +663,11 @@ class StreamActivity : AppCompatActivity()
 	{
 		if(!pipHid || pipFocusRecoveryPending) return
 		pipHid = false
+		if(viewModel.session.state.value is StreamStateLoginPinRequest) {
+			viewModel.input.hidAlways = false
+			updateMonitor()
+			return
+		}
 		pipFocusRecoveryPending = true
 		pipFocusAttempts = 0
 		panelOpen = false
@@ -1022,7 +1027,8 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.log("resumed (stream kept running: " + (if(viewModel.session.session != null) "yes" else "no, reconnecting") + ", " + displayDescription() + ")")
 		uiVisibilityHandler.removeCallbacks(inputDiagRunnable)
 		uiVisibilityHandler.postDelayed(inputDiagRunnable, INPUT_DIAG_MS)
-		micEnabled = false // la sesión arranca con el micrófono silenciado
+		if(viewModel.session.session == null)
+			micEnabled = false // only a new session starts muted; preserve the existing mic state across PiP
 		applyControlsOpacity()
 		hideSystemUI()
 		viewModel.session.resume()
