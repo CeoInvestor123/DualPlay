@@ -504,12 +504,15 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit,
 		for(line in lines)
 			Text(line, color = Color.White, fontSize = textSize)
         var timing by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
+        var submissionRate by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())) }
         LaunchedEffect(Unit) {
             while(true) {
+                submissionRate = com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())
                 timing = com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
                 kotlinx.coroutines.delay(1000)
             }
         }
+        Text(String.format(java.util.Locale.US, "Pad submissions: %.1f/s", submissionRate), color = Color.White, fontSize = textSize)
         val rate = timing.rateHz
         val jitter = timing.jitterMs
         if(rate != null && jitter != null) {
