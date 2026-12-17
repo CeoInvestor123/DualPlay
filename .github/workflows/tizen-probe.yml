@@ -17,6 +17,6 @@ jobs:
         run: python3 tizen/package_probe.py
       - uses: actions/upload-artifact@v4
         with:
-          name: FirstSin-Tizen-v0.2.2-UNSIGNED
-          path: tizen/dist/FirstSin-Tizen-v0.2.2-UNSIGNED.wgt
+          name: FirstSin-Tizen-v0.3.0-UNSIGNED
+          path: tizen/dist/FirstSin-Tizen-v0.3.0-UNSIGNED.wgt
           if-no-files-found: error
