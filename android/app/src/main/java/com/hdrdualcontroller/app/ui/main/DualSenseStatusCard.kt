@@ -24,6 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import com.hdrdualcontroller.app.dualsense.liveControllerTiming
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +83,13 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 {
 	var diagnosticsOpen by remember { mutableStateOf(false) }
 	if(diagnosticsOpen) {
+        var timing by remember { mutableStateOf(liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
+        LaunchedEffect(Unit) {
+            while(true) {
+                timing = liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
+                delay(1000)
+            }
+        }
 		AlertDialog(onDismissRequest = { diagnosticsOpen = false },
 			title = { Text("Controller diagnostics") },
 			text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -87,7 +97,18 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 				Text("Connection: " + (if(state.source == DualSenseCardMonitor.Source.BT_REPORT) "Bluetooth" else "Unknown"))
 				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable"))
 				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown"))
-				listOf("Report rate", "Maximum interval", "New samples", "Updates sent", "Interval jitter", "Report to sent", "Rate health").forEach { Text("$it: Unavailable") }
+				Text("Raw report rate: Unavailable")
+                Text("Android sample rate: " + (timing.rateHz?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
+                Text("Maximum sample interval: " + (timing.maxIntervalMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
+                Text("Samples in window: " + timing.samples)
+                Text("Sample jitter: " + (timing.jitterMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
+                Text("Updates sent: Unavailable")
+                Text("Report to sent: Unavailable")
+                Text("Rate health: Unavailable")
+                TextButton(onClick = {
+                    liveControllerTiming.reset()
+                    timing = liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
+                }) { Text("Reset measurements") }
 			} }, confirmButton = { TextButton(onClick = { diagnosticsOpen = false }) { Text(stringResource(android.R.string.ok)) } })
 	}
 	val subtitle = when
