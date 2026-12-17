@@ -174,13 +174,15 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 			horizontalArrangement = Arrangement.spacedBy(6.dp)
 		) {
 			Image(
-				painter = painterResource(R.drawable.controller_status_dualsense_white),
+				painter = painterResource(when {
+                    state.edge && colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK -> R.drawable.controller_status_edge_black
+                    state.edge -> R.drawable.controller_status_edge_white
+                    colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK -> R.drawable.controller_status_standard_black
+                    else -> R.drawable.controller_status_standard_white
+                }),
 				contentDescription = stringResource(R.string.dualsense_card_icon_description),
 				contentScale = ContentScale.Fit,
-				colorFilter = if(colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK)
-                    androidx.compose.ui.graphics.ColorFilter.tint(Color(0xFF45454D), androidx.compose.ui.graphics.BlendMode.Modulate)
-                    else null,
-                modifier = Modifier.width(68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
+				modifier = Modifier.width(68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
 			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
 			Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
 				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
