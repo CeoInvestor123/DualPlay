@@ -40,7 +40,7 @@ object BitrateAuto
         java.security.MessageDigest.getInstance("SHA-256").digest(duid.lowercase(java.util.Locale.ROOT).toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 255) }
     fun scopeFromClassKey(key: String?): String? = key?.takeIf { it.startsWith("away:console:") }
-        ?.split(':')?.take(3)?.joinToString(":")
+        ?.split(':')?.drop(1)?.take(2)?.joinToString(":")
     fun awayHistoryKey(family: String, scope: String?) = "away:" + (scope?.let { "$it:" } ?: "") + family
 	private const val LEARNED_MAX_AGE_MS = 24L * 60 * 60 * 1000
 	private const val UPLOAD_EVIDENCE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
