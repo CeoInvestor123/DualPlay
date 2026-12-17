@@ -503,6 +503,31 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit,
 		}
 		for(line in lines)
 			Text(line, color = Color.White, fontSize = textSize)
+        var timing by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
+        LaunchedEffect(Unit) {
+            while(true) {
+                timing = com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
+                kotlinx.coroutines.delay(1000)
+            }
+        }
+        val rate = timing.rateHz
+        val jitter = timing.jitterMs
+        if(rate != null && jitter != null) {
+            Text(String.format(java.util.Locale.US, "Pad samples: %.0f Hz · %.2f ms jitter", rate, jitter), color = Color.White, fontSize = textSize)
+            if(size != 0) {
+                val gap = timing.maxIntervalMs
+                if(gap != null) {
+                    val mean = 1000.0 / rate
+                    val health = when {
+                        timing.samples < 30 -> "Insufficient samples"
+                        jitter / mean > 0.75 || gap / mean > 8.0 -> "Irregular"
+                        jitter / mean > 0.25 || gap / mean > 3.0 -> "Variable"
+                        else -> "Consistent"
+                    }
+                    Text(String.format(java.util.Locale.US, "Pad max gap: %.2f ms · %s", gap, health), color = Color.White, fontSize = textSize)
+                }
+            }
+        }
 	}
 }
 
