@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- DUALPLAY: paleta azul PlayStation. Debe coincidir con ui/theme/Theme.kt (DualPlayColors). -->
+<!-- First Sin OLED palette; Compose theme requires matching colors. -->
 <resources>
-    <color name="primary">#0A0E17</color>
-    <color name="primary_dark">#070A11</color>
-    <color name="accent">#5CAEFF</color>
+    <color name="primary">#09090B</color>
+    <color name="primary_dark">#050507</color>
+    <color name="accent">#8B5CF6</color>
 
     <color name="stream_text">@android:color/white</color>
     <color name="stream_background">@android:color/black</color>
@@ -12,8 +12,8 @@
     <color name="floating_action_button_speed_dial_background">#fafafa</color>
     <color name="floating_action_button_speed_dial_tint">#333333</color>
 
-    <color name="control_primary">#4D8CCBFF</color>
-    <color name="control_pressed">#CC5CAEFF</color>
+    <color name="control_primary">#4DA78BFA</color>
+    <color name="control_pressed">#CC8B5CF6</color>
 
     <color name="item_delete_background">#B71C1C</color>
 </resources>
