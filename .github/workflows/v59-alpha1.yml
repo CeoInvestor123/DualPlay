@@ -87,7 +87,7 @@ jobs:
         env:
           EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
         run: |
-          bash android/ci/verify-v58.1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/First-Sin-v59-Alpha1.apk arm64-v8a armeabi-v7a
+          bash android/ci/verify-v59-alpha1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/First-Sin-v59-Alpha1.apk arm64-v8a armeabi-v7a
       - uses: actions/upload-artifact@v4
         with:
           name: First-Sin-v59-Alpha1-Verified
