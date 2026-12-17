@@ -68,6 +68,8 @@ class DualSenseEdgeMonitor(
 		thread?.interrupt()
 		thread = null
 		onButtons(0)
+		onState?.invoke(null)
+		onTouchpad?.invoke(null)
 	}
 
 	private fun current(id: Int) = running && runId == id
@@ -171,6 +173,7 @@ class DualSenseEdgeMonitor(
 					}
 				}
 				val took = SystemClock.elapsedRealtime() - started
+				if(!current(id)) break // a stopped poll may return after the replacement monitor starts
 
 				// Reuse the existing HID report rather than starting a second reader.
 				if(onStatus != null && (lastStatusAt == 0L || started - lastStatusAt >= 1000L)) {
@@ -263,9 +266,13 @@ class DualSenseEdgeMonitor(
 		}
 		finally
 		{
-			if(stateEmitted) runCatching { onState?.invoke(null) }
-			if(touchEmitted) runCatching { onTouchpad?.invoke(null) }
-			if(lastBits != 0) onButtons(0)
+			// A superseded poller must not neutralize a newer poller's report.
+			if(current(id))
+			{
+				if(stateEmitted) runCatching { onState?.invoke(null) }
+				if(touchEmitted) runCatching { onTouchpad?.invoke(null) }
+				if(lastBits != 0) onButtons(0)
+			}
 			runCatching { reader?.close() }
 			runCatching { usbConnection?.close() }
 		}
