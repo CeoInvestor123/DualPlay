@@ -11,6 +11,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor
+import com.hdrdualcontroller.app.ui.main.DualSenseStatusCard
+import com.hdrdualcontroller.app.ui.main.DualSenseCardHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalConfiguration
@@ -119,6 +124,7 @@ fun StreamOverlay(
 	pip: StreamPipInfo? = null, // NIXANI v34: picture-in-picture button
 	autoPause: StreamAutoPauseInfo? = null, // NIXANI v37: Paused screen
 	lightbar: StreamLightbarInfo? = null, // NIXANI lightbar
+	controllerStatus: DualSenseCardMonitor.State = DualSenseCardMonitor.State(),
 )
 {
 	Box(Modifier.fillMaxSize())
@@ -156,7 +162,7 @@ fun StreamOverlay(
 			ConnectingScreen(consoleName, onCancel = onQuit)
 
 		if(panelOpen)
-			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit, status = status, mapping = mapping, pip = pip, lightbar = lightbar)
+			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus)
 
 		// NIXANI v29: the button mapping opens over the stream (the stream keeps running underneath).
 		if(mapping != null && mapping.visible && state is StreamStateConnected)
@@ -225,7 +231,7 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit)
 }
 
 @Composable
-private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null)
+private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null, controllerStatus: DualSenseCardMonitor.State)
 {
 	// Toque fuera del panel = cerrar.
 	Box(
@@ -267,12 +273,16 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 				if(landscape)
 					Row(horizontalArrangement = Arrangement.spacedBy(32.dp))
 					{
-						Column(Modifier.weight(1f)) { PanelToggles(options) }
+						Column(Modifier.weight(1f)) {
+							PanelToggles(options)
+							DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight))
+						}
 						Column(Modifier.weight(1f)) { PanelPicture(options, onQuit, status, mapping, pip, lightbar) }
 					}
 				else
 				{
 					PanelToggles(options)
+					DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight))
 					PanelPicture(options, onQuit, status, mapping, pip, lightbar)
 				}
 			}
@@ -288,6 +298,7 @@ private fun PanelToggles(options: StreamOptions)
 	SwitchRow(stringResource(R.string.stream_microphone), options.microphone, options.onMicrophone)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null)
 {
@@ -295,7 +306,7 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		stringResource(R.string.stream_display_mode),
 		style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
 		modifier = Modifier.padding(top = 8.dp))
-	Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp))
+	FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp))
 	{
 		DisplayModeChip(TransformMode.FIT, R.string.stream_display_fit, options)
 		DisplayModeChip(TransformMode.ZOOM, R.string.stream_display_zoom, options)
@@ -312,7 +323,7 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 	}
 	// NIXANI: STATUS button, next to the picture size choices; the status panel stays after the stream panel closes.
 	if(status != null || mapping != null || pip != null || lightbar != null)
-		Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+		FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
 			if(status != null)
 				FilterChip(
 					selected = status.visible,

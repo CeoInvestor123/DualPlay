@@ -63,6 +63,7 @@ import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.common.ext.viewModelFactory
 import com.hdrdualcontroller.app.databinding.ActivityStreamBinding
 import com.hdrdualcontroller.app.dualsense.DualSenseEdgeMonitor
+import com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor
 import com.hdrdualcontroller.app.lib.Codec
 import com.hdrdualcontroller.app.lib.ConnectInfo
 import com.hdrdualcontroller.app.session.*
@@ -100,6 +101,7 @@ class StreamActivity : AppCompatActivity()
 
 	// Estado del overlay en Compose.
 	private var panelOpen by mutableStateOf(false)
+	private var controllerCardState by mutableStateOf(DualSenseCardMonitor.State())
 	private var physicalMicPressed = false
 	private var micEnabled by mutableStateOf(false)
 	private var displayMode by mutableStateOf(TransformMode.FIT)
@@ -297,6 +299,7 @@ class StreamActivity : AppCompatActivity()
 						onChanged = { _, _, what -> viewModel.input.profileChanged(what) }),
 					pip = if(pipAllowed()) StreamPipInfo(onEnter = { enterPip() }) else null,
 					autoPause = autoPauseInfo,
+					controllerStatus = controllerCardState,
 					lightbar = StreamLightbarInfo(
 						visible = lightbarOpen,
 						onOpen = { lightbarOpen = true; panelOpen = false },
@@ -556,7 +559,10 @@ class StreamActivity : AppCompatActivity()
 	{
 		// NIXANI v37: also always while the stream is on screen (or in PiP): the DualSense touchpad is read from the HID report
 		val want = resumedNow || pipHid || callHold
-		if(want) edgeMonitor.start() else edgeMonitor.stop()
+		if(want) edgeMonitor.start() else {
+			edgeMonitor.stop()
+			controllerCardState = DualSenseCardMonitor.State()
+		}
 	}
 
 	// ---- picture-in-picture ----
@@ -680,7 +686,8 @@ class StreamActivity : AppCompatActivity()
 				setMicrophone(!micEnabled)
 			physicalMicPressed = pressed
 		}
-	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) }) }
+	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
+		{ status -> runOnUiThread { if(resumedNow || pipHid || callHold) controllerCardState = status } }) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
 	/**

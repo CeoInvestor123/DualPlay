@@ -10,6 +10,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.os.SystemClock
+import android.os.BatteryManager
 import android.view.InputDevice
 import com.hdrdualcontroller.app.lib.ControllerState
 
@@ -38,7 +39,8 @@ class DualSenseEdgeMonitor(
 	 * NIXANI v37: the touchpad (click + touch points) of every usable report, and null when the controller goes away or reads fail.
 	 * Delivered on the poller thread. Reading the report is what makes the touchpad work even when Android treats it as a mouse.
 	 */
-	private val onTouchpad: ((DualSenseEdge.TouchpadState?) -> Unit)? = null)
+	private val onTouchpad: ((DualSenseEdge.TouchpadState?) -> Unit)? = null,
+	private val onStatus: ((DualSenseCardMonitor.State) -> Unit)? = null)
 {
 	private val appContext = context.applicationContext
 	@Volatile private var running = false
@@ -83,6 +85,14 @@ class DualSenseEdgeMonitor(
 		val latencies = ArrayList<Long>()
 		var latencyLogged = false
 		var detected: String? = null
+		var lastStatus: DualSenseCardMonitor.State? = null
+		var lastStatusAt = 0L
+		fun publishStatus(value: DualSenseCardMonitor.State) {
+			if(current(id) && value != lastStatus) {
+				lastStatus = value
+				onStatus?.invoke(value)
+			}
+		}
 		var lastStateKey: List<Any>? = null
 		var stateEmitted = false
 		fun clearState() { if(stateEmitted) { stateEmitted = false; lastStateKey = null; onState?.invoke(null) } }
@@ -95,6 +105,8 @@ class DualSenseEdgeMonitor(
 				val device = findEdge()
 				if(device == null)
 				{
+					publishStatus(DualSenseCardMonitor.State())
+					lastStatusAt = 0L
 					if(detected != null)
 					{
 						log("DualSense Edge: disconnected")
@@ -159,6 +171,26 @@ class DualSenseEdgeMonitor(
 					}
 				}
 				val took = SystemClock.elapsedRealtime() - started
+
+				// Reuse the existing HID report rather than starting a second reader.
+				if(onStatus != null && (lastStatusAt == 0L || started - lastStatusAt >= 1000L)) {
+					lastStatusAt = started
+					val parsed = if(transport == "Bluetooth")
+						DualSenseStatusParser.parse(report, DualSenseStatusParser.REPORT_BT) else null
+					val isEdge = DualSenseEdge.isEdge(device.vendorId, device.productId, device.name)
+					if(parsed != null) {
+						publishStatus(DualSenseCardMonitor.State(true, device.name, parsed.batteryPercent,
+							parsed.charging, parsed.headphonesPlugged, DualSenseCardMonitor.Source.BT_REPORT, isEdge))
+					} else {
+						val battery = runCatching { device.batteryState }.getOrNull()
+						val percent = battery?.takeIf { it.isPresent }?.capacity
+							?.takeIf { it.isFinite() && it in 0f..1f }?.let { Math.round(it * 100f) }
+						val charging = battery?.status == BatteryManager.BATTERY_STATUS_CHARGING ||
+							battery?.status == BatteryManager.BATTERY_STATUS_FULL
+						publishStatus(DualSenseCardMonitor.State(true, device.name, percent, charging,
+							null, DualSenseCardMonitor.Source.ANDROID_BATTERY, isEdge))
+					}
+				}
 
 				val bits = DualSenseEdge.parse(report, if(transport == "USB") DualSenseEdge.REPORT_USB else DualSenseEdge.REPORT_BT)
 				if(bits == null)
