@@ -1840,7 +1840,7 @@ class StreamActivity : AppCompatActivity()
 		val controller = viewModel.input.isControllerKey(event)
 		if(controller && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE))
 			lastControllerBackAt = SystemClock.elapsedRealtime()
-		if(viewModel.input.dispatchKeyEvent(event))
+		if(if(controller) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.dispatchKeyEvent(event) } else viewModel.input.dispatchKeyEvent(event))
 			return true
 		if(controller)
 		{
@@ -1895,7 +1895,7 @@ class StreamActivity : AppCompatActivity()
 				controllerTiming.record(event.getHistoricalEventTime(i) * 1_000_000L)
 			controllerTiming.record(event.eventTime * 1_000_000L)
 		}
-		return (::viewModel.isInitialized && viewModel.input.onGenericMotionEvent(event)) || super.dispatchGenericMotionEvent(event)
+		return (::viewModel.isInitialized && (if(event.isFromSource(InputDevice.SOURCE_JOYSTICK)) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.onGenericMotionEvent(event) } else viewModel.input.onGenericMotionEvent(event))) || super.dispatchGenericMotionEvent(event)
 	}
 	override fun onGenericMotionEvent(event: MotionEvent) = viewModel.input.onGenericMotionEvent(event) || super.onGenericMotionEvent(event)
 }
