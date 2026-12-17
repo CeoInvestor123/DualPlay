@@ -1878,7 +1878,7 @@ class StreamActivity : AppCompatActivity()
 	 * them (they arrive as a pointer MOVE at about (0,0)) and the activity's fallback below never ran: buttons (dispatchKeyEvent) kept
 	 * working while movement was dead. Touch and touchpad events are not joystick class and are untouched.
 	 */
-	private val controllerTiming = com.hdrdualcontroller.app.dualsense.ControllerTimingWindow()
+	private val controllerTiming = com.hdrdualcontroller.app.dualsense.liveControllerTiming
 	private var timingDeviceId: Int? = null
 
 	// Observe Android joystick samples only; these are not raw HID reports.
