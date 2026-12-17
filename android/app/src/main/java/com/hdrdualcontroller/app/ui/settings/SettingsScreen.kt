@@ -123,6 +123,13 @@ fun SettingsScreen(
 	var codec by remember { mutableStateOf(prefs.codec) }
 	var bitrate by remember { mutableStateOf(prefs.bitrate) }
 	var qualityPriority by remember { mutableStateOf(prefs.bitrateQualityPriority) }
+	var showPerformancePreset by remember { mutableStateOf(false) }
+	val performancePreset = when {
+		lowLatency && qualityPriority -> R.string.performance_preset_custom
+		lowLatency -> R.string.performance_preset_latency
+		qualityPriority -> R.string.performance_preset_quality
+		else -> R.string.performance_preset_balanced
+	}
 	var awayLearnedReset by remember { mutableStateOf(0) } // NIXANI v39: bumped by the reset button so the summary is read again
 	val awayLearned = remember(awayLearnedReset) {
 		val family = runCatching { com.hdrdualcontroller.app.stream.BitrateAuto.readLink(context).family }.getOrNull()
@@ -168,6 +175,9 @@ fun SettingsScreen(
 		Column(Modifier.padding(padding).verticalScroll(rememberScrollState()))
 		{
 			Section(R.string.settings_section_video)
+			ClickItem(R.drawable.ic_fps, R.string.performance_preset_title, stringResource(performancePreset)) {
+				showPerformancePreset = true
+			}
 			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title)) { showResolution = true }
 			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title)) { showFps = true }
 			ClickItem(
@@ -348,6 +358,18 @@ fun SettingsScreen(
 		}
 	}
 
+	if(showPerformancePreset)
+		ChoiceDialog(
+			R.string.performance_preset_title,
+			listOf(R.string.performance_preset_latency, R.string.performance_preset_balanced, R.string.performance_preset_quality),
+			performancePreset, { stringResource(it) }, { showPerformancePreset = false }) { selected ->
+			// Change only these two explicit tuning switches. Preserve resolution, FPS,
+			// codec, bitrate (including manual settings), home upload cap and controller preferences.
+			lowLatency = selected == R.string.performance_preset_latency
+			qualityPriority = selected == R.string.performance_preset_quality
+			prefs.lowLatency = lowLatency
+			prefs.bitrateQualityPriority = qualityPriority
+		}
 	if(showResolution)
 		ChoiceDialog(
 			R.string.preferences_resolution_title, Preferences.resolutionAll.toList(), resolution,
