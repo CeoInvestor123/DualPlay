@@ -108,8 +108,10 @@ object BitrateAuto
 	@Synchronized
 	private fun readRadio(context: Context): String {
 		beginRadioObservation(context)
-		val display = observer?.info
-		val type = runCatching { observedManager?.dataNetworkType }.getOrNull()?.takeIf { it != TelephonyManager.NETWORK_TYPE_UNKNOWN } ?: display?.networkType
+		val reportedDisplay = observer?.info
+		val type = runCatching { observedManager?.dataNetworkType }.getOrNull()?.takeIf { it != TelephonyManager.NETWORK_TYPE_UNKNOWN } ?: reportedDisplay?.networkType
+		// Do not label LTE using stale display info from a different base radio.
+		val display = reportedDisplay?.takeIf { it.networkType == type }
 		return when {
 			type == TelephonyManager.NETWORK_TYPE_NR -> "5G NR"
 			type == TelephonyManager.NETWORK_TYPE_LTE && (display?.overrideNetworkType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA ||
@@ -128,7 +130,9 @@ object BitrateAuto
 			AutoTransport.UNKNOWN -> "Unknown"
 		}
 		val family get() = when {
-			transport != AutoTransport.CELLULAR -> BitrateAuto.awayType(transport)
+			transport == AutoTransport.WIFI -> "wifi"
+			transport == AutoTransport.ETHERNET -> "ethernet"
+			transport == AutoTransport.UNKNOWN -> "unknown"
 			radio == "5G NR" -> "mobile-nr"
 			radio == "5G NSA" -> "mobile-nsa"
 			radio == "4G LTE" -> "mobile-lte"

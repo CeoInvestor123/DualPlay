@@ -390,7 +390,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	stage_fill(ao);
 	uint64_t now_us = chiaki_time_now_monotonic_us();
 	double fill_ms = fill_ms_of(ao, channels, rate);
-	if(low && now_us - ao->last_underflow_us >= 10000000 && now_us - ao->last_target_decay_us >= 10000000)
+	if(low && audio_latency_can_decay(fill_ms, ao->target_ms, now_us - ao->last_underflow_us, now_us - ao->last_target_decay_us))
 	{
 		ao->target_ms = audio_latency_target_after_stability(ao->target_ms);
 		ao->last_target_decay_us = now_us;

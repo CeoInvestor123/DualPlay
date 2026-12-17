@@ -7,9 +7,12 @@ class PerformanceCsvTest {
     @Test fun numericRowsOnlyAndMissingValuesStayBlank() {
         val rates = StreamRates(28000.0, 60.0, 59.0, 0.0, 1.0, 0.0, null)
         val raw = LongArray(33).also { it[29] = 51000; it[30] = 20000 }
-        val row = PerformanceCsv.row(1000, rates, 58.0, raw, 0)
+        val row = PerformanceCsv.row(1000, rates, 58.0, raw, 0, 3, 1, true, 4200)
         val fields = row.split(',')
-        assertEquals(19, fields.size)
+        assertEquals(23, fields.size)
+        assertEquals(listOf("3", "1", "1", "4200"), fields.takeLast(4))
+        val old = fields.take(19).joinToString(",")
+        assertEquals(listOf(old + ",,,,"), PerformanceCsv.extract(sequenceOf("PerfCSV: " + old)).toList())
         assertEquals("", fields[3])
         assertEquals("58.000", fields[5])
         assertEquals("51.000", fields[9])

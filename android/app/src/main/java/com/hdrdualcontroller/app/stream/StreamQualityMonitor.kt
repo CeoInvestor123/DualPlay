@@ -35,6 +35,7 @@ class StreamQualityMonitor(
 	private var segmentFecLast = 0L
 	private var networkChanged = false
 	private var handoverSamples = 0
+	private val handover = HandoverWindow()
 	private val livePath = LivePathEstimate(requestedKbps)
 	private var previousFec: Long? = null
 	private var lastFecPenaltyMs = -10000L
@@ -93,23 +94,24 @@ class StreamQualityMonitor(
 		val releaseFps = if(releaseCount != null && oldRelease != null && prior != null && now.timeMs > prior.timeMs && releaseCount >= oldRelease)
 			(releaseCount - oldRelease) * 1000.0 / (now.timeMs - prior.timeMs) else null
 		previousReleaseCount = releaseCount
-		if(raw.size >= 33) log(PerformanceCsv.prefix + PerformanceCsv.row(now.timeMs - csvStartMs, rates, releaseFps, raw, networkLost))
 		prev = now
 		acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs)
 		ticks++
 		val link = runCatching { BitrateAuto.readLink(context) }.getOrNull()
 		val old = previousLink
 		val fecNow = raw.getOrNull(8) ?: 0L
-		if(link?.networkHandle != old?.networkHandle || link?.family != old?.family) {
+		val changed = link?.networkHandle != old?.networkHandle || link?.family != old?.family
+		if(changed) {
+			handover.changed(now.timeMs)
 			networkChanged = true
 			handoverSamples = 5
-			if(old != null) {
-				saveCellularSegment(old.family)
-				log("Network: handover " + old.label + " -> " + (link?.label ?: "unknown") +
-					"; reassessing live loss/throughput; console receives native congestion feedback, launch request unchanged")
-			}
+			if(old != null) saveCellularSegment(old.family)
+			log("Network: handover #" + handover.generation + " at " + (now.timeMs - csvStartMs) + " ms: " +
+				(old?.label ?: "unknown") + " -> " + (link?.label ?: "unknown") +
+				"; reassessing live loss/throughput; console receives native congestion feedback, launch request unchanged")
 			segment = null
 			cleanSegmentSamples = 0
+			previousFec = fecNow
 			val learned = if(away && classKey != null && link != null && link.family in setOf("mobile-lte", "mobile-nsa", "mobile-nr", "wifi"))
 				runCatching { BitrateAuto.loadLearned(context, link.family) }.getOrNull() else null
 			val cap = link?.takeIf { it.transport == AutoTransport.CELLULAR }?.let {
@@ -121,8 +123,13 @@ class StreamQualityMonitor(
 			log("Bitrate: new path advisory baseline " + livePath.estimateKbps + " kbps; learned=" + (learned ?: "none"))
 			previousLink = link
 		}
-		// Baseline on a new path: never assign the interval spanning handover to either radio.
-		if(segment == null) {
+		val known = link != null && link.transport != AutoTransport.UNKNOWN
+		val settling = handover.settling(now.timeMs, !changed && known, rates.lossPercent, rates.lostFps ?: 0.0, rates.bitrateKbps)
+		// Do not train either radio on mixed-path or immediate recovery intervals.
+		if(settling || !known) {
+			segment = null
+			cleanSegmentSamples = 0
+		} else if(segment == null) {
 			segment = SessionQualityAccumulator(requestedKbps, now.timeMs)
 			segmentFecStart = fecNow
 			segmentFecLast = fecNow
@@ -137,12 +144,19 @@ class StreamQualityMonitor(
 		// IDR requests also arise from local codec pressure. They are not capacity evidence.
 		val previousFecValue = previousFec
 		previousFec = fecNow
-		val newFecBurst = previousFecValue != null && fecNow > previousFecValue && now.timeMs - lastFecPenaltyMs >= 3000
+		val newFecBurst = !settling && previousFecValue != null && fecNow > previousFecValue && now.timeMs - lastFecPenaltyMs >= 3000
 		if(newFecBurst) lastFecPenaltyMs = now.timeMs
-		val estimate = if(prior != null && rates.bitrateKbps != null && link != null && old != null && link.networkHandle == old.networkHandle && link.family == old.family)
-			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16))
+		val estimate = if(!changed && prior != null && rates.bitrateKbps != null && link != null && link.transport != AutoTransport.UNKNOWN && old != null && link.networkHandle == old.networkHandle && link.family == old.family)
+			if(settling) {
+				// Permit real congestion to reduce the advisory promptly, but no upward probes until stable.
+				if(rates.lossPercent >= 1.0 || (rates.lostFps ?: 0.0) >= 1.0)
+					livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, false, null, null)
+				else livePath.estimateKbps
+			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16))
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
+		if(raw.size >= 33) log(PerformanceCsv.prefix + PerformanceCsv.row(now.timeMs - csvStartMs, rates, releaseFps, raw, networkLost,
+			HandoverWindow.radioCode(link?.family), handover.generation, settling, advisoryKbps))
 		if(classKey != null && link != null && handoverSamples > 0 && prior != null && old?.networkHandle == link.networkHandle && old?.family == link.family) {
 			handoverSamples--
 			log("Bitrate: handover reassessment: " + link.label + ", measured " + (rates.bitrateKbps?.toInt()?.toString() ?: "unknown") +
@@ -183,6 +197,7 @@ class StreamQualityMonitor(
 		if(!away || classKey == null || family !in setOf("mobile-lte", "mobile-nsa", "mobile-nr")) return
 		val a = segment ?: return
 		val h = a.toHistory()
+		if(h.durationSec >= 10) runCatching { BitrateAuto.store(context, "away:" + family, h) }
 		if(cleanSegmentSamples >= 15) runCatching { BitrateAuto.recordUploadEvidence(context, a.goodP90Kbps) }
 		val failed = (segmentFecLast - segmentFecStart).coerceAtLeast(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 		val previous = runCatching { BitrateAuto.loadLearned(context, family) }.getOrNull()
@@ -227,7 +242,7 @@ class StreamQualityMonitor(
 				return
 			}
 			if(acc.goodPeriods >= 15) runCatching { BitrateAuto.recordUploadEvidence(context, acc.goodP90Kbps) }
-			val learningType: String = awayType ?: return
+			val learningType: String = awayType?.takeUnless { it == "unknown" } ?: return
 			val cleanQuiet = acc.avgLoss < 0.5 && acc.maxLoss < 2.0 && acc.rttMs in 1..99 && acc.goodPeriods >= 45
 			val (next, why) = BitrateAutoLogic.learnAway(requestedKbps, acc.goodP90Kbps, acc.lostPerMin, fecFailedLast.toInt(), verdict, acc.durationSec, cleanQuiet, acc.maxLoss)
 			val previous = runCatching { BitrateAuto.loadLearned(context, learningType) }.getOrNull()

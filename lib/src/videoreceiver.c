@@ -253,16 +253,17 @@ static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *
 	uint64_t now = chiaki_time_now_monotonic_ms();
 	// Retry a missing keyframe with bounded backoff, not every arriving P-frame.
 	bool waiting = chiaki_video_receiver_get_waiting_for_idr(video_receiver);
-	uint64_t cooldown_ms = waiting ? (video_receiver->nixani_idr_wait_retries >= 2 ? 1800 : 500) : 250;
+	uint64_t cooldown_ms = waiting ? (video_receiver->nixani_idr_wait_retries >= 2 ? 1000 : 500) : 250;
 	if(video_receiver->nixani_idr_request_ms && now - video_receiver->nixani_idr_request_ms < cooldown_ms)
 		return false;
+	// Rate-limit failed sends, too: a radio outage must not generate one request per frame.
+	video_receiver->nixani_idr_request_ms = now;
 	ChiakiErrorCode err = stream_connection_send_idr_request(&video_receiver->session->stream_connection);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGW(video_receiver->log, "Quality: IDR request (%s) could not be sent: %s", why, chiaki_error_string(err));
 		return false;
 	}
-	video_receiver->nixani_idr_request_ms = now;
 	if(waiting && video_receiver->nixani_idr_wait_retries < 2)
 		video_receiver->nixani_idr_wait_retries++;
 	else if(!waiting)
