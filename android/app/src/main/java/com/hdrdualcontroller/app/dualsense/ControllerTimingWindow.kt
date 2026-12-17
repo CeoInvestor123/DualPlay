@@ -35,3 +35,21 @@ internal class ControllerTimingWindow {
 
 /** Shared Android event timing, scoped to the active input device by the event producer. */
 internal val liveControllerTiming = ControllerTimingWindow()
+
+/** Counts successful JNI state submissions, not network packets or raw controller reports. */
+internal object ControllerSubmissionRate {
+    private val timestamps = java.util.ArrayDeque<Long>()
+    @Synchronized fun record(nowMs: Long) {
+        timestamps.addLast(nowMs)
+        trim(nowMs)
+        while(timestamps.size > 20000) timestamps.removeFirst()
+    }
+    private fun trim(nowMs: Long) {
+        while(timestamps.isNotEmpty() && nowMs - timestamps.peekFirst() >= 5000L) timestamps.removeFirst()
+    }
+    @Synchronized fun perSecond(nowMs: Long): Double {
+        trim(nowMs)
+        return timestamps.size / 5.0
+    }
+    @Synchronized fun reset() = timestamps.clear()
+}
