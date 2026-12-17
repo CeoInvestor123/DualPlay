@@ -181,7 +181,7 @@ fun MainScreen(
 			Toast.makeText(context, R.string.stream_hdr_unavailable, Toast.LENGTH_LONG).show()
 		// NIXANI: Auto bitrate (Settings > Bitrate): chosen from the link and the previous session on this network; a bitrate
 		// set by hand is used unchanged.
-		profile = com.hdrdualcontroller.app.stream.BitrateAuto.apply(context, profile, away = true)
+		profile = com.hdrdualcontroller.app.stream.BitrateAuto.apply(context, profile, away = true, consoleDuid = console.duid)
 		if(!console.isPS5) // NIXANI v40: PS4 over PSN: H264, 1080p, 60 fps, 15 Mbps
 			profile = Ps4Caps.apply(profile)
 		// registKey/morning are not used for PSN connections (chiaki registers over RUDP), so they stay zero.

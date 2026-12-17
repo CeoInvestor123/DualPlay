@@ -130,11 +130,8 @@ fun SettingsScreen(
 		qualityPriority -> R.string.performance_preset_quality
 		else -> R.string.performance_preset_balanced
 	}
-	var awayLearnedReset by remember { mutableStateOf(0) } // NIXANI v39: bumped by the reset button so the summary is read again
-	val awayLearned = remember(awayLearnedReset) {
-		val family = runCatching { com.hdrdualcontroller.app.stream.BitrateAuto.readLink(context).family }.getOrNull()
-		family?.let { com.hdrdualcontroller.app.stream.BitrateAuto.loadLearned(context, it) }
-	}
+	var lastAutoRequest by remember { mutableStateOf(prefs.bitrateAutoLast) }
+	var showResetBandwidth by remember { mutableStateOf(false) }
 	val bitrateAuto by viewModel.bitrateAuto.observeAsState(prefs.bitrateAuto)
 	var homeUpload by remember { mutableStateOf(prefs.homeUploadText) } // NIXANI v39
 	var showHomeUpload by remember { mutableStateOf(false) }
@@ -174,6 +171,8 @@ fun SettingsScreen(
 	AppScaffold(title = stringResource(R.string.title_settings), onBack = onBack) { padding ->
 		Column(Modifier.padding(padding).verticalScroll(rememberScrollState()))
 		{
+			ClickItem(R.drawable.ic_log, R.string.preferences_logs_title, stringResource(R.string.preferences_logs_summary), onOpenLogs)
+			HorizontalDivider()
 			Section(R.string.settings_section_video)
 			ClickItem(R.drawable.ic_fps, R.string.performance_preset_title, stringResource(performancePreset)) {
 				showPerformancePreset = true
@@ -183,13 +182,13 @@ fun SettingsScreen(
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_bitrate_title,
 				bitrate?.let { stringResource(R.string.preferences_bitrate_manual, it) }
-					?: prefs.bitrateAutoLast.takeIf { it > 0 }?.let { stringResource(R.string.preferences_bitrate_auto_last, it) }
-					?: awayLearned?.let { stringResource(R.string.preferences_bitrate_auto_away_learned, String.format(java.util.Locale.US, "%.1f", it / 1000.0)) }
+					?: lastAutoRequest.takeIf { it > 0 }?.let { stringResource(R.string.preferences_bitrate_auto_last, it) }
 					?: stringResource(R.string.preferences_bitrate_auto_new)
 			) { showBitrate = true }
 			SwitchItem(R.drawable.ic_bitrate, R.string.preferences_bitrate_quality_title, R.string.preferences_bitrate_quality_summary, qualityPriority) {
 				qualityPriority = it; prefs.bitrateQualityPriority = it
 			}
+			ClickItem(R.drawable.ic_bitrate, R.string.first_sin_reset_bandwidth, stringResource(R.string.first_sin_reset_bandwidth_summary)) { showResetBandwidth = true }
 			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title)) { showCodec = true }
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_home_upload_title,
@@ -338,7 +337,6 @@ fun SettingsScreen(
 				SwitchItem(R.drawable.ic_log, R.string.preferences_log_verbose_title, R.string.preferences_log_verbose_summary, logVerbose) {
 					logVerbose = it; prefs.logVerbose = it
 				}
-			ClickItem(R.drawable.ic_log, R.string.preferences_logs_title, stringResource(R.string.preferences_logs_summary), onOpenLogs)
 			ClickItem(R.drawable.ic_export, R.string.preferences_export_settings_title, stringResource(R.string.preferences_export_settings_summary)) {
 				context.findActivity()?.let { exportAndShareAllSettings(it, scope) }
 			}
@@ -358,6 +356,16 @@ fun SettingsScreen(
 		}
 	}
 
+	if(showResetBandwidth)
+		AlertDialog(onDismissRequest = { showResetBandwidth = false },
+			title = { Text(stringResource(R.string.first_sin_reset_bandwidth)) },
+			text = { Text(stringResource(R.string.first_sin_reset_bandwidth_summary)) },
+			confirmButton = { TextButton(onClick = {
+				com.hdrdualcontroller.app.stream.BitrateAuto.resetLearned(context)
+				lastAutoRequest = prefs.bitrateAutoLast
+				showResetBandwidth = false
+			}) { Text(stringResource(R.string.first_sin_reset_confirm)) } },
+			dismissButton = { TextButton(onClick = { showResetBandwidth = false }) { Text(stringResource(R.string.action_cancel)) } })
 	if(showPerformancePreset)
 		ChoiceDialog(
 			R.string.performance_preset_title,

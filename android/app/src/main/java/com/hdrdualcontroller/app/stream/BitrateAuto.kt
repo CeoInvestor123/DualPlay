@@ -33,7 +33,15 @@ object BitrateAuto
 	fun awayType(transport: AutoTransport) = if(transport == AutoTransport.CELLULAR) "mobile" else "wifi"
 
 	// Old mobile-nr mixed NSA/SA samples; do not reuse them as SA evidence.
-	private fun learnedKey(type: String) = "awayLearned|" + (if(type == "mobile-nr") "mobile-nr-v49" else type)
+	private fun learnedKey(type: String, scope: String? = null) = "awayLearned|" +
+        (scope?.let { "$it|" } ?: "") + (if(type == "mobile-nr") "mobile-nr-v49" else type)
+    // Only a local hash is stored; the PSN DUID itself is never logged or exported.
+    fun consoleScope(duid: String): String = "console:" +
+        java.security.MessageDigest.getInstance("SHA-256").digest(duid.lowercase(java.util.Locale.ROOT).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+    fun scopeFromClassKey(key: String?): String? = key?.takeIf { it.startsWith("away:console:") }
+        ?.split(':')?.take(3)?.joinToString(":")
+    fun awayHistoryKey(family: String, scope: String?) = "away:" + (scope?.let { "$it:" } ?: "") + family
 	private const val LEARNED_MAX_AGE_MS = 24L * 60 * 60 * 1000
 	private const val UPLOAD_EVIDENCE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
@@ -51,9 +59,9 @@ object BitrateAuto
 		return prefs.getInt("uploadEvidence", 0).takeIf { it > 0 && age in 0..UPLOAD_EVIDENCE_MAX_AGE_MS }
 	}
 
-	fun loadLearned(context: Context, type: String): Int? {
+	fun loadLearned(context: Context, type: String, scope: String? = null): Int? {
 		val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-		val key = learnedKey(type)
+		val key = learnedKey(type, scope)
 		val value = prefs.getInt(key, 0).takeIf { it > 0 } ?: return null
 		val now = System.currentTimeMillis()
 		val at = prefs.getLong(key + "|at", 0L)
@@ -61,15 +69,16 @@ object BitrateAuto
 		return value.takeIf { at == 0L || now - at in 0..LEARNED_MAX_AGE_MS }
 	}
 
-	fun storeLearned(context: Context, type: String, kbps: Int)
+	fun storeLearned(context: Context, type: String, kbps: Int, scope: String? = null)
 	{
-		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(learnedKey(type), kbps).putLong(learnedKey(type) + "|at", System.currentTimeMillis()).apply()
+		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(learnedKey(type, scope), kbps).putLong(learnedKey(type, scope) + "|at", System.currentTimeMillis()).apply()
 	}
 
 	/** Settings: forget the learned away estimates. */
 	fun resetLearned(context: Context)
 	{
-		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(learnedKey("wifi")).remove(learnedKey("mobile")).remove(learnedKey("mobile-lte")).remove(learnedKey("mobile-nr")).remove(learnedKey("mobile-nsa")).remove("awayLearned|mobile-nr").remove("uploadEvidence").remove("uploadEvidenceAt").apply()
+		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+		Preferences(context).bitrateAutoLast = 0
 	}
 
 	// Android's display-info callback can distinguish LTE-anchored 5G NSA when the OS exposes it.
@@ -162,7 +171,7 @@ object BitrateAuto
 	}
 
 	/** Chooses the bitrate for the session about to start. Manual bitrates (Settings) are used unchanged. */
-	fun apply(context: Context, profile: ConnectVideoProfile, away: Boolean): ConnectVideoProfile
+	fun apply(context: Context, profile: ConnectVideoProfile, away: Boolean, consoleDuid: String? = null): ConnectVideoProfile
 	{
 		val prefs = Preferences(context)
 		val manual = prefs.bitrate
@@ -177,14 +186,16 @@ object BitrateAuto
 		}
 		val link = currentLaunchLink ?: readLink(context)
 		val net = runCatching { NetworkProfile.current(context) }.getOrNull()
-		val classKey = (if(away) "away:" else "local:") + (if(link.transport == AutoTransport.CELLULAR) link.family else (net?.key ?: link.transport.name))
+		val scope = consoleDuid?.takeIf { away && it.isNotBlank() }?.let { consoleScope(it) }
+		val networkKey = if(link.transport == AutoTransport.CELLULAR) link.family else (net?.key ?: link.transport.name)
+		val classKey = if(away) awayHistoryKey(networkKey, scope) else "local:" + networkKey
 		currentClassKey = classKey
 		val history = loadHistory(context, classKey)
 		val upload = prefs.homeUploadMbps
 		val consoleTarget = if(away) loadConsoleTarget(context, classKey) else 0
 		val awayTypeNow = link.family
 		currentAwayType = if(away) awayTypeNow else null
-		val learned = if(away) loadLearned(context, awayTypeNow) else null
+		val learned = if(away) loadLearned(context, awayTypeNow, scope) else null
 		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned, link.family, prefs.bitrateQualityPriority)
 		val decision = BitrateAutoLogic.decide(inputs)
 		prefs.bitrateAutoLast = decision.kbps
@@ -194,7 +205,7 @@ object BitrateAuto
 		lines += "Bitrate: inputs: link=" + link.transport.name.lowercase() + " radio=" + link.radio + " linkSpeed=" + (link.linkMbps ?: -1) + " Mbps rssi=" + (link.rssi ?: 0) + " dBm freq=" + (link.freqMhz ?: 0) +
 			" MHz; history=" + (if(history == null) "none for this network" else ("last " + history.level + " kbps, " + history.durationSec + " s, avg loss " +
 			String.format(java.util.Locale.US, "%.2f", history.avgLossPercent) + "%, " + String.format(java.util.Locale.US, "%.1f", history.lostFramesPerMin) + " lost frames/min, peak " + history.peakMeasuredKbps + " kbps, rtt " + history.rttMs + " ms"))
-		lines += "Bitrate: reason: " + decision.reason
+		lines += "Bitrate: reason: " + decision.reason + (if(scope != null) "; console-specific history" else "")
 		if(away)
 			lines += "Bitrate: home upload speed setting: " + (if(upload == null) "not set (Auto uses path evidence and a conservative startup request)" else String.format(java.util.Locale.US, "%.1f", upload) + " Mbps, 70% = " + (upload * 700.0).toInt() + " kbps cap") +
 				"; console target_bitrate from the previous session: " + (if(consoleTarget > 0) "" + consoleTarget + " kbps" else "unknown") +

@@ -152,7 +152,7 @@ object BitrateAutoLogic
 		// A quiet but continuously delivered clean session is not a capacity test.
 		// Permit a small next-session probe only after 60 s with nonzero good payload,
 		// not during a poor or short radio segment. Launch remains path/upload capped.
-		if((previous == null || previous <= requested) && fecFailed == 0 && maxLoss < 2.0 && h.durationSec >= 60 && h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 && p90 > 0 && p90 < requested * 0.7 && h.rttMs in 1..99)
+		if((previous == null || previous <= requested) && fecFailed == 0 && maxLoss < 2.0 && h.durationSec >= (if(requested <= 4000) 30 else 60) && h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 && p90 > 0 && p90 < requested * 0.7 && h.rttMs in 1..99)
 			return quietProbe(requested)
 		return previous
 	}
@@ -224,6 +224,12 @@ object BitrateAutoLogic
 			next = (requestedKbps * factor).toInt()
 			why = "congested session (" + fmt1(lostPerMin) + " lost frames/min, " + fecFailed + " FEC failures): " + factor + " x requested " + requestedKbps + " = " + next
 		}
+		else if(requestedKbps <= 4000 && cleanQuiet && durationSec >= 30 && maxLoss < 2.0 &&
+            fecFailed == 0 && lostPerMin < 5.0 && p90GoodKbps > 0)
+        {
+            next = quietProbe(requestedKbps)
+            why = "clean low-rate recovery probe; not measured capacity"
+        }
 		else if(durationSec < 45)
 		{
 			next = requestedKbps

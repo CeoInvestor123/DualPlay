@@ -11,12 +11,12 @@ object ControllerPinInput {
         Key('2', "↑", KeyEvent.KEYCODE_DPAD_UP),
         Key('3', "→", KeyEvent.KEYCODE_DPAD_RIGHT),
         Key('4', "↓", KeyEvent.KEYCODE_DPAD_DOWN),
-        Key('5', "□", KeyEvent.KEYCODE_BUTTON_X),
-        Key('6', "△", KeyEvent.KEYCODE_BUTTON_Y),
-        Key('7', "○", KeyEvent.KEYCODE_BUTTON_B),
-        Key('8', "×", KeyEvent.KEYCODE_BUTTON_A),
-        Key('9', "R1", KeyEvent.KEYCODE_BUTTON_R1),
-        Key('0', "L1", KeyEvent.KEYCODE_BUTTON_L1),
+        Key('5', "R1", KeyEvent.KEYCODE_BUTTON_R1),
+        Key('6', "R2", KeyEvent.KEYCODE_BUTTON_R2),
+        Key('7', "L1", KeyEvent.KEYCODE_BUTTON_L1),
+        Key('8', "L2", KeyEvent.KEYCODE_BUTTON_L2),
+        Key('9', "△", KeyEvent.KEYCODE_BUTTON_Y),
+        Key('0', "□", KeyEvent.KEYCODE_BUTTON_X),
     )
     fun digit(code: Int): Char? = keys.firstOrNull { it.code == code }?.digit
     fun isController(eventSource: Int, deviceSources: Int): Boolean =

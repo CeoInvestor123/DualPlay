@@ -73,6 +73,11 @@ fun LogsScreen(onBack: () -> Unit)
 		crash?.let { report ->
 			CrashCard(report, onShare = { shareCrash(context, report) }, onClear = { CrashLogger.clearLast(context); crash = null })
 		}
+		if(logs.isNotEmpty()) {
+			TextButton(onClick = { shareSessionBundle(context, logs.first()) }, modifier = Modifier.fillMaxWidth()) {
+				Text(stringResource(R.string.first_sin_share_latest))
+			}
+		}
 		Box(Modifier.weight(1f).fillMaxWidth())
 		{
 			if(logs.isEmpty())
@@ -196,4 +201,33 @@ private fun sharePerformanceCsv(context: Context, file: LogFile)
 		it.clipData = ClipData.newRawUri("", uri)
 	}
 	context.startActivity(Intent.createChooser(send, "Share performance CSV"))
+}
+
+/** Export only the redacted log and numeric performance CSV, never raw logs/settings. */
+private fun shareSessionBundle(context: Context, file: LogFile) {
+    try {
+        val dir = File(context.cacheDir, "export_settings").also { it.mkdirs() }
+        val redacted = LogRedactor.redactFile(file.file, File(dir, "redacted_${file.filename}"))
+        val uris = arrayListOf(FileProvider.getUriForFile(context, fileProviderAuthority(context), redacted))
+        val rows = file.file.useLines { PerformanceCsv.extract(it).toList() }
+        if(rows.isNotEmpty()) {
+            val csv = File(dir, "performance_${file.filename.removeSuffix(".log")}.csv")
+            csv.bufferedWriter().use { out ->
+                out.appendLine(PerformanceCsv.header)
+                rows.forEach { out.appendLine(it) }
+            }
+            uris.add(FileProvider.getUriForFile(context, fileProviderAuthority(context), csv))
+        } else Toast.makeText(context, context.getString(R.string.first_sin_no_csv), Toast.LENGTH_SHORT).show()
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "text/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            clipData = ClipData.newRawUri("", uris.first()).also { clip ->
+                uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+            }
+        }
+        context.startActivity(Intent.createChooser(send, context.getString(R.string.first_sin_share_latest)))
+    } catch(e: IOException) {
+        Toast.makeText(context, "Could not export session diagnostics", Toast.LENGTH_SHORT).show()
+    }
 }

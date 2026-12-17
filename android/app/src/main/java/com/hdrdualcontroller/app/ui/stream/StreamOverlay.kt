@@ -82,6 +82,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -438,18 +441,20 @@ private fun ErrorDialog(kind: StreamErrorKind, detail: String, onReconnect: (() 
 @Composable
 private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: () -> Unit)
 {
-	var pin by remember(incorrect) { mutableStateOf("") }
+	var pinField by remember(incorrect) { mutableStateOf(TextFieldValue("")) }
+	val pin = pinField.text
+	fun setPin(value: String) { pinField = TextFieldValue(value, selection = TextRange(value.length)) }
 	var submitted by remember(incorrect) { mutableStateOf(false) }
 	val dialogFocus = remember { FocusRequester() }
 	fun append(digit: Char) {
-		if(pin.length < 4) { pin += digit; submitted = false }
+		if(pinField.text.length < 4) { setPin(pinField.text + digit); submitted = false }
 	}
-	fun erase() { pin = pin.dropLast(1); submitted = false }
+	fun erase() { setPin(pinField.text.dropLast(1)); submitted = false }
 	fun submit() {
-		if(pin.length != 4 || submitted) return
+		if(pinField.text.length != 4 || submitted) return
 		submitted = true
-		val enteredPin = pin
-		pin = ""
+		val enteredPin = pinField.text
+		setPin("")
 		onSubmit(enteredPin)
 	}
 	AlertDialog(
@@ -477,8 +482,9 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 			LaunchedEffect(Unit) { runCatching { dialogFocus.requestFocus() } }
 			Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 				OutlinedTextField(
-					value = pin,
-					onValueChange = { pin = it.filter { digit -> digit in '0'..'9' }.take(4); submitted = false },
+					value = pinField,
+					onValueChange = { val filtered = it.text.filter { digit -> digit in '0'..'9' }.take(4); setPin(filtered); submitted = false },
+					textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
 					modifier = Modifier.fillMaxWidth(),
 					singleLine = true,
 					isError = incorrect,
@@ -497,7 +503,9 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 								contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
 							) {
 								Column(horizontalAlignment = Alignment.CenterHorizontally) {
-									Text(key.label, style = MaterialTheme.typography.labelMedium)
+									Box(Modifier.size(30.dp).background(Color.White, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+										Text(key.label, color = Color(0xFF191522), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+									}
 									Text(key.digit.toString(), style = MaterialTheme.typography.titleMedium)
 								}
 							}

@@ -277,4 +277,19 @@ class BitrateAutoLogicTest
         repeat(4) { assertEquals(17500, live.update(0.0, 0.0, false, 16000.0, 2.0)) }
         assertEquals(19250, live.update(0.0, 0.0, false, 16000.0, 2.0))
     }
+    @Test fun beta12ConsoleHistoryUsesIndependentKeys() {
+        val a = BitrateAuto.consoleScope("test-console-a")
+        val b = BitrateAuto.consoleScope("test-console-b")
+        assertTrue(a != b)
+        assertTrue(!a.contains("test-console-a"))
+        assertEquals(a, BitrateAuto.scopeFromClassKey(BitrateAuto.awayHistoryKey("wifi", a)))
+        assertTrue(BitrateAuto.awayHistoryKey("wifi", a) != BitrateAuto.awayHistoryKey("wifi", b))
+    }
+    @Test fun beta12LowRateProbeNeedsCleanEvidence() {
+        assertEquals(4000, BitrateAutoLogic.learnAway(2000, 800, 0.0, 0, AutoVerdict.TOO_SHORT, 32, true, 0.0).first)
+        assertEquals(2000, BitrateAutoLogic.learnAway(2000, 800, 0.0, 0, AutoVerdict.TOO_SHORT, 32, true, 5.0).first)
+        assertEquals(2000, BitrateAutoLogic.learnAway(2000, 800, 25.0, 6, AutoVerdict.BAD, 32, true, 5.0).first)
+        assertEquals(4000, BitrateAutoLogic.learnCellularSegment(2000, 2000, hist(2000, dur = 32, peak = 800), 800, 0))
+    }
+
 }
