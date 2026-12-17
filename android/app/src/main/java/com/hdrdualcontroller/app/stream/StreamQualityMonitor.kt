@@ -156,8 +156,15 @@ class StreamQualityMonitor(
 			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16))
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
-		if(raw.size >= 33) log(PerformanceCsv.prefix + PerformanceCsv.row(now.timeMs - csvStartMs, rates, releaseFps, raw, networkLost,
-			HandoverWindow.radioCode(link?.family), handover.generation, settling, advisoryKbps))
+		if(raw.size >= 33) {
+            val uptime = android.os.SystemClock.uptimeMillis()
+            val pad = com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(uptime * 1_000_000L)
+            val controllerFields = listOf(pad.rateHz, pad.maxIntervalMs, pad.jitterMs, pad.samples.toDouble(),
+                com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(uptime),
+                com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs())
+            log(PerformanceCsv.prefix + PerformanceCsv.row(now.timeMs - csvStartMs, rates, releaseFps, raw, networkLost,
+                HandoverWindow.radioCode(link?.family), handover.generation, settling, advisoryKbps, controllerFields))
+        }
 		if(classKey != null && link != null && handoverSamples > 0 && prior != null && old?.networkHandle == link.networkHandle && old?.family == link.family) {
 			handoverSamples--
 			log("Bitrate: handover reassessment: " + link.label + ", measured " + (rates.bitrateKbps?.toInt()?.toString() ?: "unknown") +
