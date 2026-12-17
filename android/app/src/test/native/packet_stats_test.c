@@ -34,12 +34,24 @@ int main(void)
     chiaki_packet_stats_push_seq(&stats, 2);
     chiaki_packet_stats_push_seq(&stats, 2);
     chiaki_packet_stats_get(&stats, true, &received, &lost);
-    assert(received == 2 && lost == 0);
+    assert(received == 1 && lost == 0);
     chiaki_packet_stats_push_generation(&stats, 80, 20);
     chiaki_packet_stats_get(&stats, true, &received, &lost);
     assert(received == 80 && lost == 20);
     chiaki_packet_stats_get_totals(&stats, &received, &lost);
-    assert(received == 85 && lost == 21);
+    assert(received == 84 && lost == 21);
+    // Multi-frame source packet indices and out-of-order source frames, no duplicate credit.
+    chiaki_packet_stats_push_seq(&stats, 3);
+    chiaki_packet_stats_push_seq(&stats, 5);
+    chiaki_packet_stats_push_seq(&stats, 4);
+    chiaki_packet_stats_push_seq(&stats, 4);
+    chiaki_packet_stats_push_seq(&stats, 2); // already reported
+    chiaki_packet_stats_get(&stats, true, &received, &lost);
+    assert(received == 3 && lost == 0);
+    chiaki_packet_stats_push_seq(&stats, 8);
+    chiaki_packet_stats_push_seq(&stats, 8);
+    chiaki_packet_stats_get(&stats, true, &received, &lost);
+    assert(received == 1 && lost == 2);
     // Video gap covers whole absent frames and survives congestion resets.
     chiaki_packet_stats_push_video_seq(&stats, 65534);
     chiaki_packet_stats_push_video_seq(&stats, 65535);

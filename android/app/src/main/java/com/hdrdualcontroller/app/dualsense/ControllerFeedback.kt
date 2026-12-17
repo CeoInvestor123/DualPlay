@@ -73,7 +73,7 @@ class ControllerFeedback(
     private var firstRumbleLogged = false
     private var firstFrameLogged = false
     private var droppedLogged = false
-    private var btGoneLogged = false
+    @Volatile private var btGoneLogged = false
     private var hapticAvgCount = 0
     private var hapticAvgSum = 0L
     private var classicRumbleEvents = 0
@@ -312,6 +312,12 @@ class ControllerFeedback(
 
     /** True when PS5 rumble is delivered by this class (controller or its fallback), so the phone should not vibrate too. */
     val handlesRumble: Boolean get() = route != Route.NONE
+    /** Actual output transport, only used as a fallback when the input monitor cannot resolve it. */
+    val activeTransport: String? get() = if(closed) null else when(route) {
+        Route.BLUETOOTH -> if(sender.available && !btGoneLogged) "Bluetooth" else null
+        Route.USB -> "USB"
+        else -> null
+    }
 
     /**
      * NIXANI: classic PS5 rumble event (left = heavy motor, right = light motor, 0..255). Games (and the PS5 for legacy titles) send
@@ -449,7 +455,9 @@ class ControllerFeedback(
     /** Colour (0xRRGGBB) that must be on the controller, or null when nothing was written yet. Added to every trigger/rumble report too. */
     @Volatile private var lightbar: Int? = null
     private val lightbarDirty = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val lightbarQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     private var lightbarSent: Int? = null
+    private var lightbarLoggedAt = 0L
     private var lightbarRouteLogged = ""
     private var lightbarLastProbe = 0L
 
@@ -464,14 +472,22 @@ class ControllerFeedback(
 
     private fun submitLightbar()
     {
-        if (closed) return
-        try { executor.execute { drainLightbar() } } catch (_: Exception) {}
+        if (closed || lightbarRetryPending.get() || !lightbarQueued.compareAndSet(false, true)) return
+        try {
+            executor.execute {
+                try { drainLightbar() }
+                finally {
+                    lightbarQueued.set(false)
+                    if (lightbarDirty.get() && !lightbarRetryPending.get()) submitLightbar()
+                }
+            }
+        } catch (_: Exception) { lightbarQueued.set(false) }
     }
 
     /** Executor thread. Sends the lightbar-only report on the current route; retries the route detection at most every 3 s. */
     private fun drainLightbar()
     {
-        if (!lightbarDirty.get()) return
+        if (!lightbarDirty.getAndSet(false)) return
         val rgb = lightbar ?: return
         if (route == Route.NONE || route == Route.VIBRATOR)
         {
@@ -494,7 +510,7 @@ class ControllerFeedback(
             Route.BLUETOOTH ->
             {
                 val device = sender.connectedController()
-                if (device == null) { btGoneLogged = true; retryLightbar(); return }
+                if (device == null) { btGoneLogged = true; lightbarDirty.set(true); retryLightbar(); return }
                 ok = sender.send(device, OutputReportBuilder.lightbarBluetooth(rgb, sender.nextSequence()))
                 via = "Bluetooth 0x31"
             }
@@ -503,18 +519,26 @@ class ControllerFeedback(
             {
                 val key = "none" + route
                 if (lightbarRouteLogged != key) { lightbarRouteLogged = key; log("Lightbar: no controller output route (" + route + "), colour " + LightbarLogic.hex(rgb) + " not written; will retry") }
+                lightbarDirty.set(true)
                 retryLightbar()
                 return
             }
         }
         if (ok)
         {
-            lightbarDirty.set(false)
-            if (lightbarSent != rgb) { lightbarSent = rgb; log("Lightbar: wrote " + LightbarLogic.hex(rgb) + " via " + via) }
+            if (lightbarSent != rgb) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if(lightbarSent == null || now - lightbarLoggedAt >= 5000L) {
+                    lightbarLoggedAt = now
+                    log("Lightbar: wrote " + LightbarLogic.hex(rgb) + " via " + via)
+                }
+                lightbarSent = rgb
+            }
         }
         else
         {
             log("Lightbar: write of " + LightbarLogic.hex(rgb) + " via " + via + " failed; will retry")
+            lightbarDirty.set(true)
             retryLightbar()
         }
     }

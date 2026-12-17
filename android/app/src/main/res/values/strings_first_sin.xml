@@ -12,5 +12,20 @@
     <string name="first_sin_status_scroll_hint">Swipe to scroll · Tap to resize · Hold to move</string>
     <string name="first_sin_tile_controller">Controller</string>
     <string name="first_sin_tile_video">Video</string>
+    <string name="first_sin_rgb_random">Random RGB mode</string>
+    <string name="first_sin_rgb_interval">Color change interval</string>
+    <string name="first_sin_rgb_seconds">%1$d sec</string>
+    <string name="first_sin_rgb_smooth">Smooth transitions</string>
+    <string name="first_sin_rgb_hint">Colors cycle until switched off. Black means lightbar off; switching random mode off restores your previous color.</string>
+    <string name="first_sin_tab_home">Home</string>
+    <string name="first_sin_tab_controllers">Controllers</string>
+    <string name="first_sin_tab_performance">Performance</string>
+    <string name="first_sin_music_title">Home screen music</string>
+    <string name="first_sin_music_summary">Play a selected audio file only on Home. Stops during gameplay, other tabs and background use.</string>
+    <string name="first_sin_music_select">Choose background audio</string>
+    <string name="first_sin_music_selected">Audio file selected</string>
+    <string name="first_sin_music_none">No audio selected</string>
+    <string name="first_sin_music_clear">Remove selected audio</string>
+    <string name="first_sin_music_select_failed">Cannot retain access to this audio file. Choose another local file.</string>
 </resources>
 

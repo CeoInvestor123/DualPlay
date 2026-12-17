@@ -172,7 +172,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		val now = SystemClock.elapsedRealtime()
 		val previous = lastPublished
 		// While only the fallback is available (e.g. the HID Host proxy is still connecting), look again every few seconds.
-		val interval = if(previous?.source == Source.ANDROID_BATTERY) FALLBACK_RETRY_MS else STATUS_POLL_MS
+		val interval = if(previous?.source != Source.BT_REPORT || previous?.transport?.startsWith("Unknown") == true) FALLBACK_RETRY_MS else STATUS_POLL_MS
 		if(!force && previous != null && previous.connected && lastStatusReadMs != 0L && now - lastStatusReadMs < interval)
 			return
 		lastStatusReadMs = now
@@ -181,9 +181,17 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		val edge = (input != null && DualSenseEdge.isEdge(input.vendorId, input.productId, input.name)) || DualSenseEdge.isEdge(0, 0, name)
 		val usbDevices = runCatching { appContext.getSystemService(android.hardware.usb.UsbManager::class.java)?.deviceList?.values.orEmpty() }.getOrDefault(emptyList())
         val usbPresent = input != null && usbDevices.any { it.vendorId == input.vendorId && it.productId == input.productId }
+        val verifiedBt = bt != null || (input != null && runCatching {
+            appContext.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.bondedDevices.orEmpty().any { d ->
+                val n = d.name.orEmpty()
+                val matches = if(edge) n.contains("DualSense Edge", true) else
+                    (n.contains("DualSense", true) && !n.contains("Edge", true)) || n.equals("Wireless Controller", true)
+                matches && (runCatching { d.javaClass.getMethod("isConnected").invoke(d) == true }.getOrDefault(false))
+            }
+        }.getOrDefault(false))
         val transport = when {
-            bt != null && usbPresent -> "Unknown (multiple connections)"
-            bt != null -> "Bluetooth"
+            verifiedBt && usbPresent -> "Unknown (multiple connections)"
+            verifiedBt -> "Bluetooth"
             usbPresent -> "USB"
             else -> "Unknown"
         }

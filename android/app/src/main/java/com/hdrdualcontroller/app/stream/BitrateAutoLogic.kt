@@ -220,7 +220,11 @@ object BitrateAutoLogic
 		var why: String
 		if(bad && durationSec >= 10)
 		{
-			val factor = if(lostPerMin > 60.0 || fecFailed >= 15) 0.6 else 0.8
+			val factor = when {
+                durationSec >= 60 && lostPerMin > 100 && fecFailed >= 15 && maxLoss >= 15.0 -> 0.5
+                lostPerMin > 60.0 || fecFailed >= 15 -> 0.6
+                else -> 0.8
+            }
 			next = (requestedKbps * factor).toInt()
 			why = "congested session (" + fmt1(lostPerMin) + " lost frames/min, " + fecFailed + " FEC failures): " + factor + " x requested " + requestedKbps + " = " + next
 		}
@@ -454,7 +458,11 @@ class LivePathEstimate(private val launchKbps: Int) {
 			val consoleLimited = consoleTargetKbps != null && consoleTargetKbps > 0 && consoleTargetKbps < estimateKbps * 0.85
 			clean = if(inflatedRttSamples == 0 && !consoleLimited && receivedKbps >= estimateKbps * 0.7) clean + 1 else 0
 			// Console-limited video is not capacity evidence; restore v55's bounded quiet probe.
-			val quietThreshold = 10
+			// Faster conservative recovery when both the fresh RTT and console target
+            // corroborate a clean path. Missing RTT/target retains the slower fallback.
+            val quietThreshold = if(liveRttMs != null && baselineRttMs != null &&
+                liveRttMs <= max(baselineRttMs!! * 1.5, baselineRttMs!! + 5.0) &&
+                consoleTargetKbps != null && consoleTargetKbps >= estimateKbps && !consoleLimited) 7 else 10
 			if(clean >= 5 || quietClean >= quietThreshold) {
 				val step = if(clean >= 5) max(500, estimateKbps / 10) else 500
 				estimateKbps = (estimateKbps + step).coerceAtMost(pathLimit)

@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.hdrdualcontroller.app.R
+import com.hdrdualcontroller.app.stream.MetricHealth
+import com.hdrdualcontroller.app.ui.color
 import com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor
 
 /** Height of the card, used to keep the console list and the Add button clear of it. */
@@ -175,6 +177,11 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
                 delay(1000)
             }
         }
+    val count = if(state.connected) timing.samples else 0
+    val rateRating = MetricHealth.controllerRate(timing.rateHz, count, state.transport, state.edge)
+    val gapRating = MetricHealth.gap(timing.maxIntervalMs, timing.rateHz, count)
+    val jitterRating = MetricHealth.jitter(timing.jitterMs, timing.rateHz, count)
+    val dispatchRating = MetricHealth.lower(dispatchLatency?.takeIf { state.connected }, 2.0, 5.0)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 				Text("Device: " + (if(!state.connected) "Not connected" else if(state.edge) "DualSense Edge" else state.name ?: "DualSense"))
 				Text("Connection: " + (if(state.connected) state.transport else "Not connected"))
@@ -190,17 +197,17 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
                     }
                 }
                 Text("Raw HID report rate: Unavailable (Android samples shown below)")
-                Text("Android sample rate: " + (timing.rateHz?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
-                Text("Maximum sample interval: " + (timing.maxIntervalMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
+                Text("Android sample rate: " + (timing.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable") + " · " + rateRating.label(), color = rateRating.color())
+                Text("Maximum sample interval: " + (timing.maxIntervalMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + gapRating.label(), color = gapRating.color())
                 Text("Samples in window: " + timing.samples)
-                Text("Sample jitter: " + (timing.jitterMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
+                Text("Sample jitter: " + (timing.jitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + jitterRating.label(), color = jitterRating.color())
                 Text("Updates submitted/s: " + String.format(java.util.Locale.US, "%.1f", submissionRate))
-                Text("Dispatch to JNI: " + (dispatchLatency?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable"))
+                Text("Dispatch to JNI: " + (dispatchLatency?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable") + " · " + dispatchRating.label(), color = dispatchRating.color())
                 Text("Raw report to sent: Unavailable")
                 val rate = timing.rateHz
                 val jitter = timing.jitterMs
                 val maxGap = timing.maxIntervalMs
-                val health = if(timing.samples < 30 || rate == null || jitter == null || maxGap == null) "Insufficient samples"
+                val health = if(count < 30 || rate == null || jitter == null || maxGap == null) "Insufficient samples"
                     else {
                         val meanMs = 1000.0 / rate
                         when {
@@ -209,7 +216,7 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
                             else -> "Consistent"
                         }
                     }
-                Text("Sample timing health: " + health)
+                Text("Sample timing health: " + health, color = when(health) { "Consistent" -> MetricHealth.GOOD; "Variable" -> MetricHealth.FAIR; "Irregular" -> MetricHealth.POOR; else -> MetricHealth.UNKNOWN }.color())
                 Text("Move the sticks continuously to assess timing. Android events are not raw HID reports.", fontSize = 11.sp)
                 TextButton(onClick = {
                     liveControllerTiming.reset()

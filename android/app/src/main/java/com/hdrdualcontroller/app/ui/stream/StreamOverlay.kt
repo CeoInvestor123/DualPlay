@@ -103,6 +103,8 @@ import com.hdrdualcontroller.app.session.StreamStatePsnError
 import com.hdrdualcontroller.app.session.StreamStateIdle
 import com.hdrdualcontroller.app.session.StreamStateLoginPinRequest
 import com.hdrdualcontroller.app.session.StreamStateQuit
+import com.hdrdualcontroller.app.stream.MetricHealth
+import com.hdrdualcontroller.app.ui.color
 import com.hdrdualcontroller.app.stream.StreamErrorKind
 import com.hdrdualcontroller.app.stream.TransformMode
 
@@ -148,6 +150,8 @@ fun StreamOverlay(
 			StreamStatusPanel(
 				lines = if(status.size == 0) (status.compactLines + status.lines).distinct() else status.lines,
 				size = status.size,
+                ratings = status.ratings,
+                controllerStatus = controllerStatus,
 				onTap = status.onCycleSize,
 				onLongPress = status.onMoveCorner,
 				modifier = Modifier
@@ -541,6 +545,7 @@ class StreamStatusInfo(
 	val onToggle: () -> Unit,
 	val onCycleSize: () -> Unit,
 	val onMoveCorner: () -> Unit,
+    val ratings: Map<String, MetricHealth> = emptyMap(),
 )
 
 /**
@@ -550,7 +555,7 @@ class StreamStatusInfo(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit, onLongPress: () -> Unit, modifier: Modifier = Modifier)
+private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<String, MetricHealth>, controllerStatus: DualSenseCardMonitor.State, onTap: () -> Unit, onLongPress: () -> Unit, modifier: Modifier = Modifier)
 {
 	val textSize = when(size) { 0 -> 11.sp; 2 -> 17.sp; else -> 13.sp }
 	val titleSize = when(size) { 2 -> 19.sp; else -> 14.sp }
@@ -578,8 +583,10 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit,
 			Text(hint, color = Color.LightGray, fontSize = 10.sp)
 			Spacer(Modifier.height(if(size == 2) 12.dp else 8.dp))
 		}
-		for(line in lines)
-			Text(line, color = Color.White, fontSize = textSize)
+		for(line in lines) {
+            val rating = ratings[line]
+            Text(if(rating == null) line else line + " · " + rating.label(), color = rating?.color() ?: Color.White, fontSize = textSize)
+        }
         var timing by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
         var submissionRate by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())) }
         var dispatchLatency by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs()) }
@@ -592,11 +599,15 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit,
             }
         }
         Text(String.format(java.util.Locale.US, "Pad submissions: %.1f/s", submissionRate), color = Color.White, fontSize = textSize)
-        Text("Pad dispatch to JNI: " + (dispatchLatency?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable"), color = Color.White, fontSize = textSize)
+        val dispatchRating = MetricHealth.lower(dispatchLatency?.takeIf { controllerStatus.connected }, 2.0, 5.0)
+        Text("Pad dispatch to JNI: " + (dispatchLatency?.takeIf { controllerStatus.connected }?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable") + " · " + dispatchRating.label(), color = dispatchRating.color(), fontSize = textSize)
         val rate = timing.rateHz
         val jitter = timing.jitterMs
-        if(rate != null && jitter != null) {
-            Text(String.format(java.util.Locale.US, "Pad samples: %.0f Hz · %.2f ms jitter", rate, jitter), color = Color.White, fontSize = textSize)
+        if(controllerStatus.connected && rate != null && jitter != null) {
+            val rateRating = MetricHealth.controllerRate(rate, timing.samples, controllerStatus.transport, controllerStatus.edge)
+            val jitterRating = MetricHealth.jitter(jitter, rate, timing.samples)
+            Text(String.format(java.util.Locale.US, "Pad samples: %.0f Hz", rate) + " · " + rateRating.label(), color = rateRating.color(), fontSize = textSize)
+            Text(String.format(java.util.Locale.US, "Pad jitter: %.2f ms", jitter) + " · " + jitterRating.label(), color = jitterRating.color(), fontSize = textSize)
             run {
                 val gap = timing.maxIntervalMs
                 if(gap != null) {
@@ -607,11 +618,11 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit,
                         jitter / mean > 0.25 || gap / mean > 3.0 -> "Variable"
                         else -> "Consistent"
                     }
-                    Text(String.format(java.util.Locale.US, "Pad max gap: %.2f ms · %s", gap, health), color = Color.White, fontSize = textSize)
+                    Text(String.format(java.util.Locale.US, "Pad max gap: %.2f ms · %s", gap, health), color = MetricHealth.gap(gap, rate, timing.samples).color(), fontSize = textSize)
                 }
             }
         } else {
-            Text("Pad samples / jitter: Unavailable", color = Color.White, fontSize = textSize)
+            Text("Pad samples / jitter: Unavailable", color = MetricHealth.UNKNOWN.color(), fontSize = textSize)
         }
         Text("Pad samples in window: " + timing.samples, color = Color.White, fontSize = textSize)
         if(size == 0) Text(hint, color = Color.LightGray, fontSize = 10.sp)
@@ -774,7 +785,7 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 						Column {
 							Text(stringResource(R.string.stream_lightbar_current, com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(state.shown)), style = MaterialTheme.typography.bodyLarge)
 							Text(
-								if(state.override != null) stringResource(R.string.stream_lightbar_source_override) else stringResource(R.string.stream_lightbar_source_game),
+								if(state.randomEnabled) stringResource(R.string.first_sin_rgb_random) else if(state.override != null) stringResource(R.string.stream_lightbar_source_override) else stringResource(R.string.stream_lightbar_source_game),
 								style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 						}
 					}
@@ -787,11 +798,33 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 					Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically)
 					{
 						Text(stringResource(R.string.stream_lightbar_use_game), modifier = Modifier.weight(1f))
-						Switch(checked = state.override == null, onCheckedChange = { on ->
+						Switch(checked = state.override == null && !state.randomEnabled, onCheckedChange = { on ->
 							if(on) com.hdrdualcontroller.app.dualsense.LightbarController.useGameColor()
 							else com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(state.shown)
 						})
 					}
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.first_sin_rgb_random), modifier = Modifier.weight(1f))
+                        Switch(checked = state.randomEnabled, enabled = state.sessionActive,
+                            onCheckedChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomEnabled(it) })
+                    }
+                    if(state.randomEnabled) {
+                        Text(stringResource(R.string.first_sin_rgb_interval), style = MaterialTheme.typography.labelLarge)
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for(seconds in com.hdrdualcontroller.app.dualsense.LightbarLogic.RANDOM_INTERVALS) {
+                                FilterChip(selected = state.randomInterval == seconds,
+                                    onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomInterval(seconds) },
+                                    label = { Text(stringResource(R.string.first_sin_rgb_seconds, seconds)) })
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.first_sin_rgb_smooth), modifier = Modifier.weight(1f))
+                            Switch(checked = state.randomSmooth, onCheckedChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomSmooth(it) })
+                        }
+                        Text(stringResource(R.string.stream_lightbar_brightness) + ": " + (state.randomBrightness * 100).toInt() + "%")
+                        Slider(value = state.randomBrightness, onValueChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness(it) })
+                        Text(stringResource(R.string.first_sin_rgb_hint), style = MaterialTheme.typography.bodySmall)
+                    }
 					Text(stringResource(R.string.stream_lightbar_presets), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
 					androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp))
 					{
@@ -800,7 +833,7 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 								Modifier
 									.size(48.dp)
 									.background(Color(0xFF000000.toInt() or p), RoundedCornerShape(10.dp))
-									.border(if(state.override == p) 3.dp else 1.dp, if(state.override == p) MaterialTheme.colorScheme.primary else Color.Gray, RoundedCornerShape(10.dp))
+									.border(if(!state.randomEnabled && state.override == p) 3.dp else 1.dp, if(!state.randomEnabled && state.override == p) MaterialTheme.colorScheme.primary else Color.Gray, RoundedCornerShape(10.dp))
 									.clickable {
 										val h = com.hdrdualcontroller.app.dualsense.LightbarLogic.rgbToHsv(p)
 										hue = h.first; saturation = if(h.second < 0.05f) 1f else h.second; brightness = h.third
@@ -808,12 +841,12 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 									})
 					}
 					Text(stringResource(R.string.stream_lightbar_hue) + ": " + hue.toInt() + "°", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
-					Slider(value = hue, onValueChange = {
+					Slider(value = hue, enabled = !state.randomEnabled, onValueChange = {
 						hue = it
 						com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
 					}, valueRange = 0f..360f)
 					Text(stringResource(R.string.stream_lightbar_brightness) + ": " + (brightness * 100).toInt() + "%", style = MaterialTheme.typography.labelLarge)
-					Slider(value = brightness, onValueChange = {
+					Slider(value = brightness, enabled = !state.randomEnabled, onValueChange = {
 						brightness = it
 						com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
 					}, valueRange = 0.05f..1f)

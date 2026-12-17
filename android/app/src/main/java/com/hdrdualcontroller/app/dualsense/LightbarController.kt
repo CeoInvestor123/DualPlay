@@ -3,6 +3,8 @@ package com.hdrdualcontroller.app.dualsense
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.hardware.usb.UsbManager
+import android.os.Handler
+import android.os.Looper
 import android.view.InputDevice
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,7 +25,11 @@ object LightbarController
 		val override: Int?,
 		val controller: String,
 		val shown: Int,
-		val sessionActive: Boolean
+		val sessionActive: Boolean,
+        val randomEnabled: Boolean = false,
+        val randomInterval: Int = 3,
+        val randomBrightness: Float = 0.75f,
+        val randomSmooth: Boolean = true
 	)
 
 	private val _state = MutableStateFlow(State(null, null, "dualsense", LightbarLogic.DEFAULT_COLOR, false))
@@ -34,6 +40,67 @@ object LightbarController
 	private var log: (String) -> Unit = {}
 	private var game: Int? = null
 	private var gameEvents = 0
+    private val handler = Handler(Looper.getMainLooper())
+    private var randomColor: Int? = null
+    private var randomTarget: Int? = null
+    private var fadeStart = 0
+    private var fadeStep = 0
+    private val randomTick = Runnable { advanceRandom() }
+
+    @Synchronized private fun advanceRandom() {
+        val s = _state.value
+        if(!s.sessionActive || !s.randomEnabled || feedback == null) return
+        if(randomTarget == null) {
+            fadeStart = randomColor ?: LightbarLogic.effective(s.override, game)
+            randomTarget = LightbarLogic.nextRandom(randomColor ?: fadeStart)
+            fadeStep = 0
+        }
+        val target = randomTarget ?: return
+        val steps = if(s.randomSmooth) 4 else 1
+        fadeStep++
+        randomColor = LightbarLogic.interpolate(fadeStart, target, fadeStep.toFloat() / steps)
+        publish()
+        feedback?.setLightbar(_state.value.shown)
+        if(fadeStep >= steps) randomTarget = null
+        handler.postDelayed(randomTick, s.randomInterval * 1000L / steps)
+    }
+
+    private fun restartRandom(resetColor: Boolean = true) {
+        handler.removeCallbacks(randomTick)
+        if(resetColor) randomColor = null
+        randomTarget = null
+        fadeStep = 0
+        if(_state.value.sessionActive && _state.value.randomEnabled && feedback != null)
+            handler.post(randomTick)
+    }
+
+    @Synchronized fun setRandomEnabled(enabled: Boolean) {
+        prefs()?.edit()?.putBoolean(_state.value.controller + "_random", enabled)?.apply()
+        publish()
+        restartRandom()
+        if(!enabled) {
+            publish()
+            feedback?.setLightbar(_state.value.shown)
+        }
+    }
+
+    @Synchronized fun setRandomInterval(seconds: Int) {
+        prefs()?.edit()?.putInt(_state.value.controller + "_random_interval", LightbarLogic.interval(seconds))?.apply()
+        publish()
+        restartRandom(resetColor = false)
+    }
+
+    @Synchronized fun setRandomBrightness(brightness: Float) {
+        prefs()?.edit()?.putFloat(_state.value.controller + "_random_brightness", brightness.coerceIn(0f, 1f))?.apply()
+        publish()
+        if(_state.value.randomEnabled) feedback?.setLightbar(_state.value.shown)
+    }
+
+    @Synchronized fun setRandomSmooth(smooth: Boolean) {
+        prefs()?.edit()?.putBoolean(_state.value.controller + "_random_smooth", smooth)?.apply()
+        publish()
+        restartRandom(resetColor = false)
+    }
 
 	private fun prefs() = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -47,7 +114,7 @@ object LightbarController
 			val connected = bonded.filter { d ->
 				try { d.javaClass.getMethod("isConnected").invoke(d) as? Boolean ?: false } catch (_: Throwable) { false }
 			}
-			for(d in connected + bonded)
+			for(d in connected)
 			{
 				val name = try { d.name ?: "" } catch (_: SecurityException) { "" }
 				if(name.contains("DualSense Edge", true)) return "edge"
@@ -85,13 +152,25 @@ object LightbarController
 	private fun publish(controller: String = _state.value.controller, active: Boolean = _state.value.sessionActive)
 	{
 		val ov = loadOverride(controller)
-		_state.value = State(game, ov, controller, LightbarLogic.effective(ov, game), active)
+		val p = prefs()
+        val random = p?.getBoolean(controller + "_random", false) ?: false
+        val interval = LightbarLogic.interval(p?.getInt(controller + "_random_interval", 3) ?: 3)
+        val brightness = (p?.getFloat(controller + "_random_brightness", 0.75f) ?: 0.75f).coerceIn(0f, 1f)
+        val smooth = p?.getBoolean(controller + "_random_smooth", true) ?: true
+        val shown = if(active && random && randomColor != null) LightbarLogic.dim(randomColor!!, brightness)
+            else LightbarLogic.effective(ov, game)
+        _state.value = State(game, ov, controller, shown, active, random, interval, brightness, smooth)
 	}
 
 	/** A session started: detect the controller, load its stored override and write the colour. */
 	@Synchronized fun attach(context: Context, fb: ControllerFeedback?, logger: (String) -> Unit)
 	{
-		appContext = context.applicationContext
+		handler.removeCallbacks(randomTick)
+        randomColor = null
+        randomTarget = null
+        game = null
+        gameEvents = 0
+        appContext = context.applicationContext
 		feedback = fb
 		log = logger
 		val controller = detectController(context)
@@ -99,7 +178,8 @@ object LightbarController
 		val s = _state.value
 		log("Lightbar: session start, controller " + controller + ", override " + (s.override?.let { LightbarLogic.hex(it) } ?: "off (use game colour)") +
 			", game colour " + (game?.let { LightbarLogic.hex(it) } ?: "not received yet"))
-		if(s.override != null)
+		if(s.randomEnabled) restartRandom()
+        else if(s.override != null)
 			fb?.setLightbar(s.override)
 		else if(game != null)
 			fb?.setLightbar(game)
@@ -107,8 +187,14 @@ object LightbarController
 
 	@Synchronized fun detach()
 	{
-		feedback = null
-		publish(active = false)
+		handler.removeCallbacks(randomTick)
+        randomColor = null
+        randomTarget = null
+        feedback = null
+        game = null
+        gameEvents = 0
+        log = {}
+        publish(active = false)
 	}
 
 	/** The game set a colour. */
@@ -119,7 +205,8 @@ object LightbarController
 		game = c
 		gameEvents++
 		val s = _state.value
-		if(s.override != null)
+		if(s.randomEnabled) { /* remember game colour for restoration */ }
+        else if(s.override != null)
 			log("Lightbar: game set " + LightbarLogic.hex(c) + ", ignored: override " + LightbarLogic.hex(s.override) + " is active")
 		else
 		{
@@ -132,9 +219,12 @@ object LightbarController
 	/** The user picked an override colour (turns the override on and stores it for this controller model). */
 	@Synchronized fun setOverride(rgb: Int)
 	{
-		val c = rgb and 0xFFFFFF
+		handler.removeCallbacks(randomTick)
+        randomColor = null
+        randomTarget = null
+        val c = rgb and 0xFFFFFF
 		val controller = _state.value.controller
-		prefs()?.edit()?.putBoolean(controller + "_on", true)?.putInt(controller + "_color", c)?.apply()
+		prefs()?.edit()?.putBoolean(controller + "_random", false)?.putBoolean(controller + "_on", true)?.putInt(controller + "_color", c)?.apply()
 		publish()
 		log("Lightbar: override " + LightbarLogic.hex(c) + " chosen for " + controller)
 		feedback?.setLightbar(c)
@@ -143,8 +233,11 @@ object LightbarController
 	/** "Use game colour": the override is switched off for this controller model and the game's colour is written again. */
 	@Synchronized fun useGameColor()
 	{
+        handler.removeCallbacks(randomTick)
+        randomColor = null
+        randomTarget = null
 		val controller = _state.value.controller
-		prefs()?.edit()?.putBoolean(controller + "_on", false)?.apply()
+		prefs()?.edit()?.putBoolean(controller + "_random", false)?.putBoolean(controller + "_on", false)?.apply()
 		publish()
 		val c = game ?: LightbarLogic.DEFAULT_COLOR
 		log("Lightbar: use game colour (" + (game?.let { LightbarLogic.hex(it) } ?: "none received yet, default " + LightbarLogic.hex(c)) + ") for " + controller)

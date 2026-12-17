@@ -17,6 +17,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_packet_stats_init(ChiakiPacketStats *stats)
 	stats->seq_max = 0;
 	stats->seq_received = 0;
 	stats->seq_initialized = false;
+	stats->seq_seen = 0;
 	stats->video_seq_initialized = false;
 	stats->video_seq_max = 0;
 	stats->total_received = 0;
@@ -36,6 +37,7 @@ static void reset_stats(ChiakiPacketStats *stats)
 	stats->gen_lost = 0;
 	stats->seq_min = stats->seq_max;
 	stats->seq_received = 0;
+	stats->seq_seen = 0;
 }
 
 CHIAKI_EXPORT void chiaki_packet_stats_reset(ChiakiPacketStats *stats)
@@ -83,9 +85,22 @@ CHIAKI_EXPORT void chiaki_packet_stats_push_seq(ChiakiPacketStats *stats, Chiaki
 		stats->seq_min = (ChiakiSeqNum16)(seq_num - 1);
 		stats->seq_max = seq_num;
 	}
-	stats->seq_received++;
-	if(chiaki_seq_num_16_gt(seq_num, stats->seq_max))
-		stats->seq_max = seq_num;
+	// Do not let duplicate or already reported late audio frames mask real losses.
+    if(chiaki_seq_num_16_gt(seq_num, stats->seq_min))
+    {
+        if(chiaki_seq_num_16_gt(seq_num, stats->seq_max))
+        {
+            uint16_t advance = (uint16_t)(seq_num - stats->seq_max);
+            stats->seq_seen = advance >= 64 ? 0 : stats->seq_seen << advance;
+            stats->seq_max = seq_num;
+        }
+        uint16_t back = (uint16_t)(stats->seq_max - seq_num);
+        if(back < 64 && !(stats->seq_seen & (UINT64_C(1) << back)))
+        {
+            stats->seq_seen |= UINT64_C(1) << back;
+            stats->seq_received++;
+        }
+    }
 	chiaki_mutex_unlock(&stats->mutex);
 }
 

@@ -5,6 +5,9 @@ package com.hdrdualcontroller.app.ui.main
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +40,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.common.DiscoveredDisplayHost
@@ -118,7 +125,8 @@ fun MainScreen(
 	onEditManual: (manualHostId: Long) -> Unit,
 	onPsnLogin: () -> Unit = {},
 	onOpenVideoSettings: () -> Unit = onOpenSettings,
-	onOpenControllerSettings: () -> Unit = onOpenSettings
+	onOpenControllerSettings: () -> Unit = onOpenSettings,
+    onOpenLogs: () -> Unit = onOpenSettings
 )
 {
 	val context = LocalContext.current
@@ -138,7 +146,14 @@ fun MainScreen(
 	// NIXANI: DualSense card (battery, charging, headphone jack) at the bottom of the console list.
 	val dualSenseCard = rememberDualSenseCardState()
 
-	var fabExpanded by rememberSaveable { mutableStateOf(false) }
+	var activeTab by rememberSaveable { mutableStateOf(0) }
+    val homeMusic = remember(context) { HomeMusicPlayer(context) }
+    LifecycleResumeEffect(activeTab) {
+        if(activeTab == 0) homeMusic.start() else homeMusic.stop()
+        onPauseOrDispose { homeMusic.stop() }
+    }
+    BackHandler(enabled = activeTab != 0) { activeTab = 0 }
+    var fabExpanded by rememberSaveable { mutableStateOf(false) }
 	var hostToDelete by remember { mutableStateOf<ManualDisplayHost?>(null) }
 
 	BackHandler(enabled = fabExpanded) { fabExpanded = false }
@@ -190,7 +205,8 @@ fun MainScreen(
 		// registKey/morning are not used for PSN connections (chiaki registers over RUDP), so they stay zero.
 		val connectInfo = ConnectInfo(console.isPS5, "PSN", ByteArray(0x10), ByteArray(0x10), profile, Preferences(context).dualsenseFeatures,
 			Preferences(context).dualsenseFeatures && Preferences(context).hdHaptics, psnDuid = console.duid)
-		context.startActivity(Intent(context, StreamActivity::class.java)
+		homeMusic.stop()
+        context.startActivity(Intent(context, StreamActivity::class.java)
 			.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
 			.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, console.name))
 	}
@@ -208,7 +224,8 @@ fun MainScreen(
 			profile = Ps4Caps.apply(profile)
 		val connectInfo = ConnectInfo(host.isPS5, host.host, registeredHost.rpRegistKey, registeredHost.rpKey, profile, Preferences(context).dualsenseFeatures,
 			Preferences(context).dualsenseFeatures && Preferences(context).hdHaptics)
-		context.startActivity(Intent(context, StreamActivity::class.java)
+		homeMusic.stop()
+        context.startActivity(Intent(context, StreamActivity::class.java)
 			.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
 			// DUALPLAY: nombre visible en la pantalla de conexión.
 			.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, host.name))
@@ -290,8 +307,10 @@ fun MainScreen(
 			}
 		}
 	) { padding ->
-		BoxWithConstraints(Modifier.fillMaxSize().padding(padding))
-		{
+		Column(Modifier.fillMaxSize().padding(padding)) {
+        if(activeTab == 0) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())
+        {
 			// Keep the live status card visible on phones; let it scroll in short landscape/TV windows.
 			val pinController = maxHeight >= 420.dp
 			val dashboardWidth = 760.dp
@@ -305,8 +324,8 @@ fun MainScreen(
 						Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
 							Box(Modifier.size(56.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(18.dp)),
 								contentAlignment = Alignment.Center) {
-								Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_foreground),
-									contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(56.dp))
+								Image(androidx.compose.ui.res.painterResource(R.drawable.first_sin_art),
+                                    contentDescription = null, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
 							}
 							Column(Modifier.weight(1f)) {
 								Text(stringResource(R.string.first_sin_consoles), style = MaterialTheme.typography.headlineSmall)
@@ -319,13 +338,7 @@ fun MainScreen(
 							onRegister = { fabExpanded = false; onRegister() })
 					}
 				}
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SettingsShortcutTile(R.drawable.ic_gamepad, R.string.first_sin_tile_controller, onOpenControllerSettings, Modifier.weight(1f))
-                        SettingsShortcutTile(R.drawable.ic_resolution, R.string.first_sin_tile_video, onOpenVideoSettings, Modifier.weight(1f))
-                        SettingsShortcutTile(R.drawable.ic_settings, R.string.title_settings, onOpenSettings, Modifier.weight(1f))
-                    }
-                }
+
 				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
 					PsnMessage(stringResource(R.string.main_empty_body))
 				}
@@ -365,7 +378,35 @@ fun MainScreen(
 				state = dualSenseCard,
 				modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
 					.widthIn(max = dashboardWidth).fillMaxWidth().height(DualSenseCardHeight))
-		}
+        }
+        } else {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if(activeTab == 1) {
+                    Text(stringResource(R.string.first_sin_controller_details), style = MaterialTheme.typography.headlineSmall)
+                    DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
+                    DualSenseDiagnosticsContent(dualSenseCard)
+                    Button(onClick = onOpenControllerSettings) { Text(stringResource(R.string.settings_section_controller)) }
+                } else {
+                    Text(stringResource(R.string.first_sin_tab_performance), style = MaterialTheme.typography.headlineSmall)
+                    Text("Live network, video and audio measurements appear in the in-game Status overlay. Review saved session logs here.")
+                    SettingsShortcutTile(R.drawable.ic_resolution, R.string.settings_section_video, onOpenVideoSettings, Modifier.fillMaxWidth())
+                    FilledTonalButton(onClick = onOpenLogs) { Text("Session logs") }
+                }
+            }
+        }
+        NavigationBar {
+            NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
+                icon = { Icon(Icons.Filled.PlayArrow, null) }, label = { Text(stringResource(R.string.first_sin_tab_home)) })
+            NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
+                icon = { DrawableIcon(R.drawable.ic_gamepad, null) }, label = { Text(stringResource(R.string.first_sin_tab_controllers), maxLines = 1) })
+            NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 },
+                icon = { DrawableIcon(R.drawable.ic_resolution, null) }, label = { Text(stringResource(R.string.first_sin_tab_performance), maxLines = 1) })
+            NavigationBarItem(selected = false, onClick = onOpenSettings,
+                icon = { DrawableIcon(R.drawable.ic_settings, null) }, label = { Text(stringResource(R.string.title_settings)) })
+        }
+
+        }
 	}
 
 	autoRegistName?.let { name ->

@@ -71,6 +71,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	val rumbleState: LiveData<RumbleEvent> get() = _rumbleState
 	/** NIXANI: the DualSense feedback router handles PS5 rumble, so the phone should not vibrate as well. */
 	val controllerHandlesRumble: Boolean get() = triggerFeedback?.handlesRumble == true
+    val controllerFeedbackTransport: String? get() = triggerFeedback?.activeTransport
 
 	// NIXANI: away-from-home (PSN) connection running on a background thread; the generation drops stale results.
 	private var psnThread: Thread? = null

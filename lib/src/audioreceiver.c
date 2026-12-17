@@ -134,8 +134,11 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
 		chiaki_audio_receiver_frame(audio_receiver, frame_index, packet->is_haptics, packet->data + unit_size * i, unit_size);
 	}
 
-	if(audio_receiver->packet_stats)
-		chiaki_packet_stats_push_seq(audio_receiver->packet_stats, packet->frame_index);
+	// Audio frame_index advances by source units, not by datagrams. Count each
+    // original unit once; redundant FEC units are not new network arrivals.
+    if(audio_receiver->packet_stats && !packet->is_haptics)
+        for(uint8_t i = 0; i < source_units_count; i++)
+            chiaki_packet_stats_push_seq(audio_receiver->packet_stats, (ChiakiSeqNum16)(packet->frame_index + i));
 }
 
 static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, ChiakiSeqNum16 frame_index, bool is_haptics, uint8_t *buf, size_t buf_size)

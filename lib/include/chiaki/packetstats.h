@@ -23,6 +23,7 @@ typedef struct chiaki_packet_stats_t
 	ChiakiSeqNum16 seq_max; // currently maximal sequence number
 	uint64_t seq_received; // total received packets since the last reset
 	bool seq_initialized;
+	uint64_t seq_seen; // 64 most recent sequence numbers in this feedback interval
 	// Video packets are delivered in sequence by Takion's reorder queue.
 	bool video_seq_initialized;
 	ChiakiSeqNum16 video_seq_max;

@@ -292,4 +292,11 @@ class BitrateAutoLogicTest
         assertEquals(4000, BitrateAutoLogic.learnCellularSegment(2000, 2000, hist(2000, dur = 32, peak = 800), 800, 0))
     }
 
+    @Test fun beta14SevereAwaySessionAndVerifiedRecovery() {
+        assertEquals(4000, BitrateAutoLogic.learnAway(8000, 4459, 526.7, 39, AutoVerdict.BAD, 243, false, 41.45).first)
+        val live = LivePathEstimate(8000)
+        assertEquals(5200, live.update(12.0, 0.0, false, 6000.0, 24.0))
+        repeat(6) { assertEquals(5200, live.update(0.0, 0.0, false, 600.0, 24.0, 6000)) }
+        assertEquals(5700, live.update(0.0, 0.0, false, 600.0, 24.0, 6000))
+    }
 }

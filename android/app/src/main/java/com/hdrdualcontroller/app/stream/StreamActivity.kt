@@ -112,11 +112,14 @@ class StreamActivity : AppCompatActivity()
 	// NIXANI: status overlay ("Stream status" panel), remembered in preferences.
 	private var statusOverlayOn by mutableStateOf(false)
 	private var statusLines by mutableStateOf<List<String>>(emptyList())
-	private var statusCompactLines by mutableStateOf<List<String>>(emptyList())
+	private val metricWindow = MetricHealthWindow()
+    private var statusRatings by mutableStateOf<Map<String, MetricHealth>>(emptyMap())
+    private var statusCompactLines by mutableStateOf<List<String>>(emptyList())
 	private var statusSize by mutableIntStateOf(1)
 	private var statusCorner by mutableIntStateOf(0)
 	private var statusPrevSample: StreamStatsSample? = null
 	private var statusRates: StreamRates? = null
+    private var statusLossMeasured = false
 	private var statusRaw: LongArray? = null // NIXANI v36: last native counters, for the performance stats
 	private var statusSurfaceFps: Double? = null
 	private var statusPerfLogged = false
@@ -289,6 +292,7 @@ class StreamActivity : AppCompatActivity()
 						visible = statusOverlayOn,
 						lines = statusLines,
 						compactLines = statusCompactLines,
+                        ratings = statusRatings,
 						size = statusSize,
 						corner = statusCorner,
 						onToggle = { setStatusOverlay(!statusOverlayOn, log = true) },
@@ -847,7 +851,11 @@ class StreamActivity : AppCompatActivity()
 			physicalMicPressed = pressed
 		}
 	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || pipFocusRecoveryPending || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
-		{ status -> runOnUiThread { if(resumedNow || pipHid || pipFocusRecoveryPending || callHold) controllerCardState = status } },
+		{ status -> runOnUiThread { if(resumedNow || pipHid || pipFocusRecoveryPending || callHold) {
+                val feedbackTransport = if(::viewModel.isInitialized) viewModel.session.controllerFeedbackTransport else null
+                controllerCardState = if(status.connected && status.transport == "Unknown" && feedbackTransport != null)
+                    status.copy(transport = feedbackTransport) else status
+            } } },
 		{ viewModel.input.windowInputActive }) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
@@ -1321,19 +1329,25 @@ class StreamActivity : AppCompatActivity()
 				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19),
 				decoderRejectsTotal = raw.getOrNull(21), lateRenderDropsTotal = raw.getOrNull(22), releaseFailuresTotal = raw.getOrNull(32))
 			val rates = StreamStatsMath.rates(statusPrevSample, now)
+            val prior = statusPrevSample
+            val receivedDelta = now.packetsReceivedTotal?.let { current -> prior?.packetsReceivedTotal?.let { current - it } }
+            val lostDelta = now.packetsLostTotal?.let { current -> prior?.packetsLostTotal?.let { current - it } }
+            statusLossMeasured = receivedDelta != null && lostDelta != null && receivedDelta >= 0 && lostDelta >= 0 && (receivedDelta > 0 || lostDelta > 0)
 			val oldRelease = statusRaw?.getOrNull(27)
 			val newRelease = raw.getOrNull(27)
 			val priorTime = statusPrevSample?.timeMs
 			statusSurfaceFps = if(oldRelease != null && newRelease != null && priorTime != null && now.timeMs > priorTime && newRelease >= oldRelease)
 				(newRelease - oldRelease) * 1000.0 / (now.timeMs - priorTime) else null
-			// keep the previous rates for the first tick after turning the overlay on
-			if(rates.bitrateKbps != null || statusRates == null)
-				statusRates = rates
+			// Fresh counters only; never retain a stale good rate.
+			statusRates = rates
 			statusPrevSample = now
 			statusRaw = raw
 		}
-		else if(!connected)
+		else
 		{
+            metricWindow.clear()
+            statusLossMeasured = false
+            statusRaw = null
 			statusPrevSample = null
 			statusRates = null
 			statusSurfaceFps = null
@@ -1360,7 +1374,7 @@ class StreamActivity : AppCompatActivity()
 			getString(R.string.stream_status_line_codec, when(profile.codec) { Codec.CODEC_H264 -> "H264"; Codec.CODEC_H265 -> "H265"; else -> "H265 HDR" }),
 			getString(R.string.stream_status_line_bitrate, f2(rates?.bitrateKbps?.let { it / 1000.0 })),
 			getString(R.string.stream_status_line_latency, rates?.rttMs?.let { if(it < 10) String.format(java.util.Locale.US, "%.1f", it) else Math.round(it).toString() } ?: unknown),
-			getString(R.string.stream_status_line_loss, f1(if(connected) rates?.lossPercent else null)),
+			getString(R.string.stream_status_line_loss, f1(if(connected && statusLossMeasured) rates?.lossPercent else null)),
 			getString(R.string.stream_status_line_fps, f1(rates?.decodedFps), f1(dropped)),
 			getString(R.string.stream_status_line_stability, getString(when(stability) {
 				StreamStability.GOOD -> R.string.stream_status_stability_good
@@ -1370,6 +1384,18 @@ class StreamActivity : AppCompatActivity()
 		)
 		// Small size: bitrate, latency, packet loss and fps only
 		statusCompactLines = statusLines.subList(5, 9)
+        val ratings = mutableMapOf<String, MetricHealth>()
+        fun rateLine(line: String, key: String, rating: MetricHealth) {
+            ratings[line] = metricWindow.update(key, rating)
+        }
+        val bitrateHealth = MetricHealth.bitrate(rates?.bitrateKbps, profile.bitrate, rates?.decodedFps, profile.maxFPS, rates?.lossPercent?.takeIf { statusLossMeasured })
+        val rttHealth = MetricHealth.rtt(rates?.rttMs, connectInfo.psnDuid != null)
+        val lossHealth = MetricHealth.loss(rates?.lossPercent?.takeIf { statusLossMeasured })
+        val fpsHealth = MetricHealth.fps(rates?.decodedFps, profile.maxFPS)
+        rateLine(statusLines[5], "base-bitrate", bitrateHealth)
+        rateLine(statusLines[6], "base-rtt", rttHealth)
+        rateLine(statusLines[7], "base-loss", lossHealth)
+        rateLine(statusLines[8], "base-fps", fpsHealth)
 		if(connected) {
 			val link = runCatching { BitrateAuto.readLink(this) }.getOrNull()
 			val hint = link?.linkMbps?.let { "$it Mbps" } ?: unknown
@@ -1392,7 +1418,7 @@ class StreamActivity : AppCompatActivity()
 				decodedWidth = ext(11)?.toInt(), decodedHeight = ext(12)?.toInt(),
 				decodedFps = rates?.decodedFps, receivedFps = rates?.receivedFps,
 				bitrateKbps = rates?.bitrateKbps, requestedKbps = profile.bitrate, bitrateAuto = viewModel.preferences.bitrate == null,
-				rttMs = rates?.rttMs, lossPercent = if(connected) rates?.lossPercent else null,
+				rttMs = rates?.rttMs, lossPercent = if(connected && statusLossMeasured) rates?.lossPercent else null,
 				fecRecovered = ext(7), fecFailed = ext(8), framesLost = ext(3),
 				decodeAvgMs = ext(13)?.takeIf { it > 0 }?.let { it / 1000.0 }, decodeP95Ms = ext(14)?.takeIf { it > 0 }?.let { it / 1000.0 },
 				displayHz = runCatching { display?.refreshRate?.toDouble() }.getOrNull(),
@@ -1406,8 +1432,16 @@ class StreamActivity : AppCompatActivity()
 			val old = statusLines + listOf("Surface release: " + f1(statusSurfaceFps) + " fps; slowest 1%: " +
 				f1(ext(30)?.takeIf { it > 0 }?.div(1000.0)) + " fps; max gap: " +
 				f1(ext(29)?.takeIf { it > 0 }?.div(1000.0)) + " ms")
-			statusLines = old + StatusPerformance.largeLines(perf, labels)
-			statusCompactLines = listOf(StatusPerformance.compactLine(perf, unknown))
+			val detailed = StatusPerformance.largeLines(perf, labels)
+            statusLines = old + detailed
+            // Keep compact metrics individually colored instead of painting one mixed-quality summary.
+            rateLine(detailed[1], "detail-fps", fpsHealth)
+            rateLine(detailed[2], "detail-bitrate", bitrateHealth)
+            rateLine(detailed[3], "detail-rtt", rttHealth)
+            rateLine(detailed[4], "detail-loss", lossHealth)
+            rateLine(detailed[5], "detail-decode", MetricHealth.lower(perf.decodeP95Ms, 1000.0 / profile.maxFPS, 2000.0 / profile.maxFPS))
+            rateLine(detailed[6], "detail-audio", MetricHealth.lower(perf.audioBufferMs, 45.0, 80.0))
+            rateLine(old.last(), "surface", MetricHealth.fps(statusSurfaceFps, profile.maxFPS))
 			if(connected && rawNow != null && rawNow.size >= 16 && !statusPerfLogged)
 			{
 				statusPerfLogged = true
@@ -1417,6 +1451,7 @@ class StreamActivity : AppCompatActivity()
 					"); RTT live control ACK (unavailable after 3 s without sample); startup probe separate; packet loss + FEC recovered/failed + lost frames; decode time avg/p95 (last 5 s window); display Hz; audio buffer ms")
 			}
 		}
+        statusRatings = ratings
 	}
 
 	override fun onNewIntent(intent: Intent) {

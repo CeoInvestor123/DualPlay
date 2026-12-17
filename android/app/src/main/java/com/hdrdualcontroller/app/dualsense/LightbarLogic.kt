@@ -15,6 +15,22 @@ object LightbarLogic
 	/** Eight presets offered in the in-stream lightbar sheet. */
 	val PRESETS = listOf(0xFF0000, 0xFF7A00, 0xFFE000, 0x00C000, 0x00D8D8, 0x0040FF, 0x9000FF, 0xFF40A0, 0xFFFFFF)
 
+    val RANDOM_INTERVALS = listOf(1, 3, 5, 10, 30)
+    val RANDOM_PALETTE = PRESETS + 0x000000
+    fun interval(seconds: Int) = seconds.takeIf { it in RANDOM_INTERVALS } ?: 3
+    fun nextRandom(previous: Int?, random: kotlin.random.Random = kotlin.random.Random.Default): Int =
+        RANDOM_PALETTE.filter { it != previous }.random(random)
+    fun interpolate(from: Int, to: Int, fraction: Float): Int {
+        val f = fraction.coerceIn(0f, 1f)
+        fun channel(shift: Int): Int {
+            val a = (from shr shift) and 255
+            val b = (to shr shift) and 255
+            return (a + (b - a) * f).roundToInt().coerceIn(0, 255)
+        }
+        return (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+    }
+    fun dim(rgb: Int, brightness: Float) = interpolate(0, rgb, brightness)
+
 	/** The colour the controller should show: the override while it is on, else the game's colour, else the default. */
 	fun effective(override: Int?, game: Int?): Int = override ?: game ?: DEFAULT_COLOR
 

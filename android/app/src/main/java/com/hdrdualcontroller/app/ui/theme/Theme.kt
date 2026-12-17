@@ -17,7 +17,7 @@ object DualPlayColors
 {
 	val Blue = Color(0xFFA78BFA)
 	val BlueContainer = Color(0xFF4C1D95)
-	val Background = Color(0xFF09090B)
+	val Background = Color(0xFF000000)
 	val SurfaceLow = Color(0xFF121217)
 	val Surface = Color(0xFF18181F)
 	val SurfaceHigh = Color(0xFF22222B)

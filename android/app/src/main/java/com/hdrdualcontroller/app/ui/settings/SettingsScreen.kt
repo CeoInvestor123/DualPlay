@@ -65,6 +65,7 @@ import com.hdrdualcontroller.app.common.importSettingsFromUri
 import com.hdrdualcontroller.app.psn.PsnAccountStore
 import com.hdrdualcontroller.app.settings.SettingsViewModel
 import com.hdrdualcontroller.app.ui.AppScaffold
+import com.hdrdualcontroller.app.ui.main.HomeMusicSettings
 import com.hdrdualcontroller.app.ui.DrawableIcon
 
 private tailrec fun Context.findActivity(): Activity? = when(this)
@@ -114,7 +115,21 @@ fun SettingsScreen(
 	val prefs = viewModel.preferences
 	val psnStore = remember { PsnAccountStore(context) }
 
-	var swapCrossMoon by remember { mutableStateOf(prefs.swapCrossMoon) }
+	var homeMusicEnabled by remember { mutableStateOf(HomeMusicSettings.enabled(context)) }
+    var homeMusicSelected by remember { mutableStateOf(HomeMusicSettings.uri(context) != null) }
+    var enableMusicAfterPick by rememberSaveable { mutableStateOf(false) }
+    val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if(uri != null) {
+            if(HomeMusicSettings.select(context, uri)) {
+                homeMusicSelected = true
+                if(enableMusicAfterPick) HomeMusicSettings.setEnabled(context, true)
+                homeMusicEnabled = HomeMusicSettings.enabled(context)
+            } else Toast.makeText(context, R.string.first_sin_music_select_failed, Toast.LENGTH_LONG).show()
+        }
+        enableMusicAfterPick = false
+    }
+
+    var swapCrossMoon by remember { mutableStateOf(prefs.swapCrossMoon) }
 	var rumble by remember { mutableStateOf(prefs.rumbleEnabled) }
 	var motion by remember { mutableStateOf(prefs.motionEnabled) }
 	var buttonHaptic by remember { mutableStateOf(prefs.buttonHapticEnabled) }
@@ -315,6 +330,27 @@ fun SettingsScreen(
 
             }
             if(category == SettingsCategory.AUDIO) {
+                SwitchItem(R.drawable.ic_headphones, R.string.first_sin_music_title, R.string.first_sin_music_summary, homeMusicEnabled) { enabled ->
+                    if(enabled && !homeMusicSelected) {
+                        enableMusicAfterPick = true
+                        musicPicker.launch(arrayOf("audio/*"))
+                    } else {
+                        HomeMusicSettings.setEnabled(context, enabled)
+                        homeMusicEnabled = HomeMusicSettings.enabled(context)
+                    }
+                }
+                ClickItem(R.drawable.ic_headphones, R.string.first_sin_music_select,
+                    stringResource(if(homeMusicSelected) R.string.first_sin_music_selected else R.string.first_sin_music_none)) {
+                    enableMusicAfterPick = false
+                    musicPicker.launch(arrayOf("audio/*"))
+                }
+                if(homeMusicSelected) {
+                    TextButton(onClick = {
+                        HomeMusicSettings.clear(context)
+                        homeMusicSelected = false
+                        homeMusicEnabled = false
+                    }, modifier = Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.first_sin_music_clear)) }
+                }
 			ClickItem(R.drawable.ic_gamepad, R.string.preferences_mic_gain_title, stringResource(R.string.preferences_mic_gain_value, micGain)) { showMicGain = true }
 
             }
