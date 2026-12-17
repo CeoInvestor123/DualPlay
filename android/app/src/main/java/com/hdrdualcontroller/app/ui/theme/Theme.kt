@@ -12,22 +12,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// DUALPLAY: paleta de DualPlay. Azul PlayStation sobre fondo oscuro azulado; todos los colores salen de aquí.
-// Contraste mínimo 4,5:1 (WCAG AA) en texto: azul primario sobre fondo ≈ 8:1, onSurface sobre surface ≈ 15:1,
-// onSurfaceVariant sobre surfaceContainer ≈ 9:1, onPrimary sobre primario ≈ 8:1.
+// First Sin OLED palette. Retain existing identifiers for source compatibility.
 object DualPlayColors
 {
-	val Blue = Color(0xFF5CAEFF)
-	val BlueContainer = Color(0xFF0B4F94)
-	val Background = Color(0xFF0A0E17)
-	val SurfaceLow = Color(0xFF0F1521)
-	val Surface = Color(0xFF131B2A)
-	val SurfaceHigh = Color(0xFF1B2538)
-	val SurfaceHighest = Color(0xFF243049)
-	val Outline = Color(0xFF6B7C96)
-	val OutlineVariant = Color(0xFF2B3850)
-	val OnSurface = Color(0xFFE8EEF8)
-	val OnSurfaceVariant = Color(0xFFB4C2D6)
+	val Blue = Color(0xFFA78BFA)
+	val BlueContainer = Color(0xFF4C1D95)
+	val Background = Color(0xFF09090B)
+	val SurfaceLow = Color(0xFF121217)
+	val Surface = Color(0xFF18181F)
+	val SurfaceHigh = Color(0xFF22222B)
+	val SurfaceHighest = Color(0xFF2D2D38)
+	val Outline = Color(0xFF858595)
+	val OutlineVariant = Color(0xFF41414E)
+	val OnSurface = Color(0xFFF4F4F5)
+	val OnSurfaceVariant = Color(0xFFC4C4D0)
 	val Error = Color(0xFFFF8A8A)
 	val Ready = Color(0xFF4ADE80)
 	val Standby = Color(0xFFFFC857)
@@ -36,22 +34,22 @@ object DualPlayColors
 
 private val DarkColors = darkColorScheme(
 	primary = DualPlayColors.Blue,
-	onPrimary = Color(0xFF00213F),
+	onPrimary = Color(0xFF190B36),
 	primaryContainer = DualPlayColors.BlueContainer,
-	onPrimaryContainer = Color(0xFFD6E8FF),
-	secondary = Color(0xFF9DB7D6),
-	onSecondary = Color(0xFF0A1B30),
+	onPrimaryContainer = Color(0xFFEDE9FE),
+	secondary = Color(0xFFC4B5FD),
+	onSecondary = Color(0xFF20113D),
 	secondaryContainer = DualPlayColors.SurfaceHighest,
 	onSecondaryContainer = DualPlayColors.OnSurface,
-	tertiary = Color(0xFF7DD3FC),
-	onTertiary = Color(0xFF00212E),
+	tertiary = Color(0xFFDDD6FE),
+	onTertiary = Color(0xFF241444),
 	background = DualPlayColors.Background,
 	onBackground = DualPlayColors.OnSurface,
 	surface = DualPlayColors.Background,
 	onSurface = DualPlayColors.OnSurface,
 	surfaceVariant = DualPlayColors.SurfaceHighest,
 	onSurfaceVariant = DualPlayColors.OnSurfaceVariant,
-	surfaceContainerLowest = Color(0xFF070A11),
+	surfaceContainerLowest = Color(0xFF050507),
 	surfaceContainerLow = DualPlayColors.SurfaceLow,
 	surfaceContainer = DualPlayColors.Surface,
 	surfaceContainerHigh = DualPlayColors.SurfaceHigh,
