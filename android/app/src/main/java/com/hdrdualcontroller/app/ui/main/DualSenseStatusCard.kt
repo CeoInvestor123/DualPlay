@@ -104,7 +104,20 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
                 Text("Sample jitter: " + (timing.jitterMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
                 Text("Updates sent: Unavailable")
                 Text("Report to sent: Unavailable")
-                Text("Rate health: Unavailable")
+                val rate = timing.rateHz
+                val jitter = timing.jitterMs
+                val maxGap = timing.maxIntervalMs
+                val health = if(timing.samples < 30 || rate == null || jitter == null || maxGap == null) "Insufficient samples"
+                    else {
+                        val meanMs = 1000.0 / rate
+                        when {
+                            jitter / meanMs > 0.75 || maxGap / meanMs > 8.0 -> "Irregular"
+                            jitter / meanMs > 0.25 || maxGap / meanMs > 3.0 -> "Variable"
+                            else -> "Consistent"
+                        }
+                    }
+                Text("Sample timing health: " + health)
+                Text("Move the sticks continuously to assess timing. Android events are not raw HID reports.", fontSize = 11.sp)
                 TextButton(onClick = {
                     liveControllerTiming.reset()
                     timing = liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
