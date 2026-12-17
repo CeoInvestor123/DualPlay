@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.input.ControllerLayout
@@ -229,7 +232,13 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 		Modifier
 			.fillMaxSize()
 			.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
-	val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+	val configuration = LocalConfiguration.current
+	val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+	val isTv = (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+	val doneFocus = remember { FocusRequester() }
+	LaunchedEffect(isTv) {
+		if(isTv) doneFocus.requestFocus()
+	}
 	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.BottomCenter)
 	{
 		Surface(
@@ -252,7 +261,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 					Text(
 						stringResource(R.string.stream_options_title),
 						style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_done)) }
+					TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp).then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(R.string.action_done)) }
 				}
 
 				if(landscape)

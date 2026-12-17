@@ -3,6 +3,10 @@
 package com.hdrdualcontroller.app.main
 
 import android.os.Bundle
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.media.AudioManager
+import com.hdrdualcontroller.app.input.SystemInput
 import android.view.KeyEvent
 import android.view.MotionEvent
 import com.hdrdualcontroller.app.input.LivePhysicalInput
@@ -19,7 +23,20 @@ import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 class MainActivity: ComponentActivity()
 {
 	// NIXANI v29: while the Button mapping screen is visible it receives the controller's key and joystick events (live highlight).
-	override fun dispatchKeyEvent(event: KeyEvent): Boolean = LivePhysicalInput.onKey(event) || super.dispatchKeyEvent(event)
+	private val isTvDevice by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+		(resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION }
+
+	override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+		if(SystemInput.isVolumeKey(event.keyCode) ||
+			(isTvDevice && SystemInput.isTvRemoteNavigation(event.keyCode, event.source, event.device?.sources ?: 0)))
+			return super.dispatchKeyEvent(event)
+		return LivePhysicalInput.onKey(event) || super.dispatchKeyEvent(event)
+	}
+
+	override fun onResume() {
+		super.onResume()
+		volumeControlStream = AudioManager.STREAM_MUSIC
+	}
 	override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = LivePhysicalInput.onMotion(event) || super.dispatchGenericMotionEvent(event)
 
 	override fun onCreate(savedInstanceState: Bundle?)

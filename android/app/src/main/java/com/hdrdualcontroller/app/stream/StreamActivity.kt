@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.PowerManager
 import android.app.KeyguardManager
 import android.media.AudioManager
+import com.hdrdualcontroller.app.input.SystemInput
 import androidx.activity.OnBackPressedCallback
 import android.os.SystemClock
 import android.hardware.display.DisplayManager
@@ -92,6 +93,8 @@ class StreamActivity : AppCompatActivity()
 	private lateinit var viewModel: StreamViewModel
 	private lateinit var binding: ActivityStreamBinding
 	private lateinit var insetsController: WindowInsetsControllerCompat
+	private val isTvDevice by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+		(resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION }
 
 	private val uiVisibilityHandler = Handler(Looper.getMainLooper())
 
@@ -923,6 +926,8 @@ class StreamActivity : AppCompatActivity()
 	override fun onResume()
 	{
 		super.onResume()
+		// Keep immersive gameplay volume on Android's media stream.
+		volumeControlStream = AudioManager.STREAM_MUSIC
 		if(!::viewModel.isInitialized) // NIXANI: onCreate returned early (no connect info)
 			return
 		viewModel.input.reloadProfile() // changes made in Settings apply at once
@@ -1245,7 +1250,8 @@ class StreamActivity : AppCompatActivity()
 		if(hasFocus)
 		{
 			hideSystemUI()
-			if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus()
+			if(viewModel.session.state.value !is StreamStateLoginPinRequest &&
+				!(isTvDevice && (panelOpen || mappingOpen || lightbarOpen))) binding.surfaceView.requestFocus()
 			updatePointerCapture("window focus gained")
 			viewModel.input.watchdogReset()
 			// the system drops the pointer capture with the focus: take it back now and again shortly after
@@ -1621,14 +1627,36 @@ class StreamActivity : AppCompatActivity()
 		supportFragmentManager.fragments.filterIsInstance<TouchControlsFragment>().forEach { it.view?.alpha = alpha }
 	}
 
+	private fun isTvRemoteNavigation(event: KeyEvent) = isTvDevice &&
+		SystemInput.isTvRemoteNavigation(event.keyCode, event.source, event.device?.sources ?: 0)
+
+	private fun isLocalSystemKey(event: KeyEvent) = SystemInput.isVolumeKey(event.keyCode) || isTvRemoteNavigation(event)
+
 	/**
 	 * NIXANI v37: while the stream window has the focus every controller key is consumed here (mapped keys go to the console, the others
 	 * are swallowed) so the system never acts on them: B/Back, the PS (MODE) button, Select/Start, the Edge Fn and back buttons.
 	 */
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean
 	{
-		if(!::viewModel.isInitialized)
+		// Never forward physical volume keys to the console; Android handles repeats and mute.
+		if(SystemInput.isVolumeKey(event.keyCode) || !::viewModel.isInitialized)
 			return super.dispatchKeyEvent(event)
+		if(isTvRemoteNavigation(event))
+		{
+			// Remote Back/Menu opens or closes local stream options without a swipe.
+			// PIN, error, mapping, lightbar and pause dialogs keep normal handling.
+			if(viewModel.session.state.value is StreamStateConnected && !mappingOpen && !lightbarOpen && autoPauseInfo == null &&
+				(event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_MENU))
+			{
+				if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+				{
+					panelOpen = !panelOpen
+					updatePointerCapture(if(panelOpen) "TV remote opened options" else "TV remote closed options")
+				}
+				return true
+			}
+			return super.dispatchKeyEvent(event)
+		}
 		val controller = viewModel.input.isControllerKey(event)
 		if(controller && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE))
 			lastControllerBackAt = SystemClock.elapsedRealtime()
@@ -1643,10 +1671,10 @@ class StreamActivity : AppCompatActivity()
 	}
 
 	override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-		(::viewModel.isInitialized && viewModel.input.isControllerKey(event)) || super.onKeyDown(keyCode, event)
+		(!isLocalSystemKey(event) && ::viewModel.isInitialized && viewModel.input.isControllerKey(event)) || super.onKeyDown(keyCode, event)
 
 	override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-		(::viewModel.isInitialized && viewModel.input.isControllerKey(event)) || super.onKeyUp(keyCode, event)
+		(!isLocalSystemKey(event) && ::viewModel.isInitialized && viewModel.input.isControllerKey(event)) || super.onKeyUp(keyCode, event)
 
 	private var lastControllerBackAt = 0L
 

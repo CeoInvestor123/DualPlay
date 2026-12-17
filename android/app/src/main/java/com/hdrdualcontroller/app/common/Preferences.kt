@@ -3,6 +3,7 @@
 package com.hdrdualcontroller.app.common
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.SharedPreferences
 import androidx.annotation.StringRes
 import androidx.preference.PreferenceManager
@@ -51,6 +52,7 @@ class Preferences(context: Context)
 		val codecAll = Codec.values()
 	}
 
+	private val defaultTouchControls = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
 	private val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
 	private val sharedPreferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
 		when(key)
@@ -68,7 +70,7 @@ class Preferences(context: Context)
 
 	val onScreenControlsEnabledKey get() = resources.getString(R.string.preferences_on_screen_controls_enabled_key)
 	var onScreenControlsEnabled
-		get() = sharedPreferences.getBoolean(onScreenControlsEnabledKey, true)
+		get() = sharedPreferences.getBoolean(onScreenControlsEnabledKey, defaultTouchControls)
 		set(value) { sharedPreferences.edit().putBoolean(onScreenControlsEnabledKey, value).apply() }
 
 	val touchpadOnlyEnabledKey get() = resources.getString(R.string.preferences_touchpad_only_enabled_key)
