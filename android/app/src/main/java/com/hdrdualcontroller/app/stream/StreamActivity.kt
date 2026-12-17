@@ -181,7 +181,7 @@ class StreamActivity : AppCompatActivity()
 			// Al arrancar las barras están visibles un instante: el panel solo se abre tras haberlas visto ocultas.
 			if(!systemBars)
 				systemBarsWereHidden = true
-			else if(systemBarsWereHidden)
+			else if(systemBarsWereHidden && !inPip && !pipFocusRecoveryPending)
 			{
 				panelOpen = true
 				uiVisibilityHandler.removeCallbacks(hideSystemUIRunnable)
@@ -339,6 +339,9 @@ class StreamActivity : AppCompatActivity()
 	/** A call took the screen (this screen paused) while the stream keeps running in the background: the HID poller and the watchdog stay on. */
 	@Volatile private var callHold = false
 	private var pipReceiver: BroadcastReceiver? = null
+	@Volatile private var pipFocusRecoveryPending = false
+	private var pipFocusAttempts = 0
+	private val pipFocusRetry = Runnable { restorePipFocus("scheduled retry") }
 	private var endingSession = false
 	private var sessionActive = false
 	private var serviceStarted = false
@@ -558,7 +561,7 @@ class StreamActivity : AppCompatActivity()
 	private fun updateMonitor()
 	{
 		// NIXANI v37: also always while the stream is on screen (or in PiP): the DualSense touchpad is read from the HID report
-		val want = resumedNow || pipHid || callHold
+		val want = resumedNow || pipHid || pipFocusRecoveryPending || callHold
 		if(want) edgeMonitor.start() else {
 			edgeMonitor.stop()
 			controllerCardState = DualSenseCardMonitor.State()
@@ -607,9 +610,11 @@ class StreamActivity : AppCompatActivity()
 		if(isInPictureInPictureMode)
 		{
 			StreamBackground.log("PiP entered (" + displayDescription() + "): overlays hidden, video, audio and controller input keep going")
+			pipFocusRecoveryPending = false
+			uiVisibilityHandler.removeCallbacks(pipFocusRetry)
 			panelOpen = false
 			mappingOpen = false
-		lightbarOpen = false
+			lightbarOpen = false
 			updatePointerCapture("PiP entered")
 			applyPipLayout(true)
 			if(pipReceiver == null)
@@ -636,14 +641,72 @@ class StreamActivity : AppCompatActivity()
 			StreamBackground.log("PiP exited (" + (if(dismissed) "window closed" else "expanded back to the full screen") + ")")
 			pipReceiver?.let { runCatching { unregisterReceiver(it) } }
 			pipReceiver = null
-			pipHid = false
-			viewModel.input.hidAlways = false
-			viewModel.input.onHidState(null)
-			updateMonitor()
-			applyPipLayout(false)
-			updatePointerCapture("PiP exited")
 			if(dismissed && isInteractive())
+			{
+				pipHid = false
+				viewModel.input.hidAlways = false
+				viewModel.input.onHidState(null)
+				updateMonitor()
 				endSession("PiP window closed")
+			}
+			else
+			{
+				preparePipReturn()
+				applyPipLayout(false)
+				restorePipFocus("PiP expanded")
+			}
+		}
+	}
+
+	/** The mode callback can precede onResume/window focus. Never stop the stream or restart the decoder here. */
+	private fun preparePipReturn()
+	{
+		if(!pipHid || pipFocusRecoveryPending) return
+		pipHid = false
+		pipFocusRecoveryPending = true
+		pipFocusAttempts = 0
+		panelOpen = false
+		mappingOpen = false
+		lightbarOpen = false
+		viewModel.input.beginPipInputReturn()
+		releaseAllControls("PiP expanded")
+		viewModel.input.setGameInputSuppressed(false, "PiP expanded")
+		updateMonitor()
+	}
+
+	/** Recover only this activity's view. Do not request OS focus from a different app or steal focus from PIN/TV dialogs. */
+	private fun restorePipFocus(reason: String)
+	{
+		if(!pipFocusRecoveryPending || !resumedNow || inPip || isInPictureInPictureMode || isFinishing) return
+		uiVisibilityHandler.removeCallbacks(pipFocusRetry)
+		if(viewModel.session.state.value is StreamStateLoginPinRequest || mappingOpen || lightbarOpen || autoPauseInfo != null ||
+			(isTvDevice && panelOpen))
+		{
+			pipFocusRecoveryPending = false
+			viewModel.input.cancelPipInputReturn()
+			updateMonitor()
+			return
+		}
+		windowHasFocusNow = hasWindowFocus()
+		hideSystemUI()
+		panelOpen = false
+		val focused = windowHasFocusNow && binding.surfaceView.isAttachedToWindow && binding.surfaceView.requestFocus()
+		if(focused)
+		{
+			pipFocusRecoveryPending = false
+			viewModel.input.reloadProfile(log = false)
+			updateMonitor()
+			updatePointerCapture("PiP input recovery")
+			scheduleCaptureRequest("PiP input recovery", true)
+			StreamBackground.log("PiP input: fullscreen view focus restored (" + reason + "); awaiting real controller events")
+		}
+		else if(++pipFocusAttempts < 12)
+			uiVisibilityHandler.postDelayed(pipFocusRetry, 250)
+		else
+		{
+			pipFocusRecoveryPending = false
+			updateMonitor()
+			StreamBackground.log("PiP input: focus not ready after retries; standard focus callbacks and input watchdog remain active")
 		}
 	}
 
@@ -686,8 +749,8 @@ class StreamActivity : AppCompatActivity()
 				setMicrophone(!micEnabled)
 			physicalMicPressed = pressed
 		}
-	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
-		{ status -> runOnUiThread { if(resumedNow || pipHid || callHold) controllerCardState = status } }) }
+	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || pipFocusRecoveryPending || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
+		{ status -> runOnUiThread { if(resumedNow || pipHid || pipFocusRecoveryPending || callHold) controllerCardState = status } }) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
 	/**
@@ -942,6 +1005,8 @@ class StreamActivity : AppCompatActivity()
 		resumedNow = true
 		callHold = false
 		inPip = isInPictureInPictureMode
+		windowHasFocusNow = hasWindowFocus()
+		if(!inPip && pipHid) preparePipReturn()
 		viewModel.input.watchdogReset()
 		viewModel.input.onEventsLost = { regainFocus("joystick and key events lost while the controller is used") }
 		uiVisibilityHandler.removeCallbacks(watchdogRunnable)
@@ -962,6 +1027,7 @@ class StreamActivity : AppCompatActivity()
 		hideSystemUI()
 		viewModel.session.resume()
 		updatePointerCapture("resumed")
+		restorePipFocus("onResume")
 		updateKeepAwake()
 		updatePipParams()
 		if(keepBackground() && !serviceStarted && sessionActive && viewModel.session.session != null)
@@ -977,6 +1043,11 @@ class StreamActivity : AppCompatActivity()
 		if(!::viewModel.isInitialized)
 			return
 		resumedNow = false
+		if(!isInPictureInPictureMode && !inPip)
+		{
+			pipFocusRecoveryPending = false
+			viewModel.input.cancelPipInputReturn()
+		}
 		callHold = keepBackground() && !isFinishing && !isInPictureInPictureMode && sessionActive && callActive()
 		if(sessionActive)
 			uiVisibilityHandler.postDelayed(watchdogRunnable, 500)
@@ -1008,7 +1079,10 @@ class StreamActivity : AppCompatActivity()
 		{
 			runCatching { flushStatusLog() }
 			runCatching { updatePointerCapture("stream closed") }
+			pipFocusRecoveryPending = false
+			runCatching { viewModel.input.hidAlways = false }
 			runCatching { releaseAllControls("stream closed") }
+			runCatching { edgeMonitor.stop() }
 			runCatching { viewModel.input.setGameInputSuppressed(false, "stream closed") }
 			runCatching { StreamBackground.log("stream screen closed (finishing=" + isFinishing + "); stopping background service, keep-awake and dim") }
 			runCatching { stopKeepAwake("stream closed") }
@@ -1263,6 +1337,7 @@ class StreamActivity : AppCompatActivity()
 			viewModel.input.watchdogReset()
 			// the system drops the pointer capture with the focus: take it back now and again shortly after
 			scheduleCaptureRequest("focus regained", true)
+			restorePipFocus("window focus gained")
 		}
 		else
 		{
@@ -1278,7 +1353,10 @@ class StreamActivity : AppCompatActivity()
 		super.onTopResumedActivityChanged(isTopResumedActivity)
 		topResumed = isTopResumedActivity
 		if(::viewModel.isInitialized)
+		{
 			StreamBackground.log("focus: stream is " + (if(isTopResumedActivity) "now" else "no longer") + " the top resumed activity of display " + displayId() + " (" + displaysSummary() + ")")
+			if(isTopResumedActivity) restorePipFocus("top-resumed activity")
+		}
 	}
 
 	private var topResumed = true
