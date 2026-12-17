@@ -7,7 +7,7 @@ package com.hdrdualcontroller.app.dualsense
  */
 internal object HidPollCadence {
     fun delayMs(elapsedMs: Long, interactive: Boolean): Long {
-        val period = if (interactive) 15L else 100L
-        return (period - elapsedMs.coerceAtLeast(0L)).coerceAtLeast(4L)
+        val period = if (interactive) 12L else 100L
+        return (period - elapsedMs.coerceAtLeast(0L)).coerceAtLeast(5L)
     }
 }

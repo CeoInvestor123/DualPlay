@@ -12,6 +12,8 @@ int main()
     assert(!audio_latency_can_decay(80, 80, 2999999, 3000000));
     assert(!audio_latency_can_decay(30, 80, 3000000, 3000000));
     assert(audio_latency_can_decay(80, 80, 3000000, 3000000));
+    assert(audio_latency_can_decay(54, 80, 3000000, 3000000));
+    assert(!audio_latency_can_decay(35, 35, 3000000, 3000000));
     assert(!audio_latency_can_catch_up(0));
     assert(!audio_latency_can_catch_up(749999));
     assert(audio_latency_can_catch_up(750000));

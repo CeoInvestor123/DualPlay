@@ -336,6 +336,7 @@ class StreamActivity : AppCompatActivity()
 	private var lightbarOpen by mutableStateOf(false) // NIXANI lightbar sheet
 
 	// ---- NIXANI v34: keep streaming in the background, picture-in-picture, keep awake (DeX), dim ----
+	private val pipHomeToken = Any()
 	private var inPip by mutableStateOf(false)
 	@Volatile private var resumedNow = false
 	@Volatile private var pipHid = false
@@ -412,6 +413,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		val changed = active != sessionActive
 		sessionActive = active
+		StreamBackground.pipHomeInput.update(pipHomeToken, active && inPip && !endingSession)
 		binding.mainStreamLayout.keepScreenOn = active
 		binding.surfaceView.keepScreenOn = active
 		if(active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -557,6 +559,7 @@ class StreamActivity : AppCompatActivity()
 		if(endingSession)
 			return
 		endingSession = true
+		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		StreamBackground.log("ending the session: " + reason)
 		runCatching { releaseAllControls("session ended: " + reason) }
 		runCatching { viewModel.session.shutdown() }
@@ -608,11 +611,13 @@ class StreamActivity : AppCompatActivity()
 		lightbarOpen = false
 		// Revoke before Android starts moving focus to the launcher, not after the mode callback.
 		pipEntryPending = true
+		StreamBackground.pipHomeInput.update(pipHomeToken, sessionActive && !endingSession)
 		syncGameplayInput("PiP requested")
 		updatePointerCapture("PiP requested")
 		val ok = runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false)
 		if(!ok) {
 			pipEntryPending = false
+			StreamBackground.pipHomeInput.update(pipHomeToken, false)
 			syncGameplayInput("PiP request refused")
 			updatePointerCapture("PiP request refused")
 		}
@@ -626,6 +631,7 @@ class StreamActivity : AppCompatActivity()
 			return
 		pipEntryPending = false
 		inPip = isInPictureInPictureMode
+		StreamBackground.pipHomeInput.update(pipHomeToken, inPip && sessionActive && !endingSession)
 		if(isInPictureInPictureMode)
 		{
 			syncGameplayInput("PiP entered")
@@ -1097,6 +1103,7 @@ class StreamActivity : AppCompatActivity()
 		uiVisibilityHandler.removeCallbacks(pipDismissCheck)
 		callHold = false
 		inPip = isInPictureInPictureMode
+		StreamBackground.pipHomeInput.update(pipHomeToken, inPip && sessionActive && !endingSession)
 		pipEntryPending = false
 		windowHasFocusNow = hasWindowFocus()
 		if(!inPip && pipHid) preparePipReturn()
@@ -1170,6 +1177,7 @@ class StreamActivity : AppCompatActivity()
 
 	override fun onDestroy()
 	{
+		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		super.onDestroy()
 		// NIXANI: no runnable may fire on a destroyed window; and viewModel is a lateinit that does not exist when onCreate
 		// finished the activity because the intent had no connect info (this used to throw UninitializedPropertyAccessException).
@@ -1943,7 +1951,12 @@ class StreamActivity : AppCompatActivity()
 				controllerTiming.record(event.getHistoricalEventTime(i) * 1_000_000L)
 			controllerTiming.record(event.eventTime * 1_000_000L)
 		}
-		return (::viewModel.isInitialized && (if(event.isFromSource(InputDevice.SOURCE_JOYSTICK)) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.onGenericMotionEvent(event) } else viewModel.input.onGenericMotionEvent(event))) || super.dispatchGenericMotionEvent(event)
+		if(event.isFromSource(InputDevice.SOURCE_JOYSTICK) && ownsGameplayWindow() &&
+			viewModel.session.state.value === StreamStateConnected && !panelOpen && !mappingOpen && !lightbarOpen && autoPauseInfo == null) {
+			com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.onGenericMotionEvent(event) }
+			return true
+		}
+		return (if(event.isFromSource(InputDevice.SOURCE_JOYSTICK)) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.onGenericMotionEvent(event) } else viewModel.input.onGenericMotionEvent(event)) || super.dispatchGenericMotionEvent(event)
 	}
 	override fun onGenericMotionEvent(event: MotionEvent) =
 		(::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.onGenericMotionEvent(event)) || super.onGenericMotionEvent(event)

@@ -76,3 +76,15 @@ internal class PipInputRouting {
             resumed && focused && !pip && !finishing && (topResumed || externalDisplay)
     }
 }
+
+/** Blocks only First Sin's underlying home UI while a live stream is in PiP.
+ * Android's launcher and other apps retain their normal focus and input. */
+internal class PipHomeInputGate {
+    @Volatile private var owner: Any? = null
+    val active: Boolean get() = owner != null
+
+    @Synchronized fun update(token: Any, inPip: Boolean) {
+        if (inPip) owner = token
+        else if (owner === token) owner = null
+    }
+}

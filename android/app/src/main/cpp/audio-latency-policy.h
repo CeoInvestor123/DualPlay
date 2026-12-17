@@ -25,5 +25,5 @@ static inline bool audio_latency_can_catch_up(uint64_t since_underflow_us)
 // After starvation, wait for three seconds of stable callbacks before reducing the queue target.
 static inline bool audio_latency_can_decay(double buffered, double target, uint64_t since_underflow_us, uint64_t since_decay_us)
 {
-    return buffered >= target && since_underflow_us >= 3000000 && since_decay_us >= 3000000;
+    return target > 35.0 && buffered >= 35.0 && since_underflow_us >= 3000000 && since_decay_us >= 3000000;
 }

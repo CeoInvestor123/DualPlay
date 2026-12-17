@@ -26,6 +26,8 @@ import com.hdrdualcontroller.app.R
  */
 object StreamBackground
 {
+	internal val pipHomeInput = com.hdrdualcontroller.app.session.PipHomeInputGate()
+
 	const val ACTION_END = "com.hdrdualcontroller.app.action.END_SESSION"
 	const val EXTRA_NAME = "console_label"
 	const val CHANNEL_ID = "stream_background"

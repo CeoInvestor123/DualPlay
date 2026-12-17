@@ -107,4 +107,18 @@ class PipInputRoutingTest {
         assertFalse(PipInputRouting.ownsForeground(true, true, false, false, false, false))
         assertTrue(PipInputRouting.ownsForeground(true, true, false, false, false, true))
     }
+
+    @Test fun homeGateIgnoresStaleActivityCleanup() {
+        val gate = PipHomeInputGate()
+        val first = Any()
+        val second = Any()
+        assertFalse(gate.active)
+        gate.update(first, true)
+        assertTrue(gate.active)
+        gate.update(second, true)
+        gate.update(first, false)
+        assertTrue(gate.active)
+        gate.update(second, false)
+        assertFalse(gate.active)
+    }
 }

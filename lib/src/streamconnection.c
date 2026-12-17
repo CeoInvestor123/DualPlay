@@ -708,16 +708,14 @@ static void stream_connection_takion_data_idle(ChiakiStreamConnection *stream_co
 			 q.upstream_loss,
 			 q.disable_upstream_audio, q.rtt, q.loss);
 		{
-			// NIXANI v37: log the console's own target bitrate when it first appears and whenever it moves by 10% or more
+			// Beta 10: log each actual console-reported target change, including small steps.
 			// An absent target in a partial quality update is not a zero bitrate.
-			// Use signed wide arithmetic for the delta and synchronized reads in JNI.
+			// Keep synchronized reads in JNI; never infer a target from received payload.
 			if(q.has_target_bitrate && q.target_bitrate > 0 && q.target_bitrate <= INT32_MAX)
 			{
 				int32_t prev_target = __atomic_load_n(&stream_connection->nixani_target_bitrate, __ATOMIC_RELAXED);
 				int32_t target = (int32_t)q.target_bitrate;
-				int64_t delta = (int64_t)target - prev_target;
-				if(delta < 0) delta = -delta;
-				if(prev_target == 0 || delta * 10 >= prev_target)
+				if(target != prev_target)
 					CHIAKI_LOGI(stream_connection->log, "Bitrate: console connection quality: target_bitrate=%d bps (previous %d bps), rtt=%.4f, loss=%lld",
 						target, prev_target, q.rtt, (long long)q.loss);
 				__atomic_store_n(&stream_connection->nixani_target_bitrate, target, __ATOMIC_RELAXED);

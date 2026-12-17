@@ -9,6 +9,7 @@ import android.media.AudioManager
 import com.hdrdualcontroller.app.input.SystemInput
 import android.view.KeyEvent
 import android.view.MotionEvent
+import com.hdrdualcontroller.app.stream.StreamBackground
 import com.hdrdualcontroller.app.input.LivePhysicalInput
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -30,6 +31,9 @@ class MainActivity: ComponentActivity()
 		if(SystemInput.isVolumeKey(event.keyCode) ||
 			(isTvDevice && SystemInput.isTvRemoteNavigation(event.keyCode, event.source, event.device?.sources ?: 0)))
 			return super.dispatchKeyEvent(event)
+		// PiP has neutral gameplay input. Do not let the gamepad also activate console cards.
+		if(StreamBackground.pipHomeInput.active && (SystemInput.gameController(event.source) ||
+			SystemInput.gameController(event.device?.sources ?: 0) || KeyEvent.isGamepadButton(event.keyCode))) return true
 		return LivePhysicalInput.onKey(event) || super.dispatchKeyEvent(event)
 	}
 
@@ -40,6 +44,8 @@ class MainActivity: ComponentActivity()
 	private var timingDeviceId: Int? = null
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         val device = event.device
+        if(StreamBackground.pipHomeInput.active && (SystemInput.gameController(event.source) ||
+            SystemInput.gameController(device?.sources ?: 0))) return true
         if(device != null && device.vendorId == 0x054c &&
             (device.productId == 0x0ce6 || device.productId == 0x0df2) &&
             event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK) && event.actionMasked == MotionEvent.ACTION_MOVE) {

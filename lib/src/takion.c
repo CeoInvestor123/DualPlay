@@ -1176,17 +1176,16 @@ static void *takion_thread_func(void *user)
 			takion->postponed_packets_count = 0;
 		}
 
-		size_t received_size = 1500;
-		uint8_t *buf = malloc(received_size); // TODO: no malloc?
-		if(!buf)
-			break;
 		uint64_t recv_timeout_ms = takion_av_queues_next_timeout_ms(takion);
 		if(recv_timeout_ms == 0)
 		{
-			free(buf);
 			takion_av_queues_flush_with_timeout(takion);
 			continue;
 		}
+		size_t received_size = 1500;
+		uint8_t *buf = malloc(received_size);
+		if(!buf)
+			break;
 		ChiakiErrorCode err = takion_recv(takion, buf, &received_size, recv_timeout_ms);
 		if(err != CHIAKI_ERR_SUCCESS)
 		{
@@ -1198,13 +1197,9 @@ static void *takion_thread_func(void *user)
 			}
 			break;
 		}
-		uint8_t *resized_buf = realloc(buf, received_size);
-		if(!resized_buf)
-		{
-			free(buf);
-			continue;
-		}
-		takion_handle_packet(takion, resized_buf, received_size);
+		// The packet handler takes ownership and uses the exact received length.
+		// Avoid a second allocator operation on the latency-sensitive RX path.
+		takion_handle_packet(takion, buf, received_size);
 	}
 
 	chiaki_takion_send_buffer_fini(&takion->send_buffer);

@@ -636,7 +636,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 			ready_burst = 0;
 			usleep(OUTPUT_POLL_SLEEP_US);
 		}
-		else if(++ready_burst >= 4)
+		else if(++ready_burst >= 2)
 		{
 			ready_burst = 0;
 			// Ready output does not need another fixed millisecond of delay.
