@@ -133,6 +133,8 @@ class StreamActivity : AppCompatActivity()
 	override fun onCreate(savedInstanceState: Bundle?)
 	{
 		super.onCreate(savedInstanceState)
+        // App-local sensor rotation: does not alter the user's Android rotation lock.
+        if(!isTvDevice) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
 
 		val connectInfo = IntentCompat.getParcelableExtra(intent, EXTRA_CONNECT_INFO, ConnectInfo::class.java)
 		if(connectInfo == null)
@@ -1404,7 +1406,7 @@ class StreamActivity : AppCompatActivity()
 			val old = statusLines + listOf("Surface release: " + f1(statusSurfaceFps) + " fps; slowest 1%: " +
 				f1(ext(30)?.takeIf { it > 0 }?.div(1000.0)) + " fps; max gap: " +
 				f1(ext(29)?.takeIf { it > 0 }?.div(1000.0)) + " ms")
-			statusLines = if(statusSize == 2) old + StatusPerformance.largeLines(perf, labels) else old + StatusPerformance.mediumLines(perf, labels)
+			statusLines = old + StatusPerformance.largeLines(perf, labels)
 			statusCompactLines = listOf(StatusPerformance.compactLine(perf, unknown))
 			if(connected && rawNow != null && rawNow.size >= 16 && !statusPerfLogged)
 			{
@@ -1968,3 +1970,4 @@ enum class TransformMode
 	STRETCH,
 	ZOOM
 }
+

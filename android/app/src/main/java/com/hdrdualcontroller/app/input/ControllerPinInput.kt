@@ -3,7 +3,7 @@ package com.hdrdualcontroller.app.input
 
 import android.view.KeyEvent
 
-/** First Sin's optional input shortcuts. The existing four-digit PIN submission is unchanged. */
+/** First Sin's optional input shortcuts. Controller keys map to the same four-digit login entry as touch and keyboard. */
 object ControllerPinInput {
     data class Key(val digit: Char, val label: String, val code: Int)
     val keys = listOf(
@@ -21,4 +21,15 @@ object ControllerPinInput {
     fun digit(code: Int): Char? = keys.firstOrNull { it.code == code }?.digit
     fun isController(eventSource: Int, deviceSources: Int): Boolean =
         SystemInput.gameController(eventSource) || SystemInput.gameController(deviceSources)
+}
+
+
+/** One console login request. A completed PIN is returned exactly once, not retained in UI state. */
+data class LoginPinEntry(val digits: String = "", val submitted: Boolean = false) {
+    fun update(value: String): Pair<LoginPinEntry, String?> {
+        if(submitted) return this to null
+        val filtered = value.filter { it in '0'..'9' }.take(4)
+        return if(filtered.length == 4) LoginPinEntry(submitted = true) to filtered
+        else LoginPinEntry(filtered) to null
+    }
 }

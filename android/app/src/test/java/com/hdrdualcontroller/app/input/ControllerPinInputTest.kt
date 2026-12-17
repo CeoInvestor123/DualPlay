@@ -21,8 +21,28 @@ class ControllerPinInputTest {
         assertEquals('0', ControllerPinInput.digit(KeyEvent.KEYCODE_BUTTON_X))
         assertNull(ControllerPinInput.digit(KeyEvent.KEYCODE_ENTER))
     }
+    @Test fun autoSubmitFourDigitsExactlyOnceIncludingLeadingZero() {
+        var entry = LoginPinEntry()
+        for(digit in "012") {
+            val (next, pin) = entry.update(entry.digits + digit)
+            assertNull(pin)
+            entry = next
+        }
+        val (waiting, pin) = entry.update(entry.digits + "3")
+        assertEquals("0123", pin)
+        assertTrue(waiting.submitted)
+        assertEquals("", waiting.digits)
+        assertNull(waiting.update("5678").second)
+        assertEquals("5678", LoginPinEntry().update("5678").second)
+    }
+    @Test fun editsAndPasteUseSameValidation() {
+        assertEquals("12", LoginPinEntry().update("1a2").first.digits)
+        assertNull(LoginPinEntry("123").update("12").second)
+        assertEquals("0034", LoginPinEntry().update("00 34").second)
+    }
     @Test fun tvRemoteIsNotGamepad() {
         assertFalse(ControllerPinInput.isController(InputDevice.SOURCE_DPAD, InputDevice.SOURCE_KEYBOARD))
         assertTrue(ControllerPinInput.isController(InputDevice.SOURCE_DPAD, InputDevice.SOURCE_GAMEPAD))
     }
 }
+

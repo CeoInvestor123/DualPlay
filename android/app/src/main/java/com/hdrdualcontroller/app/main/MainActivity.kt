@@ -65,6 +65,8 @@ class MainActivity: ComponentActivity()
 	{
 		enableEdgeToEdge()
 		super.onCreate(savedInstanceState)
+        // App-local sensor rotation: does not alter the user's Android rotation lock.
+        if(!isTvDevice) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
 		setContent {
 			DualPlayTheme {
 				// Surface fija el color de texto y el fondo para todas las pantallas (también la guía de primer arranque).
@@ -75,3 +77,4 @@ class MainActivity: ComponentActivity()
 		}
 	}
 }
+

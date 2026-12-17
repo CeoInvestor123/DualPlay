@@ -7,11 +7,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import android.view.KeyEvent
 import com.hdrdualcontroller.app.input.ControllerPinInput
+import com.hdrdualcontroller.app.input.LoginPinEntry
+import androidx.compose.runtime.key
+import com.hdrdualcontroller.app.ui.main.DualSenseDiagnosticsContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import android.content.res.Configuration
@@ -143,7 +146,7 @@ fun StreamOverlay(
 		// long-press = next corner); everything around it still reaches the on-screen controls.
 		if(status != null && status.visible && state is StreamStateConnected)
 			StreamStatusPanel(
-				lines = if(status.size == 0) status.compactLines else status.lines,
+				lines = if(status.size == 0) (status.compactLines + status.lines).distinct() else status.lines,
 				size = status.size,
 				onTap = status.onCycleSize,
 				onLongPress = status.onMoveCorner,
@@ -203,7 +206,7 @@ fun StreamOverlay(
 					kind = StreamErrorKind.GENERIC,
 					detail = state.message,
 					onReconnect = onReconnect, onQuit = onQuit)
-			is StreamStateLoginPinRequest -> PinDialog(state.pinIncorrect, onSubmitPin, onQuit)
+			is StreamStateLoginPinRequest -> key(state) { PinDialog(state.pinIncorrect, onSubmitPin, onQuit) }
 			else -> {}
 		}
 	}
@@ -252,6 +255,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 	val isTv = (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
 	val doneFocus = remember { FocusRequester() }
+	var controllerDetails by remember { mutableStateOf(false) }
 	LaunchedEffect(isTv) {
 		if(isTv) doneFocus.requestFocus()
 	}
@@ -270,31 +274,35 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 			tonalElevation = 6.dp
 		) {
 			// Desplazable: en horizontal la pantalla es baja y el contenido podría no caber.
-			Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp))
+			Column(Modifier.heightIn(max = (configuration.screenHeightDp * 0.86f).dp).padding(horizontal = 20.dp, vertical = 8.dp))
 			{
 				Row(verticalAlignment = Alignment.CenterVertically)
 				{
 					Text(
-						stringResource(R.string.stream_options_title),
+						if(controllerDetails) stringResource(R.string.first_sin_controller_details) else stringResource(R.string.stream_options_title),
 						style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp).then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(R.string.action_done)) }
+					TextButton(onClick = { if(controllerDetails) controllerDetails = false else onClose() }, modifier = Modifier.heightIn(min = 48.dp).then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(controllerDetails) R.string.action_back else R.string.action_done)) }
 				}
 
-				if(landscape)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails) { rememberScrollState() })) {
+				if(controllerDetails) {
+					DualSenseDiagnosticsContent(controllerStatus)
+				} else if(landscape)
 					Row(horizontalArrangement = Arrangement.spacedBy(32.dp))
 					{
 						Column(Modifier.weight(1f)) {
 							PanelToggles(options)
-							DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight))
+							DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight), onOpenDiagnostics = { controllerDetails = true })
 						}
 						Column(Modifier.weight(1f)) { PanelPicture(options, onQuit, status, mapping, pip, lightbar) }
 					}
 				else
 				{
 					PanelToggles(options)
-					DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight))
+					DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight), onOpenDiagnostics = { controllerDetails = true })
 					PanelPicture(options, onQuit, status, mapping, pip, lightbar)
 				}
+                }
 			}
 		}
 	}
@@ -441,22 +449,17 @@ private fun ErrorDialog(kind: StreamErrorKind, detail: String, onReconnect: (() 
 @Composable
 private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: () -> Unit)
 {
-	var pinField by remember(incorrect) { mutableStateOf(TextFieldValue("")) }
-	val pin = pinField.text
-	fun setPin(value: String) { pinField = TextFieldValue(value, selection = TextRange(value.length)) }
-	var submitted by remember(incorrect) { mutableStateOf(false) }
+	var entry by remember { mutableStateOf(LoginPinEntry()) }
+	val pin = entry.digits
+	val submitted = entry.submitted
 	val dialogFocus = remember { FocusRequester() }
-	fun append(digit: Char) {
-		if(pinField.text.length < 4) { setPin(pinField.text + digit); submitted = false }
+	fun setPin(value: String) {
+		val (next, complete) = entry.update(value)
+		entry = next
+		if(complete != null) onSubmit(complete)
 	}
-	fun erase() { setPin(pinField.text.dropLast(1)); submitted = false }
-	fun submit() {
-		if(pinField.text.length != 4 || submitted) return
-		submitted = true
-		val enteredPin = pinField.text
-		setPin("")
-		onSubmit(enteredPin)
-	}
+	fun append(digit: Char) { setPin(entry.digits + digit) }
+	fun erase() { setPin(entry.digits.dropLast(1)) }
 	AlertDialog(
 		onDismissRequest = onQuit,
 		modifier = Modifier.focusRequester(dialogFocus).onPreviewKeyEvent { event ->
@@ -471,7 +474,6 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 					when {
 						digit != null -> append(digit)
 						key.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT -> erase()
-						key.keyCode == KeyEvent.KEYCODE_BUTTON_START -> submit()
 					}
 				}
 				handled
@@ -482,8 +484,9 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 			LaunchedEffect(Unit) { runCatching { dialogFocus.requestFocus() } }
 			Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 				OutlinedTextField(
-					value = pinField,
-					onValueChange = { val filtered = it.text.filter { digit -> digit in '0'..'9' }.take(4); setPin(filtered); submitted = false },
+					value = TextFieldValue(pin, selection = TextRange(pin.length)),
+					onValueChange = { setPin(it.text) },
+					enabled = !submitted,
 					textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
 					modifier = Modifier.fillMaxWidth(),
 					singleLine = true,
@@ -497,7 +500,7 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 						keys.forEach { key ->
 							OutlinedButton(
 								onClick = { append(key.digit) },
-								enabled = pin.length < 4,
+								enabled = !submitted && pin.length < 4,
 								modifier = Modifier.weight(1f).heightIn(min = 48.dp),
 								shape = RoundedCornerShape(12.dp),
 								contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
@@ -512,15 +515,13 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 						}
 					}
 				}
-				TextButton(onClick = { erase() }, enabled = pin.isNotEmpty()) {
+				TextButton(onClick = { erase() }, enabled = !submitted && pin.isNotEmpty()) {
 					Text(stringResource(R.string.first_sin_pin_erase))
 				}
 			}
 		},
 		confirmButton = {
-			Button(onClick = { submit() }, enabled = pin.length == 4 && !submitted, modifier = Modifier.heightIn(min = 48.dp)) {
-				Text(stringResource(R.string.action_login_pin_connect))
-			}
+			if(submitted) Text(stringResource(R.string.first_sin_pin_submitting), modifier = Modifier.padding(8.dp))
 		},
 		dismissButton = {
 			TextButton(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_quit_session)) }
@@ -544,9 +545,10 @@ class StreamStatusInfo(
 
 /**
  * NIXANI: translucent "Stream status" panel, ported from the Senshi stream screen. Tap on the box cycles Small / Medium /
- * Large (text, padding and width scale; Small shows only bitrate, latency, loss and fps); long-press moves it to the next
+ * Large (text, padding and width scale; all sizes scroll to the full set of stats); long-press moves it to the next
  * corner. It is the only part that handles pointer input.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit, onLongPress: () -> Unit, modifier: Modifier = Modifier)
 {
@@ -555,19 +557,25 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit,
 	val pad = when(size) { 0 -> 6.dp; 2 -> 18.dp; else -> 12.dp }
 	val maxWidth = when(size) { 0 -> 210.dp; 2 -> 440.dp; else -> 320.dp }
 	val shape = RoundedCornerShape(if(size == 0) 8.dp else 12.dp)
-	val hint = stringResource(R.string.stream_status_hint)
+	val hint = stringResource(R.string.first_sin_status_scroll_hint)
+	val scroll = rememberScrollState()
+	val heightLimit = (LocalConfiguration.current.screenHeightDp * when(size) { 0 -> 0.30f; 2 -> 0.75f; else -> 0.55f }).dp
 	Column(
 		modifier
 			.background(Color(0xB3000000), shape)
 			.border(1.dp, Color(0x55FFFFFF), shape)
-			.pointerInput(Unit) { detectTapGestures(onTap = { onTap() }, onLongPress = { onLongPress() }) }
+			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
+                onClick = onTap, onLongClick = onLongPress)
 			.semantics { contentDescription = hint }
 			.padding(pad)
 			.widthIn(max = maxWidth)
+			.heightIn(max = heightLimit)
+			.verticalScroll(scroll)
 	) {
 		if(size != 0)
 		{
 			Text(stringResource(R.string.stream_status_title), color = Color.White, fontWeight = FontWeight.Bold, fontSize = titleSize)
+			Text(hint, color = Color.LightGray, fontSize = 10.sp)
 			Spacer(Modifier.height(if(size == 2) 12.dp else 8.dp))
 		}
 		for(line in lines)
@@ -584,12 +592,12 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit,
             }
         }
         Text(String.format(java.util.Locale.US, "Pad submissions: %.1f/s", submissionRate), color = Color.White, fontSize = textSize)
-        if(size != 0) Text("Pad dispatch to JNI: " + (dispatchLatency?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable"), color = Color.White, fontSize = textSize)
+        Text("Pad dispatch to JNI: " + (dispatchLatency?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable"), color = Color.White, fontSize = textSize)
         val rate = timing.rateHz
         val jitter = timing.jitterMs
         if(rate != null && jitter != null) {
             Text(String.format(java.util.Locale.US, "Pad samples: %.0f Hz · %.2f ms jitter", rate, jitter), color = Color.White, fontSize = textSize)
-            if(size != 0) {
+            run {
                 val gap = timing.maxIntervalMs
                 if(gap != null) {
                     val mean = 1000.0 / rate
@@ -602,7 +610,11 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit,
                     Text(String.format(java.util.Locale.US, "Pad max gap: %.2f ms · %s", gap, health), color = Color.White, fontSize = textSize)
                 }
             }
+        } else {
+            Text("Pad samples / jitter: Unavailable", color = Color.White, fontSize = textSize)
         }
+        Text("Pad samples in window: " + timing.samples, color = Color.White, fontSize = textSize)
+        if(size == 0) Text(hint, color = Color.LightGray, fontSize = 10.sp)
 	}
 }
 
@@ -811,3 +823,4 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 		}
 	}
 }
+

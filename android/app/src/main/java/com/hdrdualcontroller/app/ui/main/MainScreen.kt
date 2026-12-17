@@ -85,6 +85,7 @@ import com.hdrdualcontroller.app.stream.HdrSupport
 import com.hdrdualcontroller.app.stream.StreamActivity
 import com.hdrdualcontroller.app.ui.AppScaffold
 import com.hdrdualcontroller.app.ui.DrawableIcon
+import com.hdrdualcontroller.app.ui.settings.SettingsShortcutTile
 import com.hdrdualcontroller.app.ui.theme.DualPlayColors
 
 /** Estado visible de una consola en la tarjeta. */
@@ -115,7 +116,9 @@ fun MainScreen(
 	onRegister: () -> Unit,
 	onRegisterHost: (host: String, assignManualHostId: Long?) -> Unit,
 	onEditManual: (manualHostId: Long) -> Unit,
-	onPsnLogin: () -> Unit = {}
+	onPsnLogin: () -> Unit = {},
+	onOpenVideoSettings: () -> Unit = onOpenSettings,
+	onOpenControllerSettings: () -> Unit = onOpenSettings
 )
 {
 	val context = LocalContext.current
@@ -316,6 +319,13 @@ fun MainScreen(
 							onRegister = { fabExpanded = false; onRegister() })
 					}
 				}
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingsShortcutTile(R.drawable.ic_gamepad, R.string.first_sin_tile_controller, onOpenControllerSettings, Modifier.weight(1f))
+                        SettingsShortcutTile(R.drawable.ic_resolution, R.string.first_sin_tile_video, onOpenVideoSettings, Modifier.weight(1f))
+                        SettingsShortcutTile(R.drawable.ic_settings, R.string.title_settings, onOpenSettings, Modifier.weight(1f))
+                    }
+                }
 				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
 					PsnMessage(stringResource(R.string.main_empty_body))
 				}
@@ -714,3 +724,4 @@ private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 		}
 	}
 }
+

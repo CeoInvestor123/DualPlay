@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="first_sin_pin_controller_hint">Use your controller or tap a digit. Options: connect. Create: erase.</string>
+    <string name="first_sin_pin_controller_hint">Enter four digits using your controller, keypad or keyboard. Submits automatically. Create: erase.</string>
     <string name="first_sin_pin_erase">Erase digit</string>
     <string name="first_sin_reset_bandwidth">Reset learned bandwidth</string>
     <string name="first_sin_reset_bandwidth_summary">Forget previous network estimates. Saved consoles, login, and manual settings stay unchanged.</string>
     <string name="first_sin_reset_confirm">Reset</string>
     <string name="first_sin_share_latest">Share latest diagnostics</string>
     <string name="first_sin_no_csv">No performance CSV available; sharing the redacted log only.</string>
+    <string name="first_sin_pin_submitting">Checking PIN…</string>
 </resources>
+

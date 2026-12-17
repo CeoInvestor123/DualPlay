@@ -21,6 +21,7 @@ import com.hdrdualcontroller.app.ui.regist.RegistScreen
 import com.hdrdualcontroller.app.ui.settings.LogsScreen
 import com.hdrdualcontroller.app.ui.settings.RegisteredHostsScreen
 import com.hdrdualcontroller.app.ui.settings.SettingsScreen
+import com.hdrdualcontroller.app.ui.settings.SettingsCategory
 import com.hdrdualcontroller.app.ui.spike.DualSenseBluetoothSpikeScreen
 import com.hdrdualcontroller.app.ui.spike.DualSenseSpikeScreen
 import android.net.Uri
@@ -32,7 +33,7 @@ private object Routes
 {
 	const val ONBOARDING = "onboarding"
 	const val MAIN = "main"
-	const val SETTINGS = "settings"
+	const val SETTINGS = "settings?category={category}"
 	const val REGISTERED_HOSTS = "settings/hosts"
 	const val LOGS = "settings/logs"
 	const val BUTTON_MAPPING = "settings/mapping"
@@ -74,7 +75,9 @@ fun AppNavHost()
 
 		composable(Routes.MAIN) {
 			MainScreen(
-				onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+				onOpenSettings = { navController.navigate("settings") },
+                onOpenVideoSettings = { navController.navigate("settings?category=VIDEO") },
+                onOpenControllerSettings = { navController.navigate("settings?category=CONTROLLER") },
 				onAddManual = { navController.navigate("manual?id=-1") },
 				onRegister = { openRegist(null, null) },
 				onRegisterHost = { host, manualId -> openRegist(host, manualId) },
@@ -82,7 +85,8 @@ fun AppNavHost()
 				onPsnLogin = { navController.navigate(Routes.PSN_LOGIN) })
 		}
 
-		composable(Routes.SETTINGS) {
+		composable(Routes.SETTINGS, arguments = listOf(navArgument("category") { type = NavType.StringType; defaultValue = "" })) { entry ->
+            val initialCategory = SettingsCategory.values().firstOrNull { it.name == entry.arguments?.getString("category") }
 			SettingsScreen(
 				onBack = { navController.popBackStack() },
 				onOpenRegisteredHosts = { navController.navigate(Routes.REGISTERED_HOSTS) },
@@ -91,7 +95,8 @@ fun AppNavHost()
 				onPsnLogin = { navController.navigate(Routes.PSN_LOGIN) },
 				onOpenDualSenseSpike = { navController.navigate(Routes.SPIKE_DUALSENSE) },
 				onOpenBluetoothSpike = { navController.navigate(Routes.SPIKE_BLUETOOTH) },
-				onOpenMotionSpike = { navController.navigate(Routes.SPIKE_MOTION) })
+				onOpenMotionSpike = { navController.navigate(Routes.SPIKE_MOTION) },
+                initialCategory = initialCategory)
 		}
 
 		composable(Routes.SPIKE_MOTION) {
@@ -166,3 +171,4 @@ fun AppNavHost()
 		}
 	}
 }
+

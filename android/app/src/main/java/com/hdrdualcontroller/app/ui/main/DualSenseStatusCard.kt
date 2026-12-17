@@ -4,6 +4,8 @@ package com.hdrdualcontroller.app.ui.main
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.Image
@@ -79,7 +81,7 @@ fun rememberDualSenseCardState(): DualSenseCardMonitor.State
  * pattern, white DualSense image, title and jack status, headphone icon in a circle and the battery ring.
  */
 @Composable
-fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier)
+fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier, onOpenDiagnostics: (() -> Unit)? = null)
 {
 	val appearanceContext = LocalContext.current
     var colorway by remember(appearanceContext, state.edge) {
@@ -87,60 +89,16 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
     }
     var diagnosticsOpen by remember { mutableStateOf(false) }
 	if(diagnosticsOpen) {
-        var timing by remember { mutableStateOf(liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
-        var submissionRate by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())) }
-        var dispatchLatency by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs()) }
-        LaunchedEffect(Unit) {
-            while(true) {
-                submissionRate = com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())
-                dispatchLatency = com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs()
-                timing = liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
-                delay(1000)
-            }
-        }
-		AlertDialog(onDismissRequest = { diagnosticsOpen = false },
-			title = { Text("Controller diagnostics") },
-			text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-				Text("Device: " + (if(!state.connected) "Not connected" else if(state.edge) "DualSense Edge" else state.name ?: "DualSense"))
-				Text("Connection: " + (if(state.connected) state.transport else "Not connected"))
-				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable"))
-				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown"))
-				Text("Controller appearance: " + if(colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "Original White" else "Midnight Black")
-                Row {
-                    com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.values().forEach { choice ->
-                        TextButton(onClick = {
-                            com.hdrdualcontroller.app.dualsense.ControllerAppearance.set(appearanceContext, state.edge, choice)
-                            colorway = choice
-                        }) { Text(if(choice == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "White" else "Black") }
-                    }
-                }
-                Text("Raw report rate: Unavailable")
-                Text("Android sample rate: " + (timing.rateHz?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
-                Text("Maximum sample interval: " + (timing.maxIntervalMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
-                Text("Samples in window: " + timing.samples)
-                Text("Sample jitter: " + (timing.jitterMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
-                Text("Updates submitted/s: " + String.format(java.util.Locale.US, "%.1f", submissionRate))
-                Text("Dispatch to JNI: " + (dispatchLatency?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable"))
-                Text("Raw report to sent: Unavailable")
-                val rate = timing.rateHz
-                val jitter = timing.jitterMs
-                val maxGap = timing.maxIntervalMs
-                val health = if(timing.samples < 30 || rate == null || jitter == null || maxGap == null) "Insufficient samples"
-                    else {
-                        val meanMs = 1000.0 / rate
-                        when {
-                            jitter / meanMs > 0.75 || maxGap / meanMs > 8.0 -> "Irregular"
-                            jitter / meanMs > 0.25 || maxGap / meanMs > 3.0 -> "Variable"
-                            else -> "Consistent"
-                        }
-                    }
-                Text("Sample timing health: " + health)
-                Text("Move the sticks continuously to assess timing. Android events are not raw HID reports.", fontSize = 11.sp)
-                TextButton(onClick = {
-                    liveControllerTiming.reset()
-                    timing = liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
-                }) { Text("Reset measurements") }
-			} }, confirmButton = { TextButton(onClick = { diagnosticsOpen = false }) { Text(stringResource(android.R.string.ok)) } })
+        AlertDialog(onDismissRequest = { diagnosticsOpen = false; colorway = com.hdrdualcontroller.app.dualsense.ControllerAppearance.get(appearanceContext, state.edge) },
+            title = { Text(stringResource(R.string.first_sin_controller_details)) },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                DualSenseDiagnosticsContent(state)
+            } },
+            confirmButton = { TextButton(onClick = {
+                diagnosticsOpen = false
+                colorway = com.hdrdualcontroller.app.dualsense.ControllerAppearance.get(appearanceContext, state.edge)
+            }) { Text(stringResource(android.R.string.ok)) } })
+
 	}
 	val subtitle = when
 	{
@@ -154,7 +112,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 	Box(
 		modifier = modifier
 			.clip(shape)
-			.clickable { diagnosticsOpen = true }
+			.clickable { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
 			.background(Color(0xF218181F))
 			.border(1.dp, Color(0x667C5DBA), shape)
 	) {
@@ -197,6 +155,67 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 			BatteryRing(percent = if(state.connected) state.batteryPercent else null, charging = state.connected && state.charging, enabled = state.connected)
 		}
 	}
+}
+
+/** Shared controller details; in-game callers keep the existing activity window and scroll parent. */
+@Composable
+fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
+    val appearanceContext = LocalContext.current
+    var colorway by remember(appearanceContext, state.edge) {
+        mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerAppearance.get(appearanceContext, state.edge))
+    }
+        var timing by remember { mutableStateOf(liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
+        var submissionRate by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())) }
+        var dispatchLatency by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs()) }
+        LaunchedEffect(Unit) {
+            while(true) {
+                submissionRate = com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())
+                dispatchLatency = com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs()
+                timing = liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
+                delay(1000)
+            }
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+				Text("Device: " + (if(!state.connected) "Not connected" else if(state.edge) "DualSense Edge" else state.name ?: "DualSense"))
+				Text("Connection: " + (if(state.connected) state.transport else "Not connected"))
+				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable"))
+				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown"))
+				Text("Controller appearance: " + if(colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "Original White" else "Midnight Black")
+                Row {
+                    com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.values().forEach { choice ->
+                        TextButton(onClick = {
+                            com.hdrdualcontroller.app.dualsense.ControllerAppearance.set(appearanceContext, state.edge, choice)
+                            colorway = choice
+                        }) { Text(if(choice == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "White" else "Black") }
+                    }
+                }
+                Text("Raw HID report rate: Unavailable (Android samples shown below)")
+                Text("Android sample rate: " + (timing.rateHz?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
+                Text("Maximum sample interval: " + (timing.maxIntervalMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
+                Text("Samples in window: " + timing.samples)
+                Text("Sample jitter: " + (timing.jitterMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
+                Text("Updates submitted/s: " + String.format(java.util.Locale.US, "%.1f", submissionRate))
+                Text("Dispatch to JNI: " + (dispatchLatency?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable"))
+                Text("Raw report to sent: Unavailable")
+                val rate = timing.rateHz
+                val jitter = timing.jitterMs
+                val maxGap = timing.maxIntervalMs
+                val health = if(timing.samples < 30 || rate == null || jitter == null || maxGap == null) "Insufficient samples"
+                    else {
+                        val meanMs = 1000.0 / rate
+                        when {
+                            jitter / meanMs > 0.75 || maxGap / meanMs > 8.0 -> "Irregular"
+                            jitter / meanMs > 0.25 || maxGap / meanMs > 3.0 -> "Variable"
+                            else -> "Consistent"
+                        }
+                    }
+                Text("Sample timing health: " + health)
+                Text("Move the sticks continuously to assess timing. Android events are not raw HID reports.", fontSize = 11.sp)
+                TextButton(onClick = {
+                    liveControllerTiming.reset()
+                    timing = liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
+                }) { Text("Reset measurements") }
+    }
 }
 
 @Composable
@@ -261,3 +280,4 @@ private fun BatteryRing(percent: Int?, charging: Boolean, enabled: Boolean)
 		}
 	}
 }
+

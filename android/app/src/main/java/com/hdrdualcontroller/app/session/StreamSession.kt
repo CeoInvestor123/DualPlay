@@ -34,7 +34,8 @@ object StreamStateConnecting: StreamState()
 object StreamStateConnected: StreamState()
 data class StreamStateCreateError(val error: CreateError): StreamState()
 data class StreamStateQuit(val reason: QuitReason, val reasonString: String?): StreamState()
-data class StreamStateLoginPinRequest(val pinIncorrect: Boolean): StreamState()
+// Each console request is a separate attempt, even consecutive incorrect PIN replies.
+class StreamStateLoginPinRequest(val pinIncorrect: Boolean): StreamState()
 /** NIXANI: the PSN (away-from-home) connection steps failed before the stream session started. */
 data class StreamStatePsnError(val message: String): StreamState()
 
@@ -691,3 +692,4 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		if(pin.length == 4 && pin.all { it in '0'..'9' }) session?.setLoginPin(pin)
 	}
 }
+

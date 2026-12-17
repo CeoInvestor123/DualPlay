@@ -8,4 +8,9 @@
     <string name="first_sin_name_match">PSN name match · console identity and availability unverified</string>
     <string name="first_sin_psn_combined">PSN routes are shown on their matching console cards above.</string>
     <string name="first_sin_headset_unknown">Headset status unavailable</string>
+    <string name="first_sin_controller_details">Controller diagnostics</string>
+    <string name="first_sin_status_scroll_hint">Swipe to scroll · Tap to resize · Hold to move</string>
+    <string name="first_sin_tile_controller">Controller</string>
+    <string name="first_sin_tile_video">Video</string>
 </resources>
+
