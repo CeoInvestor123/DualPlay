@@ -63,7 +63,6 @@ import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.common.DiscoveredDisplayHost
 import com.hdrdualcontroller.app.common.DisplayHost
 import com.hdrdualcontroller.app.common.ManualDisplayHost
-import com.hdrdualcontroller.app.common.UnifiedConsoleOrganizer
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.common.ext.viewModelFactory
 import com.hdrdualcontroller.app.common.getDatabase
@@ -282,25 +281,16 @@ fun MainScreen(
 							onAddManual = { fabExpanded = false; onAddManual() },
 							onRegister = { fabExpanded = false; onRegister() })
 					}
-					items(UnifiedConsoleOrganizer.organize(hosts), key = { it.identity }) { console ->
-						val host = console.local ?: console.away ?: return@items
+					items(hosts.sortedWith(compareByDescending<DisplayHost> { it is DiscoveredDisplayHost }.thenBy { it.name.orEmpty().lowercase() })) { host ->
 						val autoTarget = autoRegisterTarget(host)
-						Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-							HostCard(
-								host = host,
-								onPlay = { connect(host) },
-								onWakeup = { wakeup(host) },
-								onRegister = { register(host) },
-								onAutoRegister = autoTarget?.let { t -> { autoRegister(host as DiscoveredDisplayHost, t) } },
-								onEdit = { (console.away as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
-								onDelete = { hostToDelete = console.away as? ManualDisplayHost })
-							if(console.local != null && console.away != null) {
-								Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-									Button(onClick = { connect(console.local) }, modifier = Modifier.weight(1f)) { Text("Local") }
-									OutlinedButton(onClick = { connect(console.away) }, modifier = Modifier.weight(1f)) { Text("Away") }
-								}
-							}
-						}
+						HostCard(
+							host = host,
+							onPlay = { connect(host) },
+							onWakeup = { wakeup(host) },
+							onRegister = { register(host) },
+							onAutoRegister = autoTarget?.let { t -> { autoRegister(host as DiscoveredDisplayHost, t) } },
+							onEdit = { (host as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
+							onDelete = { hostToDelete = host as? ManualDisplayHost })
 					}
 					// NIXANI: away-from-home section
 					item {
@@ -545,7 +535,7 @@ private fun HostCard(
 						}
 					Button(onClick = onPlay, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
 						Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-						Text(stringResource(R.string.main_play), modifier = Modifier.padding(start = 4.dp))
+						Text(if(host is DiscoveredDisplayHost) "Local" else "Direct IP", modifier = Modifier.padding(start = 4.dp))
 					}
 				}
 			}
