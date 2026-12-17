@@ -37,7 +37,23 @@ class MainActivity: ComponentActivity()
 		super.onResume()
 		volumeControlStream = AudioManager.STREAM_MUSIC
 	}
-	override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = LivePhysicalInput.onMotion(event) || super.dispatchGenericMotionEvent(event)
+	private var timingDeviceId: Int? = null
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        val device = event.device
+        if(device != null && device.vendorId == 0x054c &&
+            (device.productId == 0x0ce6 || device.productId == 0x0df2) &&
+            event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK) && event.actionMasked == MotionEvent.ACTION_MOVE) {
+            val timing = com.hdrdualcontroller.app.dualsense.liveControllerTiming
+            if(timingDeviceId != device.id) {
+                timing.reset()
+                timingDeviceId = device.id
+            }
+            for(i in 0 until event.historySize)
+                timing.record(event.getHistoricalEventTime(i) * 1_000_000L)
+            timing.record(event.eventTime * 1_000_000L)
+        }
+        return LivePhysicalInput.onMotion(event) || super.dispatchGenericMotionEvent(event)
+    }
 
 	override fun onCreate(savedInstanceState: Bundle?)
 	{
