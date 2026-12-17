@@ -5,10 +5,10 @@ import java.util.Locale
 /** Only explicit numeric telemetry is exportable; raw session messages, identifiers and addresses are excluded. */
 object PerformanceCsv {
     const val prefix = "PerfCSV: "
-    const val header = "elapsed_ms,received_kbps,packet_loss_pct,ack_rtt_ms,decoder_fps,surface_release_fps,decode_avg_ms,decode_p95_ms,decoder_input_to_surface_last_window_max_ms,release_gap_last_window_max_ms,release_last_window_slowest_1pct_fps,network_lost_frames_total,recovery_skips_total,decoder_rejects_total,late_render_drops_total,release_stutter_gaps_total,release_failures_total,console_target_kbps,audio_queue_ms"
+    const val header = "elapsed_ms,received_kbps,packet_loss_pct,ack_rtt_ms,decoder_fps,surface_release_fps,decode_avg_ms,decode_p95_ms,decoder_input_to_surface_last_window_max_ms,release_gap_last_window_max_ms,release_last_window_slowest_1pct_fps,network_lost_frames_total,recovery_skips_total,decoder_rejects_total,late_render_drops_total,release_stutter_gaps_total,release_failures_total,console_target_kbps,audio_queue_ms,network_type_code,handover_generation,handover_settling,advisory_kbps"
     private val columns = header.split(',').size
     private val number = Regex("-?[0-9]+(?:\\.[0-9]+)?")
-    fun row(elapsedMs: Long, rates: StreamRates, releaseFps: Double?, raw: LongArray, networkLost: Long): String {
+    fun row(elapsedMs: Long, rates: StreamRates, releaseFps: Double?, raw: LongArray, networkLost: Long, networkCode: Int? = null, generation: Int? = null, settling: Boolean? = null, advisory: Int? = null): String {
         fun n(v: Double?) = v?.takeIf { it.isFinite() }?.let { String.format(Locale.US, "%.3f", it) } ?: ""
         fun count(i: Int) = raw.getOrNull(i)?.toString() ?: ""
         fun positive(i: Int, divisor: Double) = n(raw.getOrNull(i)?.takeIf { it > 0 }?.div(divisor))
@@ -16,12 +16,15 @@ object PerformanceCsv {
             n(rates.decodedFps), n(releaseFps), positive(13, 1000.0), positive(14, 1000.0),
             positive(31, 1000.0), positive(29, 1000.0), positive(30, 1000.0),
             networkLost.toString(), count(20), count(21), count(22), count(28), count(32),
-            positive(16, 1.0), n(raw.getOrNull(15)?.div(10.0))).joinToString(",")
+            positive(16, 1.0), n(raw.getOrNull(15)?.div(10.0)), networkCode?.toString() ?: "", generation?.toString() ?: "",
+            settling?.let { if(it) "1" else "0" } ?: "", advisory?.toString() ?: "").joinToString(",")
     }
     fun extract(lines: Sequence<String>): Sequence<String> = lines.mapNotNull { line ->
         val row = line.substringAfter(prefix, "")
         val fields = row.split(',')
-        row.takeIf { fields.size == columns && fields.first().matches(number) &&
-            fields.all { it.isEmpty() || it.matches(number) } }
+        if((fields.size == columns || fields.size == 19) && fields.first().matches(number) &&
+            fields.all { it.isEmpty() || it.matches(number) }) {
+            if(fields.size == 19) row + ",,,," else row
+        } else null
     }
 }

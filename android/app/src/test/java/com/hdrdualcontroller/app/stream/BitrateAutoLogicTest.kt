@@ -172,7 +172,7 @@ class BitrateAutoLogicTest
 		assertEquals(5000, BitrateAutoLogic.decide(nr.copy(learnedKbps = 12000, radioFamily = "mobile-lte")).kbps)
 		assertEquals(3500, BitrateAutoLogic.decide(nr.copy(homeUploadMbps = 5.0)).kbps)
 		assertEquals(2500, BitrateAutoLogic.decide(nr.copy(history = hist(6000, loss = 3.0))).kbps)
-		assertEquals(2500, BitrateAutoLogic.decide(nr.copy(history = null)).kbps)
+		assertEquals(3500, BitrateAutoLogic.decide(nr.copy(history = null)).kbps)
 		assertEquals(4000, BitrateAutoLogic.learnCellularSegment(2000, 2000, nr.history!!, 804, 0))
 		assertEquals(2000, BitrateAutoLogic.learnCellularSegment(2000, 2000, nr.history!!, 804, 0, 5.0))
 		assertEquals(4000, BitrateAutoLogic.learnAway(2000, 804, 0.0, 0, AutoVerdict.NEUTRAL, 97, true).first)
@@ -239,10 +239,26 @@ class BitrateAutoLogicTest
 		repeat(4) { assertEquals(6500, live.update(0.0, 0.0, false, 8000.0, 2.0)) }
 		assertEquals(7150, live.update(0.0, 0.0, false, 8000.0, 2.0))
 	}
-	@Test fun v56ConsoleLimitedQuietVideoRecoversCautiously() {
+	@Test fun v57ConsoleLimitedQuietVideoRecoversCautiously() {
 		val live = LivePathEstimate(10000)
 		assertEquals(6500, live.update(5.0, 0.0, false, 8000.0))
-		repeat(14) { assertEquals(6500, live.update(0.0, 0.0, false, 2500.0, null, 3000)) }
+		repeat(9) { assertEquals(6500, live.update(0.0, 0.0, false, 2500.0, null, 3000)) }
 		assertEquals(7000, live.update(0.0, 0.0, false, 2500.0, null, 3000))
+	}
+
+	@Test fun v57UncorroboratedCellularFloorProbesWithinCaps() {
+		val i = awayInputs(learned = 2000).copy(transport = AutoTransport.CELLULAR, radioFamily = "mobile-nsa", linkMbps = 4, qualityPriority = true)
+		assertEquals(3000, BitrateAutoLogic.decide(i).kbps)
+		assertEquals(2000, BitrateAutoLogic.decide(i.copy(history = hist(2000, loss = 8.0))).kbps)
+		assertEquals(2000, BitrateAutoLogic.decide(i.copy(homeUploadMbps = 2.0)).kbps)
+		assertEquals(2000, BitrateAutoLogic.decide(i.copy(linkMbps = 1)).kbps)
+	}
+	@Test fun v57NewIdentifiedRadioDoesNotInheritPriorAdvisoryPenalty() {
+		val live = LivePathEstimate(8000)
+		live.update(20.0, 12.0, true, 1000.0)
+		live.handover(null, 6000, true)
+		assertEquals(6000, live.estimateKbps)
+		live.handover(3000, 6000, true)
+		assertEquals(3000, live.estimateKbps)
 	}
 }

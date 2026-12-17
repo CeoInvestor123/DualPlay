@@ -35,6 +35,8 @@ class StreamQualityMonitor(
 	private var segmentFecLast = 0L
 	private var networkChanged = false
 	private var handoverSamples = 0
+	private var settlingSamples = 0
+	private var generation = 0
 	private val livePath = LivePathEstimate(requestedKbps)
 	private var previousFec: Long? = null
 	private var lastFecPenaltyMs = -10000L
@@ -93,7 +95,6 @@ class StreamQualityMonitor(
 		val releaseFps = if(releaseCount != null && oldRelease != null && prior != null && now.timeMs > prior.timeMs && releaseCount >= oldRelease)
 			(releaseCount - oldRelease) * 1000.0 / (now.timeMs - prior.timeMs) else null
 		previousReleaseCount = releaseCount
-		if(raw.size >= 33) log(PerformanceCsv.prefix + PerformanceCsv.row(now.timeMs - csvStartMs, rates, releaseFps, raw, networkLost))
 		prev = now
 		acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs)
 		ticks++
@@ -102,10 +103,12 @@ class StreamQualityMonitor(
 		val fecNow = raw.getOrNull(8) ?: 0L
 		if(link?.networkHandle != old?.networkHandle || link?.family != old?.family) {
 			networkChanged = true
+			generation++
 			handoverSamples = 5
+			settlingSamples = 3
 			if(old != null) {
 				saveCellularSegment(old.family)
-				log("Network: handover " + old.label + " -> " + (link?.label ?: "unknown") +
+				log("Network: handover #" + generation + " at " + (now.timeMs - csvStartMs) + " ms: " + old.label + " -> " + (link?.label ?: "unknown") +
 					"; reassessing live loss/throughput; console receives native congestion feedback, launch request unchanged")
 			}
 			segment = null
@@ -117,12 +120,17 @@ class StreamQualityMonitor(
 				BitrateAutoLogic.linkCapKbps(AutoInputs(away, it.transport, it.linkMbps, it.rssi, it.freqMhz,
 					1920, 1080, 60, null, radioFamily = it.family, qualityPriority = quality), requestedKbps).first
 			}
-			livePath.handover(learned, cap)
+			livePath.handover(learned, cap, link?.family in setOf("mobile-lte", "mobile-nsa", "mobile-nr", "wifi"))
 			log("Bitrate: new path advisory baseline " + livePath.estimateKbps + " kbps; learned=" + (learned ?: "none"))
 			previousLink = link
 		}
 		// Baseline on a new path: never assign the interval spanning handover to either radio.
-		if(segment == null) {
+		val settling = settlingSamples > 0
+		if(settling) {
+			settlingSamples--
+			// Do not learn mixed-path or immediate transition transients; raw telemetry remains intact.
+			segment = null
+		} else if(segment == null) {
 			segment = SessionQualityAccumulator(requestedKbps, now.timeMs)
 			segmentFecStart = fecNow
 			segmentFecLast = fecNow
@@ -139,10 +147,21 @@ class StreamQualityMonitor(
 		previousFec = fecNow
 		val newFecBurst = previousFecValue != null && fecNow > previousFecValue && now.timeMs - lastFecPenaltyMs >= 3000
 		if(newFecBurst) lastFecPenaltyMs = now.timeMs
-		val estimate = if(prior != null && rates.bitrateKbps != null && link != null && old != null && link.networkHandle == old.networkHandle && link.family == old.family)
+		val estimate = if(!settling && prior != null && rates.bitrateKbps != null && link != null && old != null && link.networkHandle == old.networkHandle && link.family == old.family)
 			livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16))
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
+		val networkCode = when(link?.family) {
+			"mobile-lte" -> 3
+			"mobile-nsa" -> 4
+			"mobile-nr" -> 5
+			else -> when(link?.transport) {
+				AutoTransport.WIFI -> 1
+				AutoTransport.ETHERNET -> 2
+				else -> 0
+			}
+		}
+		if(raw.size >= 33) log(PerformanceCsv.prefix + PerformanceCsv.row(now.timeMs - csvStartMs, rates, releaseFps, raw, networkLost, networkCode, generation, settling, advisoryKbps))
 		if(classKey != null && link != null && handoverSamples > 0 && prior != null && old?.networkHandle == link.networkHandle && old?.family == link.family) {
 			handoverSamples--
 			log("Bitrate: handover reassessment: " + link.label + ", measured " + (rates.bitrateKbps?.toInt()?.toString() ?: "unknown") +
@@ -184,6 +203,9 @@ class StreamQualityMonitor(
 		val a = segment ?: return
 		val h = a.toHistory()
 		if(cleanSegmentSamples >= 15) runCatching { BitrateAuto.recordUploadEvidence(context, a.goodP90Kbps) }
+		if(h.durationSec < 10) return
+		// Persist matching radio evidence as well as the learned value, including mixed sessions.
+		runCatching { BitrateAuto.store(context, "away:" + family, h) }
 		val failed = (segmentFecLast - segmentFecStart).coerceAtLeast(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 		val previous = runCatching { BitrateAuto.loadLearned(context, family) }.getOrNull()
 		val next = BitrateAutoLogic.learnCellularSegment(previous, requestedKbps, h, if(a.goodPeriods >= 30) a.goodP90Kbps else 0, failed, a.maxLoss)
