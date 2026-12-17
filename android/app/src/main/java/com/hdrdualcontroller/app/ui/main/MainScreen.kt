@@ -627,12 +627,16 @@ private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 				}
 				Column(Modifier.weight(1f).padding(start = 16.dp))
 				{
-					Text(console.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+					Text(console.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
 					Text(
 						stringResource(R.string.nixani_psn_console_subtitle, stringResource(if(console.isPS5) R.string.console_ps5 else R.string.console_ps4)),
 						style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
 						maxLines = 1, overflow = TextOverflow.Ellipsis)
 				}
+			}
+			Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+				Box(Modifier.size(8.dp).background(if(console.remotePlayEnabled) MaterialTheme.colorScheme.primary else DualPlayColors.Off, CircleShape))
+				Text(if(console.remotePlayEnabled) "PSN configured · availability unverified" else "Remote Play disabled", modifier = Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium)
 			}
 			if(console.synthetic) // NIXANI v40
 				Text(
@@ -646,7 +650,7 @@ private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 					modifier = Modifier.padding(top = 8.dp))
 			Button(onClick = onPlay, modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp)) {
 				Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-				Text(stringResource(R.string.nixani_psn_play), modifier = Modifier.padding(start = 4.dp))
+				Text("Away (PSN)", modifier = Modifier.padding(start = 4.dp))
 			}
 		}
 	}
