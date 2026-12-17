@@ -25,6 +25,30 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1" "build-tools;35.0.0" "platforms;android-35"
       - name: Run native decoder and packet statistics regression tests
         run: bash android/app/src/test/native/run.sh
+      - name: Resolve pinned KSP and validate Gradle configuration
+        working-directory: android
+        run: |
+          set -euo pipefail
+          ksp_version=$(sed -n 's/^ksp = "\([^"]*\)"$/\1/p' gradle/libs.versions.toml)
+          test -n "$ksp_version"
+          chmod +x gradlew
+          group=com/google/devtools/ksp
+          artifact=symbol-processing-gradle-plugin
+          for base in https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
+            prefix="$base/$group/$artifact/$ksp_version/$artifact-$ksp_version"
+            echo "Checking pinned KSP $ksp_version at $base"
+            if curl --fail --silent --show-error --location --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 30 "$prefix.pom" -o /dev/null &&
+               curl --fail --silent --show-error --location --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 30 "$prefix.jar" -o /dev/null; then
+              if FIRST_SIN_MAVEN_CENTRAL="$base" ./gradlew help --no-daemon --stacktrace --info; then
+                echo "FIRST_SIN_MAVEN_CENTRAL=$base" >> "$GITHUB_ENV"
+                echo "Selected Maven Central endpoint: $base"
+                exit 0
+              fi
+              echo "::warning::Gradle configuration failed with $base; trying the next approved endpoint"
+            fi
+          done
+          echo "::error::Gradle could not resolve the pinned dependencies from any approved Maven Central endpoint"
+          exit 1
       - name: Restore permanent signing key
         env:
           EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
