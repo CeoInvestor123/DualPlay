@@ -81,7 +81,11 @@ fun rememberDualSenseCardState(): DualSenseCardMonitor.State
 @Composable
 fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier)
 {
-	var diagnosticsOpen by remember { mutableStateOf(false) }
+	val appearanceContext = LocalContext.current
+    var colorway by remember(appearanceContext, state.edge) {
+        mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerAppearance.get(appearanceContext, state.edge))
+    }
+    var diagnosticsOpen by remember { mutableStateOf(false) }
 	if(diagnosticsOpen) {
         var timing by remember { mutableStateOf(liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
         LaunchedEffect(Unit) {
@@ -97,7 +101,16 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 				Text("Connection: " + (if(state.connected) state.transport else "Not connected"))
 				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable"))
 				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown"))
-				Text("Raw report rate: Unavailable")
+				Text("Controller appearance: " + if(colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "Original White" else "Midnight Black")
+                Row {
+                    com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.values().forEach { choice ->
+                        TextButton(onClick = {
+                            com.hdrdualcontroller.app.dualsense.ControllerAppearance.set(appearanceContext, state.edge, choice)
+                            colorway = choice
+                        }) { Text(if(choice == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "White" else "Black") }
+                    }
+                }
+                Text("Raw report rate: Unavailable")
                 Text("Android sample rate: " + (timing.rateHz?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
                 Text("Maximum sample interval: " + (timing.maxIntervalMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
                 Text("Samples in window: " + timing.samples)
