@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -62,6 +63,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.common.DiscoveredDisplayHost
 import com.hdrdualcontroller.app.common.DisplayHost
+import com.hdrdualcontroller.app.common.ConsoleRouteMatcher
 import com.hdrdualcontroller.app.common.ManualDisplayHost
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.common.ext.viewModelFactory
@@ -142,7 +144,6 @@ fun MainScreen(
 	var psnLoading by remember { mutableStateOf(false) }
 	var psnError by remember { mutableStateOf<String?>(null) }
 	var psnConsoles by remember { mutableStateOf<List<PsnRemoteConsole>>(emptyList()) }
-	var psnRequested by rememberSaveable { mutableStateOf(false) }
 
 	fun refreshPsn()
 	{
@@ -252,8 +253,28 @@ fun MainScreen(
 		}
 	}
 
+	// PSN DUIDs are not local MACs. Pair only unique name/model candidates for presentation,
+	// not authentication. Registered aliases with the same MAC share an identity.
+	val orderedHosts = hosts.sortedWith(compareBy<DisplayHost> {
+		when(it.status()) {
+			ConsoleStatus.READY -> 0
+			ConsoleStatus.STANDBY -> 1
+			ConsoleStatus.UNKNOWN -> 2
+			ConsoleStatus.MANUAL -> 3
+		}
+	}.thenBy { it.name.orEmpty().lowercase() })
+	val visibleRemote = if(psnSignedIn && psnError == null) psnConsoles else emptyList()
+	val routeMatches = ConsoleRouteMatcher.match(
+		orderedHosts.mapIndexed { index, host ->
+			ConsoleRouteMatcher.Local(host.name, host.isPS5,
+				host.registeredHost?.let { "registered:" + it.serverMac } ?: "endpoint:$index", host.isRegistered)
+		},
+		visibleRemote.map { ConsoleRouteMatcher.Remote(it.name, it.isPS5, it.synthetic, it.remotePlayEnabled) }
+	)
+	val pairedRemote = routeMatches.values.toSet()
+
 	AppScaffold(
-		title = stringResource(R.string.app_name),
+		title = stringResource(R.string.first_sin_home_title),
 		actions = {
 			IconButton(onClick = { viewModel.discoveryManager.active = !discoveryActive }) {
 				DrawableIcon(
@@ -265,52 +286,66 @@ fun MainScreen(
 			}
 		}
 	) { padding ->
-		Box(Modifier.fillMaxSize().padding(padding))
+		BoxWithConstraints(Modifier.fillMaxSize().padding(padding))
 		{
-			if(hosts.isEmpty() && !psnRequested && psnConsoles.isEmpty())
-				EmptyState(discoveryActive, onRegister = onRegister, onAddManual = onAddManual,
-					onAwayFromHome = { psnRequested = true; if(psnSignedIn) refreshPsn() else onPsnLogin() })
-			else
-				LazyColumn(
-					modifier = Modifier.fillMaxSize().padding(bottom = DualSenseCardHeight + 16.dp),
-					contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
-					verticalArrangement = Arrangement.spacedBy(12.dp)
-				) {
-					item {
+			// Keep the live status card visible on phones; let it scroll in short landscape/TV windows.
+			val pinController = maxHeight >= 420.dp
+			LazyColumn(
+				modifier = Modifier.fillMaxSize().padding(bottom = if(pinController) DualSenseCardHeight + 16.dp else 0.dp),
+				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+				verticalArrangement = Arrangement.spacedBy(12.dp)
+			) {
+				item {
+					Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+						Column {
+							Text(stringResource(R.string.first_sin_consoles), style = MaterialTheme.typography.headlineSmall)
+							Text(stringResource(if(discoveryActive) R.string.main_empty_searching else R.string.main_empty_discovery_off),
+								style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+						}
 						AddConsoleMenu(expanded = fabExpanded, onToggle = { fabExpanded = !fabExpanded },
 							onAddManual = { fabExpanded = false; onAddManual() },
 							onRegister = { fabExpanded = false; onRegister() })
 					}
-					items(hosts.sortedWith(compareByDescending<DisplayHost> { it is DiscoveredDisplayHost }.thenBy { it.name.orEmpty().lowercase() })) { host ->
-						val autoTarget = autoRegisterTarget(host)
-						HostCard(
-							host = host,
-							onPlay = { connect(host) },
-							onWakeup = { wakeup(host) },
-							onRegister = { register(host) },
-							onAutoRegister = autoTarget?.let { t -> { autoRegister(host as DiscoveredDisplayHost, t) } },
-							onEdit = { (host as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
-							onDelete = { hostToDelete = host as? ManualDisplayHost })
-					}
-					// NIXANI: away-from-home section
-					item {
-						PsnSectionHeader(loading = psnLoading, onRefresh = { refreshPsn() })
-					}
-					when
-					{
-						!psnSignedIn && !psnLoading -> item { PsnSignInCard(psnError, onPsnLogin) }
-						psnError != null && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_error, psnError ?: "")) }
-						psnConsoles.isEmpty() && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_no_consoles)) }
-						else -> items(psnConsoles) { console -> PsnConsoleCard(console, onPlay = { connectRemote(console) }) }
+				}
+				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
+					PsnMessage(stringResource(R.string.main_empty_body))
+				}
+				items(orderedHosts.size) { index ->
+					val host = orderedHosts[index]
+					val autoTarget = autoRegisterTarget(host)
+					val remote = routeMatches[index]?.let { visibleRemote[it] }
+					HostCard(
+						host = host,
+						onPlay = { connect(host) },
+						onWakeup = { wakeup(host) },
+						onRegister = { register(host) },
+						onAutoRegister = autoTarget?.let { t -> { autoRegister(host as DiscoveredDisplayHost, t) } },
+						onEdit = { (host as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
+						onDelete = { hostToDelete = host as? ManualDisplayHost },
+						onAway = remote?.let { console -> { connectRemote(console) } })
+				}
+				item {
+					PsnSectionHeader(loading = psnLoading, onRefresh = { refreshPsn() })
+				}
+				when {
+					!psnSignedIn && !psnLoading -> item { PsnSignInCard(psnError, onPsnLogin) }
+					psnError != null && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_error, psnError ?: "")) }
+					visibleRemote.isEmpty() && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_no_consoles)) }
+					else -> items(visibleRemote.filterIndexed { index, _ -> index !in pairedRemote }) { console ->
+						PsnConsoleCard(console, onPlay = { connectRemote(console) })
 					}
 				}
-
-			// NIXANI: DualSense card, pinned above the bottom edge.
-			DualSenseStatusCard(
+				if(visibleRemote.isNotEmpty() && pairedRemote.size == visibleRemote.size) item {
+					PsnMessage(stringResource(R.string.first_sin_psn_combined))
+				}
+				if(!pinController) item {
+					DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
+				}
+			}
+			if(pinController) DualSenseStatusCard(
 				state = dualSenseCard,
 				modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
 					.fillMaxWidth().height(DualSenseCardHeight))
-
 		}
 	}
 
@@ -355,7 +390,7 @@ fun MainScreen(
 @Composable
 private fun AddConsoleMenu(expanded: Boolean, onToggle: () -> Unit, onAddManual: () -> Unit, onRegister: () -> Unit)
 {
-	Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp))
+	Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp))
 	{
 		if(expanded)
 		{
@@ -428,20 +463,21 @@ private fun HostCard(
 	onRegister: () -> Unit,
 	onAutoRegister: (() -> Unit)? = null,
 	onEdit: () -> Unit,
-	onDelete: () -> Unit
+	onDelete: () -> Unit,
+	onAway: (() -> Unit)? = null
 )
 {
 	val registered = host.isRegistered
 	val canEditDelete = host is ManualDisplayHost
 	val status = host.status()
-	var menuOpen by remember { mutableStateOf(false) }
+	var menuOpen by remember(host) { mutableStateOf(false) }
 
 	val title = host.name ?: host.host
 	val appName = (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName
 
 	Card(
 		Modifier.fillMaxWidth(),
-		shape = RoundedCornerShape(18.dp),
+		shape = RoundedCornerShape(24.dp),
 		colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
 	) {
 		Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 16.dp))
@@ -527,16 +563,24 @@ private fun HostCard(
 					}
 				else
 				{
-					if(status == ConsoleStatus.STANDBY)
-						FilledTonalButton(onClick = onWakeup, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-							Text(stringResource(R.string.action_wakeup))
-						}
-					Button(onClick = onPlay, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-						Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-						Text(if(host is DiscoveredDisplayHost) "Local" else "Direct IP", modifier = Modifier.padding(start = 4.dp))
+					Button(onClick = onPlay, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+						contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
+						Text(stringResource(if(host is DiscoveredDisplayHost) R.string.first_sin_local else R.string.first_sin_direct))
+					}
+					OutlinedButton(onClick = { onAway?.invoke() }, enabled = onAway != null,
+						modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+						contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
+						Text(stringResource(R.string.first_sin_away))
 					}
 				}
 			}
+			if(registered && onAway != null) Text(stringResource(R.string.first_sin_name_match),
+				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+				modifier = Modifier.padding(top = 6.dp, end = 12.dp))
+			if(registered && status == ConsoleStatus.STANDBY)
+				FilledTonalButton(onClick = onWakeup, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 12.dp).heightIn(min = 48.dp)) {
+					Text(stringResource(R.string.action_wakeup))
+				}
 		}
 	}
 }
@@ -648,9 +692,15 @@ private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 					stringResource(R.string.nixani_psn_remote_play_off),
 					style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
 					modifier = Modifier.padding(top = 8.dp))
-			Button(onClick = onPlay, modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp)) {
-				Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-				Text("Away (PSN)", modifier = Modifier.padding(start = 4.dp))
+			Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+					contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
+					Text(stringResource(R.string.first_sin_local))
+				}
+				Button(onClick = onPlay, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+					contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
+					Text(stringResource(R.string.first_sin_away))
+				}
 			}
 		}
 	}

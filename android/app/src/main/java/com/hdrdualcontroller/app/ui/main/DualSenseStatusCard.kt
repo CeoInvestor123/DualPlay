@@ -120,23 +120,28 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
 				Text(subtitle, color = Color(0xDFFFFFFF), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
 			}
-			HeadphoneCircle(active = state.connected && state.headphonesPlugged == true, enabled = state.connected)
+			HeadphoneCircle(plugged = if(state.connected) state.headphonesPlugged else null, enabled = state.connected)
 			BatteryRing(percent = if(state.connected) state.batteryPercent else null, charging = state.connected && state.charging, enabled = state.connected)
 		}
 	}
 }
 
 @Composable
-private fun HeadphoneCircle(active: Boolean, enabled: Boolean)
+private fun HeadphoneCircle(plugged: Boolean?, enabled: Boolean)
 {
-	val description = stringResource(if(active) R.string.dualsense_card_headphones_connected else R.string.dualsense_card_jack_unplugged)
+	val active = plugged == true
+	val description = stringResource(when(plugged) {
+		true -> R.string.dualsense_card_headphones_connected
+		false -> R.string.dualsense_card_jack_unplugged
+		null -> R.string.first_sin_headset_unknown
+	})
 	Box(
 		modifier = Modifier
 			.size(36.dp)
 			.clip(CircleShape)
 			.background(if(active) Color(0x668B5CF6) else Color(0x33FFFFFF))
 			.border(1.dp, if(active) Color(0xAAA78BFA) else Color(0x33727272), CircleShape)
-			.alpha(if(enabled) 1f else 0.35f)
+			.alpha(if(enabled && plugged != null) 1f else 0.35f)
 			.semantics { contentDescription = description },
 		contentAlignment = Alignment.Center
 	) {

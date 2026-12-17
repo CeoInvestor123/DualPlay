@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="first_sin_home_title">First Sin</string>
+    <string name="first_sin_consoles">Your consoles</string>
+    <string name="first_sin_local">Local</string>
+    <string name="first_sin_direct">Direct IP</string>
+    <string name="first_sin_away">Away (PSN)</string>
+    <string name="first_sin_name_match">PSN name match · console identity and availability unverified</string>
+    <string name="first_sin_psn_combined">PSN routes are shown on their matching console cards above.</string>
+    <string name="first_sin_headset_unknown">Headset status unavailable</string>
+</resources>
