@@ -32,3 +32,6 @@ internal class ControllerTimingWindow {
         return Snapshot(times.size, 1000.0 / mean, gaps.maxOrNull(), jitter)
     }
 }
+
+/** Shared Android event timing, scoped to the active input device by the event producer. */
+internal val liveControllerTiming = ControllerTimingWindow()
