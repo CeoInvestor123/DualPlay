@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="first_sin_pin_controller_hint">Use your controller or tap a digit. Options: connect. Create: erase.</string>
+    <string name="first_sin_pin_erase">Erase digit</string>
+</resources>

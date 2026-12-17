@@ -2,6 +2,11 @@
 
 package com.hdrdualcontroller.app.ui.stream
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import android.view.KeyEvent
+import com.hdrdualcontroller.app.input.ControllerPinInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -435,21 +440,77 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 {
 	var pin by remember(incorrect) { mutableStateOf("") }
 	var submitted by remember(incorrect) { mutableStateOf(false) }
+	val dialogFocus = remember { FocusRequester() }
+	fun append(digit: Char) {
+		if(pin.length < 4) { pin += digit; submitted = false }
+	}
+	fun erase() { pin = pin.dropLast(1); submitted = false }
+	fun submit() {
+		if(pin.length != 4 || submitted) return
+		submitted = true
+		val enteredPin = pin
+		pin = ""
+		onSubmit(enteredPin)
+	}
 	AlertDialog(
 		onDismissRequest = onQuit,
+		modifier = Modifier.focusRequester(dialogFocus).onPreviewKeyEvent { event ->
+			val key = event.nativeKeyEvent
+			if (!ControllerPinInput.isController(key.source, key.device?.sources ?: 0)) {
+				false
+			} else {
+				val digit = ControllerPinInput.digit(key.keyCode)
+				val handled = digit != null || key.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT ||
+					key.keyCode == KeyEvent.KEYCODE_BUTTON_START
+				if (handled && key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) {
+					when {
+						digit != null -> append(digit)
+						key.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT -> erase()
+						key.keyCode == KeyEvent.KEYCODE_BUTTON_START -> submit()
+					}
+				}
+				handled
+			}
+		}.focusable(),
 		title = { Text(stringResource(R.string.alert_message_login_pin_request)) },
 		text = {
-			OutlinedTextField(
-				value = pin,
-				onValueChange = { pin = it.filter { digit -> digit in '0'..'9' }.take(4); submitted = false },
-				singleLine = true,
-				isError = incorrect,
-				supportingText = if(incorrect) ({ Text(stringResource(R.string.stream_pin_incorrect)) }) else null,
-				visualTransformation = PasswordVisualTransformation(),
-				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+			LaunchedEffect(Unit) { runCatching { dialogFocus.requestFocus() } }
+			Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+				OutlinedTextField(
+					value = pin,
+					onValueChange = { pin = it.filter { digit -> digit in '0'..'9' }.take(4); submitted = false },
+					modifier = Modifier.fillMaxWidth(),
+					singleLine = true,
+					isError = incorrect,
+					supportingText = if(incorrect) ({ Text(stringResource(R.string.stream_pin_incorrect)) }) else null,
+					visualTransformation = PasswordVisualTransformation(),
+					keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+				Text(stringResource(R.string.first_sin_pin_controller_hint), style = MaterialTheme.typography.bodySmall)
+				ControllerPinInput.keys.chunked(5).forEach { keys ->
+					Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+						keys.forEach { key ->
+							OutlinedButton(
+								onClick = { append(key.digit) },
+								enabled = pin.length < 4,
+								modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+								shape = RoundedCornerShape(12.dp),
+								contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+							) {
+								Column(horizontalAlignment = Alignment.CenterHorizontally) {
+									Text(key.label, style = MaterialTheme.typography.labelMedium)
+									Text(key.digit.toString(), style = MaterialTheme.typography.titleMedium)
+								}
+							}
+						}
+					}
+				}
+				TextButton(onClick = { erase() }, enabled = pin.isNotEmpty()) {
+					Text(stringResource(R.string.first_sin_pin_erase))
+				}
+			}
 		},
 		confirmButton = {
-			Button(onClick = { submitted = true; val enteredPin = pin; pin = ""; onSubmit(enteredPin) }, enabled = pin.length == 4 && !submitted, modifier = Modifier.heightIn(min = 48.dp)) {
+			Button(onClick = { submit() }, enabled = pin.length == 4 && !submitted, modifier = Modifier.heightIn(min = 48.dp)) {
 				Text(stringResource(R.string.action_login_pin_connect))
 			}
 		},

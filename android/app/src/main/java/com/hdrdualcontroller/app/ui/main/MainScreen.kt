@@ -299,10 +299,17 @@ fun MainScreen(
 			) {
 				item {
 					Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-						Column {
-							Text(stringResource(R.string.first_sin_consoles), style = MaterialTheme.typography.headlineSmall)
-							Text(stringResource(if(discoveryActive) R.string.main_empty_searching else R.string.main_empty_discovery_off),
-								style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+						Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+							Box(Modifier.size(56.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(18.dp)),
+								contentAlignment = Alignment.Center) {
+								Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_foreground),
+									contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(56.dp))
+							}
+							Column(Modifier.weight(1f)) {
+								Text(stringResource(R.string.first_sin_consoles), style = MaterialTheme.typography.headlineSmall)
+								Text(stringResource(if(discoveryActive) R.string.main_empty_searching else R.string.main_empty_discovery_off),
+									style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+							}
 						}
 						AddConsoleMenu(expanded = fabExpanded, onToggle = { fabExpanded = !fabExpanded },
 							onAddManual = { fabExpanded = false; onAddManual() },
