@@ -92,9 +92,12 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		val active = session ?: return@synchronized
 		if(lastSubmittedSession !== active || lastSubmittedState != state) {
 			active.setControllerState(state)
-            if(lastSubmittedSession !== active)
+            if(lastSubmittedSession !== active) {
                 com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.reset()
+                com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.reset()
+            }
             com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.record(android.os.SystemClock.uptimeMillis())
+            com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.submitted()
 			inputSubmissions++
 			if(inputSubmissions == 1L) active.log(0, "Controller input: first JNI state submission")
 			lastSubmittedSession = active
