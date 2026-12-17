@@ -12,7 +12,7 @@ app = manifest.find("t:application", ns)
 assert app.attrib["id"].startswith(app.attrib["package"] + ".")
 assert len(app.attrib["package"]) == 10
 assert any(m.attrib.get("key") == "http://samsung.com/tv/metadata/use.game.mode" and m.attrib.get("value") == "true" for m in manifest.findall("t:metadata", ns))
-out = root / "dist" / "FirstSin-Tizen-v0.1-UNSIGNED.wgt"
+out = root / "dist" / "FirstSin-Tizen-v0.2-UNSIGNED.wgt"
 out.parent.mkdir(exist_ok=True)
 with ZipFile(out, "w", ZIP_DEFLATED) as archive:
     for name in ("config.xml", entry):
