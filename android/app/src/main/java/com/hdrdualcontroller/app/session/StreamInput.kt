@@ -26,6 +26,71 @@ class StreamInput(val context: Context, val preferences: Preferences)
 {
 	var controllerStateChangedCallback: ((ControllerState) -> Unit)? = null
 	private var lastSensorSubmissionNs = 0L
+	private var analogThread: android.os.HandlerThread? = null
+	private var analogHandler: android.os.Handler? = null
+	private var analogPending = false
+	private var analogQueuedNs = 0L
+	private var lastAnalogAt = 0L
+	private var processingCostMs = 0.0
+	private var thermalCheckedAt = -1000L
+	private var thermalStatus = 0
+	private var effectiveProcessingHz = 250
+	private var analogTask: Runnable? = null
+	private fun runAnalog(task: Runnable) {
+		synchronized(this) {
+			if(analogTask !== task || !analogPending) return
+			analogTask = null
+			analogPending = false
+			if(pipRouting.allowsGameplay && !gameInputSuppressed && !autoPaused) {
+				val start = android.os.SystemClock.elapsedRealtimeNanos()
+				lastAnalogAt = android.os.SystemClock.uptimeMillis()
+				com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observeFrom(analogQueuedNs) { controllerStateUpdated() }
+				processingCostMs = processingCostMs * 0.85 + (android.os.SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0 * 0.15
+			}
+		}
+	}
+
+	// Only actual incoming analog events schedule work. No busy loop or fabricated reports.
+	// Buttons, hats, releases and ownership changes remain synchronous.
+	private fun queueAnalog() {
+		if(!pipRouting.allowsGameplay || gameInputSuppressed || autoPaused) return
+		if(analogPending) return
+		val now = android.os.SystemClock.uptimeMillis()
+		if(now - thermalCheckedAt >= 1000L) {
+			thermalCheckedAt = now
+			thermalStatus = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
+		}
+		val requested = preferences.controllerProcessingHz
+		effectiveProcessingHz = when {
+			thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE || processingCostMs >= 3.0 -> 125
+			thermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE || processingCostMs >= 1.0 -> minOf(if(requested == 0) 250 else requested, 250)
+			else -> if(requested == 0) 500 else requested
+		}
+		if(analogHandler == null) {
+			val worker = android.os.HandlerThread("FirstSinAnalogInput", android.os.Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
+			analogThread = worker
+			analogHandler = android.os.Handler(worker.looper)
+		}
+		analogQueuedNs = android.os.SystemClock.elapsedRealtimeNanos()
+		analogPending = true
+		val delay = (lastAnalogAt + 1000L / effectiveProcessingHz - now).coerceAtLeast(0L)
+		val task = object : Runnable { override fun run() = runAnalog(this) }
+		analogTask = task
+		if(analogHandler?.postDelayed(task, delay) != true) { analogTask = null; analogPending = false }
+	}
+
+	private fun cancelAnalog(stop: Boolean = false) {
+		analogTask?.let { analogHandler?.removeCallbacks(it) }
+		analogTask = null
+		analogPending = false
+		if(stop) {
+			analogThread?.quitSafely()
+			analogThread = null
+			analogHandler = null
+			lastAnalogAt = 0L
+		}
+	}
+
 
 	// Run filtering at the sensor source only. Keys, touch, HID and sticks still submit immediately.
 	@Synchronized
@@ -68,6 +133,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	/** The physical controller (key, motion and touchpad events) before any mapping. */
 	private fun rawPhysical(): ControllerState
 	{
+		val recoveredHid = hidState?.takeIf { synchronized(watchdog) { watchdog.feeding } }
+		if(recoveredHid != null) return recoveredHid or padControllerState or hidPadSnapshot()
 		var raw = keyControllerState or motionControllerState or padControllerState or hidPadSnapshot() // NIXANI v37: touchpad from the HID report
 		hidState?.let { hid ->
 			// Drop the HID channel that Android has actually recovered. Keep the
@@ -189,7 +256,11 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				kotlin.math.abs(state.rightY.toInt() - m.rightY.toInt()) > 8000 ||
 				kotlin.math.abs(state.l2State.toInt() - maxOf(m.l2State.toInt(), keyControllerState.l2State.toInt())) > 48 ||
 				kotlin.math.abs(state.r2State.toInt() - maxOf(m.r2State.toInt(), keyControllerState.r2State.toInt())) > 48
-			synchronized(watchdog) { watchdog.onHidSnapshot(now, mismatch && !gameInputSuppressed && !autoPaused) }
+			val recovery = synchronized(watchdog) { watchdog.onHidSnapshot(now, mismatch && !gameInputSuppressed && !autoPaused) }
+			if(recovery == InputWatchdog.Change.STOPPED) {
+				touchLog("Controller watchdog: matching Android and HID samples confirmed input recovery")
+				applyHidFeed()
+			}
 			val key = listOf<Any>(state.buttons, state.l2State, state.r2State, state.leftX, state.leftY, state.rightX, state.rightY)
 			if(key != lastHidKey)
 			{
@@ -246,7 +317,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	fun setWindowInputActive(active: Boolean, reason: String) {
 		val wanted = active && !pipRouting.inPip
 		if(pipRouting.windowActive == wanted) return
-		if(!wanted) pipRouting.setWindowActive(false)
+		if(!wanted) { pipRouting.setWindowActive(false); cancelAnalog(stop = true) }
 		// Discard the launcher/dialog's cached physical state rather than replaying it into the game.
 		hidLatest = null
 		lastHidSnapshotAt = 0L
@@ -763,6 +834,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	@Synchronized
 	private fun controllerStateUpdated()
 	{
+		cancelAnalog()
 		// NIXANI v31: while the in-stream mapping sheet is open nothing reaches the session (the physical state is still tracked
 		// for the live highlight).
 		if(!pipRouting.allowsGameplay || gameInputSuppressed || autoPaused)
@@ -854,6 +926,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	{
 		if(on == autoPaused)
 			return
+		cancelAnalog()
 		if(on)
 		{
 			releaseAll("auto-pause: " + reason) // sends the neutral state
@@ -904,6 +977,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	{
 		if(on == gameInputSuppressed)
 			return
+		cancelAnalog()
 		if(on)
 		{
 			touchSources.reset()
@@ -959,7 +1033,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			rawPhysical().l2State + "/" + rawPhysical().r2State + " buttons=0x" + Integer.toHexString(rawPhysical().buttons.toInt()) +
 			" polled=0x" + Integer.toHexString(polledBits) + " | ownership=" + inputRoute() + ", routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +
 			", HID bridge=" + pipRouting.feedHid + ", HID report cached=" + (hidLatest != null) + ", HID report age ms=" +
-				(if(lastHidSnapshotAt == 0L) "unavailable" else (android.os.SystemClock.elapsedRealtime() - lastHidSnapshotAt).toString()) + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
+				(if(lastHidSnapshotAt == 0L) "unavailable" else (android.os.SystemClock.elapsedRealtime() - lastHidSnapshotAt).toString()) + ", analog processing ceiling Hz=" + effectiveProcessingHz + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
 			(if(synchronized(watchdog) { watchdog.feeding }) " (HID watchdog: game fed from the HID report, events lost)" else ""))
 		diagMotion = m; diagKeys = k; diagSent = s; diagSuppressed = sup
 	}
@@ -1155,6 +1229,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			return false
 		motionEvents++
 		val wasMoving = hasMeaningfulAxes()
+		val oldL2 = motionControllerState.l2State
+		val oldR2 = motionControllerState.r2State
 		noteController(event.device, event.source)
 		fun Float.signedAxis() = (this * Short.MAX_VALUE).toInt().toShort()
 		fun Float.unsignedAxis() = (this * UByte.MAX_VALUE.toFloat()).toUInt().toUByte()
@@ -1186,8 +1262,11 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			if(moving || wasMoving || hatBefore != dpadButtons) noteRealEvent()
 			if(moving) confirmPipAndroidEvent(PipInputRouting.Event.MOTION, event.device)
 		}
-		//Log.i("StreamSession", "motionEvent => $motionControllerState")
-		controllerStateUpdated()
+		// Never coalesce D-pad transitions or trigger/axis release edges.
+		if(hatBefore != dpadButtons || moving != wasMoving || (oldL2 == 0.toUByte()) != (motionControllerState.l2State == 0.toUByte()) || (oldR2 == 0.toUByte()) != (motionControllerState.r2State == 0.toUByte())) {
+			cancelAnalog()
+			controllerStateUpdated()
+		} else queueAnalog()
 		return true
 	}
 

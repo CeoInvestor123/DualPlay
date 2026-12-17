@@ -3,7 +3,7 @@
 // Pure policy helpers: milliseconds in the application queue, not hardware latency.
 static inline double audio_latency_target_after_underflow(double target)
 {
-    return target < 70.0 ? target + 10.0 : 80.0;
+    return target < 65.0 ? target + 15.0 : 80.0;
 }
 static inline double audio_latency_target_after_stability(double target)
 {
@@ -19,11 +19,11 @@ static inline bool audio_latency_should_catch_up(double buffered, double target,
 // after starvation. Normal playback continues without a new prebuffer pause.
 static inline bool audio_latency_can_catch_up(uint64_t since_underflow_us)
 {
-    return since_underflow_us >= 750000;
+    return since_underflow_us >= 1000000;
 }
 
-// After starvation, wait for three seconds of stable callbacks before reducing the queue target.
+// After starvation, wait for five seconds of stable callbacks before reducing the queue target.
 static inline bool audio_latency_can_decay(double buffered, double target, uint64_t since_underflow_us, uint64_t since_decay_us)
 {
-    return target > 35.0 && buffered >= target - 5.0 && since_underflow_us >= 3000000 && since_decay_us >= 3000000;
+    return target > 35.0 && buffered >= target - 5.0 && since_underflow_us >= 5000000 && since_decay_us >= 5000000;
 }

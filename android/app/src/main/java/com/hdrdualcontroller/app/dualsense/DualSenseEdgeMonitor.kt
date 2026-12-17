@@ -75,6 +75,7 @@ class DualSenseEdgeMonitor(
 		runId++
 		thread?.interrupt()
 		thread = null
+		liveHidResponseTiming.reset()
 		onButtons(0)
 		onState?.invoke(null)
 		onTouchpad?.invoke(null)
@@ -110,6 +111,8 @@ class DualSenseEdgeMonitor(
 		var lastStateKey: List<Any>? = null
 		var stateEmitted = false
 		var lastStateAt = 0L
+		var timingTransport = ""
+		var timingLogAt = 0L
 		var lastTouchKey: List<Any>? = null
 		fun clearState() { if(stateEmitted) { stateEmitted = false; lastStateKey = null; onState?.invoke(null) } }
 		var touchEmitted = false
@@ -121,6 +124,7 @@ class DualSenseEdgeMonitor(
 				val device = findEdge()
 				if(device == null)
 				{
+					liveHidResponseTiming.reset()
 					publishStatus(DualSenseCardMonitor.State())
 					lastStatusAt = 0L
 					if(detected != null)
@@ -141,6 +145,8 @@ class DualSenseEdgeMonitor(
 				}
 				if(detectedId != device.id)
 				{
+					liveHidResponseTiming.reset()
+					timingTransport = ""
 					if(detectedId != -1) {
 						if(lastBits != 0) { lastBits = 0; onButtons(0) }
 						clearState(); clearTouch()
@@ -248,6 +254,16 @@ class DualSenseEdgeMonitor(
 					sleep(if(failures >= 12) 1000 else 100)
 					continue
 				}
+				if(timingTransport != transport) { liveHidResponseTiming.reset(); timingTransport = transport }
+				if(interactivePolling()) {
+					val stamp = SystemClock.elapsedRealtimeNanos()
+					liveHidResponseTiming.record(stamp)
+					if(started - timingLogAt >= 5000L) {
+						timingLogAt = started
+						val sample = liveHidResponseTiming.snapshot(stamp)
+						log("HID GET_REPORT responses ($transport): rate=" + sample.rateHz + " Hz, jitter=" + sample.jitterMs + " ms, max gap=" + sample.maxIntervalMs + " ms; hardware polling rate unavailable")
+					}
+				} else liveHidResponseTiming.reset()
 				failures = 0
 				loggedNoRead = false
 				if(!loggedFirstReport)
@@ -325,6 +341,7 @@ class DualSenseEdgeMonitor(
 			// A superseded poller must not neutralize a newer poller's report.
 			if(current(id))
 			{
+				liveHidResponseTiming.reset()
 				if(stateEmitted) runCatching { onState?.invoke(null) }
 				if(touchEmitted) runCatching { onTouchpad?.invoke(null) }
 				if(lastBits != 0) onButtons(0)

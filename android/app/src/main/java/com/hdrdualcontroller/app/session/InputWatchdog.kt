@@ -18,6 +18,9 @@ class InputWatchdog(private val staleMs: Long = STALE_MS, private val confirmMs:
 	private var changes = 0
 	private var mismatchSince: Long? = null
 	private var lastMismatch = 0L
+	private var recoveryMatches = 0
+	private var lastRecoveryMatch = 0L
+	private var lastChange = 0L
 
 	enum class Change { NONE, STARTED, STOPPED }
 
@@ -30,23 +33,25 @@ class InputWatchdog(private val staleMs: Long = STALE_MS, private val confirmMs:
 		changes = 0
 		mismatchSince = null
 		lastMismatch = 0L
+		recoveryMatches = 0
+		lastRecoveryMatch = 0L
+		lastChange = 0L
 	}
 
 	/** Milliseconds since the last joystick or key event ([now] - last). */
 	fun quietFor(now: Long): Long = now - lastReal
 
-	/** A joystick or key event arrived. Returns STOPPED when that ends the HID feeding. */
+	/** A joystick or key event arrived; only matching HID snapshots end fallback. */
 	fun onRealEvent(now: Long): Change
 	{
 		lastReal = now
-		firstChange = 0L
-		changes = 0
-		mismatchSince = null
-		if(feeding)
-		{
-			feeding = false
-			return Change.STOPPED
+		// A sporadic event is not proof of recovery. Keep the fallback until
+		// fresh matching HID snapshots confirm Android is following the pad.
+		if(!feeding) {
+			firstChange = 0L
+			changes = 0
 		}
+
 		return Change.NONE
 	}
 
@@ -62,30 +67,48 @@ class InputWatchdog(private val staleMs: Long = STALE_MS, private val confirmMs:
 		if(changes == 0)
 			firstChange = now
 		changes++
+		lastChange = now
 	}
 
 	/** Fresh snapshots can confirm a held control or missed release even when the
 	 * HID values stop changing. Never infer a failure just from an idle pad. */
-	fun onHidSnapshot(now: Long, mismatch: Boolean) {
-		if(!mismatch || now - lastReal < 600L) {
+	fun onHidSnapshot(now: Long, mismatch: Boolean): Change {
+		if(feeding) {
+			if(mismatch || now - lastReal > 400L) {
+				recoveryMatches = 0
+				return Change.NONE
+			}
+			if(now - lastRecoveryMatch > 250L) recoveryMatches = 0
+			lastRecoveryMatch = now
+			if(++recoveryMatches >= 3) {
+				feeding = false
+				invalidateHid()
+				return Change.STOPPED
+			}
+			return Change.NONE
+		}
+		if(!mismatch) {
 			mismatchSince = null
-			return
+			return Change.NONE
 		}
 		if(mismatchSince == null || now - lastMismatch > 300L) mismatchSince = now
 		lastMismatch = now
+		return Change.NONE
 	}
 
 	fun invalidateHid() {
 		mismatchSince = null
 		firstChange = 0
 		changes = 0
+		recoveryMatches = 0
+		lastRecoveryMatch = 0L
 	}
 
 	/** Called every few hundred ms. Returns STARTED once when the events are judged lost. */
 	fun tick(now: Long): Change
 	{
-		val confirmedMismatch = mismatchSince?.let { now - it >= 300L && now - lastMismatch <= 300L } == true
-		val confirmedChanges = changes >= minChanges && now - lastReal > staleMs && now - firstChange >= confirmMs
+		val confirmedMismatch = mismatchSince?.let { now - it >= 450L && now - lastMismatch <= 300L && now - lastReal >= 250L } == true
+		val confirmedChanges = changes >= minChanges && now - lastReal > staleMs && now - firstChange >= confirmMs && now - lastChange <= 500L
 		if(feeding || (!confirmedMismatch && !confirmedChanges)) return Change.NONE
 		feeding = true
 		return Change.STARTED

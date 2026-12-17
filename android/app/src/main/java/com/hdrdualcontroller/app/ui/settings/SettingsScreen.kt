@@ -129,6 +129,8 @@ fun SettingsScreen(
         enableMusicAfterPick = false
     }
 
+    var inputRate by remember { mutableStateOf(prefs.controllerProcessingHz) }
+    var showInputRate by remember { mutableStateOf(false) }
     var swapCrossMoon by remember { mutableStateOf(prefs.swapCrossMoon) }
 	var rumble by remember { mutableStateOf(prefs.rumbleEnabled) }
 	var motion by remember { mutableStateOf(prefs.motionEnabled) }
@@ -264,6 +266,19 @@ fun SettingsScreen(
 
             }
             if(category == SettingsCategory.CONTROLLER) {
+                Text("Controller input processing", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                TextButton(onClick = { showInputRate = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text(if(inputRate == 0) "Automatic" else "$inputRate Hz" + if(inputRate == 1000) " (experimental)" else "")
+                }
+                Text("Analog processing ceiling; actual Android/HID rates vary. Thermal/load limits apply. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
+                if(showInputRate) AlertDialog(onDismissRequest = { showInputRate = false }, title = { Text("Input processing rate") }, text = {
+                    Column { listOf(0, 125, 250, 500, 1000).forEach { hz ->
+                        Row(Modifier.fillMaxWidth().selectable(selected = inputRate == hz, onClick = { inputRate = hz; prefs.controllerProcessingHz = hz; showInputRate = false }).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = inputRate == hz, onClick = null)
+                            Text(if(hz == 0) "Automatic (recommended)" else "$hz Hz" + if(hz == 1000) " (experimental)" else "", Modifier.padding(start = 16.dp))
+                        }
+                    } }
+                }, confirmButton = { TextButton(onClick = { showInputRate = false }) { Text("Close") } })
 			ClickItem(R.drawable.ic_gamepad, R.string.preferences_button_remap_title, stringResource(R.string.preferences_button_remap_summary), onOpenButtonMapping)
 			SwitchItem(R.drawable.ic_gamepad, R.string.preferences_swap_cross_moon_title, R.string.preferences_swap_cross_moon_summary, swapCrossMoon) {
 				swapCrossMoon = it; prefs.swapCrossMoon = it

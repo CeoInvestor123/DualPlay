@@ -63,6 +63,11 @@ class Preferences(context: Context)
 
 	private val resources = context.resources
 
+	// Analog processing ceiling, not Bluetooth/USB hardware polling rate. 0 = Auto.
+	var controllerProcessingHz: Int
+		get() = sharedPreferences.getInt("controller_processing_hz", 0).takeIf { it in listOf(0, 125, 250, 500, 1000) } ?: 0
+		set(value) { if(value in listOf(0, 125, 250, 500, 1000)) sharedPreferences.edit().putInt("controller_processing_hz", value).apply() }
+
 	val discoveryEnabledKey get() = resources.getString(R.string.preferences_discovery_enabled_key)
 	var discoveryEnabled
 		get() = sharedPreferences.getBoolean(discoveryEnabledKey, true)

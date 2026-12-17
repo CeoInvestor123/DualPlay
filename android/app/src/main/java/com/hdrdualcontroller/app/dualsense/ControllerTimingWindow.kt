@@ -60,8 +60,11 @@ internal object ControllerDispatchLatency {
     private val dispatchStart = ThreadLocal<Dispatch>()
     private val samples = java.util.ArrayDeque<Pair<Long, Double>>()
     fun <T> observe(block: () -> T): T {
+        return observeFrom(android.os.SystemClock.elapsedRealtimeNanos(), block)
+    }
+    fun <T> observeFrom(startNs: Long, block: () -> T): T {
         val previous = dispatchStart.get()
-        dispatchStart.set(Dispatch(android.os.SystemClock.elapsedRealtimeNanos()))
+        dispatchStart.set(Dispatch(startNs))
         try { return block() } finally {
             if(previous == null) dispatchStart.remove() else dispatchStart.set(previous)
         }
@@ -84,3 +87,6 @@ internal object ControllerDispatchLatency {
     }
     @Synchronized fun reset() = samples.clear()
 }
+
+/** Successful HID GET_REPORT responses; not interrupt endpoint or physical report frequency. */
+internal val liveHidResponseTiming = ControllerTimingWindow()

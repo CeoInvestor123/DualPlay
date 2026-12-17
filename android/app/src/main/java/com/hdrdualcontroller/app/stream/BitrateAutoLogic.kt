@@ -472,7 +472,9 @@ class LivePathEstimate(private val launchKbps: Int) {
             // corroborate a clean path. Missing RTT/target retains the slower fallback.
             val quietThreshold = if(liveRttMs != null && baselineRttMs != null &&
                 liveRttMs <= max(baselineRttMs!! * 1.5, baselineRttMs!! + 5.0) &&
-                consoleTargetKbps != null && consoleTargetKbps >= estimateKbps && !consoleLimited) 7 else 10
+                consoleTargetKbps != null && consoleTargetKbps >= estimateKbps && !consoleLimited) {
+                if(estimateKbps <= 2000 && consoleTargetKbps >= estimateKbps * 1.25) 5 else 7
+            } else 10
 			if(clean >= 5 || quietClean >= quietThreshold) {
 				val step = if(clean >= 5) max(500, estimateKbps / 10) else 500
 				estimateKbps = (estimateKbps + step).coerceAtMost(pathLimit)

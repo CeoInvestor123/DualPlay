@@ -168,7 +168,8 @@ class HdHapticsStreamer(
 
 	private fun run()
 	{
-		android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
+		// Controller output must not compete at urgent-audio priority with actual playback.
+		android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
 		var device: BluetoothDevice? = null
 		var deviceCheckedAt = 0L
 		var initializedDevice: BluetoothDevice? = null

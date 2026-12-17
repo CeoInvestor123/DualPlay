@@ -1858,7 +1858,7 @@ class StreamActivity : AppCompatActivity()
 				else if(callHold)
 					runCatching { viewModel.input.watchdogTick() }
 				if(sessionActive)
-					uiVisibilityHandler.postDelayed(this, 500)
+					uiVisibilityHandler.postDelayed(this, 250)
 				return
 			}
 			if(!inPip)
@@ -1868,7 +1868,7 @@ class StreamActivity : AppCompatActivity()
 					if(!windowHasFocusNow && viewModel.input.hidChangedWithin(1000))
 						regainFocus("controller is used while the stream window has no focus")
 				}
-			uiVisibilityHandler.postDelayed(this, 500)
+			uiVisibilityHandler.postDelayed(this, 250)
 		}
 	}
 

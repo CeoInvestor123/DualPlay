@@ -307,4 +307,11 @@ class BitrateAutoLogicTest
         repeat(4) { assertEquals(5200, live.update(0.0, 0.0, false, 5000.0, 30.0, 6000)) }
         assertEquals(5720, live.update(0.0, 0.0, false, 5000.0, 30.0, 6000))
     }
+    @Test fun depressedAdvisoryRecoversWithFreshCleanEvidence() {
+        val live = LivePathEstimate(4000)
+        repeat(4) { live.update(10.0, 5.0, true, 1000.0, 25.0, 3000) }
+        assertEquals(1000, live.estimateKbps)
+        repeat(4) { assertEquals(1000, live.update(0.0, 0.0, false, 300.0, 25.0, 3000)) }
+        assertEquals(1500, live.update(0.0, 0.0, false, 300.0, 25.0, 3000))
+    }
 }

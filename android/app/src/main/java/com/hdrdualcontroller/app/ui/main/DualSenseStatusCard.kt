@@ -196,7 +196,10 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
                         }) { Text(if(choice == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "White" else "Black") }
                     }
                 }
-                Text("Raw HID report rate: Unavailable (Android samples shown below)")
+                val hid = com.hdrdualcontroller.app.dualsense.liveHidResponseTiming.snapshot(android.os.SystemClock.elapsedRealtimeNanos())
+                Text("Hardware HID polling rate: Unavailable")
+                Text("HID GET_REPORT response rate: " + (hid.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
+                Text("HID response jitter: " + (hid.jitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
                 Text("Android sample rate: " + (timing.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable") + " · " + rateRating.label(), color = rateRating.color())
                 Text("Maximum sample interval: " + (timing.maxIntervalMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + gapRating.label(), color = gapRating.color())
                 Text("Samples in window: " + timing.samples)
@@ -220,6 +223,7 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
                 Text("Move the sticks continuously to assess timing. Android events are not raw HID reports.", fontSize = 11.sp)
                 TextButton(onClick = {
                     liveControllerTiming.reset()
+                    com.hdrdualcontroller.app.dualsense.liveHidResponseTiming.reset()
                     timing = liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
                 }) { Text("Reset measurements") }
     }
