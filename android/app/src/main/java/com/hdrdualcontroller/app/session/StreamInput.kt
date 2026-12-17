@@ -178,7 +178,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 
 	private fun applyHidFeed()
 	{
-		val feed = if(hidAlways || synchronized(watchdog) { watchdog.feeding }) hidLatest else null
+		val feed = if(pipRouting.feedHid || synchronized(watchdog) { watchdog.feeding }) hidLatest else null
 		if(feed == null && hidState == null)
 			return
 		hidState = feed
@@ -189,9 +189,39 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	@Volatile private var lastHidKey: List<Any>? = null
 	@Volatile private var lastHidChangeAt = 0L
 	private val watchdog = InputWatchdog()
-	/** Picture-in-picture: the game is always fed from the HID report. */
-	@Volatile var hidAlways = false
-		set(value) { field = value; applyHidFeed() }
+	private val pipRouting = PipInputRouting()
+	/** Picture-in-picture: the game is fed from the HID report, including the return handoff. */
+	var hidAlways: Boolean
+		get() = pipRouting.inPip
+		set(value) {
+			if(value) pipRouting.enterPip() else pipRouting.reset()
+			applyHidFeed()
+		}
+
+	/** Keep the HID path available until Android actually delivers gameplay input again. */
+	fun beginPipInputReturn() {
+		if(!pipRouting.beginReturn()) return
+		// Do not carry a held report from the miniature window back to full screen.
+		hidLatest = null
+		lastHidKey = null
+		hidState = null
+		watchdogReset()
+		touchLog("Background: PiP input return started; waiting for a real Android gamepad event, HID fallback armed")
+	}
+
+	fun cancelPipInputReturn() {
+		if(!pipRouting.returning) return
+		pipRouting.reset()
+		watchdogReset()
+		touchLog("Background: PiP input return cancelled")
+	}
+
+	private fun confirmPipAndroidEvent() {
+		if(pipRouting.confirmAndroidEvent()) {
+			applyHidFeed()
+			touchLog("Background: PiP input restored; Android gamepad events received, return HID bridge released")
+		}
+	}
 	/** Called (main thread) when the watchdog finds that the events are lost, so the stream window can ask for the focus back. */
 	var onEventsLost: (() -> Unit)? = null
 
@@ -780,8 +810,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP)
 			return false
 		keyEvents++
-		noteRealEvent()
-		if(isControllerKey(event))
+		val controller = isControllerKey(event)
+		if(controller)
 		{
 			noteController(event.device, event.source)
 			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
@@ -802,6 +832,13 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		// still held stays released until it is let go and pressed again.
 		if(down && event.repeatCount > 0)
 			return true
+		if(controller) {
+			noteRealEvent()
+			// A keyboard source shares the BUTTON source-class bits. Do not treat it as proof the gamepad is back.
+			if(event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
+				KeyEvent.isGamepadButton(event.keyCode) || isDualSenseTouchpadDevice(event.device))
+				confirmPipAndroidEvent()
+		}
 		val before = keyControllerState.buttons
 		when(target.analogTrigger)
 		{
@@ -951,6 +988,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			return false
 		motionEvents++
 		noteRealEvent()
+		confirmPipAndroidEvent()
 		noteController(event.device, event.source)
 		fun Float.signedAxis() = (this * Short.MAX_VALUE).toInt().toShort()
 		fun Float.unsignedAxis() = (this * UByte.MAX_VALUE.toFloat()).toUInt().toUByte()
