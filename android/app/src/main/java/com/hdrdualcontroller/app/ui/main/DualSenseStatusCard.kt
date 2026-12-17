@@ -94,7 +94,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 			title = { Text("Controller diagnostics") },
 			text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 				Text("Device: " + (if(!state.connected) "Not connected" else if(state.edge) "DualSense Edge" else state.name ?: "DualSense"))
-				Text("Connection: " + (if(state.source == DualSenseCardMonitor.Source.BT_REPORT) "Bluetooth" else "Unknown"))
+				Text("Connection: " + (if(state.connected) state.transport else "Not connected"))
 				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable"))
 				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown"))
 				Text("Raw report rate: Unavailable")
@@ -168,7 +168,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
 			Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
 				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-				Text(subtitle, color = Color(0xDFFFFFFF), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+				Text(if(state.connected) "${state.transport} · $subtitle" else subtitle, color = Color(0xDFFFFFFF), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
 			}
 			HeadphoneCircle(plugged = if(state.connected) state.headphonesPlugged else null, enabled = state.connected)
 			BatteryRing(percent = if(state.connected) state.batteryPercent else null, charging = state.connected && state.charging, enabled = state.connected)
