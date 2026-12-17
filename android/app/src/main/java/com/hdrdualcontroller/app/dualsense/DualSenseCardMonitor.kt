@@ -45,6 +45,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		val source: Source = Source.NONE,
 		/** NIXANI: the controller is a DualSense Edge (VID 0x054C, PID 0x0DF2); the card then reads "DualSense Edge". */
 		val edge: Boolean = false,
+		val transport: String = "Unknown",
 	)
 
 	private val appContext = context.applicationContext
@@ -178,7 +179,15 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 
 		val name = input?.name ?: safeBtName(bt)
 		val edge = (input != null && DualSenseEdge.isEdge(input.vendorId, input.productId, input.name)) || DualSenseEdge.isEdge(0, 0, name)
-		val tag = if(edge) " [DualSense Edge]" else ""
+		val usbDevices = runCatching { appContext.getSystemService(android.hardware.usb.UsbManager::class.java)?.deviceList?.values.orEmpty() }.getOrDefault(emptyList())
+        val usbPresent = input != null && usbDevices.any { it.vendorId == input.vendorId && it.productId == input.productId }
+        val transport = when {
+            bt != null && usbPresent -> "Unknown (multiple connections)"
+            bt != null -> "Bluetooth"
+            usbPresent -> "USB"
+            else -> "Unknown"
+        }
+        val tag = if(edge) " [DualSense Edge]" else ""
 		var status: DualSenseStatusParser.Status? = null
 		if(bt != null && rd != null && rd.ready)
 		{
@@ -190,7 +199,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		if(status != null)
 		{
 			btReportFailures = 0
-			publish(State(true, name, status.batteryPercent, status.charging, status.headphonesPlugged, Source.BT_REPORT, edge),
+			publish(State(true, name, status.batteryPercent, status.charging, status.headphonesPlugged, Source.BT_REPORT, edge, transport),
 				"connected '" + name + "'" + tag + ", source=Bluetooth input report 0x31, battery=" + (status.batteryPercent?.toString() ?: "?") +
 					"% (" + status.charge + "), headphones=" + (if(status.headphonesPlugged) "plugged" else "unplugged") +
 					(if(status.micPlugged) ", mic plugged" else ""))
@@ -222,7 +231,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		}
 		// Keep the last known jack state if a single Bluetooth read failed.
 		val jack = if(previous != null && previous.connected && previous.source == Source.BT_REPORT && btReportFailures < 3) previous.headphonesPlugged else null
-		publish(State(true, name, percent, charging, jack, Source.ANDROID_BATTERY, edge),
+		publish(State(true, name, percent, charging, jack, Source.ANDROID_BATTERY, edge, transport),
 			"connected '" + name + "'" + tag + ", source=Android InputDevice battery" + (if(bt != null) " (Bluetooth report not available)" else " (USB or no Bluetooth HID)") +
 				", battery=" + (percent?.toString() ?: "?") + "%" + (if(charging) " charging" else "") + ", jack=" + (jack?.let { if(it) "plugged" else "unplugged" } ?: "unknown"))
 	}
