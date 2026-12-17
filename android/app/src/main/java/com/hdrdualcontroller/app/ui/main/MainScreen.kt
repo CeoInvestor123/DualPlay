@@ -63,6 +63,7 @@ import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.common.DiscoveredDisplayHost
 import com.hdrdualcontroller.app.common.DisplayHost
 import com.hdrdualcontroller.app.common.ManualDisplayHost
+import com.hdrdualcontroller.app.common.UnifiedConsoleOrganizer
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.common.ext.viewModelFactory
 import com.hdrdualcontroller.app.common.getDatabase
@@ -281,16 +282,25 @@ fun MainScreen(
 							onAddManual = { fabExpanded = false; onAddManual() },
 							onRegister = { fabExpanded = false; onRegister() })
 					}
-					items(hosts) { host ->
+					items(UnifiedConsoleOrganizer.organize(hosts), key = { it.identity }) { console ->
+						val host = console.local ?: console.away ?: return@items
 						val autoTarget = autoRegisterTarget(host)
-						HostCard(
-							host = host,
-							onPlay = { connect(host) },
-							onWakeup = { wakeup(host) },
-							onRegister = { register(host) },
-							onAutoRegister = autoTarget?.let { t -> { autoRegister(host as DiscoveredDisplayHost, t) } },
-							onEdit = { (host as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
-							onDelete = { hostToDelete = host as? ManualDisplayHost })
+						Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+							HostCard(
+								host = host,
+								onPlay = { connect(host) },
+								onWakeup = { wakeup(host) },
+								onRegister = { register(host) },
+								onAutoRegister = autoTarget?.let { t -> { autoRegister(host as DiscoveredDisplayHost, t) } },
+								onEdit = { (console.away as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
+								onDelete = { hostToDelete = console.away as? ManualDisplayHost })
+							if(console.local != null && console.away != null) {
+								Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+									Button(onClick = { connect(console.local) }, modifier = Modifier.weight(1f)) { Text("Local") }
+									OutlinedButton(onClick = { connect(console.away) }, modifier = Modifier.weight(1f)) { Text("Away") }
+								}
+							}
+						}
 					}
 					// NIXANI: away-from-home section
 					item {
