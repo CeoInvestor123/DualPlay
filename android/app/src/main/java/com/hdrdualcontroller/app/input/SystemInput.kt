@@ -12,7 +12,7 @@ object SystemInput {
     }
 
     private fun fromSource(sources: Int, source: Int) = (sources and source) == source
-    private fun gameController(sources: Int) =
+    fun gameController(sources: Int) =
         fromSource(sources, InputDevice.SOURCE_GAMEPAD) || fromSource(sources, InputDevice.SOURCE_JOYSTICK)
 
     /** DPAD and KEYBOARD share class bits with GAMEPAD; require the complete source mask. */

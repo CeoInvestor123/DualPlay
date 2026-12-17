@@ -12,6 +12,7 @@ import android.util.Log
 import com.hdrdualcontroller.app.dualsense.DualSenseEdge
 import com.hdrdualcontroller.app.dualsense.DualSenseEdgeMonitor
 import com.hdrdualcontroller.app.input.ButtonMapping
+import com.hdrdualcontroller.app.input.SystemInput
 import com.hdrdualcontroller.app.input.LiveMath
 import com.hdrdualcontroller.app.input.LiveSnapshot
 import com.hdrdualcontroller.app.input.ControllerLayout
@@ -201,10 +202,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	/** Keep the HID path available until Android actually delivers gameplay input again. */
 	fun beginPipInputReturn() {
 		if(!pipRouting.beginReturn()) return
-		// Do not carry a held report from the miniature window back to full screen.
-		hidLatest = null
-		lastHidKey = null
-		hidState = null
+		// The monitor emits only changed reports. Keep its latest valid report until Android resumes;
+		// clearing the cache here silently loses an unchanged held button until another report changes.
 		watchdogReset()
 		touchLog("Background: PiP input return started; waiting for a real Android gamepad event, HID fallback armed")
 	}
@@ -216,10 +215,29 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		touchLog("Background: PiP input return cancelled")
 	}
 
+	/** Arm HID while the newly connected game waits for its first usable Android event. */
+	fun armControllerStartup(reason: String) {
+		if(pipRouting.beginStartup()) {
+			watchdogReset()
+			touchLog("Controller input: startup bridge armed (" + reason + "); Android events take over when received")
+		}
+	}
+
+	/** Re-send a current, mapped state after native feedback becomes ready. */
+	fun refreshConnectedInput() {
+		reloadProfile(log = false)
+		if(!gameInputSuppressed && !autoPaused) {
+			// A pad that was paired before opening the stream may not emit a device-added callback.
+			if(activeDeviceId == -1) connectedGamepad()?.let { noteController(it, it.sources) }
+			armControllerStartup("session connected")
+		}
+		controllerStateUpdated()
+	}
+
 	private fun confirmPipAndroidEvent() {
 		if(pipRouting.confirmAndroidEvent()) {
 			applyHidFeed()
-			touchLog("Background: PiP input restored; Android gamepad events received, return HID bridge released")
+			touchLog("Controller input: Android gameplay event received; startup/PiP HID bridge released")
 		}
 	}
 	/** Called (main thread) when the watchdog finds that the events are lost, so the stream window can ask for the focus back. */
@@ -271,6 +289,9 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		{
 			touchLog("Background: WARNING input watchdog: the controller changes in the HID report but no joystick or key event arrived for " + quiet +
 				" ms (Android is not delivering it to the stream window); the game is now fed from the HID report")
+			keyControllerState.buttons = 0U
+			motionControllerState.buttons = 0U
+			synchronized(hatByDevice) { hatByDevice.clear() }
 			clearEventAnalog("input events lost")
 			applyHidFeed()
 			onEventsLost?.invoke()
@@ -464,9 +485,9 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	/** The connected physical gamepad (not the on-screen controls, not a touchpad or sensor device), or null. */
 	private fun connectedGamepad(): InputDevice? = try
 	{
-		InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.firstOrNull {
-			!it.isVirtual && (it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD || it.sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK)
-		}
+		InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.filter {
+			!it.isVirtual && SystemInput.gameController(it.sources)
+		}.let { devices -> devices.firstOrNull { it.id == activeDeviceId } ?: devices.firstOrNull() }
 	}
 	catch(_: Throwable) { null }
 
@@ -669,10 +690,37 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private fun noteController(device: InputDevice?, source: Int)
 	{
 		controllerSeen = true
-		if(device == null || source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) == 0 || device.id == activeDeviceId)
+		if(device == null || device.isVirtual || !(SystemInput.gameController(source) || SystemInput.gameController(device.sources)) || device.id == activeDeviceId)
 			return
 		activeDeviceId = device.id
 		activeDescriptor = device.descriptor
+	}
+
+	/** Android may assign a different device ID on Bluetooth reconnect. Never keep its old buttons or axes. */
+	fun onControllerDeviceRemoved(deviceId: Int) {
+		if(deviceId != activeDeviceId) return
+		activeDeviceId = -1 // keep descriptor so auto-pause can recognize the same pad on return
+		keyControllerState.buttons = 0U
+		motionControllerState.buttons = 0U
+		synchronized(hatByDevice) { hatByDevice.clear() }
+		polledBits = 0
+		hidLatest = null
+		lastHidKey = null
+		hidState = null
+		onHidTouchpad(null)
+		clearEventAnalog("controller removed")
+		watchdogReset()
+		touchLog("Controller input: active Android device removed; physical state cleared")
+	}
+
+	fun onControllerDeviceAvailable(device: InputDevice, reason: String) {
+		if(device.isVirtual || !SystemInput.gameController(device.sources)) return
+		val returning = activeDescriptor == device.descriptor && activeDeviceId != device.id
+		if(returning) activeDeviceId = device.id
+		reloadProfile(log = false)
+		if(!gameInputSuppressed && !autoPaused && (returning || activeDeviceId == -1)) armControllerStartup(reason)
+		touchLog("Controller input: " + reason + " id=" + device.id + " sources=0x" + Integer.toHexString(device.sources) +
+			", returning=" + returning + ", layout=" + profileLayout)
 	}
 
 	/** A controller is attached (the active one, when known); true while no controller has been used in this session. */
@@ -683,7 +731,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		val d = activeDescriptor ?: return true
 		return InputDevice.getDeviceIds().any { id ->
 			val dev = InputDevice.getDevice(id)
-			dev != null && dev.descriptor == d && dev.sources and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) != 0
+			dev != null && dev.descriptor == d && SystemInput.gameController(dev.sources)
 		}
 	}
 
@@ -792,14 +840,14 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		val m = motionEvents; val k = keyEvents; val s = statesSent; val sup = statesSuppressed
 		val st = motionControllerState
 		val offCentre = st.leftX.toInt() != 0 || st.leftY.toInt() != 0 || st.rightX.toInt() != 0 || st.rightY.toInt() != 0
-		if(m == diagMotion && k == diagKeys && s == diagSent && sup == diagSuppressed && !offCentre)
+		if(m == diagMotion && k == diagKeys && s == diagSent && sup == diagSuppressed && !offCentre && !pipRouting.feedHid)
 			return
 		val noJoystick = k > diagKeys && m == diagMotion && !gameInputSuppressed
 		touchLog("DualSense: input [5 s] joystick events=" + (m - diagMotion) + ", key events=" + (k - diagKeys) + ", input candidates=" + (s - diagSent) +
 			", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
 			rawPhysical().l2State + "/" + rawPhysical().r2State + " buttons=0x" + Integer.toHexString(rawPhysical().buttons.toInt()) +
 			" polled=0x" + Integer.toHexString(polledBits) + " | routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +
-			", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
+			", HID bridge=" + pipRouting.feedHid + ", HID report cached=" + (hidLatest != null) + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
 			(if(synchronized(watchdog) { watchdog.feeding }) " (HID watchdog: game fed from the HID report, events lost)" else ""))
 		diagMotion = m; diagKeys = k; diagSent = s; diagSuppressed = sup
 	}
@@ -835,9 +883,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(controller) {
 			noteRealEvent()
 			// A keyboard source shares the BUTTON source-class bits. Do not treat it as proof the gamepad is back.
-			if(event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
-				KeyEvent.isGamepadButton(event.keyCode) || isDualSenseTouchpadDevice(event.device))
-				confirmPipAndroidEvent()
+			// Confirm after updating the key state below so the transition does not send a false release.
 		}
 		val before = keyControllerState.buttons
 		when(target.analogTrigger)
@@ -846,6 +892,11 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			2 -> keyControllerState.r2State = if(down) UByte.MAX_VALUE else 0U
 			else -> keyControllerState.buttons = keyControllerState.buttons.let { if(down) it or target.mask else it and target.mask.inv() }
 		}
+
+		if(controller && !gameInputSuppressed && !autoPaused &&
+			(SystemInput.gameController(event.source) || SystemInput.gameController(event.device?.sources ?: 0) ||
+			 KeyEvent.isGamepadButton(event.keyCode) || isDualSenseTouchpadDevice(event.device)))
+			confirmPipAndroidEvent()
 
 		if(target.mask and DPadMath.ALL_MASK != 0U && (down && event.repeatCount == 0 || !down || before != keyControllerState.buttons))
 			dpadLog((if(down) "press" else "release") + " key " + KeyEvent.keyCodeToString(event.keyCode) + " repeat=" + event.repeatCount + " (" + (event.device?.name ?: "?") + ")")
@@ -928,7 +979,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	 */
 	fun isControllerKey(event: KeyEvent): Boolean
 	{
-		if(event.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) != 0)
+		if(SystemInput.gameController(event.source) || SystemInput.gameController(event.device?.sources ?: 0))
 			return true
 		if(KeyEvent.isGamepadButton(event.keyCode))
 			return true
@@ -984,11 +1035,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 
 	fun onGenericMotionEvent(event: MotionEvent): Boolean
 	{
-		if(event.source and InputDevice.SOURCE_CLASS_JOYSTICK != InputDevice.SOURCE_CLASS_JOYSTICK)
+		if(event.source and InputDevice.SOURCE_CLASS_JOYSTICK != InputDevice.SOURCE_CLASS_JOYSTICK || event.actionMasked != MotionEvent.ACTION_MOVE)
 			return false
 		motionEvents++
 		noteRealEvent()
-		confirmPipAndroidEvent()
 		noteController(event.device, event.source)
 		fun Float.signedAxis() = (this * Short.MAX_VALUE).toInt().toShort()
 		fun Float.unsignedAxis() = (this * UByte.MAX_VALUE.toFloat()).toUInt().toUByte()
@@ -1013,6 +1063,11 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(hatBefore != dpadButtons)
 			dpadLog((if(dpadButtons != 0U) "press" else "release") + " hat x=" + dpadX + " y=" + dpadY + " (" + (event.device?.name ?: "?") + ")")
 		motionControllerState.buttons = motionControllerState.buttons and DPadMath.ALL_MASK.inv() or synchronized(hatByDevice) { hatByDevice.values.fold(0U) { a, b -> a or b } }
+		// Neutral stick noise is not proof that Android is routing gameplay. Wait for actual use.
+		if(!gameInputSuppressed && !autoPaused && (dpadButtons != 0U || motionControllerState.l2State != 0.toUByte() ||
+			motionControllerState.r2State != 0.toUByte() || !InputWatchdog.centred(motionControllerState.leftX.toInt(),
+			motionControllerState.leftY.toInt(), motionControllerState.rightX.toInt(), motionControllerState.rightY.toInt())))
+			confirmPipAndroidEvent()
 		//Log.i("StreamSession", "motionEvent => $motionControllerState")
 		controllerStateUpdated()
 		return true

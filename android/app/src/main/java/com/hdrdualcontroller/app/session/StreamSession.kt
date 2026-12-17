@@ -58,7 +58,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	var micMuted = true
 		private set
 
-	var session: Session? = null
+	@Volatile var session: Session? = null
 		private set
 	/** NIXANI: status overlay, called on the session thread once the native session exists. */
 	var sessionStartedCallback: (() -> Unit)? = null
@@ -86,13 +86,20 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private val inputSubmitLock = Any()
 	private var lastSubmittedSession: Session? = null
 	private var lastSubmittedState: ControllerState? = null
+	private var inputSubmissions = 0L
 	private fun submitInput(state: ControllerState): Unit = synchronized(inputSubmitLock) {
 		val active = session ?: return@synchronized
 		if(lastSubmittedSession !== active || lastSubmittedState != state) {
 			active.setControllerState(state)
+			inputSubmissions++
+			if(inputSubmissions == 1L) active.log(0, "Controller input: first JNI state submission")
 			lastSubmittedSession = active
 			lastSubmittedState = state.copy(touches = state.touches.map { it.copy() }.toTypedArray())
 		}
+	}
+
+	fun logControllerSubmissionCount() = synchronized(inputSubmitLock) {
+		session?.log(0, "Controller input: cumulative JNI submissions=" + inputSubmissions)
 	}
 
 	init
@@ -202,6 +209,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			session = null // events and UI calls from now on see no session
 			lastSubmittedSession = null
 			lastSubmittedState = null
+			inputSubmissions = 0L
 		}
 		releaseWifiLock()
 		if(feedback != null || old != null)
@@ -415,7 +423,13 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 						", fast connect " + (if(Preferences(context).fastConnect) "on" else "off") + ")")
 				}
 				if(connectInfo.psnDuid != null) PsnDiag.log("stream session connected")
+				val connectedSession = session
 				Handler(Looper.getMainLooper()).post {
+					if(connectedSession != null && session === connectedSession) {
+						synchronized(inputSubmitLock) { lastSubmittedState = null }
+						input.refreshConnectedInput()
+						connectedSession.log(0, "Controller input: native feedback connected; current input refreshed")
+					}
 					if(qualityMonitor == null && session != null)
 					{
 						val monitor = StreamQualityMonitor(context, connectInfo.videoProfile.bitrate, autoClassKey, autoAway,

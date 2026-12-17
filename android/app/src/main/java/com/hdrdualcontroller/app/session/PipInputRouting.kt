@@ -3,12 +3,19 @@ package com.hdrdualcontroller.app.session
 
 /** The HID bridge stays active between PiP exit and the first usable Android controller event. */
 internal class PipInputRouting {
-    private enum class Phase { FULLSCREEN, PIP, RETURNING }
+    private enum class Phase { FULLSCREEN, STARTING, PIP, RETURNING }
     @Volatile private var phase = Phase.FULLSCREEN
 
     val inPip: Boolean get() = phase == Phase.PIP
     val feedHid: Boolean get() = phase != Phase.FULLSCREEN
     val returning: Boolean get() = phase == Phase.RETURNING
+
+    /** A fresh connected session or reattached pad may need HID before Android sends its first event. */
+    @Synchronized fun beginStartup(): Boolean {
+        if (phase != Phase.FULLSCREEN) return false
+        phase = Phase.STARTING
+        return true
+    }
 
     @Synchronized fun enterPip() { phase = Phase.PIP }
     @Synchronized fun beginReturn(): Boolean {
@@ -18,7 +25,7 @@ internal class PipInputRouting {
     }
 
     @Synchronized fun confirmAndroidEvent(): Boolean {
-        if (phase != Phase.RETURNING) return false
+        if (phase != Phase.RETURNING && phase != Phase.STARTING) return false
         phase = Phase.FULLSCREEN
         return true
     }

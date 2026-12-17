@@ -49,7 +49,7 @@ class DualSenseEdgeMonitor(
 	@Volatile private var runId = 0
 	private var thread: Thread? = null
 
-	fun start()
+	@Synchronized fun start()
 	{
 		if(running)
 			return
@@ -58,10 +58,11 @@ class DualSenseEdgeMonitor(
 		thread = Thread({
 			try { loop(id) }
 			catch(e: Throwable) { try { log("DualSense Edge: input poller stopped: " + e.javaClass.simpleName + ": " + e.message) } catch(_: Throwable) {} }
+			finally { synchronized(this) { if(current(id)) { running = false; thread = null } } }
 		}, "DualSenseEdgeInput").also { it.isDaemon = true; it.start() }
 	}
 
-	fun stop()
+	@Synchronized fun stop()
 	{
 		running = false
 		runId++
@@ -87,6 +88,7 @@ class DualSenseEdgeMonitor(
 		val latencies = ArrayList<Long>()
 		var latencyLogged = false
 		var detected: String? = null
+		var detectedId = -1
 		var lastStatus: DualSenseCardMonitor.State? = null
 		var lastStatusAt = 0L
 		fun publishStatus(value: DualSenseCardMonitor.State) {
@@ -113,16 +115,30 @@ class DualSenseEdgeMonitor(
 					{
 						log("DualSense Edge: disconnected")
 						detected = null
+						detectedId = -1
 						loggedFirstReport = false
+						reader?.close(); reader = null
+						usbConnection?.close(); usbConnection = null
+						failures = 0
 					}
 					if(lastBits != 0) { lastBits = 0; onButtons(0) }
 					clearState()
 					clearTouch()
-					sleep(2000)
+					sleep(500)
 					continue
 				}
-				if(detected == null)
+				if(detectedId != device.id)
 				{
+					if(detectedId != -1) {
+						if(lastBits != 0) { lastBits = 0; onButtons(0) }
+						clearState(); clearTouch()
+						reader?.close(); reader = null
+						usbConnection?.close(); usbConnection = null
+					}
+					failures = 0
+					loggedFirstReport = false
+					lastStatusAt = 0L
+					detectedId = device.id
 					detected = device.name
 					log((if(DualSenseEdge.isEdge(device.vendorId, device.productId, device.name)) "DualSense Edge" else "DualSense") + ": detected '" + device.name + "' (vid 0x" + Integer.toHexString(device.vendorId) + ", pid 0x" + Integer.toHexString(device.productId) + ", input device " + device.id + ")")
 				}
@@ -199,8 +215,11 @@ class DualSenseEdgeMonitor(
 				if(bits == null)
 				{
 					failures++
-					if(failures == 10)
-						log("DualSense Edge: 10 reads in a row without a usable input report (" + transport + "); the extra buttons are treated as released")
+					if(failures % 10 == 0) {
+						log("DualSense Edge: " + failures + " failed reads (" + transport + "); renewing HID transport")
+						reader?.close(); reader = null
+						usbConnection?.close(); usbConnection = null
+					}
 					if(lastBits != 0) { lastBits = 0; onButtons(0) }
 					clearState()
 					clearTouch()
@@ -307,13 +326,13 @@ class DualSenseEdgeMonitor(
 		/** Any connected DualSense (Edge or not) as an Android input device, or null. */
 		fun findDualSenseDevice(): InputDevice? =
 			InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.firstOrNull {
-				!it.isVirtual && DualSenseEdge.isDualSense(it.vendorId, it.productId, it.name) && it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD
+				!it.isVirtual && DualSenseEdge.isDualSense(it.vendorId, it.productId, it.name) && com.hdrdualcontroller.app.input.SystemInput.gameController(it.sources)
 			}
 
 		/** The connected DualSense Edge as an Android input device, or null. */
 		fun findEdgeDevice(): InputDevice? =
 			InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.firstOrNull {
-				!it.isVirtual && DualSenseEdge.isEdge(it.vendorId, it.productId, it.name) && it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD
+				!it.isVirtual && DualSenseEdge.isEdge(it.vendorId, it.productId, it.name) && com.hdrdualcontroller.app.input.SystemInput.gameController(it.sources)
 			}
 	}
 }

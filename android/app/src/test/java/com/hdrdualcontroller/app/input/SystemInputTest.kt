@@ -16,6 +16,14 @@ class SystemInputTest {
         assertFalse(SystemInput.isVolumeKey(KeyEvent.KEYCODE_BUTTON_A))
     }
 
+    @Test fun controllerSourcesRequireTheEntireMask() {
+        assertFalse(SystemInput.gameController(InputDevice.SOURCE_KEYBOARD))
+        assertFalse(SystemInput.gameController(InputDevice.SOURCE_DPAD))
+        assertTrue(SystemInput.gameController(InputDevice.SOURCE_GAMEPAD))
+        assertTrue(SystemInput.gameController(InputDevice.SOURCE_JOYSTICK))
+        assertTrue(SystemInput.gameController(InputDevice.SOURCE_DPAD or InputDevice.SOURCE_GAMEPAD))
+    }
+
     @Test fun remoteDpadAndMenuAreNotGamepadInput() {
         for(key in listOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MENU)) {

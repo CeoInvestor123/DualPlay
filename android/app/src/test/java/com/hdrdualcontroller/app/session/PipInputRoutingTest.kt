@@ -21,6 +21,21 @@ class PipInputRoutingTest {
         assertFalse(route.confirmAndroidEvent())
     }
 
+    @Test fun startupBridgeSurvivesDuplicateCallbacksAndPip() {
+        val route = PipInputRouting()
+        assertTrue(route.beginStartup())
+        assertTrue(route.feedHid)
+        assertFalse(route.beginStartup())
+        assertTrue(route.confirmAndroidEvent())
+        assertFalse(route.feedHid)
+        route.enterPip()
+        assertFalse(route.beginStartup())
+        assertTrue(route.beginReturn())
+        assertFalse(route.beginStartup())
+        assertTrue(route.confirmAndroidEvent())
+        assertFalse(route.feedHid)
+    }
+
     @Test fun reenterAndPauseClearTheOldHandoff() {
         val route = PipInputRouting()
         route.enterPip()

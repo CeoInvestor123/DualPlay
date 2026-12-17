@@ -381,6 +381,11 @@ class StreamActivity : AppCompatActivity()
 			StreamStateConnecting, StreamStateConnected ->
 			{
 				setSessionActive(true, "session " + (if(state === StreamStateConnected) "connected" else "connecting"))
+				if(state === StreamStateConnected) {
+					updateMonitor()
+					recoverGameplayFocus("session connected")
+					binding.surfaceView.post { recoverGameplayFocus("connected layout") }
+				}
 				if(keepBackground() && resumedNow && !serviceStarted)
 					serviceStarted = StreamBackground.start(this, consoleLabel())
 			}
@@ -679,6 +684,16 @@ class StreamActivity : AppCompatActivity()
 		updateMonitor()
 	}
 
+	/** Startup, Bluetooth reattach and fullscreen return share the same local view recovery. */
+	private fun recoverGameplayFocus(reason: String) {
+		if(!resumedNow || inPip || isInPictureInPictureMode || isFinishing ||
+			viewModel.session.state.value !== StreamStateConnected || panelOpen || mappingOpen ||
+			lightbarOpen || autoPauseInfo != null || !hasWindowFocus()) return
+		val focused = binding.surfaceView.isAttachedToWindow && binding.surfaceView.requestFocus()
+		viewModel.input.edgeLog("Controller input: focus recovery (" + reason + ") focused=" + focused)
+		updatePointerCapture(reason)
+	}
+
 	/** Recover only this activity's view. Do not request OS focus from a different app or steal focus from PIN/TV dialogs. */
 	private fun restorePipFocus(reason: String)
 	{
@@ -930,6 +945,7 @@ class StreamActivity : AppCompatActivity()
 		override fun run()
 		{
 			runCatching { viewModel.input.logInputState((currentFocus?.javaClass?.simpleName ?: "none") + ", window focus " + (if(windowHasFocusNow) "yes" else "no") + ", display " + displayId()) }
+			runCatching { viewModel.session.logControllerSubmissionCount() }
 			uiVisibilityHandler.postDelayed(this, INPUT_DIAG_MS)
 		}
 	}
@@ -1034,6 +1050,7 @@ class StreamActivity : AppCompatActivity()
 		viewModel.session.resume()
 		updatePointerCapture("resumed")
 		restorePipFocus("onResume")
+		recoverGameplayFocus("resumed")
 		updateKeepAwake()
 		updatePipParams()
 		if(keepBackground() && !serviceStarted && sessionActive && viewModel.session.session != null)
@@ -1344,6 +1361,7 @@ class StreamActivity : AppCompatActivity()
 			// the system drops the pointer capture with the focus: take it back now and again shortly after
 			scheduleCaptureRequest("focus regained", true)
 			restorePipFocus("window focus gained")
+			recoverGameplayFocus("window focus gained")
 		}
 		else
 		{
@@ -1464,15 +1482,26 @@ class StreamActivity : AppCompatActivity()
 		{
 			val d = InputDevice.getDevice(deviceId)
 			StreamBackground.log("auto-pause: input device added: id " + deviceId + " " + (d?.name ?: "?") + " (sources 0x" + Integer.toHexString(d?.sources ?: 0) + ")")
+			if(d != null && viewModel.session.state.value === StreamStateConnected) {
+				viewModel.input.onControllerDeviceAvailable(d, "device added")
+				updateMonitor()
+				recoverGameplayFocus("controller added")
+			}
 		}
 		override fun onInputDeviceRemoved(deviceId: Int)
 		{
 			val active = deviceId == viewModel.input.activeDeviceId
 			StreamBackground.log("auto-pause: input device removed: id " + deviceId + (if(active) " (the active controller; pauses after 1 s unless it comes back)" else ""))
-			if(active)
+			if(active) {
+				if(viewModel.session.state.value === StreamStateConnected) viewModel.input.onControllerDeviceRemoved(deviceId)
 				uiVisibilityHandler.postDelayed({ autoPauseTick() }, AutoPauseLogic.DEBOUNCE_MS + 50)
+			}
 		}
-		override fun onInputDeviceChanged(deviceId: Int) {}
+		override fun onInputDeviceChanged(deviceId: Int) {
+			if(viewModel.session.state.value !== StreamStateConnected) return
+			InputDevice.getDevice(deviceId)?.let { viewModel.input.onControllerDeviceAvailable(it, "device changed") }
+			updateMonitor()
+		}
 	}
 
 	private fun startAutoPauseSources()
@@ -1645,11 +1674,13 @@ class StreamActivity : AppCompatActivity()
 	private fun regainFocus(why: String)
 	{
 		val now = SystemClock.elapsedRealtime()
-		if(!resumedNow || inPip || isFinishing || now - lastRegainAt < 3000)
+		if(!resumedNow || inPip || isFinishing || now - lastRegainAt < 3000 ||
+			viewModel.session.state.value !== StreamStateConnected || panelOpen || mappingOpen || lightbarOpen || autoPauseInfo != null)
 			return
 		if(windowHasFocusNow && hasWindowFocus())
 		{
-			// NIXANI v39: the window has the focus; the events are lost for another reason, bringing the task to the front cannot help
+			recoverGameplayFocus("input watchdog")
+			// The window has focus; do not bring its task to the front again.
 			if(now - lastFocusHeldLogAt > 10000)
 			{
 				lastFocusHeldLogAt = now
