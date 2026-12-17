@@ -505,14 +505,17 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, onTap: () -> Unit,
 			Text(line, color = Color.White, fontSize = textSize)
         var timing by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
         var submissionRate by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())) }
+        var dispatchLatency by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs()) }
         LaunchedEffect(Unit) {
             while(true) {
                 submissionRate = com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())
+                dispatchLatency = com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs()
                 timing = com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
                 kotlinx.coroutines.delay(1000)
             }
         }
         Text(String.format(java.util.Locale.US, "Pad submissions: %.1f/s", submissionRate), color = Color.White, fontSize = textSize)
+        if(size != 0) Text("Pad dispatch to JNI: " + (dispatchLatency?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable"), color = Color.White, fontSize = textSize)
         val rate = timing.rateHz
         val jitter = timing.jitterMs
         if(rate != null && jitter != null) {
