@@ -88,8 +88,10 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
     var diagnosticsOpen by remember { mutableStateOf(false) }
 	if(diagnosticsOpen) {
         var timing by remember { mutableStateOf(liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
+        var submissionRate by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())) }
         LaunchedEffect(Unit) {
             while(true) {
+                submissionRate = com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())
                 timing = liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
                 delay(1000)
             }
@@ -115,7 +117,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
                 Text("Maximum sample interval: " + (timing.maxIntervalMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
                 Text("Samples in window: " + timing.samples)
                 Text("Sample jitter: " + (timing.jitterMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
-                Text("Updates sent: Unavailable")
+                Text("Updates submitted/s: " + String.format(java.util.Locale.US, "%.1f", submissionRate))
                 Text("Report to sent: Unavailable")
                 val rate = timing.rateHz
                 val jitter = timing.jitterMs
