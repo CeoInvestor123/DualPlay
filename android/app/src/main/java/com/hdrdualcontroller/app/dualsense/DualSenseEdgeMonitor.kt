@@ -43,7 +43,8 @@ class DualSenseEdgeMonitor(
 	private val onTouchpad: ((DualSenseEdge.TouchpadState?) -> Unit)? = null,
 	private val onStatus: ((DualSenseCardMonitor.State) -> Unit)? = null,
 	private val interactivePolling: () -> Boolean = { true },
-	private val recoveringInput: () -> Boolean = { true })
+	private val recoveringInput: () -> Boolean = { true },
+	private val pollingAllowed: () -> Boolean = { true })
 {
 	private val appContext = context.applicationContext
 	@Volatile private var running = false
@@ -121,6 +122,12 @@ class DualSenseEdgeMonitor(
 		{
 			while(current(id))
 			{
+				if(!pollingAllowed()) {
+					if(lastBits != 0) { lastBits = 0; onButtons(0) }
+					clearState(); clearTouch()
+					sleep(100)
+					continue
+				}
 				val device = findEdge()
 				if(device == null)
 				{
@@ -215,7 +222,7 @@ class DualSenseEdgeMonitor(
 				}
 				val took = SystemClock.elapsedRealtime() - started
 				if(!current(id)) break // a stopped poll may return after the replacement monitor starts
-				if(requestGeneration != refreshGeneration.get()) continue // old focus epoch
+				if(requestGeneration != refreshGeneration.get() || !pollingAllowed()) continue // old focus epoch or isolation
 				val forceSnapshot = deliveredGeneration != requestGeneration
 
 				// Reuse the existing HID report rather than starting a second reader.

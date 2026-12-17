@@ -558,7 +558,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 				// v50: do not discard healthy frames merely because they arrived in a burst.
 				// Only drain an older picture when its decode age exceeds two 60fps frame periods
 				// and a newer output is actually ready. This is not a fixed two-frame queue.
-				for(unsigned int drained = 0; drained < 4 && codec_picture(&info) && !(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM); drained++)
+				for(unsigned int drained = 0; drained < 2 && codec_picture(&info) && !(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM); drained++)
 				{
 					size_t idx = (size_t)info.presentationTimeUs & 255;
 					uint64_t now_us = chiaki_time_now_monotonic_us();
@@ -636,7 +636,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 			ready_burst = 0;
 			usleep(OUTPUT_POLL_SLEEP_US);
 		}
-		else if(++ready_burst >= 2)
+		else if(++ready_burst >= 1)
 		{
 			ready_burst = 0;
 			// Ready output does not need another fixed millisecond of delay.

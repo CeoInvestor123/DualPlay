@@ -42,6 +42,7 @@ class HdHapticsStreamer(
 	private var count = 0 // en muestras
 	@Volatile private var running = true
 	private var packetCounter = 0
+	@Volatile private var isolatedUntilNs = 0L
 
 	// Estadísticas para afinar (se vuelcan al log cada STATS_PERIOD_NS).
 	private var statFrames = 0
@@ -135,6 +136,16 @@ class HdHapticsStreamer(
 		LockSupport.unpark(thread)
 	}
 
+	/** Drop queued samples rather than replaying stale vibration after input recovery. */
+	fun discardBufferedFrames() {
+		isolatedUntilNs = System.nanoTime() + 2_500_000_000L
+		synchronized(lock) {
+			statTrimmed += count
+			totalTrimmed += count
+			head = 0; count = 0
+		}
+	}
+
 	fun close()
 	{
 		running = false
@@ -183,6 +194,12 @@ class HdHapticsStreamer(
 		while(running)
 		{
 			val now = System.nanoTime()
+			if(now < isolatedUntilNs) {
+				synchronized(lock) { head = 0; count = 0 }
+				active = false; initializedDevice = null
+				LockSupport.parkNanos(10_000_000)
+				continue
+			}
 			if(now - statsAt >= STATS_PERIOD_NS)
 			{
 				statsAt = now

@@ -742,14 +742,20 @@ class StreamActivity : AppCompatActivity()
 		panelOpen = false
 		viewModel.input.setWindowInputActive(false, "manual controller recovery")
 		releaseAllControls("manual controller recovery")
-		// Restart the existing generation-protected poller, not Bluetooth pairing or the native session.
-		edgeMonitor.stop()
 		syncGameplayInput("manual controller recovery")
-		viewModel.input.refreshConnectedInput()
-		updateMonitor()
-		recoverGameplayFocus("manual controller recovery")
-		viewModel.session.refreshControllerFeedback("manual controller recovery")
+		startControllerIsolation("manual controller recovery")
 		Toast.makeText(this, R.string.stream_controller_recovery_requested, Toast.LENGTH_SHORT).show()
+	}
+
+	private fun startControllerIsolation(reason: String) {
+		if(!ownsGameplayWindow() || panelOpen || mappingOpen || lightbarOpen || autoPauseInfo != null) return
+		edgeMonitor.requestStateRefresh()
+		viewModel.input.beginControllerRecovery()
+		edgeMonitor.requestStateRefresh()
+		viewModel.session.isolateControllerHaptics()
+		updatePointerCapture(reason)
+		recoverGameplayFocus(reason)
+		updateMonitor()
 	}
 
 	/** Startup, Bluetooth reattach and fullscreen return share the same local view recovery. */
@@ -856,7 +862,8 @@ class StreamActivity : AppCompatActivity()
                 controllerCardState = if(status.connected && status.transport == "Unknown" && feedbackTransport != null)
                     status.copy(transport = feedbackTransport) else status
             } } },
-		{ viewModel.input.windowInputActive }, { viewModel.input.inputRoute() != "game" }) }
+		{ viewModel.input.windowInputActive }, { !viewModel.input.recoveryConservative && viewModel.input.inputRoute() != "game" },
+		{ !viewModel.input.isolatingController() }) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
 	/**
@@ -910,7 +917,7 @@ class StreamActivity : AppCompatActivity()
 	 * mouse) is hidden and its events reach onCapturedPointerEvent. Released while the options panel or the mapping sheet is open, so a real
 	 * mouse can click them, and on pause / end.
 	 */
-	private fun wantPointerCapture() = viewModel.session.state.value !is StreamStateLoginPinRequest && ownsGameplayWindow() && !panelOpen && !mappingOpen && !lightbarOpen
+	private fun wantPointerCapture() = viewModel.session.state.value !is StreamStateLoginPinRequest && !viewModel.input.recoveryConservative && ownsGameplayWindow() && !panelOpen && !mappingOpen && !lightbarOpen
 
 	private var captureRetryStep = 0
 	private var capturePendingWhy: String? = null
@@ -1822,7 +1829,9 @@ class StreamActivity : AppCompatActivity()
 			return
 		if(windowHasFocusNow && hasWindowFocus())
 		{
-			recoverGameplayFocus("input watchdog")
+			lastRegainAt = now
+			if(!viewModel.input.recoveryConservative) startControllerIsolation("input watchdog")
+			else recoverGameplayFocus("input watchdog")
 			// The window has focus; do not bring its task to the front again.
 			if(now - lastFocusHeldLogAt > 10000)
 			{
@@ -2006,4 +2015,3 @@ enum class TransformMode
 	STRETCH,
 	ZOOM
 }
-

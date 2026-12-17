@@ -36,6 +36,26 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private var thermalStatus = 0
 	private var effectiveProcessingHz = 250
 	private var analogTask: Runnable? = null
+	private val recoveryProbe = ControllerRecoveryProbe()
+	val recoveryConservative: Boolean get() = recoveryProbe.conservative
+	fun isolatingController(): Boolean = recoveryProbe.isolating(android.os.SystemClock.elapsedRealtime())
+
+	@Synchronized fun beginControllerRecovery() {
+		recoveryProbe.begin(android.os.SystemClock.elapsedRealtime())
+		cancelAnalog(stop = true)
+		hidLatest = null; hidState = null; lastHidKey = null
+		lastHidSnapshotAt = 0L; lastHidChangeAt = 0L
+		pipRouting.preferAndroid()
+		watchdogReset()
+		releaseAll("controller recovery: clear all sources")
+		touchLog("Controller recovery: waiting for real input; Android-first isolation, then HID fallback if needed")
+	}
+
+	private fun observeRecovery(source: ControllerRecoveryProbe.Route, meaningful: Boolean) {
+		if(recoveryProbe.observe(source, meaningful, android.os.SystemClock.elapsedRealtime())) {
+			touchLog("Controller recovery: meaningful " + source.name + " input observed; verify console response separately")
+		}
+	}
 	private fun runAnalog(task: Runnable) {
 		synchronized(this) {
 			if(analogTask !== task || !analogPending) return
@@ -60,14 +80,14 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			thermalCheckedAt = now
 			thermalStatus = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
 		}
-		val requested = preferences.controllerProcessingHz
+		val requested = if(recoveryConservative) minOf(preferences.controllerProcessingHz.takeIf { it > 0 } ?: 250, 250) else preferences.controllerProcessingHz
 		effectiveProcessingHz = when {
 			thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE || processingCostMs >= 3.0 -> 125
 			thermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE || processingCostMs >= 1.0 -> minOf(if(requested == 0) 250 else requested, 250)
 			else -> if(requested == 0) 500 else requested
 		}
 		if(analogHandler == null) {
-			val worker = android.os.HandlerThread("FirstSinAnalogInput", android.os.Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
+			val worker = android.os.HandlerThread("FirstSinAnalogInput", android.os.Process.THREAD_PRIORITY_DEFAULT).also { it.start() }
 			analogThread = worker
 			analogHandler = android.os.Handler(worker.looper)
 		}
@@ -182,7 +202,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	@Synchronized
 	fun onHidTouchpad(state: DualSenseEdge.TouchpadState?)
 	{
-		if(!pipRouting.allowsGameplay) return
+		if(!pipRouting.allowsGameplay || (state != null && isolatingController())) return
 		synchronized(hidPadState)
 		{
 			if(state == null)
@@ -236,7 +256,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	@Synchronized
 	fun onHidState(state: ControllerState?)
 	{
-		if(!pipRouting.allowsGameplay) return
+		if(!pipRouting.allowsGameplay || isolatingController()) return
 		hidLatest = state
 		if(state != null)
 		{
@@ -271,12 +291,17 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				val inUse = state.buttons != 0U || state.l2State.toInt() != 0 || state.r2State.toInt() != 0 ||
 					!InputWatchdog.centred(state.leftX.toInt(), state.leftY.toInt(), state.rightX.toInt(), state.rightY.toInt())
 				synchronized(watchdog) { watchdog.onHidChanged(now, inUse) }
+				if(inUse && recoveryProbe.canBridge(now) && !gameInputSuppressed && !autoPaused) {
+					pipRouting.beginStartup()
+				}
+				if(inUse && (pipRouting.feedHid || synchronized(watchdog) { watchdog.feeding }) && !gameInputSuppressed && !autoPaused)
+					observeRecovery(ControllerRecoveryProbe.Route.HID, true)
 			} else return // heartbeat only; no duplicate gameplay submission
 		}
 		else {
 			lastHidKey = null
 			lastHidSnapshotAt = 0L
-			synchronized(watchdog) { watchdog.invalidateHid() }
+			synchronized(watchdog) { watchdog.expireHid() }
 		}
 		applyHidFeed()
 	}
@@ -328,6 +353,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		watchdogReset()
 		if(wanted) {
 			pipRouting.setWindowActive(true)
+			if(isolatingController()) pipRouting.preferAndroid()
 			reloadProfile(log = false)
 			connectedGamepad()?.let { noteController(it, it.sources) }
 			controllerStateUpdated()
@@ -363,7 +389,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 
 	/** Arm HID while the newly connected game waits for its first usable Android event. */
 	fun armControllerStartup(reason: String) {
-		if(pipRouting.beginStartup()) {
+		if(!isolatingController() && pipRouting.beginStartup()) {
 			watchdogReset()
 			touchLog("Controller input: startup bridge armed (" + reason + "); Android events take over when received")
 		}
@@ -442,8 +468,9 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		}
 		val now = android.os.SystemClock.elapsedRealtime()
 		if(lastHidSnapshotAt == 0L || now - lastHidSnapshotAt > 350L) {
-			synchronized(watchdog) { watchdog.invalidateHid() }
-			if(hidLatest != null) {
+			val expiredFallback = synchronized(watchdog) { watchdog.expireHid() }
+			if(expiredFallback) touchLog("Controller recovery: HID report expired; standard Android input remains available")
+			if(hidLatest != null || hidState != null) {
 				hidLatest = null
 				lastHidKey = null
 				applyHidFeed()
@@ -690,7 +717,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	@Synchronized
 	fun onEdgeButtons(bits: Int)
 	{
-		if(!pipRouting.allowsGameplay) return
+		if(!pipRouting.allowsGameplay || (bits != 0 && isolatingController())) return
 		if(bits == polledBits)
 			return
 		if(bits != 0)
@@ -1082,6 +1109,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			noteRealEvent()
 			// A release from a key pressed in the launcher is not evidence of a recovered key path.
 			if(down && target.analogTrigger == 0) confirmPipAndroidEvent(PipInputRouting.Event.KEY, event.device)
+			if(down && event.repeatCount == 0) observeRecovery(ControllerRecoveryProbe.Route.ANDROID, true)
 		}
 
 		if(target.mask and DPadMath.ALL_MASK != 0U && (down && event.repeatCount == 0 || !down || before != keyControllerState.buttons))
@@ -1261,6 +1289,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(!gameInputSuppressed && !autoPaused) {
 			if(moving || wasMoving || hatBefore != dpadButtons) noteRealEvent()
 			if(moving) confirmPipAndroidEvent(PipInputRouting.Event.MOTION, event.device)
+			if(moving || hatBefore != dpadButtons) observeRecovery(ControllerRecoveryProbe.Route.ANDROID, true)
 		}
 		// Never coalesce D-pad transitions or trigger/axis release edges.
 		if(hatBefore != dpadButtons || moving != wasMoving || (oldL2 == 0.toUByte()) != (motionControllerState.l2State == 0.toUByte()) || (oldR2 == 0.toUByte()) != (motionControllerState.r2State == 0.toUByte())) {

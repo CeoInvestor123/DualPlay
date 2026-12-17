@@ -90,6 +90,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var lastSubmittedSession: Session? = null
 	private var lastSubmittedState: ControllerState? = null
 	private var inputSubmissions = 0L
+	private var recoverySubmissionPending = false
 	private fun submitInput(state: ControllerState): Unit = synchronized(inputSubmitLock) {
 		val active = session ?: return@synchronized
 		if(lastSubmittedSession !== active || lastSubmittedState != state) {
@@ -101,6 +102,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
             com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.record(android.os.SystemClock.uptimeMillis())
             com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.submitted()
 			inputSubmissions++
+			if(recoverySubmissionPending && (state.buttons != 0U || state.l2State != 0.toUByte() || state.r2State != 0.toUByte() ||
+				!InputWatchdog.centred(state.leftX.toInt(), state.leftY.toInt(), state.rightX.toInt(), state.rightY.toInt()))) {
+				recoverySubmissionPending = false
+				active.log(0, "Controller recovery: first active state submitted to JNI; console response not independently verified")
+			}
 			if(inputSubmissions == 1L) active.log(0, "Controller input: first JNI state submission")
 			lastSubmittedSession = active
 			lastSubmittedState = state.copy(touches = state.touches.map { it.copy() }.toTypedArray())
@@ -559,6 +565,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	}
 
 	/** Re-probe the existing output route independently of video/session reconnection. */
+	fun isolateControllerHaptics() {
+		synchronized(inputSubmitLock) { recoverySubmissionPending = true }
+		triggerFeedback?.isolateHapticsForInputRecovery()
+	}
+
 	fun refreshControllerFeedback(reason: String) {
 		triggerFeedback?.refreshOutput(reason)
 	}
@@ -693,4 +704,3 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		if(pin.length == 4 && pin.all { it in '0'..'9' }) session?.setLoginPin(pin)
 	}
 }
-

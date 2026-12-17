@@ -1,4 +1,4 @@
-name: First Sin v59 Beta 17 signed APK
+name: First Sin v59 Beta 18 signed APK
 on:
   push:
     branches: [v59-test]
@@ -106,15 +106,14 @@ jobs:
           KEY_PASSWORD: ${{ secrets.DUALPLAY_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest --tests 'com.hdrdualcontroller.app.stream.BitrateAutoLogicTest' --tests 'com.hdrdualcontroller.app.stream.MetricHealthTest' --tests 'com.hdrdualcontroller.app.dualsense.LightbarLogicBeta14Test' --tests 'com.hdrdualcontroller.app.dualsense.LightbarTest' --tests 'com.hdrdualcontroller.app.stream.StatusPerformanceTest' --tests 'com.hdrdualcontroller.app.stream.StreamStatsMathTest' --tests 'com.hdrdualcontroller.app.stream.PerformanceCsvTest' --tests 'com.hdrdualcontroller.app.stream.HandoverWindowTest' --tests 'com.hdrdualcontroller.app.common.LogRedactorTest' --tests 'com.hdrdualcontroller.app.common.ConsoleRouteMatcherTest' --tests 'com.hdrdualcontroller.app.input.SystemInputTest' --tests 'com.hdrdualcontroller.app.input.ControllerPinInputTest' --tests 'com.hdrdualcontroller.app.dualsense.DualSenseStatusParserTest' --tests 'com.hdrdualcontroller.app.dualsense.HidPollCadenceTest' --tests 'com.hdrdualcontroller.app.dualsense.ControllerTimingWindowTest' --tests 'com.hdrdualcontroller.app.session.InputWatchdogTest' --tests 'com.hdrdualcontroller.app.session.PipInputRoutingTest' --tests 'com.hdrdualcontroller.app.session.StreamOwnershipTest' --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --tests 'com.hdrdualcontroller.app.stream.BitrateAutoLogicTest' --tests 'com.hdrdualcontroller.app.stream.MetricHealthTest' --tests 'com.hdrdualcontroller.app.dualsense.LightbarLogicBeta14Test' --tests 'com.hdrdualcontroller.app.dualsense.LightbarTest' --tests 'com.hdrdualcontroller.app.stream.StatusPerformanceTest' --tests 'com.hdrdualcontroller.app.stream.StreamStatsMathTest' --tests 'com.hdrdualcontroller.app.stream.PerformanceCsvTest' --tests 'com.hdrdualcontroller.app.stream.HandoverWindowTest' --tests 'com.hdrdualcontroller.app.common.LogRedactorTest' --tests 'com.hdrdualcontroller.app.common.ConsoleRouteMatcherTest' --tests 'com.hdrdualcontroller.app.input.SystemInputTest' --tests 'com.hdrdualcontroller.app.input.ControllerPinInputTest' --tests 'com.hdrdualcontroller.app.dualsense.DualSenseStatusParserTest' --tests 'com.hdrdualcontroller.app.dualsense.HidPollCadenceTest' --tests 'com.hdrdualcontroller.app.dualsense.ControllerTimingWindowTest' --tests 'com.hdrdualcontroller.app.session.ControllerRecoveryProbeTest' --tests 'com.hdrdualcontroller.app.session.InputWatchdogTest' --tests 'com.hdrdualcontroller.app.session.PipInputRoutingTest' --tests 'com.hdrdualcontroller.app.session.StreamOwnershipTest' --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
       - name: Verify APK
         env:
           EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
         run: |
-          bash android/ci/verify-v59-beta1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/First-Sin-v59-Beta17.apk arm64-v8a armeabi-v7a
+          bash android/ci/verify-v59-beta1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/First-Sin-v59-Beta18.apk arm64-v8a armeabi-v7a
       - uses: actions/upload-artifact@v4
         with:
-          name: First-Sin-v59-Beta17-Verified
+          name: First-Sin-v59-Beta18-Verified
           path: verified/
           if-no-files-found: error
-

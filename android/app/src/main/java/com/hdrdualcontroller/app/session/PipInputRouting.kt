@@ -66,6 +66,11 @@ internal class PipInputRouting {
         return state != before
     }
 
+    /** Recovery starts with the standard Android route, without changing window ownership. */
+    @Synchronized fun preferAndroid() {
+        if (state.allowsGameplay) state = State(Phase.FULLSCREEN, true)
+    }
+
     @Synchronized fun reset() { state = State() }
 
     companion object {

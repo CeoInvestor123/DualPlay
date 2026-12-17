@@ -18,6 +18,10 @@ int main()
     assert(!audio_latency_can_catch_up(0));
     assert(!audio_latency_can_catch_up(999999));
     assert(audio_latency_can_catch_up(1000000));
+    assert(audio_latency_high_water(35) == 130);
+    assert(audio_latency_high_water(80) == 150);
+    assert(audio_latency_keep_after_trim(35) == 65);
+    assert(audio_latency_keep_after_trim(80) == 90);
     double target = 35;
     for (int i = 0; i < 10; ++i) target = audio_latency_target_after_underflow(target);
     assert(target == 80);

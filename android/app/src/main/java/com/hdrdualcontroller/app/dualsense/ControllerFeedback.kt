@@ -306,6 +306,7 @@ class ControllerFeedback(
     /** heavy (left) and light (right) motor strength 0..255, before the intensity shaping. */
     fun onRumble(heavy: Int, light: Int = heavy)
     {
+        if(hapticsIsolated()) return
         pending.updateAndGet { Pending(it?.triggers, heavy, light) }
         submit()
     }
@@ -327,6 +328,7 @@ class ControllerFeedback(
      */
     fun onClassicRumble(left: Int, right: Int)
     {
+        if(hapticsIsolated()) return
         classicRumbleEvents++
         if (classicRumbleLogged < 8 && (left > 0 || right > 0))
         {
@@ -372,9 +374,18 @@ class ControllerFeedback(
         }
     }
 
+    @Volatile private var hapticsIsolatedUntil = 0L
+    fun isolateHapticsForInputRecovery() {
+        hapticsIsolatedUntil = android.os.SystemClock.elapsedRealtime() + 2500L
+        synthLeft = 0; synthRight = 0
+        hdStreamer?.discardBufferedFrames()
+    }
+    private fun hapticsIsolated() = android.os.SystemClock.elapsedRealtime() < hapticsIsolatedUntil
+
     /** Raw PS5 haptics (stereo int16, 3 kHz); only arrives in HD haptics mode. */
     fun onHapticFrame(pcm: ByteArray)
     {
+        if(hapticsIsolated()) return
         val streamer = hdStreamer
         if (route == Route.BLUETOOTH && streamer != null)
         {

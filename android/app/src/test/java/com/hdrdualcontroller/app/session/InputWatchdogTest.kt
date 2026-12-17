@@ -57,6 +57,15 @@ class InputWatchdogTest
 		assertEquals(0L, w.quietFor(6000))
 	}
 
+	@Test fun expiredHidReturnsAuthorityToAndroid() {
+		val w = InputWatchdog(); w.reset(0)
+		for(t in 600L..1100L step 100L) w.onHidSnapshot(t, true)
+		assertEquals(InputWatchdog.Change.STARTED, w.tick(1100))
+		assertTrue(w.expireHid())
+		assertFalse(w.feeding)
+		assertEquals(InputWatchdog.Change.NONE, w.tick(2000))
+	}
+
 	@Test fun centredHelper()
 	{
 		assertTrue(InputWatchdog.centred(0, 100, -2499))

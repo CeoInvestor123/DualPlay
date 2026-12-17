@@ -431,12 +431,11 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	else
 		ao->catching_up = false;
 
-	// Bound severe audio backlog before the staging buffer fills. Keep 80 ms
-	// for jitter, crossfade the skipped region, and leave normal buffering unchanged.
-	if(low && (fill_ms >= 170.0 || ao->stage_len >= AudioOutput::STAGE_CAP))
+	// Bound severe audio backlog with adaptive jitter headroom and a crossfade.
+	if(low && (fill_ms >= audio_latency_high_water(ao->target_ms) || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
-		size_t keep = (size_t)(80.0 * rate / 1000.0);
+		size_t keep = (size_t)(audio_latency_keep_after_trim(ao->target_ms) * rate / 1000.0);
 		size_t fade = (size_t)(5.0 * rate / 1000.0);
 		if(avail > keep + fade + 1)
 		{

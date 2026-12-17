@@ -215,6 +215,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 		catch(e: Throwable)
 		{
 			val cause = e.cause ?: e
+			if(cause is InterruptedException) { Thread.currentThread().interrupt(); return null }
 			logOnce("getReport failed: " + cause.javaClass.simpleName + ": " + cause.message)
 			return null
 		}
@@ -227,6 +228,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 	fun close()
 	{
 		closed = true
+		pending.getAndSet(null)?.latch?.countDown()
 		if(receiverRegistered)
 		{
 			runCatching { appContext.unregisterReceiver(receiver) }

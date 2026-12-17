@@ -96,6 +96,14 @@ class InputWatchdog(private val staleMs: Long = STALE_MS, private val confirmMs:
 		return Change.NONE
 	}
 
+	/** No fresh HID input: release fallback authority, not just its mismatch counters. */
+	fun expireHid(): Boolean {
+		val wasFeeding = feeding
+		feeding = false
+		invalidateHid()
+		return wasFeeding
+	}
+
 	fun invalidateHid() {
 		mismatchSince = null
 		firstChange = 0

@@ -15,6 +15,16 @@ static inline bool audio_latency_should_catch_up(double buffered, double target,
         (buffered >= target + 20.0 && above_us >= 200000) || above_us >= 300000);
 }
 
+// Keep jitter headroom but bound excessive staging latency.
+static inline double audio_latency_high_water(double target)
+{
+    return target + 70.0 < 130.0 ? 130.0 : target + 70.0;
+}
+static inline double audio_latency_keep_after_trim(double target)
+{
+    return target + 10.0 < 65.0 ? 65.0 : target + 10.0;
+}
+
 // Do not consume the recovering queue faster than real time immediately
 // after starvation. Normal playback continues without a new prebuffer pause.
 static inline bool audio_latency_can_catch_up(uint64_t since_underflow_us)
