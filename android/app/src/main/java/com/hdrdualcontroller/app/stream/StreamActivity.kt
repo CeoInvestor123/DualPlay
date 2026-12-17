@@ -1878,8 +1878,25 @@ class StreamActivity : AppCompatActivity()
 	 * them (they arrive as a pointer MOVE at about (0,0)) and the activity's fallback below never ran: buttons (dispatchKeyEvent) kept
 	 * working while movement was dead. Touch and touchpad events are not joystick class and are untouched.
 	 */
-	override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-		(::viewModel.isInitialized && viewModel.input.onGenericMotionEvent(event)) || super.dispatchGenericMotionEvent(event)
+	private val controllerTiming = com.hdrdualcontroller.app.dualsense.ControllerTimingWindow()
+	private var timingDeviceId: Int? = null
+
+	// Observe Android joystick samples only; these are not raw HID reports.
+	override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+		val device = event.device
+		if(device != null && device.vendorId == 0x054c &&
+			(device.productId == 0x0ce6 || device.productId == 0x0df2) &&
+			event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.actionMasked == MotionEvent.ACTION_MOVE) {
+			if(timingDeviceId != device.id) {
+				controllerTiming.reset()
+				timingDeviceId = device.id
+			}
+			for(i in 0 until event.historySize)
+				controllerTiming.record(event.getHistoricalEventTime(i) * 1_000_000L)
+			controllerTiming.record(event.eventTime * 1_000_000L)
+		}
+		return (::viewModel.isInitialized && viewModel.input.onGenericMotionEvent(event)) || super.dispatchGenericMotionEvent(event)
+	}
 	override fun onGenericMotionEvent(event: MotionEvent) = viewModel.input.onGenericMotionEvent(event) || super.onGenericMotionEvent(event)
 }
 
