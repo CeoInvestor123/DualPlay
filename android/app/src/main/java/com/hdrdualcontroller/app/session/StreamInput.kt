@@ -716,9 +716,14 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	fun onControllerDeviceAvailable(device: InputDevice, reason: String) {
 		if(device.isVirtual || !SystemInput.gameController(device.sources)) return
 		val returning = activeDescriptor == device.descriptor && activeDeviceId != device.id
-		if(returning) activeDeviceId = device.id
+		val wasUnassigned = activeDeviceId == -1
+		if(returning || (activeDeviceId == -1 && activeDescriptor == null)) {
+			activeDeviceId = device.id
+			activeDescriptor = device.descriptor
+			controllerSeen = true
+		}
 		reloadProfile(log = false)
-		if(!gameInputSuppressed && !autoPaused && (returning || activeDeviceId == -1)) armControllerStartup(reason)
+		if(!gameInputSuppressed && !autoPaused && (returning || wasUnassigned)) armControllerStartup(reason)
 		touchLog("Controller input: " + reason + " id=" + device.id + " sources=0x" + Integer.toHexString(device.sources) +
 			", returning=" + returning + ", layout=" + profileLayout)
 	}

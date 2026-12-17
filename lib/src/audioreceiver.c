@@ -157,8 +157,12 @@ static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, Chi
 
 		if(is_haptics)
 		{
-			if(chiaki_seq_num_16_gt(frame_index, audio_receiver->frame_index_prev))
+			if(!audio_receiver->next_frame_index_valid || chiaki_seq_num_16_gt(frame_index, audio_receiver->frame_index_prev))
 			{
+				if(!audio_receiver->next_frame_index_valid)
+					CHIAKI_LOGI(audio_receiver->log, "Haptics: first validated native PCM unit (%zu bytes), sink=%s", buf_size,
+						audio_receiver->session->haptics_sink.frame_cb ? "configured" : "missing");
+				audio_receiver->next_frame_index_valid = true;
 				audio_receiver->frame_index_prev = frame_index;
 				frame_cb = audio_receiver->session->haptics_sink.frame_cb;
 				frame_cb_user = audio_receiver->session->haptics_sink.user;

@@ -2,6 +2,7 @@
 
 #include "video-decoder.h"
 #include "video-pacing-policy.h"
+#include <sched.h>
 
 #include <jni.h>
 
@@ -630,10 +631,16 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 		chiaki_mutex_unlock(&decoder->codec_mutex);
 		// Avoid a fixed 1 ms delay between ready pictures; yield after a bounded burst
 		// so input and surface changes can proceed. Empty/error queues retain the idle sleep.
-		if(status < 0 || ++ready_burst >= 4)
+		if(status < 0)
 		{
 			ready_burst = 0;
 			usleep(OUTPUT_POLL_SLEEP_US);
+		}
+		else if(++ready_burst >= 4)
+		{
+			ready_burst = 0;
+			// Ready output does not need another fixed millisecond of delay.
+			sched_yield();
 		}
 	}
 

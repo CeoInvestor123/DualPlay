@@ -2,9 +2,10 @@
 #include "audio-latency-policy.h"
 int main()
 {
-    assert(audio_latency_should_catch_up(77, 35, 150000));
-    assert(!audio_latency_should_catch_up(49, 35, 200000));
-    assert(!audio_latency_should_catch_up(60, 35, 149999));
+    assert(audio_latency_should_catch_up(77, 35, 300000));
+    assert(!audio_latency_should_catch_up(45, 35, 500000));
+    assert(!audio_latency_should_catch_up(49, 35, 299999));
+    assert(audio_latency_should_catch_up(49, 35, 300000));
     assert(audio_latency_should_catch_up(80, 35, 0));
     assert(!audio_latency_can_decay(80, 80, 2999999, 3000000));
     assert(!audio_latency_can_decay(30, 80, 3000000, 3000000));

@@ -402,7 +402,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	{
 		if(!ao->catching_up)
 		{
-			if(fill_ms > ao->target_ms + 15.0)
+			if(fill_ms > ao->target_ms + 10.0)
 			{
 				if(ao->high_since_us == 0)
 					ao->high_since_us = now_us;

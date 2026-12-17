@@ -50,11 +50,15 @@ class ControllerFeedback(
     private val appContext = context.applicationContext
     private val sender = DualSenseBluetoothSender(appContext)
     private val usbOut = DualSenseUsbOutput(appContext) { log(it) }
-    private val executor = Executors.newSingleThreadExecutor { Thread(it, "DualSenseOutput").also { t -> t.isDaemon = true } }
+    private val executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "DualSenseOutput").also { t -> t.isDaemon = true } }
     private val pending = AtomicReference<Pending?>(null)
     @Volatile private var route = Route.NONE
     @Volatile private var closed = false
-    private var hdStreamer: HdHapticsStreamer? = null
+    @Volatile private var hdStreamer: HdHapticsStreamer? = null
+    private val drainScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var lastBluetoothOpenAttempt = 0L
+    private val lightbarRetryPending = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var lastMuteLed: Boolean? = null
     private var vibrator: ControllerVibrator? = null
     private var usbFailures = 0
 
@@ -100,6 +104,7 @@ class ControllerFeedback(
         sender.logger = { log("DualSense: Bluetooth output: " + it) }
         androidx.preference.PreferenceManager.getDefaultSharedPreferences(appContext).registerOnSharedPreferenceChangeListener(prefsListener)
         executor.execute { setup() }
+        executor.scheduleWithFixedDelay({ if (!closed) runCatching { recoverBluetoothOutput() }.onFailure { log("DualSense: Bluetooth recovery check failed: " + it.javaClass.simpleName) } }, 3, 3, TimeUnit.SECONDS)
     }
 
     /** PS5 vibration factor (Settings: follow the PS5's intensity). 1 = unchanged. */
@@ -148,16 +153,57 @@ class ControllerFeedback(
         val bt = if (opened) sender.connectedController() else null
         if (bt != null)
         {
-            route = Route.BLUETOOTH
-            if (hdHaptics)
-                hdStreamer = HdHapticsStreamer(sender, sender::nextSequence, hdGain * intensity.hdGain, hdControllerBuffer, hdSingleBlock,
-                    intensity.hdExponent, hapticsBoost) { log(it) }.also { it.gainScale = vibrationFactor() }
+            useBluetooth()
             log("DualSense: route=BLUETOOTH (controller '" + safeName(bt) + "' connected as HID input; triggers + " + (if (hdHaptics) "HD haptics" else "rumble from haptics") + ")")
             return
         }
         log(if (opened) "DualSense: Bluetooth HID host proxy OK, but no DualSense is connected over Bluetooth as an input device"
             else "DualSense: Bluetooth output unavailable (reason logged above)")
         fallback("no Bluetooth output")
+    }
+
+    /** Output recovery is independent of input focus and never reconnects the Android device itself. */
+    private fun useBluetooth() {
+        vibrator?.stop()
+        vibrator = null
+        if (route == Route.USB) usbOut.close()
+        if (hdHaptics && hdStreamer == null)
+            hdStreamer = HdHapticsStreamer(sender, sender::nextSequence, hdGain * intensity.hdGain, hdControllerBuffer, hdSingleBlock,
+                intensity.hdExponent, hapticsBoost) { log(it) }.also { it.gainScale = vibrationFactor() }
+        route = Route.BLUETOOTH
+        btGoneLogged = false
+    }
+
+    private fun recoverBluetoothOutput() {
+        if (route == Route.BLUETOOTH && sender.available) {
+            val connected = sender.connectedController()
+            if (connected != null && !btGoneLogged) return
+            if (connected == null && sender.available) {
+                if (!btGoneLogged) log("DualSense: Bluetooth output device absent; waiting for reattach")
+                btGoneLogged = true
+                hdStreamer?.close()
+                hdStreamer = null
+                synthLeft = 0
+                synthRight = 0
+                return
+            }
+        }
+        if (!sender.available) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastBluetoothOpenAttempt < 10000L && lastBluetoothOpenAttempt != 0L) return
+            lastBluetoothOpenAttempt = now
+            hdStreamer?.close()
+            hdStreamer = null
+            sender.close()
+            if (!sender.open()) return
+        }
+        val bt = sender.connectedController() ?: return
+        if (closed) return
+        useBluetooth()
+        log("DualSense: Bluetooth output recovered; restoring trigger, lightbar and mute state")
+        lightbar?.let { lightbarDirty.set(true); drainLightbar() }
+        lastMuteLed?.let { sender.send(bt, OutputReportBuilder.muteLedBluetooth(it, sender.nextSequence())) }
+        if (effectsEnabled) reapplyTriggers()
     }
 
     private fun safeName(d: android.bluetooth.BluetoothDevice): String =
@@ -281,7 +327,7 @@ class ControllerFeedback(
                 val synth = RumbleSynth()
                 var next = System.nanoTime()
                 val frame = ByteArray(60) // 30 stereo int8 samples = 10 ms at 3 kHz
-                while (!closed)
+                while (!closed && hdStreamer === streamer)
                 {
                     val l = synthLeft
                     val r = synthRight
@@ -350,6 +396,7 @@ class ControllerFeedback(
     /** Send only the microphone indicator using the existing Bluetooth output queue. */
     fun setMuteLed(muted: Boolean)
     {
+        lastMuteLed = muted
         if (closed) return
         try {
             executor.execute {
@@ -364,8 +411,16 @@ class ControllerFeedback(
 
     private fun submit()
     {
-        if (closed) return
-        try { executor.execute { drain() } } catch (_: Exception) {}
+        if (closed || !drainScheduled.compareAndSet(false, true)) return
+        try {
+            executor.execute {
+                try { if (!closed) drain() }
+                finally {
+                    drainScheduled.set(false)
+                    if (pending.get() != null) submit()
+                }
+            }
+        } catch (_: Exception) { drainScheduled.set(false) }
     }
 
     // ---- NIXANI lightbar ----
@@ -403,11 +458,6 @@ class ControllerFeedback(
             {
                 lightbarLastProbe = now
                 // a controller may have connected since the session started
-                if (sender.available || sender.open())
-                {
-                    val bt = sender.connectedController()
-                    if (bt != null) { route = Route.BLUETOOTH; log("Lightbar: Bluetooth controller found ('" + safeName(bt) + "')") }
-                }
                 if (route != Route.BLUETOOTH && fallbackEnabled)
                 {
                     val dev = usbOut.findDevice()
@@ -422,7 +472,7 @@ class ControllerFeedback(
             Route.BLUETOOTH ->
             {
                 val device = sender.connectedController()
-                if (device == null) { retryLightbar(); return }
+                if (device == null) { btGoneLogged = true; retryLightbar(); return }
                 ok = sender.send(device, OutputReportBuilder.lightbarBluetooth(rgb, sender.nextSequence()))
                 via = "Bluetooth 0x31"
             }
@@ -449,8 +499,10 @@ class ControllerFeedback(
 
     private fun retryLightbar()
     {
-        if (closed) return
-        try { executor.execute { try { Thread.sleep(1500) } catch (_: InterruptedException) {}; drainLightbar() } } catch (_: Exception) {}
+        if (closed || !lightbarRetryPending.compareAndSet(false, true)) return
+        try {
+            executor.schedule({ lightbarRetryPending.set(false); if (!closed) drainLightbar() }, 1500, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) { lightbarRetryPending.set(false) }
     }
 
     private fun drain()

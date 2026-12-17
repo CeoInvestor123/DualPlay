@@ -261,4 +261,10 @@ class BitrateAutoLogicTest
 		live.handover(3000, 6000, true)
 		assertEquals(3000, live.estimateKbps)
 	}
+	@Test fun consoleLimitedBurstDoesNotTriggerFastAdvisoryRecovery() {
+		val live = LivePathEstimate(10000)
+		assertEquals(6500, live.update(5.0, 0.0, false, 8000.0))
+		repeat(9) { assertEquals(6500, live.update(0.0, 0.0, false, 5000.0, 3.0, 4500)) }
+		assertEquals(7000, live.update(0.0, 0.0, false, 5000.0, 3.0, 4500))
+	}
 }

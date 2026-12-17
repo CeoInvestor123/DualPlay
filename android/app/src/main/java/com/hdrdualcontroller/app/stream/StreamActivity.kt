@@ -1501,6 +1501,8 @@ class StreamActivity : AppCompatActivity()
 			if(viewModel.session.state.value !== StreamStateConnected) return
 			InputDevice.getDevice(deviceId)?.let { viewModel.input.onControllerDeviceAvailable(it, "device changed") }
 			updateMonitor()
+			restorePipFocus("controller changed")
+			recoverGameplayFocus("controller changed")
 		}
 	}
 

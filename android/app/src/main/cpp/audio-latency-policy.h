@@ -11,7 +11,7 @@ static inline double audio_latency_target_after_stability(double target)
 }
 static inline bool audio_latency_should_catch_up(double buffered, double target, uint64_t above_us)
 {
-    return buffered > target + 15.0 && (buffered >= target + 45.0 || above_us >= 150000);
+    return buffered > target + 10.0 && (buffered >= target + 45.0 || above_us >= 300000);
 }
 
 // After starvation, wait for three seconds of stable callbacks before reducing the queue target.

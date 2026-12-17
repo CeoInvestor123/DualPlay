@@ -80,7 +80,7 @@ class StreamQualityMonitor(
 		val networkLost = (raw[3] - recoverySkipped).coerceAtLeast(0)
 		val ackAt = raw.getOrNull(24) ?: 0L
 		// A fresh-but-repeated ACK may be displayed, but must not be counted as new evidence.
-		val newAck = ackAt == 0L || ackAt != previousAckAt
+		val newAck = ackAt > 0L && ackAt != previousAckAt
 		previousAckAt = ackAt
 		val now = StreamStatsSample(
 			timeMs = SystemClock.elapsedRealtime(), rttUs = if(newAck) raw[0] else 0L, videoBytes = raw[1], framesAssembled = raw[2], framesLost = networkLost,

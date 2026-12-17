@@ -438,7 +438,8 @@ class LivePathEstimate(private val launchKbps: Int) {
 			// Quiet video is not evidence of congestion. Recover cautiously after a longer clean
 			// period, still bounded by the launch request and never commanding the encoder.
 			quietClean++
-			clean = if(receivedKbps >= estimateKbps * 0.7) clean + 1 else 0
+			val consoleLimited = consoleTargetKbps != null && consoleTargetKbps > 0 && consoleTargetKbps < estimateKbps * 0.85
+			clean = if(!consoleLimited && receivedKbps >= estimateKbps * 0.7) clean + 1 else 0
 			// Console-limited video is not capacity evidence; restore v55's bounded quiet probe.
 			val quietThreshold = 10
 			if(clean >= 5 || quietClean >= quietThreshold) {
