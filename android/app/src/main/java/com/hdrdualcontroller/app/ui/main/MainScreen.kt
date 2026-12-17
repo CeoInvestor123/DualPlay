@@ -372,12 +372,10 @@ private fun AddConsoleMenu(expanded: Boolean, onToggle: () -> Unit, onAddManual:
 				icon = { DrawableIcon(R.drawable.ic_register, null) },
 				text = { Text(stringResource(R.string.action_register)) })
 		}
-		ExtendedFloatingActionButton(
-			onClick = onToggle,
-			containerColor = MaterialTheme.colorScheme.primary,
-			contentColor = MaterialTheme.colorScheme.onPrimary,
-			icon = { DrawableIcon(if(expanded) R.drawable.ic_close else R.drawable.ic_add, null) },
-			text = { Text(stringResource(R.string.main_add_console)) })
+		OutlinedButton(onClick = onToggle, modifier = Modifier.heightIn(min = 48.dp)) {
+			DrawableIcon(if(expanded) R.drawable.ic_close else R.drawable.ic_add, null)
+			Text(stringResource(R.string.main_add_console), modifier = Modifier.padding(start = 8.dp))
+		}
 	}
 }
 
@@ -443,7 +441,7 @@ private fun HostCard(
 
 	Card(
 		Modifier.fillMaxWidth(),
-		shape = RoundedCornerShape(24.dp),
+		shape = RoundedCornerShape(18.dp),
 		colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
 	) {
 		Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 16.dp))
@@ -460,7 +458,7 @@ private fun HostCard(
 				}
 				Column(Modifier.weight(1f).padding(start = 16.dp))
 				{
-					Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+					Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
 					Text(
 						stringResource(R.string.main_console_subtitle, stringResource(if(host.isPS5) R.string.console_ps5 else R.string.console_ps4), host.host),
 						style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
