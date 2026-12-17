@@ -1,0 +1,22 @@
+name: First Sin Tizen compatibility probe
+on:
+  push:
+    branches: [first-sin-tizen]
+    paths:
+      - 'tizen/**'
+      - '.github/workflows/tizen-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and package unsigned probe
+        run: python3 tizen/package_probe.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FirstSin-Tizen-v0.1-UNSIGNED
+          path: tizen/dist/FirstSin-Tizen-v0.1-UNSIGNED.wgt
+          if-no-files-found: error
