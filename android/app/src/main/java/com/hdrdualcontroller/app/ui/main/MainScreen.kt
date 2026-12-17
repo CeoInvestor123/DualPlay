@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -290,8 +291,9 @@ fun MainScreen(
 		{
 			// Keep the live status card visible on phones; let it scroll in short landscape/TV windows.
 			val pinController = maxHeight >= 420.dp
+			val dashboardWidth = 760.dp
 			LazyColumn(
-				modifier = Modifier.fillMaxSize().padding(bottom = if(pinController) DualSenseCardHeight + 16.dp else 0.dp),
+				modifier = Modifier.align(Alignment.TopCenter).widthIn(max = dashboardWidth).fillMaxSize().padding(bottom = if(pinController) DualSenseCardHeight + 16.dp else 0.dp),
 				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
 				verticalArrangement = Arrangement.spacedBy(12.dp)
 			) {
@@ -345,7 +347,7 @@ fun MainScreen(
 			if(pinController) DualSenseStatusCard(
 				state = dualSenseCard,
 				modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-					.fillMaxWidth().height(DualSenseCardHeight))
+					.widthIn(max = dashboardWidth).fillMaxWidth().height(DualSenseCardHeight))
 		}
 	}
 
