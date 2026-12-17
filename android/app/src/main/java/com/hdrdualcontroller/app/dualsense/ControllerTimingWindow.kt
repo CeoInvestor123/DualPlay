@@ -56,19 +56,22 @@ internal object ControllerSubmissionRate {
 
 /** Measures synchronous dispatch-to-JNI completion only; never estimates network latency. */
 internal object ControllerDispatchLatency {
-    private val dispatchStart = ThreadLocal<Long>()
+    private data class Dispatch(val startNs: Long, var recorded: Boolean = false)
+    private val dispatchStart = ThreadLocal<Dispatch>()
     private val samples = java.util.ArrayDeque<Pair<Long, Double>>()
     fun <T> observe(block: () -> T): T {
         val previous = dispatchStart.get()
-        dispatchStart.set(android.os.SystemClock.elapsedRealtimeNanos())
+        dispatchStart.set(Dispatch(android.os.SystemClock.elapsedRealtimeNanos()))
         try { return block() } finally {
             if(previous == null) dispatchStart.remove() else dispatchStart.set(previous)
         }
     }
     @Synchronized fun submitted() {
-        val start = dispatchStart.get() ?: return
+        val dispatch = dispatchStart.get() ?: return
+        if(dispatch.recorded) return
+        dispatch.recorded = true
         val now = android.os.SystemClock.elapsedRealtimeNanos()
-        samples.addLast(now to ((now - start) / 1_000_000.0))
+        samples.addLast(now to ((now - dispatch.startNs) / 1_000_000.0))
         trim(now)
         while(samples.size > 10000) samples.removeFirst()
     }

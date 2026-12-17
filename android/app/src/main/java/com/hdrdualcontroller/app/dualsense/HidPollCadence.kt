@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+package com.hdrdualcontroller.app.dualsense
+
+/** The HID Host request is synchronous. Schedule the next read from the
+ * previous start, not from the end; retain a gap even if the request is slow.
+ * This is request pacing, not the controller's hardware report rate.
+ */
+internal object HidPollCadence {
+    fun delayMs(elapsedMs: Long, interactive: Boolean): Long {
+        val period = if (interactive) 15L else 100L
+        return (period - elapsedMs.coerceAtLeast(0L)).coerceAtLeast(4L)
+    }
+}

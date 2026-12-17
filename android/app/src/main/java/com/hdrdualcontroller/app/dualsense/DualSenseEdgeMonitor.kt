@@ -12,6 +12,7 @@ import android.hardware.usb.UsbManager
 import android.os.SystemClock
 import android.os.BatteryManager
 import android.view.InputDevice
+import java.util.concurrent.atomic.AtomicInteger
 import com.hdrdualcontroller.app.lib.ControllerState
 
 /**
@@ -40,7 +41,8 @@ class DualSenseEdgeMonitor(
 	 * Delivered on the poller thread. Reading the report is what makes the touchpad work even when Android treats it as a mouse.
 	 */
 	private val onTouchpad: ((DualSenseEdge.TouchpadState?) -> Unit)? = null,
-	private val onStatus: ((DualSenseCardMonitor.State) -> Unit)? = null)
+	private val onStatus: ((DualSenseCardMonitor.State) -> Unit)? = null,
+	private val interactivePolling: () -> Boolean = { true })
 {
 	private val appContext = context.applicationContext
 	@Volatile private var running = false
@@ -48,6 +50,10 @@ class DualSenseEdgeMonitor(
 	// called stop() and start() quickly, so pollers piled up, each with its own Bluetooth profile proxy and receiver.
 	@Volatile private var runId = 0
 	private var thread: Thread? = null
+	private val refreshGeneration = AtomicInteger()
+
+	/** Invalidate a report acquired before the new foreground ownership epoch. */
+	fun requestStateRefresh() { refreshGeneration.incrementAndGet() }
 
 	@Synchronized fun start()
 	{
@@ -78,6 +84,8 @@ class DualSenseEdgeMonitor(
 	private fun loop(id: Int)
 	{
 		var reader: DualSenseBluetoothInputReader? = null
+		var cachedBt: android.bluetooth.BluetoothDevice? = null
+		var btCheckedAt = 0L
 		var usbConnection: UsbDeviceConnection? = null
 		var usbInterface = -1
 		var lastBits = 0
@@ -97,6 +105,7 @@ class DualSenseEdgeMonitor(
 				onStatus?.invoke(value)
 			}
 		}
+		var deliveredGeneration = -1
 		var lastStateKey: List<Any>? = null
 		var stateEmitted = false
 		fun clearState() { if(stateEmitted) { stateEmitted = false; lastStateKey = null; onState?.invoke(null) } }
@@ -117,7 +126,7 @@ class DualSenseEdgeMonitor(
 						detected = null
 						detectedId = -1
 						loggedFirstReport = false
-						reader?.close(); reader = null
+						reader?.close(); reader = null; cachedBt = null; btCheckedAt = 0L
 						usbConnection?.close(); usbConnection = null
 						failures = 0
 					}
@@ -132,7 +141,7 @@ class DualSenseEdgeMonitor(
 					if(detectedId != -1) {
 						if(lastBits != 0) { lastBits = 0; onButtons(0) }
 						clearState(); clearTouch()
-						reader?.close(); reader = null
+						reader?.close(); reader = null; cachedBt = null; btCheckedAt = 0L
 						usbConnection?.close(); usbConnection = null
 					}
 					failures = 0
@@ -146,12 +155,19 @@ class DualSenseEdgeMonitor(
 				var report: ByteArray? = null
 				var transport = "none"
 				val started = SystemClock.elapsedRealtime()
+				val requestGeneration = refreshGeneration.get()
 				// Bluetooth first (the controller then also shows up as a Bluetooth HID device), USB otherwise.
 				if(reader == null)
 					reader = DualSenseBluetoothInputReader(appContext) { log(it) }
 				if(!reader.ready)
 					reader.start()
-				val bt = if(reader.ready) reader.connectedController("Edge") else null
+				// Avoid a connectedDevices/name Binder round trip on every report.
+                // Revalidate within 500 ms and immediately on transport failure.
+                if(reader.ready && (btCheckedAt == 0L || started - btCheckedAt >= (if(cachedBt == null) 100L else 500L))) {
+                    cachedBt = reader.connectedController("Edge")
+                    btCheckedAt = started
+                }
+                val bt = if(reader.ready) cachedBt else null
 				if(bt != null)
 				{
 					transport = "Bluetooth"
@@ -190,6 +206,8 @@ class DualSenseEdgeMonitor(
 				}
 				val took = SystemClock.elapsedRealtime() - started
 				if(!current(id)) break // a stopped poll may return after the replacement monitor starts
+				if(requestGeneration != refreshGeneration.get()) continue // old focus epoch
+				val forceSnapshot = deliveredGeneration != requestGeneration
 
 				// Reuse the existing HID report rather than starting a second reader.
 				if(onStatus != null && (lastStatusAt == 0L || started - lastStatusAt >= 1000L)) {
@@ -214,10 +232,11 @@ class DualSenseEdgeMonitor(
 				val bits = DualSenseEdge.parse(report, if(transport == "USB") DualSenseEdge.REPORT_USB else DualSenseEdge.REPORT_BT)
 				if(bits == null)
 				{
+					cachedBt = null; btCheckedAt = 0L
 					failures++
 					if(failures % 10 == 0) {
 						log("DualSense Edge: " + failures + " failed reads (" + transport + "); renewing HID transport")
-						reader?.close(); reader = null
+						reader?.close(); reader = null; cachedBt = null; btCheckedAt = 0L
 						usbConnection?.close(); usbConnection = null
 					}
 					if(lastBits != 0) { lastBits = 0; onButtons(0) }
@@ -250,8 +269,9 @@ class DualSenseEdgeMonitor(
 						if(st != null)
 						{
 							val key = listOf<Any>(st.buttons, st.l2State, st.r2State, st.leftX, st.leftY, st.rightX, st.rightY)
-							if(key != lastStateKey)
+							if(forceSnapshot || key != lastStateKey)
 							{
+								if(!current(id) || requestGeneration != refreshGeneration.get()) continue
 								lastStateKey = key
 								stateEmitted = true
 								onState.invoke(st)
@@ -261,6 +281,7 @@ class DualSenseEdgeMonitor(
 					else
 						clearState()
 				}
+				if(!current(id) || requestGeneration != refreshGeneration.get()) continue
 				if(onTouchpad != null)
 				{
 					val tp = DualSenseEdge.parseTouchpad(report, if(transport == "USB") DualSenseEdge.REPORT_USB else DualSenseEdge.REPORT_BT)
@@ -270,9 +291,10 @@ class DualSenseEdgeMonitor(
 						onTouchpad.invoke(tp)
 					}
 				}
-				if(bits != lastBits)
+				if(!current(id) || requestGeneration != refreshGeneration.get()) continue
+				if(forceSnapshot || bits != lastBits)
 				{
-					if(rawLogs < RAW_LOG_LIMIT)
+					if(bits != lastBits && rawLogs < RAW_LOG_LIMIT)
 					{
 						rawLogs++
 						log("DualSense Edge: " + DualSenseEdge.describe(report!!))
@@ -280,7 +302,12 @@ class DualSenseEdgeMonitor(
 					lastBits = bits
 					onButtons(bits)
 				}
-				sleep(POLL_MS)
+				// One outstanding request at a time. Count the request/parse time
+				// toward the foreground period instead of adding 15 ms to every report.
+				deliveredGeneration = requestGeneration
+				val elapsed = SystemClock.elapsedRealtime() - started
+				if(requestGeneration == refreshGeneration.get())
+					sleep(HidPollCadence.delayMs(elapsed, interactivePolling()))
 			}
 		}
 		finally

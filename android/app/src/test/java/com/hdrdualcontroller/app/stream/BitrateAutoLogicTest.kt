@@ -267,4 +267,14 @@ class BitrateAutoLogicTest
 		repeat(9) { assertEquals(6500, live.update(0.0, 0.0, false, 5000.0, 3.0, 4500)) }
 		assertEquals(7000, live.update(0.0, 0.0, false, 5000.0, 3.0, 4500))
 	}
+    @Test fun singleAckSpikeDoesNotFreezeAdvisoryForever() {
+        val live = LivePathEstimate(20000)
+        live.update(0.0, 0.0, false, 16000.0, 2.0)
+        assertEquals(17000, live.update(2.0, 0.0, false, 16000.0, 30.0))
+        repeat(5) { assertEquals(17000, live.update(0.0, 0.0, false, 16000.0)) }
+        repeat(9) { assertEquals(17000, live.update(0.0, 0.0, false, 16000.0)) }
+        assertEquals(17500, live.update(0.0, 0.0, false, 16000.0))
+        repeat(4) { assertEquals(17500, live.update(0.0, 0.0, false, 16000.0, 2.0)) }
+        assertEquals(19250, live.update(0.0, 0.0, false, 16000.0, 2.0))
+    }
 }

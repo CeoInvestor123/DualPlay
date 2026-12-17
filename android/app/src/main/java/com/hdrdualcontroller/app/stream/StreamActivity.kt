@@ -339,6 +339,7 @@ class StreamActivity : AppCompatActivity()
 	private var inPip by mutableStateOf(false)
 	@Volatile private var resumedNow = false
 	@Volatile private var pipHid = false
+	private var pipEntryPending = false
 	/** A call took the screen (this screen paused) while the stream keeps running in the background: the HID poller and the watchdog stay on. */
 	@Volatile private var callHold = false
 	private var pipReceiver: BroadcastReceiver? = null
@@ -605,7 +606,16 @@ class StreamActivity : AppCompatActivity()
 		panelOpen = false
 		mappingOpen = false
 		lightbarOpen = false
+		// Revoke before Android starts moving focus to the launcher, not after the mode callback.
+		pipEntryPending = true
+		syncGameplayInput("PiP requested")
+		updatePointerCapture("PiP requested")
 		val ok = runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false)
+		if(!ok) {
+			pipEntryPending = false
+			syncGameplayInput("PiP request refused")
+			updatePointerCapture("PiP request refused")
+		}
 		StreamBackground.log("PiP requested from the options panel: " + (if(ok) "entering" else "refused"))
 	}
 
@@ -614,11 +624,12 @@ class StreamActivity : AppCompatActivity()
 		super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
 		if(!::viewModel.isInitialized)
 			return
+		pipEntryPending = false
 		inPip = isInPictureInPictureMode
 		if(isInPictureInPictureMode)
 		{
-			viewModel.input.hidAlways = true
 			syncGameplayInput("PiP entered")
+			viewModel.input.hidAlways = true
 			releaseAllControls("PiP entered")
 			StreamBackground.log("PiP entered (" + displayDescription() + "): video/audio continue; controller belongs to Android")
 			pipFocusRecoveryPending = false
@@ -694,10 +705,23 @@ class StreamActivity : AppCompatActivity()
 	/** Window focus is the authority for all controller sources, including raw Bluetooth HID. */
 	private fun syncGameplayInput(reason: String) {
 		if(!::viewModel.isInitialized) return
-		val owned = resumedNow && !inPip && !isInPictureInPictureMode && !isFinishing && hasWindowFocus()
+		val owned = ownsGameplayWindow()
+		val changed = viewModel.input.windowInputActive != owned
+		if(changed) {
+			edgeMonitor.requestStateRefresh()
+			controllerTiming.reset()
+			timingDeviceId = null
+			com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.reset()
+		}
 		viewModel.input.setWindowInputActive(owned, reason)
+		if(changed && owned) edgeMonitor.requestStateRefresh()
 		controllerRouteState = viewModel.input.inputRoute()
 	}
+
+	private fun ownsGameplayWindow() = PipInputRouting.ownsForeground(
+        resumedNow, windowHasFocusNow && hasWindowFocus(), pipEntryPending || inPip || isInPictureInPictureMode,
+        isFinishing, topResumed, displayId() != Display.DEFAULT_DISPLAY
+    )
 
 	/** User-visible fallback: reset only controller routing, not the console or streaming session. */
 	private fun recoverControllerManually() {
@@ -718,9 +742,8 @@ class StreamActivity : AppCompatActivity()
 
 	/** Startup, Bluetooth reattach and fullscreen return share the same local view recovery. */
 	private fun recoverGameplayFocus(reason: String) {
-		if(!resumedNow || inPip || isInPictureInPictureMode || isFinishing ||
-			viewModel.session.state.value !== StreamStateConnected || panelOpen || mappingOpen ||
-			lightbarOpen || autoPauseInfo != null || !hasWindowFocus()) return
+		if(!ownsGameplayWindow() || viewModel.session.state.value !== StreamStateConnected || panelOpen || mappingOpen ||
+			lightbarOpen || autoPauseInfo != null) return
 		val focused = binding.surfaceView.isAttachedToWindow && binding.surfaceView.requestFocus()
 		viewModel.input.edgeLog("Controller input: focus recovery (" + reason + ") focused=" + focused)
 		updatePointerCapture(reason)
@@ -740,14 +763,18 @@ class StreamActivity : AppCompatActivity()
 			return
 		}
 		windowHasFocusNow = hasWindowFocus()
-		hideSystemUI()
-		panelOpen = false
-		val focused = windowHasFocusNow && binding.surfaceView.isAttachedToWindow && binding.surfaceView.requestFocus()
+		val owned = ownsGameplayWindow()
+		if(owned) {
+			hideSystemUI()
+			panelOpen = false
+		}
+		val focused = owned && binding.surfaceView.isAttachedToWindow && binding.surfaceView.requestFocus()
 		if(focused)
 		{
 			pipFocusRecoveryPending = false
 			viewModel.input.refreshConnectedInput()
 			syncGameplayInput("PiP view focus restored")
+			edgeMonitor.requestStateRefresh()
 			updateMonitor()
 			viewModel.session.refreshControllerFeedback("PiP return")
 			updatePointerCapture("PiP input recovery")
@@ -812,7 +839,8 @@ class StreamActivity : AppCompatActivity()
 			physicalMicPressed = pressed
 		}
 	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || pipFocusRecoveryPending || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
-		{ status -> runOnUiThread { if(resumedNow || pipHid || pipFocusRecoveryPending || callHold) controllerCardState = status } }) }
+		{ status -> runOnUiThread { if(resumedNow || pipHid || pipFocusRecoveryPending || callHold) controllerCardState = status } },
+		{ viewModel.input.windowInputActive }) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
 	/**
@@ -866,7 +894,7 @@ class StreamActivity : AppCompatActivity()
 	 * mouse) is hidden and its events reach onCapturedPointerEvent. Released while the options panel or the mapping sheet is open, so a real
 	 * mouse can click them, and on pause / end.
 	 */
-	private fun wantPointerCapture() = viewModel.session.state.value !is StreamStateLoginPinRequest && resumedNow && windowHasFocusNow && !panelOpen && !mappingOpen && !lightbarOpen && !inPip && !isFinishing
+	private fun wantPointerCapture() = viewModel.session.state.value !is StreamStateLoginPinRequest && ownsGameplayWindow() && !panelOpen && !mappingOpen && !lightbarOpen
 
 	private var captureRetryStep = 0
 	private var capturePendingWhy: String? = null
@@ -1069,8 +1097,13 @@ class StreamActivity : AppCompatActivity()
 		uiVisibilityHandler.removeCallbacks(pipDismissCheck)
 		callHold = false
 		inPip = isInPictureInPictureMode
+		pipEntryPending = false
 		windowHasFocusNow = hasWindowFocus()
 		if(!inPip && pipHid) preparePipReturn()
+		if(inPip && !pipHid) {
+			viewModel.input.hidAlways = true
+			pipHid = true
+		}
 		syncGameplayInput("onResume")
 		viewModel.input.watchdogReset()
 		viewModel.input.onEventsLost = { regainFocus("joystick and key events lost while the controller is used") }
@@ -1106,12 +1139,13 @@ class StreamActivity : AppCompatActivity()
 
 	override fun onPause()
 	{
+		// Revoke before Lifecycle observers run or the launcher receives input.
+		resumedNow = false
+		if(::viewModel.isInitialized) syncGameplayInput("onPause")
 		super.onPause()
 		uiVisibilityHandler.removeCallbacksAndMessages(null)
 		if(!::viewModel.isInitialized)
 			return
-		resumedNow = false
-		syncGameplayInput("onPause")
 		// Do not cancel a pending PiP return just because the mode callback arrived before onResume.
 		callHold = keepBackground() && !isFinishing && !isInPictureInPictureMode && sessionActive && callActive()
 		if(sessionActive)
@@ -1432,7 +1466,12 @@ class StreamActivity : AppCompatActivity()
 		if(::viewModel.isInitialized)
 		{
 			StreamBackground.log("focus: stream is " + (if(isTopResumedActivity) "now" else "no longer") + " the top resumed activity of display " + displayId() + " (" + displaysSummary() + ")")
-			if(isTopResumedActivity) restorePipFocus("top-resumed activity")
+			syncGameplayInput(if(isTopResumedActivity) "top-resumed activity gained" else "top-resumed activity lost")
+			updatePointerCapture("top-resumed activity changed")
+			if(isTopResumedActivity) {
+				restorePipFocus("top-resumed activity")
+				recoverGameplayFocus("top-resumed activity")
+			}
 		}
 	}
 
@@ -1838,6 +1877,10 @@ class StreamActivity : AppCompatActivity()
 			return super.dispatchKeyEvent(event)
 		}
 		val controller = viewModel.input.isControllerKey(event)
+		if(controller && !ownsGameplayWindow()) {
+			syncGameplayInput("key without foreground ownership")
+			return super.dispatchKeyEvent(event)
+		}
 		if(controller && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE))
 			lastControllerBackAt = SystemClock.elapsedRealtime()
 		if(if(controller) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.dispatchKeyEvent(event) } else viewModel.input.dispatchKeyEvent(event))
@@ -1851,10 +1894,10 @@ class StreamActivity : AppCompatActivity()
 	}
 
 	override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-		(!isLocalSystemKey(event) && ::viewModel.isInitialized && viewModel.input.isControllerKey(event)) || super.onKeyDown(keyCode, event)
+		(!isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyDown(keyCode, event)
 
 	override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-		(!isLocalSystemKey(event) && ::viewModel.isInitialized && viewModel.input.isControllerKey(event)) || super.onKeyUp(keyCode, event)
+		(!isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyUp(keyCode, event)
 
 	private var lastControllerBackAt = 0L
 
@@ -1883,8 +1926,13 @@ class StreamActivity : AppCompatActivity()
 
 	// Observe Android joystick samples only; these are not raw HID reports.
 	override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+		if(!::viewModel.isInitialized) return super.dispatchGenericMotionEvent(event)
+		if(event.isFromSource(InputDevice.SOURCE_JOYSTICK) && !ownsGameplayWindow()) {
+			syncGameplayInput("motion without foreground ownership")
+			return super.dispatchGenericMotionEvent(event)
+		}
 		val device = event.device
-		if(device != null && device.vendorId == 0x054c &&
+		if(viewModel.input.windowInputActive && device != null && device.vendorId == 0x054c &&
 			(device.productId == 0x0ce6 || device.productId == 0x0df2) &&
 			event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.actionMasked == MotionEvent.ACTION_MOVE) {
 			if(timingDeviceId != device.id) {
@@ -1897,7 +1945,8 @@ class StreamActivity : AppCompatActivity()
 		}
 		return (::viewModel.isInitialized && (if(event.isFromSource(InputDevice.SOURCE_JOYSTICK)) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.onGenericMotionEvent(event) } else viewModel.input.onGenericMotionEvent(event))) || super.dispatchGenericMotionEvent(event)
 	}
-	override fun onGenericMotionEvent(event: MotionEvent) = viewModel.input.onGenericMotionEvent(event) || super.onGenericMotionEvent(event)
+	override fun onGenericMotionEvent(event: MotionEvent) =
+		(::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.onGenericMotionEvent(event)) || super.onGenericMotionEvent(event)
 }
 
 enum class TransformMode

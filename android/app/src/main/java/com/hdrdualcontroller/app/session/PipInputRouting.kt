@@ -1,54 +1,78 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 package com.hdrdualcontroller.app.session
 
-/** Input belongs to the focused full-screen activity, never to a background PiP window.
- * Keep the proven HID startup bridge until real Android input arrives *after* focus returns.
+/** Foreground ownership and Android input recovery are separate. A single
+ * observed button must not end joystick recovery (or vice versa).
  */
 internal class PipInputRouting {
+    enum class Event { KEY, MOTION }
     private enum class Phase { FULLSCREEN, STARTING, PIP, WAITING_FOCUS, RETURNING }
-    @Volatile private var phase = Phase.FULLSCREEN
-    @Volatile private var foreground = false
-
-    val inPip: Boolean get() = phase == Phase.PIP
-    val windowActive: Boolean get() = foreground
-    val allowsGameplay: Boolean get() = foreground && phase != Phase.PIP && phase != Phase.WAITING_FOCUS
-    val feedHid: Boolean get() = allowsGameplay && (phase == Phase.STARTING || phase == Phase.RETURNING)
-    val returning: Boolean get() = phase == Phase.WAITING_FOCUS || phase == Phase.RETURNING
+    private data class State(
+        val phase: Phase = Phase.FULLSCREEN,
+        val foreground: Boolean = false,
+        val keys: Boolean = false,
+        val motion: Boolean = false
+    ) {
+        val allowsGameplay get() = foreground && phase != Phase.PIP && phase != Phase.WAITING_FOCUS
+        val bridging get() = allowsGameplay && (phase == Phase.STARTING || phase == Phase.RETURNING)
+    }
+    // Publish phase and ownership together to HID/sensor threads.
+    @Volatile private var state = State()
+    val inPip get() = state.phase == Phase.PIP
+    val windowActive get() = state.foreground
+    val allowsGameplay get() = state.allowsGameplay
+    val feedHid get() = state.bridging
+    val needsHidKeys get() = state.let { it.bridging && !it.keys }
+    val needsHidMotion get() = state.let { it.bridging && !it.motion }
+    val returning get() = state.let { it.phase == Phase.WAITING_FOCUS || it.phase == Phase.RETURNING }
 
     @Synchronized fun setWindowActive(active: Boolean): Boolean {
-        val next = active && phase != Phase.PIP
-        if (foreground == next) return false
-        foreground = next
-        if (next) {
-            if (phase == Phase.WAITING_FOCUS) phase = Phase.RETURNING
-            else if (phase == Phase.FULLSCREEN) phase = Phase.STARTING
+        val previous = state
+        val next = active && previous.phase != Phase.PIP
+        if (previous.foreground == next) return false
+        val phase = when {
+            next && previous.phase == Phase.WAITING_FOCUS -> Phase.RETURNING
+            next && previous.phase == Phase.FULLSCREEN -> Phase.STARTING
+            else -> previous.phase
         }
+        state = State(phase, next)
         return true
     }
 
     @Synchronized fun beginStartup(): Boolean {
-        if (phase != Phase.FULLSCREEN) return false
-        phase = Phase.STARTING
+        if (state.phase != Phase.FULLSCREEN) return false
+        state = State(Phase.STARTING, state.foreground)
         return true
     }
 
-    @Synchronized fun enterPip() {
-        foreground = false
-        phase = Phase.PIP
-    }
+    @Synchronized fun enterPip() { state = State(Phase.PIP) }
 
     @Synchronized fun beginReturn(): Boolean {
-        if (phase != Phase.PIP) return false
-        foreground = false
-        phase = Phase.WAITING_FOCUS
+        if (state.phase != Phase.PIP) return false
+        state = State(Phase.WAITING_FOCUS)
         return true
     }
 
-    @Synchronized fun confirmAndroidEvent(): Boolean {
-        if (!allowsGameplay || (phase != Phase.RETURNING && phase != Phase.STARTING)) return false
-        phase = Phase.FULLSCREEN
-        return true
+    /** Non-HID gamepads need no two-channel proof; DualSense has a separate
+     * HID bridge for keys and axes, and releases each only when usable.
+     */
+    @Synchronized fun confirmAndroidEvent(event: Event, requiresBoth: Boolean): Boolean {
+        val before = state
+        if (!before.bridging) return false
+        val keys = before.keys || event == Event.KEY
+        val motion = before.motion || event == Event.MOTION
+        state = if (!requiresBoth || (keys && motion)) State(Phase.FULLSCREEN, true)
+                else before.copy(keys = keys, motion = motion)
+        return state != before
     }
 
-    @Synchronized fun reset() { phase = Phase.FULLSCREEN }
+    @Synchronized fun reset() { state = State() }
+
+    companion object {
+        /** On phones require top-resumed + actual focus; external displays
+         * retain per-window ownership for DeX and Android TV compatibility. */
+        fun ownsForeground(resumed: Boolean, focused: Boolean, pip: Boolean,
+                           finishing: Boolean, topResumed: Boolean, externalDisplay: Boolean): Boolean =
+            resumed && focused && !pip && !finishing && (topResumed || externalDisplay)
+    }
 }

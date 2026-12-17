@@ -405,6 +405,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 	private var quietClean = 0
 	private var baselineRttMs: Double? = null
 	private var inflatedRttSamples = 0
+	private var rttHoldIntervals = 0
 	private var pathLimit = launchKbps.coerceAtLeast(1000)
 	fun reset(learnedKbps: Int? = null) {
 		estimateKbps = (learnedKbps ?: launchKbps).coerceIn(1000, pathLimit)
@@ -412,6 +413,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 		quietClean = 0
 		baselineRttMs = null
 		inflatedRttSamples = 0
+		rttHoldIntervals = 0
 	}
 	fun handover(learnedKbps: Int?, pathCap: Int? = null, identifiedPath: Boolean = false) {
 		// Unknown paths retain the conservative prior estimate; identified paths reuse their own history.
@@ -425,13 +427,18 @@ class LivePathEstimate(private val launchKbps: Int) {
 			val base = min(baselineRttMs ?: liveRttMs, liveRttMs)
 			baselineRttMs = base
 			inflatedRttSamples = if(liveRttMs > max(base * 2.0, base + 8.0)) inflatedRttSamples + 1 else 0
-		} // Missing ACK evidence neither repeats nor clears a prior spike.
+			rttHoldIntervals = if(inflatedRttSamples > 0) 5 else 0
+		} // A missing ACK is never an RTT measurement.
 		if(loss >= 1.0 || lostFps >= 1.0 || fecFailed) {
 			clean = 0
 			quietClean = 0
 			val factor = if(loss >= 5.0 || lostFps >= 5.0) 0.65 else if(fecFailed && loss < 1.0 && lostFps < 1.0) 0.95 else 0.85
 			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(1000)
-		} else if(inflatedRttSamples >= 1) {
+		} else if(rttHoldIntervals > 0) {
+			// Count only intervals with real clean payload, not stalled video.
+			// After the hold, permit slow advisory recovery without claiming a good RTT.
+			if(liveRttMs == null && loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps > 0)
+				rttHoldIntervals--
 			clean = 0
 			quietClean = 0
 		} else if(loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps > 0) {
@@ -439,7 +446,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 			// period, still bounded by the launch request and never commanding the encoder.
 			quietClean++
 			val consoleLimited = consoleTargetKbps != null && consoleTargetKbps > 0 && consoleTargetKbps < estimateKbps * 0.85
-			clean = if(!consoleLimited && receivedKbps >= estimateKbps * 0.7) clean + 1 else 0
+			clean = if(inflatedRttSamples == 0 && !consoleLimited && receivedKbps >= estimateKbps * 0.7) clean + 1 else 0
 			// Console-limited video is not capacity evidence; restore v55's bounded quiet probe.
 			val quietThreshold = 10
 			if(clean >= 5 || quietClean >= quietThreshold) {

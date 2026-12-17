@@ -15,6 +15,13 @@ static inline bool audio_latency_should_catch_up(double buffered, double target,
         (buffered >= target + 20.0 && above_us >= 200000) || above_us >= 300000);
 }
 
+// Do not consume the recovering queue faster than real time immediately
+// after starvation. Normal playback continues without a new prebuffer pause.
+static inline bool audio_latency_can_catch_up(uint64_t since_underflow_us)
+{
+    return since_underflow_us >= 750000;
+}
+
 // After starvation, wait for three seconds of stable callbacks before reducing the queue target.
 static inline bool audio_latency_can_decay(double buffered, double target, uint64_t since_underflow_us, uint64_t since_decay_us)
 {

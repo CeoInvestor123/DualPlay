@@ -41,7 +41,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 	private val pending = AtomicReference<Pending?>(null)
 	private var loggedUnavailable = false
 
-	private class Pending(val reportId: Int, val latch: CountDownLatch, val result: AtomicReference<ByteArray?>)
+	private class Pending(val device: BluetoothDevice, val reportId: Int, val latch: CountDownLatch, val result: AtomicReference<ByteArray?>)
 
 	val ready: Boolean get() = proxy != null && getReportMethod != null
 
@@ -54,14 +54,18 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 			val bytes = intent.getByteArrayExtra(EXTRA_REPORT) ?: return
 			val idExtra = intent.getIntExtra(EXTRA_REPORT_ID, -1)
 			val p = pending.get() ?: return
+			@Suppress("DEPRECATION")
+			val source = if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+				intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+			else intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+			if(source != null && source != p.device) return
 			val rawId = bytes.firstOrNull()?.toInt()?.and(0xFF) ?: -1
 			if(idExtra >= 0 && (idExtra and 0xFF) != p.reportId && rawId != p.reportId)
 				return
 			if(idExtra < 0 && rawId != p.reportId && bytes.size >= 78)
 				return
 			val normalized = if(rawId == p.reportId) bytes else byteArrayOf(p.reportId.toByte()) + bytes
-			p.result.set(normalized)
-			p.latch.countDown()
+			if(pending.get() === p && p.result.compareAndSet(null, normalized)) p.latch.countDown()
 		}
 	}
 
@@ -188,8 +192,8 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 	{
 		val p = proxy ?: return null
 		val method = getReportMethod ?: return null
-		val pend = Pending(reportId, CountDownLatch(1), AtomicReference(null))
-		pending.set(pend)
+		val pend = Pending(device, reportId, CountDownLatch(1), AtomicReference(null))
+		if(!pending.compareAndSet(null, pend)) return null
 		try
 		{
 			val types = method.parameterTypes

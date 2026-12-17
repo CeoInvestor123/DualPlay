@@ -535,6 +535,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	/** NIXANI: Low latency mode: refresh rate (multiple of the stream fps) to request for the stream surface, or null. */
 	var displayRefreshHint: Float? = null
 	private var displayRefreshSurface: Surface? = null
+	private var lastSurfaceVoteRate: Float? = null
+	private var lastSurfaceVoteMode: Int? = null
 
 	/** NIXANI v33: repeat the surface frame-rate vote (some devices drop it when the surface or window changes). */
 	fun reapplyDisplayRefreshHint()
@@ -566,6 +568,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	}
 
 	private var surfaceLost = false
+	private var surfaceLostAtMs = 0L
+	private var surfaceWidth = 0
+	private var surfaceHeight = 0
+	private var surfaceAttachment = 0
+	private var activeSurfaceAttachment = 0
 	private val idrHandler = Handler(Looper.getMainLooper())
 
 	/** Asks the console for a keyframe, now and twice more shortly after (the first request can arrive before the new decoder is ready). */
@@ -588,45 +595,63 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 
 	fun attachToSurfaceView(surfaceView: SurfaceView)
 	{
+		val attachment = ++surfaceAttachment
 		surfaceView.holder.addCallback(object: SurfaceHolder.Callback {
 			override fun surfaceCreated(holder: SurfaceHolder) { }
 
 			override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int)
 			{
+				if(attachment != surfaceAttachment) return
 				val surface = holder.surface
 				// During PIN entry, ignore repeated callbacks for the same live surface.
 				if(state.value is StreamStateLoginPinRequest && !surfaceLost && this@StreamSession.surface === surface && surface.isValid)
 					return
-				// DUALPLAY: el stream es de ritmo fijo (30/60 fps); sin esto la pantalla de 120 Hz puede hacer judder.
-				// Solo cambia de modo si es sin parpadeo.
-				val hint = displayRefreshHint
-				if(hint != null)
-				{
-					// NIXANI v33: ask for the high refresh as a fixed-source rate and allow a non-seamless switch (v32 used
-					// COMPATIBILITY_DEFAULT + ONLY_IF_SEAMLESS, and the panel stayed at 60 Hz)
-					surface.setFrameRate(hint, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS)
-					displayRefreshSurface = surface
-				}
-				else
-					surface.setFrameRate(
-						connectInfo.videoProfile.maxFPS.toFloat(),
-						Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-						Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
 				val sameSurface = this@StreamSession.surface === surface && !surfaceLost
+				if(!surface.isValid) {
+					backgroundLog("surface change ignored: output surface is invalid")
+					return
+				}
+				// A PiP resize can emit several callbacks on the same Surface. Do not
+				// trigger another display mode vote unless the surface/profile changed.
+				val hint = displayRefreshHint
+				val rate = hint ?: connectInfo.videoProfile.maxFPS.toFloat()
+				val mode = if(hint != null) Surface.CHANGE_FRAME_RATE_ALWAYS else Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+				if(!sameSurface || rate != lastSurfaceVoteRate || mode != lastSurfaceVoteMode) {
+					if(runCatching { surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, mode) }.isSuccess) {
+						lastSurfaceVoteRate = rate
+						lastSurfaceVoteMode = mode
+					}
+				}
+				displayRefreshSurface = if(hint != null) surface else null
+				if(sameSurface && (width != surfaceWidth || height != surfaceHeight))
+					backgroundLog("surface resized to " + width + "x" + height + "; existing decoder retained")
+				surfaceWidth = width
+				surfaceHeight = height
 				this@StreamSession.surface = surface
+				activeSurfaceAttachment = attachment
 				if(!sameSurface) session?.setSurface(surface)
 				if(surfaceLost)
 				{
 					surfaceLost = false
-					backgroundLog("surface reattached (" + width + "x" + height + "), video decoder restarted without reconnecting")
+					val gap = if(surfaceLostAtMs > 0L) android.os.SystemClock.elapsedRealtime() - surfaceLostAtMs else 0L
+					surfaceLostAtMs = 0L
+					backgroundLog("surface reattached (" + width + "x" + height + "), no-surface interval " + gap +
+						" ms; decoder restarted without reconnecting")
 					requestKeyframes("picture recovery after the surface came back")
 				}
 			}
 
 			override fun surfaceDestroyed(holder: SurfaceHolder)
 			{
+				// Ignore a late callback from a replaced view; never detach the new output.
+				if(attachment != activeSurfaceAttachment) return
+				activeSurfaceAttachment = 0
 				this@StreamSession.surface = null
+				displayRefreshSurface = null
+				lastSurfaceVoteRate = null
+				lastSurfaceVoteMode = null
 				idrHandler.removeCallbacksAndMessages(null)
+				if(!surfaceLost) surfaceLostAtMs = android.os.SystemClock.elapsedRealtime()
 				surfaceLost = true
 				backgroundLog("surface lost: video decoding stopped (the decoder output surface is detached), session, audio and input keep running")
 				session?.setSurface(null)

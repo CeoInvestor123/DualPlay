@@ -12,6 +12,9 @@ int main()
     assert(!audio_latency_can_decay(80, 80, 2999999, 3000000));
     assert(!audio_latency_can_decay(30, 80, 3000000, 3000000));
     assert(audio_latency_can_decay(80, 80, 3000000, 3000000));
+    assert(!audio_latency_can_catch_up(0));
+    assert(!audio_latency_can_catch_up(749999));
+    assert(audio_latency_can_catch_up(750000));
     double target = 35;
     for (int i = 0; i < 10; ++i) target = audio_latency_target_after_underflow(target);
     assert(target == 80);
