@@ -41,7 +41,8 @@ data class StreamStatePsnError(val message: String): StreamState()
 // NIXANI: highest packet loss reported to the console with Fast connect (see Connect: stream tuning log line)
 private const val PSN_REPORTED_LOSS_MAX = 0.10
 private const val LOCAL_REPORTED_LOSS_MAX = 0.05
-private const val TEARDOWN_WAIT_MS = 3000L
+private const val TEARDOWN_RETRY_MS = 250L
+private val streamOwnership = StreamOwnership()
 
 class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logManager: LogManager, val logVerbose: Boolean, val input: StreamInput)
 {
@@ -180,21 +181,36 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 
 	// NIXANI: the previous session being stopped, joined and freed off the main thread (see shutdown)
 	@Volatile private var teardownThread: Thread? = null
+	private val lifecycleHandler = Handler(Looper.getMainLooper())
+	private var cancellingPsn = false
+	private val resumeAfterTeardown = Runnable { resume() }
+
+	// Called only on the main thread. Keep the process-wide lease until both the
+	// native session and any cancelled PSN preparation have actually finished.
+	private fun releaseOwnershipIfStopped() {
+		if(session == null && psnThread == null && teardownThread == null)
+			streamOwnership.release(this)
+	}
 
 	/**
 	 * Stops everything. Idempotent and exception-safe: every step runs even if an earlier one fails, and a second call finds nothing
 	 * left to do. The native session (join + free, which can take seconds on a bad network because the PSN holepunch session is torn
-	 * down with it) is stopped on a background thread by default, so closing the app never blocks the main thread; [resume] waits for
-	 * that thread, so a new session never overlaps the old one. [reconnect][background] = false does it inline.
+	 * down with it) is stopped on a background thread by default, so closing the app never blocks the main thread; [resume] waits
+	 * for actual completion without blocking the UI. The process-wide lease also prevents overlap across activities.
 	 */
 	fun shutdown(background: Boolean = true)
 	{
+		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
+		if(!streamOwnership.markStopping(this)) {
+			_state.value = StreamStateIdle
+			return
+		}
 		runCatching { qualityMonitor?.finish() } // NIXANI: Auto bitrate: summary + stored outcome, before the session goes away
 		qualityMonitor = null
-		if(psnThread != null)
+		if(psnThread != null && !cancellingPsn)
 		{
+			cancellingPsn = true
 			psnGeneration++
-			psnThread = null
 			PsnHolepunch.cancel()
 		}
 		runCatching { micCapture?.stop() }
@@ -220,10 +236,19 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				runCatching { old?.dispose() }.onFailure { Log.w("DualPlay", "Disposing the session failed", it) }
 				Unit
 			}
-			if(background)
-				teardownThread = Thread(teardown, "NixaniSessionTeardown").also { it.start() }
-			else
-				teardown()
+			if(background) {
+				val worker = Thread({
+					try { teardown() }
+					finally {
+						lifecycleHandler.post {
+							teardownThread = null
+							releaseOwnershipIfStopped()
+						}
+					}
+				}, "NixaniSessionTeardown")
+				teardownThread = worker
+				worker.start()
+			} else teardown()
 		}
 		if(connectInfo.psnDuid != null)
 		{
@@ -232,6 +257,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			PsnDiag.publishAsync(context)
 		}
 		_state.value = StreamStateIdle
+		releaseOwnershipIfStopped()
 		//surfaceTexture?.release()
 	}
 
@@ -242,13 +268,24 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 
 	fun resume()
 	{
-		if(session != null || psnThread != null)
+		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
+		if(session != null || (psnThread != null && !cancellingPsn))
 			return
-		// NIXANI: a session that is still being stopped in the background must be gone before the console is asked for a new one
-		teardownThread?.let { t ->
-			if(t.isAlive)
-				runCatching { t.join(TEARDOWN_WAIT_MS) }
-			teardownThread = null
+		when(streamOwnership.acquire(this)) {
+			StreamOwnership.Result.WAIT -> {
+				// Never discard a still-running teardown after a timeout, and never join it on UI.
+				if(_state.value !== StreamStateConnecting) {
+					Log.i("DualPlay", "Connect: waiting for previous session teardown")
+					_state.value = StreamStateConnecting
+				}
+				lifecycleHandler.postDelayed(resumeAfterTeardown, TEARDOWN_RETRY_MS)
+				return
+			}
+			StreamOwnership.Result.BUSY -> {
+				_state.value = StreamStatePsnError("A stream is already active. Return to the existing stream or end it first.")
+				return
+			}
+			StreamOwnership.Result.ACQUIRED -> Unit
 		}
 		connectStartMs = android.os.SystemClock.elapsedRealtime()
 		connectLogged = false
@@ -323,7 +360,12 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			main.post {
 				if(generation != psnGeneration)
 				{
-					result.getOrNull()?.let { PsnHolepunch.free(it.first) }
+					try { result.getOrNull()?.let { PsnHolepunch.free(it.first) } }
+					finally {
+						psnThread = null
+						cancellingPsn = false
+						releaseOwnershipIfStopped()
+					}
 					return@post
 				}
 				psnThread = null
@@ -335,6 +377,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 							is PsnHolepunch.ConnectError -> "PSN connection failed at '${it.stage}': ${it.errorCode}"
 							else -> it.message ?: it.javaClass.simpleName
 						}
+						releaseOwnershipIfStopped()
 						_state.value = StreamStatePsnError(text + "\n\nDetails: Download/nixani-psn-log.txt")
 					}
 			}
@@ -370,7 +413,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				" " + connectInfo.videoProfile.bitrate + " kbps " + connectInfo.videoProfile.codec + ", reported packet loss ceiling " + Math.round(lossMax * 100) + "%, " + wifiNote)
 			_state.value = StreamStateConnecting
 			// events of a session that was already shut down (e.g. its QUIT after reconnect) must not touch the new state
-			session.eventCallback = { if(this.session === session) eventCallback(it) }
+			session.eventCallback = { if(this.session === session) eventCallback(session, it) }
 			if(triggerFeedback == null) // NIXANI lightbar: also created (lightbar only) when the DualSense features are off
 			{
 				triggerFeedback = ControllerFeedback(
@@ -396,7 +439,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		}
 		catch(e: CreateError)
 		{
-			releaseWifiLock()
+			shutdown()
 			_state.value = StreamStateCreateError(e)
 		}
 		catch(e: Exception)
@@ -404,12 +447,12 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			// NIXANI: nothing in the start-up may crash the app; the error screen shows the reason and the details go to the log
 			Log.e("DualPlay", "Starting the stream session failed", e)
 			PsnDiag.logError("Starting the stream session failed", e)
-			releaseWifiLock()
+			shutdown()
 			_state.value = StreamStatePsnError("Could not start the stream: " + (e.message ?: e.javaClass.simpleName))
 		}
 	}
 
-	private fun eventCallback(event: Event)
+	private fun eventCallback(source: Session, event: Event)
 	{
 		when(event)
 		{
@@ -423,9 +466,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 						", fast connect " + (if(Preferences(context).fastConnect) "on" else "off") + ")")
 				}
 				if(connectInfo.psnDuid != null) PsnDiag.log("stream session connected")
-				val connectedSession = session
+				val connectedSession = source
 				Handler(Looper.getMainLooper()).post {
-					if(connectedSession != null && session === connectedSession) {
+					if(session !== connectedSession) return@post
+					_state.value = StreamStateConnected
+					if(session === connectedSession) {
 						synchronized(inputSubmitLock) { lastSubmittedState = null }
 						input.refreshConnectedInput()
 						connectedSession.log(0, "Controller input: native feedback connected; current input refreshed")
@@ -438,14 +483,17 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 						monitor.start()
 					}
 				}
-				_state.postValue(StreamStateConnected)
+
 			}
-			is QuitEvent -> _state.postValue(
-				StreamStateQuit(
-					event.reason,
-					event.reasonString
-				)
-			)
+			is QuitEvent -> {
+				val quittingSession = source
+				lifecycleHandler.post {
+					if(session === quittingSession) {
+						shutdown()
+						_state.value = StreamStateQuit(event.reason, event.reasonString)
+					}
+				}
+			}
 			is LoginPinRequestEvent -> _state.postValue(
 				StreamStateLoginPinRequest(
 					event.pinIncorrect

@@ -642,7 +642,8 @@ class StreamActivity : AppCompatActivity()
 		}
 		else
 		{
-			val dismissed = lifecycle.currentState == Lifecycle.State.CREATED
+			// A mode callback can precede onResume; CREATED alone does not mean the PiP was dismissed.
+			val dismissed = isFinishing
 			StreamBackground.log("PiP exited (" + (if(dismissed) "window closed" else "expanded back to the full screen") + ")")
 			pipReceiver?.let { runCatching { unregisterReceiver(it) } }
 			pipReceiver = null
@@ -756,7 +757,15 @@ class StreamActivity : AppCompatActivity()
 			return
 		StreamBackground.log("stopped (finishing=" + isFinishing + ", PiP=" + isInPictureInPictureMode + ", screen " + (if(isInteractive()) "on" else "off") + "); the stream " + (if(isFinishing) "ends" else "keeps running"))
 		// the PiP window was closed with its X (the screen is on): that ends the session
-		if(isInPictureInPictureMode && !isFinishing && isInteractive())
+		if((isInPictureInPictureMode || inPip || pipFocusRecoveryPending) && !isFinishing && isInteractive()) {
+			// onStop may occur during fullscreen expansion; allow onResume to win.
+			uiVisibilityHandler.removeCallbacks(pipDismissCheck)
+			uiVisibilityHandler.postDelayed(pipDismissCheck, 1500)
+		}
+	}
+
+	private val pipDismissCheck = Runnable {
+		if(!resumedNow && !isFinishing && !isDestroyed && isInteractive() && lifecycle.currentState == Lifecycle.State.CREATED)
 			endSession("PiP window closed")
 	}
 
@@ -1024,6 +1033,7 @@ class StreamActivity : AppCompatActivity()
 		viewModel.input.reloadProfile() // changes made in Settings apply at once
 		highRefreshChoice?.let { applyHighRefresh(it) } // NIXANI v33: the system may reset the refresh rate while paused
 		resumedNow = true
+		uiVisibilityHandler.removeCallbacks(pipDismissCheck)
 		callHold = false
 		inPip = isInPictureInPictureMode
 		windowHasFocusNow = hasWindowFocus()
@@ -1047,7 +1057,8 @@ class StreamActivity : AppCompatActivity()
 			micEnabled = false // only a new session starts muted; preserve the existing mic state across PiP
 		applyControlsOpacity()
 		hideSystemUI()
-		viewModel.session.resume()
+		if(viewModel.session.state.value === StreamStateIdle || viewModel.session.state.value === StreamStateConnecting)
+			viewModel.session.resume()
 		updatePointerCapture("resumed")
 		restorePipFocus("onResume")
 		recoverGameplayFocus("resumed")
@@ -1333,9 +1344,19 @@ class StreamActivity : AppCompatActivity()
 		}
 	}
 
+	override fun onNewIntent(intent: Intent) {
+		super.onNewIntent(intent)
+		// Keep the original ConnectInfo for this live stream, including activity recreation.
+		// The notification and repeated Play taps must not create a second native session.
+		if(::viewModel.isInitialized) {
+			StreamBackground.log("Stream activity reused; keeping existing session")
+			if(!isInPictureInPictureMode) recoverGameplayFocus("stream reopened")
+		}
+	}
+
 	private fun reconnect()
 	{
-		viewModel.session.shutdown(background = false)
+		viewModel.session.shutdown()
 		viewModel.session.resume()
 	}
 
@@ -1484,6 +1505,7 @@ class StreamActivity : AppCompatActivity()
 			StreamBackground.log("auto-pause: input device added: id " + deviceId + " " + (d?.name ?: "?") + " (sources 0x" + Integer.toHexString(d?.sources ?: 0) + ")")
 			if(d != null && viewModel.session.state.value === StreamStateConnected) {
 				viewModel.input.onControllerDeviceAvailable(d, "device added")
+				restorePipFocus("controller added")
 				updateMonitor()
 				recoverGameplayFocus("controller added")
 			}
@@ -1615,8 +1637,11 @@ class StreamActivity : AppCompatActivity()
 	private fun exitAutoPause(why: String)
 	{
 		viewModel.input.setAutoPaused(false, false, why)
+		if(viewModel.session.state.value === StreamStateConnected && (resumedNow || pipHid))
+			viewModel.input.armControllerStartup("auto-pause resumed")
 		runCatching { PsnHolepunch.setAudioMuted(false) }
 		autoPauseInfo = null
+		recoverGameplayFocus("auto-pause resumed")
 		runCatching { viewModel.session.checkAudioOutput("auto-pause resumed") }
 		StreamBackground.log("auto-pause: RESUMED (" + why + "); audio unmuted, OPTIONS not pressed")
 	}

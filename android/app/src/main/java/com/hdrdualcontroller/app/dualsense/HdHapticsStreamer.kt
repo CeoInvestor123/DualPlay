@@ -171,6 +171,7 @@ class HdHapticsStreamer(
 		android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
 		var device: BluetoothDevice? = null
 		var deviceCheckedAt = 0L
+		var initializedDevice: BluetoothDevice? = null
 		var nextAt = 0L
 		var active = false
 		var idleTicks = 0
@@ -215,7 +216,7 @@ class HdHapticsStreamer(
 			if(first)
 			{
 				first = false
-				sendState(sender.connectedController())
+				initializedDevice = null
 			}
 			val taken = synchronized(lock)
 			{
@@ -258,18 +259,22 @@ class HdHapticsStreamer(
 			val target = device
 			if(target != null && sender.available)
 			{
+				if(initializedDevice != target) {
+					if(sendState(target)) initializedDevice = target
+					else { statFailed++; totalFailed++ } // Still attempt PCM; state report failure is not proof of transport failure.
+				}
 				val report = if(singleBlock)
 					OutputReportBuilder.hapticsBluetoothSingle(block, nextSequence(), packetCounter, controllerBuffer)
 				else
 					OutputReportBuilder.hapticsBluetooth(block, nextSequence(), packetCounter, controllerBuffer)
 				packetCounter = (packetCounter + (if(singleBlock) 1 else 2)) and 0xff
 				val t0 = System.nanoTime()
-				if(sender.send(target, report)) { sent++; totalSent++ } else { statFailed++; totalFailed++ }
+				if(sender.send(target, report)) { sent++; totalSent++ } else { statFailed++; totalFailed++; initializedDevice = null }
 				val dt = System.nanoTime() - t0
 				statSendNs += dt
 				if(dt > statSendMaxNs) statSendMaxNs = dt
 				statSends++
-			}
+			} else initializedDevice = null
 			nextAt += periodNs
 			if(nextAt < System.nanoTime() - periodNs) { nextAt = System.nanoTime(); statLate++ } // atrasado: sin ráfagas de recuperación
 		}
@@ -277,11 +282,8 @@ class HdHapticsStreamer(
 	}
 
 	/** Estado del control para háptica HD (sin filtro paso-bajo ni reducción de potencia); una vez por vibración. */
-	private fun sendState(device: BluetoothDevice?)
-	{
-		if(device != null && sender.available)
-			sender.send(device, OutputReportBuilder.hapticsStateBluetooth(nextSequence()))
-	}
+	private fun sendState(device: BluetoothDevice): Boolean =
+		sender.available && sender.send(device, OutputReportBuilder.hapticsStateBluetooth(nextSequence()))
 
 	private fun logStats(sent: Long)
 	{

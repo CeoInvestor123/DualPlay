@@ -701,6 +701,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(deviceId != activeDeviceId) return
 		activeDeviceId = -1 // keep descriptor so auto-pause can recognize the same pad on return
 		keyControllerState.buttons = 0U
+		keyControllerState.l2State = 0U
+		keyControllerState.r2State = 0U
 		motionControllerState.buttons = 0U
 		synchronized(hatByDevice) { hatByDevice.clear() }
 		polledBits = 0
@@ -717,7 +719,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(device.isVirtual || !SystemInput.gameController(device.sources)) return
 		val returning = activeDescriptor == device.descriptor && activeDeviceId != device.id
 		val wasUnassigned = activeDeviceId == -1
-		if(returning || (activeDeviceId == -1 && activeDescriptor == null)) {
+		if(returning || wasUnassigned) {
 			activeDeviceId = device.id
 			activeDescriptor = device.descriptor
 			controllerSeen = true

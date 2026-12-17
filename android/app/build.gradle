@@ -28,8 +28,8 @@ android {
         applicationId "com.hdrdualcontroller.app.v48test"
         minSdk 31
         targetSdk 35
-        versionCode 594
-        versionName "59-Beta4" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
+        versionCode 595
+        versionName "59-Beta5" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
         }
@@ -179,4 +179,5 @@ dependencies {
 
     testImplementation 'junit:junit:4.13.2'
 }
+
 

@@ -47,6 +47,7 @@ class StreamQualityMonitor(
 	private var previousAckAt = 0L
 	private val csvStartMs = SystemClock.elapsedRealtime()
 	private var previousReleaseCount: Long? = null
+	private var previousStutters: Long? = null
 	@Volatile var advisoryKbps: Int? = null
 		private set
 
@@ -163,6 +164,17 @@ class StreamQualityMonitor(
 				" kbps; estimated safe rate " + estimate + " kbps (advisory); loss " + String.format(java.util.Locale.US, "%.2f", rates.lossPercent) +
 				"%; lost frames/s " + (rates.lostFps ?: 0.0) + "; console controls live encoder target")
 		}
+		val stutters = raw.getOrNull(28)
+		val newStutter = stutters != null && previousStutters?.let { stutters > it } == true
+		previousStutters = stutters
+		val ackSpike = rates.rttMs?.let { it >= 25.0 } == true
+		if(newStutter || ackSpike) {
+			log("Timing: new release stutter=" + newStutter + ", fresh ACK RTT ms=" + (rates.rttMs ?: "unavailable") +
+				", release window max ms=" + (raw.getOrNull(29)?.div(1000.0) ?: "unavailable") +
+				", input-to-surface window max ms=" + (raw.getOrNull(31)?.div(1000.0) ?: "unavailable") +
+				", loss=" + rates.lossPercent + "%, lost frames/s=" + (rates.lostFps ?: "unavailable") +
+				", audio queue ms=" + (raw.getOrNull(15)?.div(10.0) ?: "unavailable"))
+		}
 		val consoleTarget = if(raw.size > 16) raw[16] else 0L
 		val idrRequests = idrNow
 		if(consoleTarget > 0 && consoleTarget != previousConsoleTarget) {
@@ -253,4 +265,5 @@ class StreamQualityMonitor(
 		}
 	}
 }
+
 
