@@ -5,6 +5,8 @@ package com.hdrdualcontroller.app.ui.main
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +41,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -148,8 +151,29 @@ fun MainScreen(
 
 	var activeTab by rememberSaveable { mutableStateOf(0) }
     val homeMusic = remember(context) { HomeMusicPlayer(context) }
-    LifecycleResumeEffect(activeTab) {
-        if(activeTab == 0) homeMusic.start() else homeMusic.stop()
+    var homeMusicEnabled by remember(context) { mutableStateOf(HomeMusicSettings.enabled(context)) }
+    val homeMusicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if(uri != null) {
+            if(HomeMusicSettings.select(context, uri)) {
+                HomeMusicSettings.setEnabled(context, true)
+                homeMusicEnabled = HomeMusicSettings.enabled(context)
+            } else {
+                Toast.makeText(context, R.string.first_sin_music_select_failed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    LifecycleResumeEffect(activeTab, homeMusicEnabled) {
+        // Refresh after returning from Settings or the picker. If the setting changed,
+        // the effect will restart with the new key before starting playback.
+        val savedEnabled = HomeMusicSettings.enabled(context)
+        if(savedEnabled != homeMusicEnabled) {
+            homeMusicEnabled = savedEnabled
+            homeMusic.stop()
+        } else if(activeTab == 0 && savedEnabled) {
+            homeMusic.start()
+        } else {
+            homeMusic.stop()
+        }
         onPauseOrDispose { homeMusic.stop() }
     }
     BackHandler(enabled = activeTab != 0) { activeTab = 0 }
@@ -302,6 +326,28 @@ fun MainScreen(
 					if(discoveryActive) R.drawable.ic_discover_on else R.drawable.ic_discover_off,
 					stringResource(R.string.action_discover))
 			}
+            if(activeTab == 0) {
+                IconToggleButton(
+                    checked = homeMusicEnabled,
+                    onCheckedChange = { enabled ->
+                        if(enabled && HomeMusicSettings.uri(context) == null) {
+                            homeMusicPicker.launch(arrayOf("audio/*"))
+                        } else {
+                            HomeMusicSettings.setEnabled(context, enabled)
+                            if(!enabled) homeMusic.stop()
+                            homeMusicEnabled = HomeMusicSettings.enabled(context)
+                        }
+                    }
+                ) {
+                    Icon(
+                        painter = androidx.compose.ui.res.painterResource(
+                            if(homeMusicEnabled) R.drawable.ic_home_music_on else R.drawable.ic_home_music_off),
+                        contentDescription = stringResource(
+                            if(homeMusicEnabled) R.string.first_sin_music_turn_off else R.string.first_sin_music_turn_on),
+                        tint = if(homeMusicEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 			IconButton(onClick = onOpenSettings) {
 				DrawableIcon(R.drawable.ic_settings, stringResource(R.string.action_settings))
 			}

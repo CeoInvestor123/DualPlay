@@ -27,5 +27,7 @@
     <string name="first_sin_music_none">No audio selected</string>
     <string name="first_sin_music_clear">Remove selected audio</string>
     <string name="first_sin_music_select_failed">Cannot retain access to this audio file. Choose another local file.</string>
+    <string name="first_sin_music_turn_on">Turn home screen music on</string>
+    <string name="first_sin_music_turn_off">Turn home screen music off</string>
 </resources>
 
