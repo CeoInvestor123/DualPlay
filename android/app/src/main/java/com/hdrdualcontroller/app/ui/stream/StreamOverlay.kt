@@ -106,7 +106,9 @@ class StreamOptions(
 	val onTouchpadOnly: (Boolean) -> Unit,
 	val onMicrophone: (Boolean) -> Unit,
 	val onDisplayMode: (TransformMode) -> Unit,
-	val onControlsOpacity: (Int) -> Unit
+	val onControlsOpacity: (Int) -> Unit,
+	val controllerRoute: String = "android",
+	val onRecoverController: (() -> Unit)? = null
 )
 
 @Composable
@@ -296,6 +298,19 @@ private fun PanelToggles(options: StreamOptions)
 	SwitchRow(stringResource(R.string.stream_on_screen_controls), options.onScreenControls, options.onOnScreenControls)
 	SwitchRow(stringResource(R.string.stream_touchpad_only), options.touchpadOnly, options.onTouchpadOnly)
 	SwitchRow(stringResource(R.string.stream_microphone), options.microphone, options.onMicrophone)
+	if(options.onRecoverController != null) {
+		val routeLabel = when(options.controllerRoute) {
+			"game" -> R.string.stream_controller_route_game
+			"bridge" -> R.string.stream_controller_route_bridge
+			"paused" -> R.string.stream_controller_route_paused
+			else -> R.string.stream_controller_route_android
+		}
+		Text(stringResource(routeLabel), style = MaterialTheme.typography.bodySmall,
+			color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+		OutlinedButton(onClick = options.onRecoverController, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+			Text(stringResource(R.string.stream_controller_recover))
+		}
+	}
 }
 
 @OptIn(ExperimentalLayoutApi::class)

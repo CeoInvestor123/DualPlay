@@ -548,6 +548,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		runCatching { session?.checkAudioOutput(why) }
 	}
 
+	/** Re-probe the existing output route independently of video/session reconnection. */
+	fun refreshControllerFeedback(reason: String) {
+		triggerFeedback?.refreshOutput(reason)
+	}
+
 	fun backgroundLog(line: String)
 	{
 		Log.i("DualPlay", "Background: " + line)

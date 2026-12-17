@@ -102,6 +102,7 @@ class StreamActivity : AppCompatActivity()
 	// Estado del overlay en Compose.
 	private var panelOpen by mutableStateOf(false)
 	private var controllerCardState by mutableStateOf(DualSenseCardMonitor.State())
+	private var controllerRouteState by mutableStateOf("android")
 	private var physicalMicPressed = false
 	private var micEnabled by mutableStateOf(false)
 	private var displayMode by mutableStateOf(TransformMode.FIT)
@@ -276,7 +277,9 @@ class StreamActivity : AppCompatActivity()
 							controlsOpacity = it
 							viewModel.preferences.touchControlsOpacity = it
 							applyControlsOpacity()
-						}),
+						},
+						controllerRoute = controllerRouteState,
+						onRecoverController = if(state is StreamStateConnected && autoPauseInfo == null) ::recoverControllerManually else null),
 					onReconnect = ::reconnect,
 					onQuit = { finish() },
 					onSubmitPin = { viewModel.session.setLoginPin(it) },
@@ -562,7 +565,7 @@ class StreamActivity : AppCompatActivity()
 		finishAndRemoveTask()
 	}
 
-	/** The monitor that reads the controller's HID report runs for the Edge buttons / Mute / the mapping sheet and for PiP input. */
+	/** The monitor that reads the controller's HID report runs for the Edge buttons / Mute / the mapping sheet and battery status during PiP. */
 	private fun updateMonitor()
 	{
 		// NIXANI v37: also always while the stream is on screen (or in PiP): the DualSense touchpad is read from the HID report
@@ -614,7 +617,10 @@ class StreamActivity : AppCompatActivity()
 		inPip = isInPictureInPictureMode
 		if(isInPictureInPictureMode)
 		{
-			StreamBackground.log("PiP entered (" + displayDescription() + "): overlays hidden, video, audio and controller input keep going")
+			viewModel.input.hidAlways = true
+			syncGameplayInput("PiP entered")
+			releaseAllControls("PiP entered")
+			StreamBackground.log("PiP entered (" + displayDescription() + "): video/audio continue; controller belongs to Android")
 			pipFocusRecoveryPending = false
 			uiVisibilityHandler.removeCallbacks(pipFocusRetry)
 			panelOpen = false
@@ -634,10 +640,9 @@ class StreamActivity : AppCompatActivity()
 				ContextCompat.registerReceiver(this, receiver, IntentFilter(PIP_ACTION_END), ContextCompat.RECEIVER_NOT_EXPORTED)
 				pipReceiver = receiver
 			}
-			// Android sends the controller to the focused app, not to the PiP window: read it from the HID report instead
+			// Keep monitoring the battery in PiP, but never forward the background HID report.
 			pipHid = true
-			viewModel.input.hidAlways = true
-			StreamBackground.log("PiP: controller input is read from the DualSense HID report (Android gives key and joystick events to the focused app); other controllers are not supported in PiP")
+			StreamBackground.log("PiP: controller gameplay input is suspended until fullscreen has Android window focus")
 			updateMonitor()
 		}
 		else
@@ -659,6 +664,7 @@ class StreamActivity : AppCompatActivity()
 			{
 				preparePipReturn()
 				applyPipLayout(false)
+				syncGameplayInput("PiP expanded")
 				restorePipFocus("PiP expanded")
 			}
 		}
@@ -683,6 +689,31 @@ class StreamActivity : AppCompatActivity()
 		releaseAllControls("PiP expanded")
 		viewModel.input.setGameInputSuppressed(false, "PiP expanded")
 		updateMonitor()
+	}
+
+	/** Window focus is the authority for all controller sources, including raw Bluetooth HID. */
+	private fun syncGameplayInput(reason: String) {
+		if(!::viewModel.isInitialized) return
+		val owned = resumedNow && !inPip && !isInPictureInPictureMode && !isFinishing && hasWindowFocus()
+		viewModel.input.setWindowInputActive(owned, reason)
+		controllerRouteState = viewModel.input.inputRoute()
+	}
+
+	/** User-visible fallback: reset only controller routing, not the console or streaming session. */
+	private fun recoverControllerManually() {
+		if(!resumedNow || inPip || isInPictureInPictureMode || isFinishing ||
+			viewModel.session.state.value !== StreamStateConnected || autoPauseInfo != null || mappingOpen || lightbarOpen) return
+		panelOpen = false
+		viewModel.input.setWindowInputActive(false, "manual controller recovery")
+		releaseAllControls("manual controller recovery")
+		// Restart the existing generation-protected poller, not Bluetooth pairing or the native session.
+		edgeMonitor.stop()
+		syncGameplayInput("manual controller recovery")
+		viewModel.input.refreshConnectedInput()
+		updateMonitor()
+		recoverGameplayFocus("manual controller recovery")
+		viewModel.session.refreshControllerFeedback("manual controller recovery")
+		Toast.makeText(this, R.string.stream_controller_recovery_requested, Toast.LENGTH_SHORT).show()
 	}
 
 	/** Startup, Bluetooth reattach and fullscreen return share the same local view recovery. */
@@ -715,8 +746,10 @@ class StreamActivity : AppCompatActivity()
 		if(focused)
 		{
 			pipFocusRecoveryPending = false
-			viewModel.input.reloadProfile(log = false)
+			viewModel.input.refreshConnectedInput()
+			syncGameplayInput("PiP view focus restored")
 			updateMonitor()
+			viewModel.session.refreshControllerFeedback("PiP return")
 			updatePointerCapture("PiP input recovery")
 			scheduleCaptureRequest("PiP input recovery", true)
 			StreamBackground.log("PiP input: fullscreen view focus restored (" + reason + "); awaiting real controller events")
@@ -774,7 +807,7 @@ class StreamActivity : AppCompatActivity()
 		viewModel.input.onEdgeButtons(bits)
 		runOnUiThread {
 			val pressed = bits and com.hdrdualcontroller.app.input.MapSource.MUTE.polledBit != 0
-			if(pressed && !physicalMicPressed && resumedNow && !mappingOpen && !lightbarOpen && !isFinishing)
+			if(pressed && !physicalMicPressed && viewModel.input.windowInputActive && resumedNow && !mappingOpen && !lightbarOpen && !isFinishing)
 				setMicrophone(!micEnabled)
 			physicalMicPressed = pressed
 		}
@@ -1038,6 +1071,7 @@ class StreamActivity : AppCompatActivity()
 		inPip = isInPictureInPictureMode
 		windowHasFocusNow = hasWindowFocus()
 		if(!inPip && pipHid) preparePipReturn()
+		syncGameplayInput("onResume")
 		viewModel.input.watchdogReset()
 		viewModel.input.onEventsLost = { regainFocus("joystick and key events lost while the controller is used") }
 		uiVisibilityHandler.removeCallbacks(watchdogRunnable)
@@ -1077,17 +1111,14 @@ class StreamActivity : AppCompatActivity()
 		if(!::viewModel.isInitialized)
 			return
 		resumedNow = false
-		if(!isInPictureInPictureMode && !inPip)
-		{
-			pipFocusRecoveryPending = false
-			viewModel.input.cancelPipInputReturn()
-		}
+		syncGameplayInput("onPause")
+		// Do not cancel a pending PiP return just because the mode callback arrived before onResume.
 		callHold = keepBackground() && !isFinishing && !isInPictureInPictureMode && sessionActive && callActive()
 		if(sessionActive)
 			uiVisibilityHandler.postDelayed(watchdogRunnable, 500)
 		if(callHold)
 		{
-			StreamBackground.log("focus: stream screen paused behind a call (" + audioModeName() + "): the stream keeps running; the controller is neutral, and is fed from the HID report only if the watchdog finds key events stopped while the pad is used; the system call UI itself cannot be blocked")
+			StreamBackground.log("focus: stream screen paused behind a call (" + audioModeName() + "): the stream keeps running; gameplay controller input stays neutral until this window regains focus")
 		}
 		runCatching { (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener) }
 		runCatching { updatePointerCapture("paused") }
@@ -1368,6 +1399,7 @@ class StreamActivity : AppCompatActivity()
 		if(!::viewModel.isInitialized)
 			return
 		windowHasFocusNow = hasFocus
+		syncGameplayInput(if(hasFocus) "window focus gained" else "window focus lost")
 		StreamBackground.log("focus: stream window " + (if(hasFocus) "GAINED" else "LOST") + " the input focus on display " + displayId() + " (" + displaysSummary() + "); likely cause: " + focusCause(hasFocus))
 		// NIXANI v31: input routing changes are logged ("Button mapping:") so a dead stick can be traced
 		viewModel.input.edgeLog("Button mapping: window focus " + (if(hasFocus) "gained" else "lost") + ", focused view " + (currentFocus?.javaClass?.simpleName ?: "none") +
@@ -1695,8 +1727,8 @@ class StreamActivity : AppCompatActivity()
 	private var lastFocusHeldLogAt = 0L
 
 	/**
-	 * NIXANI v37: the controller is being used (HID report changes) but the stream window is not getting the events. Ask for the focus
-	 * back: focus the stream view and bring the task to the front (this makes its display the focused one). At most once per 3 s.
+	 * NIXANI v37: the controller is being used (HID report changes) but the stream window is not getting the events. Repair the local view
+	 * only when this activity already owns Android focus; never steal focus from another app.
 	 */
 	private fun regainFocus(why: String)
 	{
@@ -1716,10 +1748,7 @@ class StreamActivity : AppCompatActivity()
 			return
 		}
 		lastRegainAt = now
-		runCatching { if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus() }
-		val moved = runCatching { (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).moveTaskToFront(taskId, 0) }
-		StreamBackground.log("focus: asking for the input focus back (" + why + "), window focus " + (if(windowHasFocusNow) "yes" else "no") + ", display " + displayId() +
-			", task to front " + (if(moved.isSuccess) "requested" else "failed: " + moved.exceptionOrNull()?.javaClass?.simpleName) + " (" + displaysSummary() + ")")
+		StreamBackground.log("focus: controller waiting for the user to return to the stream (" + why + "); Android retains foreground ownership")
 	}
 
 	private val watchdogRunnable = object: Runnable {
@@ -1728,6 +1757,8 @@ class StreamActivity : AppCompatActivity()
 			if(isFinishing || !::viewModel.isInitialized)
 				return
 			runCatching { autoPauseTick() }
+			syncGameplayInput("watchdog")
+			controllerRouteState = viewModel.input.inputRoute()
 			if(!resumedNow)
 			{
 				// paused behind another screen, or in picture-in-picture: auto-pause keeps watching while the session lives

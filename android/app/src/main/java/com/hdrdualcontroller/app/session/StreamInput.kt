@@ -86,7 +86,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private val keyControllerState = ControllerState() // from KeyEvents
 	private val motionControllerState = ControllerState() // from MotionEvents
 	private val padControllerState = ControllerState() // from the DualSense touchpad (captured pointer)
-	@Volatile private var hidState: ControllerState? = null // NIXANI v34: whole pad read from the HID report while the window has no focus (PiP)
+	@Volatile private var hidState: ControllerState? = null // NIXANI v34: whole pad read from the HID report while foreground fallback is active
 
 	/** NIXANI v34: controller state read from the HID report (picture-in-picture), or null when that source stops. */
 	// ---- NIXANI v37: DualSense touchpad read from the HID input report (poller thread) ----
@@ -99,10 +99,12 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	/**
 	 * The touchpad click and the two touch points from the controller's report. This is the main touchpad path: over Bluetooth Android
 	 * exposes the DualSense touchpad as a mouse/touchpad device whose events go to the pointer, so they never reach the game otherwise.
-	 * It also works in picture-in-picture. [state] null = controller gone / reads failed: release everything.
+	 * Only forwarded while the gameplay window owns input. [state] null = controller gone / reads failed: release everything.
 	 */
+	@Synchronized
 	fun onHidTouchpad(state: DualSenseEdge.TouchpadState?)
 	{
+		if(!pipRouting.allowsGameplay) return
 		synchronized(hidPadState)
 		{
 			if(state == null)
@@ -151,10 +153,12 @@ class StreamInput(val context: Context, val preferences: Preferences)
 
 	/**
 	 * NIXANI v37: the whole pad read from the HID report (poller thread). It is always remembered ([hidLatest], for the input watchdog) but
-	 * only fed to the game while [hidAlways] (picture-in-picture) or while the watchdog found that Android stopped delivering the events.
+	 * only fed to the game while the foreground bridge is active or the foreground watchdog finds Android events missing.
 	 */
+	@Synchronized
 	fun onHidState(state: ControllerState?)
 	{
+		if(!pipRouting.allowsGameplay) return
 		hidLatest = state
 		if(state != null)
 		{
@@ -179,7 +183,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 
 	private fun applyHidFeed()
 	{
-		val feed = if(pipRouting.feedHid || synchronized(watchdog) { watchdog.feeding }) hidLatest else null
+		val feed = if(pipRouting.allowsGameplay && (pipRouting.feedHid || synchronized(watchdog) { watchdog.feeding })) hidLatest else null
 		if(feed == null && hidState == null)
 			return
 		hidState = feed
@@ -191,21 +195,56 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	@Volatile private var lastHidChangeAt = 0L
 	private val watchdog = InputWatchdog()
 	private val pipRouting = PipInputRouting()
-	/** Picture-in-picture: the game is fed from the HID report, including the return handoff. */
+	/** PiP retains the video and monitor but does not own gameplay input. */
 	var hidAlways: Boolean
 		get() = pipRouting.inPip
 		set(value) {
-			if(value) pipRouting.enterPip() else pipRouting.reset()
+			if(value) {
+				setWindowInputActive(false, "PiP entered")
+				pipRouting.enterPip()
+			} else pipRouting.reset()
 			applyHidFeed()
 		}
 
-	/** Keep the HID path available until Android actually delivers gameplay input again. */
+	val windowInputActive: Boolean get() = pipRouting.allowsGameplay
+
+	/** All submission paths share this gate, including HID, touchpad, Edge polling and sensors. */
+	@Synchronized
+	fun setWindowInputActive(active: Boolean, reason: String) {
+		val wanted = active && !pipRouting.inPip
+		if(pipRouting.windowActive == wanted) return
+		if(!wanted) pipRouting.setWindowActive(false)
+		// Discard the launcher/dialog's cached physical state rather than replaying it into the game.
+		hidLatest = null
+		hidState = null
+		lastHidKey = null
+		lastHidChangeAt = 0L
+		releaseAll("input ownership: " + reason)
+		watchdogReset()
+		if(wanted) {
+			pipRouting.setWindowActive(true)
+			reloadProfile(log = false)
+			connectedGamepad()?.let { noteController(it, it.sources) }
+			controllerStateUpdated()
+		} else {
+			// releaseAll is gated; send one explicit neutral state under the same lock.
+			controllerStateChangedCallback?.invoke(ControllerState())
+		}
+		touchLog("Controller ownership: " + (if(wanted) "gameplay window active; HID startup/return bridge armed" else "Android owns focus; neutral sent and gameplay inputs blocked") + " (" + reason + ")")
+	}
+
+	fun inputRoute(): String = when {
+		!windowInputActive -> "android"
+		autoPaused || gameInputSuppressed -> "paused"
+		pipRouting.feedHid || synchronized(watchdog) { watchdog.feeding } -> "bridge"
+		else -> "game"
+	}
+
+	/** Wait for real foreground window focus before enabling the HID return bridge. */
 	fun beginPipInputReturn() {
 		if(!pipRouting.beginReturn()) return
-		// The monitor emits only changed reports. Keep its latest valid report until Android resumes;
-		// clearing the cache here silently loses an unchanged held button until another report changes.
 		watchdogReset()
-		touchLog("Background: PiP input return started; waiting for a real Android gamepad event, HID fallback armed")
+		touchLog("PiP input return started; waiting for foreground window focus")
 	}
 
 	fun cancelPipInputReturn() {
@@ -228,7 +267,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		reloadProfile(log = false)
 		if(!gameInputSuppressed && !autoPaused) {
 			// A pad that was paired before opening the stream may not emit a device-added callback.
-			if(activeDeviceId == -1) connectedGamepad()?.let { noteController(it, it.sources) }
+			if(activeDeviceId == -1 || InputDevice.getDevice(activeDeviceId) == null) {
+				activeDeviceId = -1
+				connectedGamepad()?.let { noteController(it, it.sources) }
+			}
 			armControllerStartup("session connected")
 		}
 		controllerStateUpdated()
@@ -269,8 +311,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	 * would stay held for ever) is cleared and the game is fed from the HID report until real events return. Also clears a stick or
 	 * trigger the events say is held while the HID report says it is released.
 	 */
+	@Synchronized
 	fun watchdogTick()
 	{
+		if(!pipRouting.allowsGameplay) return
 		// NIXANI v39: while auto-pause holds the stream the pad is meant to be idle / held back: never trip, and stop feeding from the HID report
 		if(autoPaused)
 		{
@@ -406,6 +450,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	 * Stream paused, window focus lost or the touch layers went away: nothing may stay pressed. Physical key, hat and
 	 * touchpad state go back to idle too, because the UP/hat-release that would clear them is delivered to another window.
 	 */
+	@Synchronized
 	fun releaseAll(reason: String)
 	{
 		val held = InputMerge.newlyPressed(ControllerState(), controllerState)
@@ -420,6 +465,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		motionControllerState.rightX = 0; motionControllerState.rightY = 0
 		synchronized(hatByDevice) { hatByDevice.clear() }
 		padControllerState.buttons = 0U
+		padTouchIds.values.forEach { padControllerState.stopTouch(it) }
+		padTouchIds.clear()
 		synchronized(hidPadState)
 		{
 			for(i in 0..1) hidTouchIds[i]?.let { hidPadState.stopTouch(it) }
@@ -518,8 +565,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	}
 
 	/** Called from the monitor thread whenever the set of pressed polled buttons (Edge extras, Mute) changes. */
+	@Synchronized
 	fun onEdgeButtons(bits: Int)
 	{
+		if(!pipRouting.allowsGameplay) return
 		if(bits == polledBits)
 			return
 		if(bits != 0)
@@ -660,11 +709,12 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			lifecycleOwner.lifecycle.addObserver(motionLifecycleObserver)
 	}
 
+	@Synchronized
 	private fun controllerStateUpdated()
 	{
 		// NIXANI v31: while the in-stream mapping sheet is open nothing reaches the session (the physical state is still tracked
 		// for the live highlight).
-		if(gameInputSuppressed || autoPaused)
+		if(!pipRouting.allowsGameplay || gameInputSuppressed || autoPaused)
 		{
 			statesSuppressed++
 			return
@@ -747,6 +797,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	 * up) so the game pauses; after that nothing reaches the console. Resume: held buttons and triggers are cleared (a press that is
 	 * still down must not leak into the game), OPTIONS is never pressed.
 	 */
+	@Synchronized
 	fun setAutoPaused(on: Boolean, tapOptions: Boolean, reason: String)
 	{
 		if(on == autoPaused)
@@ -754,7 +805,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(on)
 		{
 			releaseAll("auto-pause: " + reason) // sends the neutral state
-			if(tapOptions)
+			if(tapOptions && pipRouting.allowsGameplay)
 			{
 				val cb = controllerStateChangedCallback
 				if(cb != null)
@@ -796,6 +847,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	 * (a press that was started inside the sheet must not leak into the game) while the sticks keep their live values, then the current
 	 * state is sent.
 	 */
+	@Synchronized
 	fun setGameInputSuppressed(on: Boolean, reason: String)
 	{
 		if(on == gameInputSuppressed)
@@ -853,14 +905,16 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		touchLog("DualSense: input [5 s] joystick events=" + (m - diagMotion) + ", key events=" + (k - diagKeys) + ", input candidates=" + (s - diagSent) +
 			", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
 			rawPhysical().l2State + "/" + rawPhysical().r2State + " buttons=0x" + Integer.toHexString(rawPhysical().buttons.toInt()) +
-			" polled=0x" + Integer.toHexString(polledBits) + " | routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +
+			" polled=0x" + Integer.toHexString(polledBits) + " | ownership=" + inputRoute() + ", routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +
 			", HID bridge=" + pipRouting.feedHid + ", HID report cached=" + (hidLatest != null) + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
 			(if(synchronized(watchdog) { watchdog.feeding }) " (HID watchdog: game fed from the HID report, events lost)" else ""))
 		diagMotion = m; diagKeys = k; diagSent = s; diagSuppressed = sup
 	}
 
+	@Synchronized
 	fun dispatchKeyEvent(event: KeyEvent): Boolean
 	{
+		if(!pipRouting.allowsGameplay) return false
 		//Log.i("StreamSession", "key event $event")
 		if(event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP)
 			return false
@@ -921,8 +975,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	 * con la posición ABSOLUTA de cada dedo (View.requestPointerCapture) y deja de dibujar el cursor. La posición se
 	 * escala del rango del dispositivo a la del touchpad de PlayStation (1920x942) y el clic va en buttonState.
 	 */
+	@Synchronized
 	fun onCapturedPointerEvent(event: MotionEvent): Boolean
 	{
+		if(!pipRouting.allowsGameplay) return false
 		if(event.actionMasked != MotionEvent.ACTION_MOVE) // las posiciones llegan a ~100 Hz: solo se registran los cambios de dedo/botón
 			Log.i("DualPlay", "Touchpad (puntero capturado): acción=${MotionEvent.actionToString(event.action)} fuente=0x%x dedos=${event.pointerCount} botones=${event.buttonState} x=%.0f y=%.0f".format(event.source, event.x, event.y))
 		// NIXANI v37: over Bluetooth the DualSense touchpad can show up as a mouse (SOURCE_MOUSE) or a touchpad; both are accepted when the device is a DualSense (Edge).
@@ -1040,8 +1096,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		return true
 	}
 
+	@Synchronized
 	fun onGenericMotionEvent(event: MotionEvent): Boolean
 	{
+		if(!pipRouting.allowsGameplay) return false
 		if(event.source and InputDevice.SOURCE_CLASS_JOYSTICK != InputDevice.SOURCE_CLASS_JOYSTICK || event.actionMasked != MotionEvent.ACTION_MOVE)
 			return false
 		motionEvents++

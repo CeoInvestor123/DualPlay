@@ -206,6 +206,28 @@ class ControllerFeedback(
         if (effectsEnabled) reapplyTriggers()
     }
 
+    /** PiP/fullscreen or a manual recovery can request a check on the existing serial output queue. */
+    fun refreshOutput(reason: String) {
+        if (closed) return
+        try {
+            executor.execute {
+                if (closed) return@execute
+                runCatching {
+                    recoverBluetoothOutput()
+                    if (effectsEnabled) reapplyTriggers()
+                    if (route == Route.BLUETOOTH) {
+                        val bt = sender.connectedController()
+                        if (bt != null) {
+                            lastMuteLed?.let { sender.send(bt, OutputReportBuilder.muteLedBluetooth(it, sender.nextSequence())) }
+                            lightbar?.let { lightbarDirty.set(true); drainLightbar() }
+                        }
+                    }
+                    log("DualSense: feedback route checked (" + reason + "), route=" + route)
+                }.onFailure { log("DualSense: feedback refresh failed: " + it.javaClass.simpleName) }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {}
+    }
+
     private fun safeName(d: android.bluetooth.BluetoothDevice): String =
         try { d.name ?: "?" } catch (_: SecurityException) { "?" }
 
