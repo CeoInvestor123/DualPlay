@@ -183,6 +183,12 @@ object BitrateAutoLogic
 			kbps = max(kbps, min(cold, h.level + AWAY_STEP_UP_KBPS))
 			why += "; bounded low-history recovery probe"
 		}
+		// Old learned floors without corresponding recent segment evidence are not a measured cap.
+		// Probe by at most 1 Mbps, still limited by current radio and configured home upload.
+		if(i.transport == AutoTransport.CELLULAR && learned != null && learned in MIN_KBPS..2999 && h == null) {
+			kbps = max(kbps, min(cold, learned + 1000))
+			why += "; bounded probe of uncorroborated cellular history"
+		}
 		if(i.qualityPriority) why += "; quality-priority Auto"
 		var uploadCap = 0
 		if(i.homeUploadMbps != null && i.homeUploadMbps > 0.0)
@@ -407,10 +413,10 @@ class LivePathEstimate(private val launchKbps: Int) {
 		baselineRttMs = null
 		inflatedRttSamples = 0
 	}
-	fun handover(learnedKbps: Int?, pathCap: Int? = null) {
+	fun handover(learnedKbps: Int?, pathCap: Int? = null, identifiedPath: Boolean = false) {
 		// Unknown paths retain the conservative prior estimate; identified paths reuse their own history.
 		pathLimit = min(launchKbps.coerceAtLeast(1000), (pathCap ?: launchKbps).coerceAtLeast(1000))
-		reset(learnedKbps ?: estimateKbps)
+		reset(learnedKbps ?: if(identifiedPath) launchKbps else estimateKbps)
 	}
 	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, liveRttMs: Double? = null, consoleTargetKbps: Long? = null): Int {
 		// Compare fresh ACK samples with the path's observed minimum. RTT alone
@@ -433,9 +439,8 @@ class LivePathEstimate(private val launchKbps: Int) {
 			// period, still bounded by the launch request and never commanding the encoder.
 			quietClean++
 			clean = if(receivedKbps >= estimateKbps * 0.7) clean + 1 else 0
-			// Console target below the advisory estimate is not evidence of link capacity.
-			// Keep slow upward recovery possible but demand longer observation.
-			val quietThreshold = if(consoleTargetKbps != null && consoleTargetKbps > 0 && consoleTargetKbps < estimateKbps * 0.7) 15 else 10
+			// Console-limited video is not capacity evidence; restore v55's bounded quiet probe.
+			val quietThreshold = 10
 			if(clean >= 5 || quietClean >= quietThreshold) {
 				val step = if(clean >= 5) max(500, estimateKbps / 10) else 500
 				estimateKbps = (estimateKbps + step).coerceAtMost(pathLimit)

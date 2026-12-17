@@ -119,7 +119,7 @@ class StreamQualityMonitor(
 				BitrateAutoLogic.linkCapKbps(AutoInputs(away, it.transport, it.linkMbps, it.rssi, it.freqMhz,
 					1920, 1080, 60, null, radioFamily = it.family, qualityPriority = quality), requestedKbps).first
 			}
-			livePath.handover(learned, cap)
+			livePath.handover(learned, cap, link?.family in setOf("mobile-lte", "mobile-nsa", "mobile-nr", "wifi"))
 			log("Bitrate: new path advisory baseline " + livePath.estimateKbps + " kbps; learned=" + (learned ?: "none"))
 			previousLink = link
 		}
@@ -197,8 +197,9 @@ class StreamQualityMonitor(
 		if(!away || classKey == null || family !in setOf("mobile-lte", "mobile-nsa", "mobile-nr")) return
 		val a = segment ?: return
 		val h = a.toHistory()
-		if(h.durationSec >= 10) runCatching { BitrateAuto.store(context, "away:" + family, h) }
 		if(cleanSegmentSamples >= 15) runCatching { BitrateAuto.recordUploadEvidence(context, a.goodP90Kbps) }
+		if(h.durationSec < 10) return
+		runCatching { BitrateAuto.store(context, "away:" + family, h) }
 		val failed = (segmentFecLast - segmentFecStart).coerceAtLeast(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 		val previous = runCatching { BitrateAuto.loadLearned(context, family) }.getOrNull()
 		val next = BitrateAutoLogic.learnCellularSegment(previous, requestedKbps, h, if(a.goodPeriods >= 30) a.goodP90Kbps else 0, failed, a.maxLoss)

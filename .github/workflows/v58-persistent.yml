@@ -1,4 +1,4 @@
-name: DualPlay v58 persistent signing
+name: DualPlay v58.1 persistent signing
 on:
   push:
     branches: [v58-test]
@@ -82,33 +82,14 @@ jobs:
           KEY_PASSWORD: ${{ secrets.DUALPLAY_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest --tests 'com.hdrdualcontroller.app.stream.BitrateAutoLogicTest' --tests 'com.hdrdualcontroller.app.stream.StreamStatsMathTest' --tests 'com.hdrdualcontroller.app.stream.PerformanceCsvTest' --tests 'com.hdrdualcontroller.app.stream.HandoverWindowTest' --tests 'com.hdrdualcontroller.app.common.LogRedactorTest' --tests 'com.hdrdualcontroller.app.input.SystemInputTest' --no-daemon --stacktrace -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --tests 'com.hdrdualcontroller.app.stream.BitrateAutoLogicTest' --tests 'com.hdrdualcontroller.app.stream.StreamStatsMathTest' --tests 'com.hdrdualcontroller.app.stream.PerformanceCsvTest' --tests 'com.hdrdualcontroller.app.stream.HandoverWindowTest' --tests 'com.hdrdualcontroller.app.common.LogRedactorTest' --tests 'com.hdrdualcontroller.app.input.SystemInputTest' --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
       - name: Verify APK
         env:
           EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
         run: |
-          set -euo pipefail
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
-          test -f "$apk"
-          "$tools/apksigner" verify --verbose --print-certs "$apk"
-          "$tools/zipalign" -c -P 16 -v 4 "$apk"
-          "$tools/aapt" dump badging "$apk" | tee /tmp/apk-badging.txt
-          grep -F "package: name='com.hdrdualcontroller.app.v48test'" /tmp/apk-badging.txt
-          grep -F "versionCode='580'" /tmp/apk-badging.txt
-          grep -F "versionName='58-Test'" /tmp/apk-badging.txt
-          grep -F "application-label:'DualPlay v58 Test'" /tmp/apk-badging.txt
-          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F 'android.intent.category.LEANBACK_LAUNCHER'
-          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libchiaki-jni.so'
-          unzip -Z1 "$apk" | grep -Fx 'lib/armeabi-v7a/libchiaki-jni.so'
-          expected=$(printf '%s' "$EXPECTED_CERT" | tr -d '[:space:]:')
-          test -n "$expected"
-          "$tools/apksigner" verify --print-certs "$apk" | grep -Fi "certificate SHA-256 digest: $expected"
-          mkdir -p verified
-          cp "$apk" verified/DualPlay-v58-Test.apk
-          sha256sum verified/DualPlay-v58-Test.apk
+          bash android/ci/verify-v58.1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/DualPlay-v58.1-Test.apk arm64-v8a armeabi-v7a
       - uses: actions/upload-artifact@v4
         with:
-          name: DualPlay-v58-Verified
-          path: verified/DualPlay-v58-Test.apk
+          name: DualPlay-v58.1-Verified
+          path: verified/
           if-no-files-found: error

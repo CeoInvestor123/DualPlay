@@ -19,6 +19,7 @@ static void *congestion_control_thread_func(void *user)
 	uint64_t wire_received = 0, wire_lost = 0;
 	unsigned expired = 0;
 	bool severe_loss = false;
+	unsigned clean_intervals = 0;
 	while(true)
 	{
 		err = chiaki_bool_pred_cond_timedwait(&control->stop_cond, CONGESTION_CONTROL_INTERVAL_MS);
@@ -38,15 +39,23 @@ static void *congestion_control_thread_func(void *user)
 		control->packet_loss = total > 0 ? (double)lost / total : 0;
 		// Detect the first severe interval at the actual 200 ms feedback cadence,
 		// not at the five-second Android summary. Keep the protocol cadence intact.
+		if(total && control->packet_loss >= 0.10)
+			clean_intervals = 0;
 		if(total && control->packet_loss >= 0.10 && !severe_loss)
 		{
 			severe_loss = true;
 			CHIAKI_LOGI(control->takion->log, "Congestion burst: %.1f%% loss in current 200 ms interval", control->packet_loss * 100.0);
 		}
-		else if(total && control->packet_loss < 0.03 && severe_loss)
+		else if(total && severe_loss)
 		{
-			severe_loss = false;
-			CHIAKI_LOGI(control->takion->log, "Congestion burst cleared: %.1f%% interval loss", control->packet_loss * 100.0);
+			// Debounce diagnostic clear messages only; never smooth or falsify wire packet counts.
+			if(control->packet_loss < 0.03) clean_intervals++;
+			else clean_intervals = 0;
+			if(clean_intervals >= 3) {
+				severe_loss = false;
+				clean_intervals = 0;
+				CHIAKI_LOGI(control->takion->log, "Congestion burst cleared after 3 populated clean intervals");
+			}
 		}
 		received = measured_received;
 		lost = measured_lost;

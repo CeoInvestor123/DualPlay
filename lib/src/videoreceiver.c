@@ -2,6 +2,7 @@
 
 #include <chiaki/videoreceiver.h>
 #include <chiaki/time.h>
+#include <chiaki/recoverypolicy.h>
 #include "../include/chiaki/session.h"
 
 #include <string.h>
@@ -199,10 +200,8 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 			if(gap)
 			{
 				count_lost_frames(video_receiver, gap);
-				// Two or more wholly absent frames warrant faster recovery on a handover.
-				// Existing IDR cooldown prevents flooding the console.
-				if(gap >= 2 && video_receiver->session->connect_info.enable_idr_on_fec_failure)
-					nixani_request_idr(video_receiver, "burst of missing video frames");
+				// A frame gap alone does not prove the next frame's reference is unavailable.
+				// Let the verified FEC/parsed-reference checks below trigger IDR recovery.
 			}
 		}
 		video_receiver->frame_index_cur = frame_index;
@@ -219,7 +218,9 @@ CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_re
 	if(video_receiver->frame_index_cur != video_receiver->frame_index_prev)
 	{
 		// if we already have enough for the whole frame, flush it already
-		if(chiaki_frame_processor_flush_possible(&video_receiver->frame_processor) || packet->unit_index == packet->units_in_frame_total - 1)
+		// If the last numbered unit arrives with insufficient data, wait until the next
+		// frame boundary so late same-frame FEC units can still complete this frame.
+		if(chiaki_frame_processor_flush_possible(&video_receiver->frame_processor))
 			err = chiaki_video_receiver_flush_frame(video_receiver);
 		if(err != CHIAKI_ERR_SUCCESS)
 			CHIAKI_LOGW(video_receiver->log, "Video receiver could not flush frame.");
@@ -253,10 +254,9 @@ static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *
 	uint64_t now = chiaki_time_now_monotonic_ms();
 	// Retry a missing keyframe with bounded backoff, not every arriving P-frame.
 	bool waiting = chiaki_video_receiver_get_waiting_for_idr(video_receiver);
-	uint64_t cooldown_ms = waiting ? (video_receiver->nixani_idr_wait_retries >= 2 ? 1000 : 500) : 250;
-	if(video_receiver->nixani_idr_request_ms && now - video_receiver->nixani_idr_request_ms < cooldown_ms)
+	if(!chiaki_recovery_request_due(now, video_receiver->nixani_idr_request_ms, waiting, video_receiver->nixani_idr_wait_retries))
 		return false;
-	// Rate-limit failed sends, too: a radio outage must not generate one request per frame.
+	// Throttle failed sends too; a broken path must not retry on every P-frame.
 	video_receiver->nixani_idr_request_ms = now;
 	ChiakiErrorCode err = stream_connection_send_idr_request(&video_receiver->session->stream_connection);
 	if(err != CHIAKI_ERR_SUCCESS)

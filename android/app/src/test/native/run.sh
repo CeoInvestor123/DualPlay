@@ -32,3 +32,6 @@ g++ -std=c++11 -Wall -Wextra -Werror -I"$SRC" "$HERE/audio_latency_test.cpp" -o 
 
 gcc -std=c11 -Wall -Wextra -Werror -I"$SRC" "$HERE/video_pacing_test.c" -o "$OUT/video_pacing_test"
 "$OUT/video_pacing_test"
+
+gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/recovery_policy_test.c" -o "$OUT/recovery_policy_test"
+"$OUT/recovery_policy_test"
