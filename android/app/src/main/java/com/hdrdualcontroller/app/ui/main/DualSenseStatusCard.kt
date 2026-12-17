@@ -51,7 +51,7 @@ import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor
 
 /** Height of the card, used to keep the console list and the Add button clear of it. */
-val DualSenseCardHeight = 100.dp
+val DualSenseCardHeight = 112.dp
 
 /** NIXANI: DualSense card. Keeps a [DualSenseCardMonitor] running while the main screen is started. */
 @Composable
@@ -87,8 +87,8 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 	Box(
 		modifier = modifier
 			.clip(shape)
-			.background(Color(0xD2262626))
-			.border(1.dp, Color(0x66727272), shape)
+			.background(Color(0xF218181F))
+			.border(1.dp, Color(0x667C5DBA), shape)
 	) {
 		Canvas(Modifier.matchParentSize()) {
 			drawRect(
@@ -106,19 +106,19 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 			contentScale = ContentScale.Crop,
 			modifier = Modifier.matchParentSize().alpha(0.42f))
 		Row(
-			modifier = Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp),
+			modifier = Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp),
 			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(10.dp)
+			horizontalArrangement = Arrangement.spacedBy(6.dp)
 		) {
 			Image(
 				painter = painterResource(R.drawable.controller_status_dualsense_white),
 				contentDescription = stringResource(R.string.dualsense_card_icon_description),
 				contentScale = ContentScale.Fit,
-				modifier = Modifier.width(82.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
+				modifier = Modifier.width(68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
 			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
 			Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
-				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-				Text(subtitle, color = Color(0xDFFFFFFF), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+				Text(subtitle, color = Color(0xDFFFFFFF), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
 			}
 			HeadphoneCircle(active = state.connected && state.headphonesPlugged == true, enabled = state.connected)
 			BatteryRing(percent = if(state.connected) state.batteryPercent else null, charging = state.connected && state.charging, enabled = state.connected)
@@ -134,8 +134,8 @@ private fun HeadphoneCircle(active: Boolean, enabled: Boolean)
 		modifier = Modifier
 			.size(36.dp)
 			.clip(CircleShape)
-			.background(if(active) Color(0x66267DFF) else Color(0x33FFFFFF))
-			.border(1.dp, if(active) Color(0xAA267DFF) else Color(0x33727272), CircleShape)
+			.background(if(active) Color(0x668B5CF6) else Color(0x33FFFFFF))
+			.border(1.dp, if(active) Color(0xAAA78BFA) else Color(0x33727272), CircleShape)
 			.alpha(if(enabled) 1f else 0.35f)
 			.semantics { contentDescription = description },
 		contentAlignment = Alignment.Center
