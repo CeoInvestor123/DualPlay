@@ -3,6 +3,9 @@
 package com.hdrdualcontroller.app.ui.main
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,6 +78,18 @@ fun rememberDualSenseCardState(): DualSenseCardMonitor.State
 @Composable
 fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier)
 {
+	var diagnosticsOpen by remember { mutableStateOf(false) }
+	if(diagnosticsOpen) {
+		AlertDialog(onDismissRequest = { diagnosticsOpen = false },
+			title = { Text("Controller diagnostics") },
+			text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+				Text("Device: " + (if(!state.connected) "Not connected" else if(state.edge) "DualSense Edge" else state.name ?: "DualSense"))
+				Text("Connection: " + (if(state.source == DualSenseCardMonitor.Source.BT_REPORT) "Bluetooth" else "Unknown"))
+				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable"))
+				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown"))
+				listOf("Report rate", "Maximum interval", "New samples", "Updates sent", "Interval jitter", "Report to sent", "Rate health").forEach { Text("$it: Unavailable") }
+			} }, confirmButton = { TextButton(onClick = { diagnosticsOpen = false }) { Text(stringResource(android.R.string.ok)) } })
+	}
 	val subtitle = when
 	{
 		!state.connected -> stringResource(R.string.dualsense_card_not_connected)
@@ -87,6 +102,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 	Box(
 		modifier = modifier
 			.clip(shape)
+			.clickable { diagnosticsOpen = true }
 			.background(Color(0xF218181F))
 			.border(1.dp, Color(0x667C5DBA), shape)
 	) {
