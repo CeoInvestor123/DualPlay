@@ -53,3 +53,31 @@ internal object ControllerSubmissionRate {
     }
     @Synchronized fun reset() = timestamps.clear()
 }
+
+/** Measures synchronous dispatch-to-JNI completion only; never estimates network latency. */
+internal object ControllerDispatchLatency {
+    private val dispatchStart = ThreadLocal<Long>()
+    private val samples = java.util.ArrayDeque<Pair<Long, Double>>()
+    fun <T> observe(block: () -> T): T {
+        val previous = dispatchStart.get()
+        dispatchStart.set(android.os.SystemClock.elapsedRealtimeNanos())
+        try { return block() } finally {
+            if(previous == null) dispatchStart.remove() else dispatchStart.set(previous)
+        }
+    }
+    @Synchronized fun submitted() {
+        val start = dispatchStart.get() ?: return
+        val now = android.os.SystemClock.elapsedRealtimeNanos()
+        samples.addLast(now to ((now - start) / 1_000_000.0))
+        trim(now)
+        while(samples.size > 10000) samples.removeFirst()
+    }
+    private fun trim(now: Long) {
+        while(samples.isNotEmpty() && now - samples.peekFirst().first >= 5_000_000_000L) samples.removeFirst()
+    }
+    @Synchronized fun averageMs(): Double? {
+        trim(android.os.SystemClock.elapsedRealtimeNanos())
+        return if(samples.isEmpty()) null else samples.map { it.second }.average()
+    }
+    @Synchronized fun reset() = samples.clear()
+}
