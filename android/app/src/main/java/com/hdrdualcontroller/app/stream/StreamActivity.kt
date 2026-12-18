@@ -111,7 +111,9 @@ class StreamActivity : AppCompatActivity()
 
 	// NIXANI: status overlay ("Stream status" panel), remembered in preferences.
 	private var statusOverlayOn by mutableStateOf(false)
+	private var statusMini by mutableStateOf(false)
 	private var statusLines by mutableStateOf<List<String>>(emptyList())
+	private var statusMiniLines by mutableStateOf<List<String>>(emptyList())
 	private val metricWindow = MetricHealthWindow()
     private var statusRatings by mutableStateOf<Map<String, MetricHealth>>(emptyMap())
     private var statusCompactLines by mutableStateOf<List<String>>(emptyList())
@@ -142,6 +144,8 @@ class StreamActivity : AppCompatActivity()
 		val connectInfo = IntentCompat.getParcelableExtra(intent, EXTRA_CONNECT_INFO, ConnectInfo::class.java)
 		if(connectInfo == null)
 		{
+			// A reorder with no connect info and no existing screen must not loop back to the launcher.
+			LiveStream.release()
 			finish()
 			return
 		}
@@ -163,6 +167,7 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.logSink = { viewModel.session.backgroundLog(it) }
 		StreamBackground.endHandler = { reason -> runOnUiThread { endSession(reason) } }
 		setSessionActive(true, "stream screen opened")
+		LiveStream.retain()
 		binding.surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> if(!inPip) updatePipParams() }
 		if(keepBackground() && Build.VERSION.SDK_INT >= 33 && !viewModel.preferences.notificationPermissionAsked &&
 			checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -246,6 +251,7 @@ class StreamActivity : AppCompatActivity()
 		applyDisplayMode(TransformMode.values().firstOrNull { it.name == streamPrefs.getString("picture", null) } ?: TransformMode.FIT)
 
 		statusOverlayOn = Preferences(this).statusOverlayEnabled
+		statusMini = Preferences(this).statusOverlayMini
 		statusSize = Preferences(this).statusOverlaySize
 		statusCorner = Preferences(this).statusOverlayCorner
 		viewModel.session.sessionStartedCallback = { uiVisibilityHandler.post { flushStatusLog() } }
@@ -292,10 +298,13 @@ class StreamActivity : AppCompatActivity()
 						visible = statusOverlayOn,
 						lines = statusLines,
 						compactLines = statusCompactLines,
+						miniLines = statusMiniLines,
+						mini = statusMini,
                         ratings = statusRatings,
 						size = statusSize,
 						corner = statusCorner,
 						onToggle = { setStatusOverlay(!statusOverlayOn, log = true) },
+						onMini = { applyStatusMini(!statusMini) },
 						onCycleSize = ::cycleStatusSize,
 						onMoveCorner = ::moveStatusCorner),
 					mapping = StreamMappingInfo(
@@ -347,6 +356,8 @@ class StreamActivity : AppCompatActivity()
 	@Volatile private var resumedNow = false
 	@Volatile private var pipHid = false
 	private var pipEntryPending = false
+	private var pictureStale = false
+	private var tvBackArmedAt = 0L
 	/** A call took the screen (this screen paused) while the stream keeps running in the background: the HID poller and the watchdog stay on. */
 	@Volatile private var callHold = false
 	private var pipReceiver: BroadcastReceiver? = null
@@ -405,6 +416,7 @@ class StreamActivity : AppCompatActivity()
 		{
 			StreamStateConnecting, StreamStateConnected ->
 			{
+				LiveStream.retain()
 				setSessionActive(true, "session " + (if(state === StreamStateConnected) "connected" else "connecting"))
 				if(state === StreamStateConnected) {
 					updateMonitor()
@@ -416,6 +428,7 @@ class StreamActivity : AppCompatActivity()
 			}
 			is StreamStateQuit, is StreamStateCreateError, is StreamStatePsnError ->
 			{
+				LiveStream.release()
 				setSessionActive(false, "session ended")
 				if(serviceStarted)
 				{
@@ -584,6 +597,8 @@ class StreamActivity : AppCompatActivity()
 		if(endingSession)
 			return
 		endingSession = true
+		LiveStream.release()
+		pictureStale = false
 		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		StreamBackground.log("ending the session: " + reason)
 		runCatching { releaseAllControls("session ended: " + reason) }
@@ -639,7 +654,7 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.pipHomeInput.update(pipHomeToken, sessionActive && !endingSession)
 		syncGameplayInput("PiP requested")
 		updatePointerCapture("PiP requested")
-		val ok = runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false)
+		val ok = runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false) || isInPictureInPictureMode
 		if(!ok) {
 			pipEntryPending = false
 			StreamBackground.pipHomeInput.update(pipHomeToken, false)
@@ -848,12 +863,36 @@ class StreamActivity : AppCompatActivity()
 		}
 	}
 
+	override fun onUserLeaveHint()
+	{
+		super.onUserLeaveHint()
+		if(!::viewModel.isInitialized || isFinishing || endingSession || isInPictureInPictureMode || inPip)
+			return
+		val connected = viewModel.session.state.value === StreamStateConnected
+		if(pipAllowed() && connected)
+		{
+			enterPip()
+			if(isInPictureInPictureMode || pipEntryPending)
+				return
+			StreamBackground.log("PiP was not entered on Home; the session stays in the background")
+		}
+		else if(keepBackground() && (connected || viewModel.session.session != null))
+			StreamBackground.log("Home without PiP; the session stays in the background until First Sin is opened again")
+	}
+
 	override fun onStop()
 	{
 		super.onStop()
 		if(!::viewModel.isInitialized)
 			return
 		StreamBackground.log("stopped (finishing=" + isFinishing + ", PiP=" + isInPictureInPictureMode + ", screen " + (if(isInteractive()) "on" else "off") + "); the stream " + (if(isFinishing) "ends" else "keeps running"))
+		// A real stop (Home on a TV that has no PiP window) drops the decoder surface. Remember that
+		// so resume can reattach it. PiP itself keeps the same surface.
+		if(!isFinishing && !isInPictureInPictureMode && !inPip && !pipEntryPending)
+		{
+			pictureStale = true
+			viewModel.session.armPictureRecovery()
+		}
 		// the PiP window was closed with its X (the screen is on): that ends the session
 		if((isInPictureInPictureMode || inPip || pipFocusRecoveryPending) && !isFinishing && isInteractive()) {
 			// onStop may occur during fullscreen expansion; allow onResume to win.
@@ -1190,14 +1229,38 @@ class StreamActivity : AppCompatActivity()
 		updatePipParams()
 		if(keepBackground() && !serviceStarted && sessionActive && viewModel.session.session != null)
 			serviceStarted = StreamBackground.start(this, consoleLabel())
+		if(pictureStale)
+			schedulePictureRecovery("resumed after leaving the stream")
 		if(statusOverlayOn)
 			setStatusOverlay(true, log = true) // NIXANI: logs "Status overlay: on" once the stream screen is shown
+	}
+
+	/** Rebuild the decoder on the current surface and request an IDR. Does not open a second session. */
+	private fun schedulePictureRecovery(reason: String)
+	{
+		if(!::viewModel.isInitialized || !::binding.isInitialized || !pictureStale)
+			return
+		val attempt = Runnable {
+			if(!pictureStale || !resumedNow || isFinishing || isDestroyed || inPip || isInPictureInPictureMode)
+				return@Runnable
+			val surface = binding.surfaceView.holder.surface
+			val recovered = viewModel.session.recoverPicture(surface, binding.surfaceView.width, binding.surfaceView.height, reason)
+			if(recovered)
+			{
+				pictureStale = false
+				StreamBackground.log("picture recovery accepted (" + reason + ")")
+			}
+		}
+		binding.surfaceView.post(attempt)
+		uiVisibilityHandler.postDelayed(attempt, 250)
+		uiVisibilityHandler.postDelayed(attempt, 800)
 	}
 
 	override fun onPause()
 	{
 		// Revoke before Lifecycle observers run or the launcher receives input.
 		resumedNow = false
+		if(isFinishing) LiveStream.release()
 		if(::viewModel.isInitialized) syncGameplayInput("onPause")
 		super.onPause()
 		uiVisibilityHandler.removeCallbacksAndMessages(null)
@@ -1227,6 +1290,7 @@ class StreamActivity : AppCompatActivity()
 
 	override fun onDestroy()
 	{
+		if(!isChangingConfigurations) LiveStream.release()
 		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		reminderHandler.removeCallbacks(reminderTick)
         super.onDestroy()
@@ -1261,6 +1325,17 @@ class StreamActivity : AppCompatActivity()
 	}
 
 	// ---- NIXANI: status overlay ----
+
+	private fun applyStatusMini(enabled: Boolean)
+	{
+		statusMini = enabled
+		viewModel.preferences.statusOverlayMini = enabled
+		if(enabled && !statusOverlayOn)
+			setStatusOverlay(true, log = false)
+		logStatus("Status overlay: mini " + (if(enabled) "on" else "off"))
+		if(statusOverlayOn)
+			updateStatusLines()
+	}
 
 	private fun setStatusOverlay(enabled: Boolean, log: Boolean)
 	{
@@ -1495,6 +1570,23 @@ class StreamActivity : AppCompatActivity()
 					"); RTT live control ACK (unavailable after 3 s without sample); startup probe separate; packet loss + FEC recovered/failed + lost frames; decode time avg/p95 (last 5 s window); display Hz; audio buffer ms")
 			}
 		}
+		val batteryText = when {
+			controllerCardState.connected && controllerCardState.batteryPercent != null -> controllerCardState.batteryPercent.toString() + "%"
+			else -> unknown
+		}
+		val networkText = if(connected) runCatching { BitrateAuto.readLink(this).label }.getOrNull() ?: unknown else unknown
+		val rttText = rates?.rttMs?.let { if(it < 10) String.format(java.util.Locale.US, "%.1f", it) else Math.round(it).toString() } ?: unknown
+		statusMiniLines = listOf(
+			getString(R.string.stream_mini_fps, f1(rates?.decodedFps)),
+			getString(R.string.stream_mini_bitrate, f2(rates?.bitrateKbps?.let { it / 1000.0 })),
+			getString(R.string.stream_mini_rtt, rttText),
+			getString(R.string.stream_mini_loss, f1(if(connected && statusLossMeasured) rates?.lossPercent else null)),
+			getString(R.string.stream_mini_battery, batteryText),
+			getString(R.string.stream_mini_network, networkText))
+		rateLine(statusMiniLines[0], "mini-fps", fpsHealth)
+		rateLine(statusMiniLines[1], "mini-bitrate", bitrateHealth)
+		rateLine(statusMiniLines[2], "mini-rtt", rttHealth)
+		rateLine(statusMiniLines[3], "mini-loss", lossHealth)
         statusRatings = ratings
 	}
 
@@ -1502,9 +1594,34 @@ class StreamActivity : AppCompatActivity()
 		super.onNewIntent(intent)
 		// Keep the original ConnectInfo for this live stream, including activity recreation.
 		// The notification and repeated Play taps must not create a second native session.
-		if(::viewModel.isInitialized) {
-			StreamBackground.log("Stream activity reused; keeping existing session")
-			if(!isInPictureInPictureMode) recoverGameplayFocus("stream reopened")
+		if(!::viewModel.isInitialized || endingSession)
+			return
+		val state = viewModel.session.state.value
+		val live = state === StreamStateConnecting || state === StreamStateConnected || state is StreamStateLoginPinRequest ||
+			(viewModel.session.session != null && state !is StreamStateQuit && state !is StreamStateCreateError &&
+				state !is StreamStatePsnError && state !== StreamStateIdle)
+		if(live) {
+			StreamBackground.log("Stream activity reused; keeping the existing session and restoring the picture")
+			pictureStale = true
+			viewModel.session.armPictureRecovery()
+			if(!isInPictureInPictureMode)
+			{
+				schedulePictureRecovery("stream reopened")
+				recoverGameplayFocus("stream reopened")
+			}
+			return
+		}
+		val incoming = IntentCompat.getParcelableExtra(intent, EXTRA_CONNECT_INFO, ConnectInfo::class.java)
+		if(incoming != null && !isFinishing)
+		{
+			StreamBackground.log("No live session; opening the requested connection")
+			setIntent(intent)
+			LiveStream.release()
+			window.decorView.post {
+				if(isFinishing || isDestroyed) return@post
+				runCatching { viewModelStore.clear() }
+				recreate()
+			}
 		}
 	}
 
@@ -1955,10 +2072,16 @@ class StreamActivity : AppCompatActivity()
 			return super.dispatchKeyEvent(event)
 		if(isTvRemoteNavigation(event))
 		{
-			// Remote Back/Menu opens or closes local stream options without a swipe.
-			// PIN, error, mapping, lightbar and pause dialogs keep normal handling.
-			if(viewModel.session.state.value is StreamStateConnected && !mappingOpen && !lightbarOpen && autoPauseInfo == null &&
-				(event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_MENU))
+			// Menu still opens local options. Back closes an overlay, then asks for a second press
+			// before leaving the stream. PIN and pause dialogs keep their own handling.
+			val gameplay = viewModel.session.state.value === StreamStateConnected && autoPauseInfo == null
+			if(gameplay && event.keyCode == KeyEvent.KEYCODE_BACK)
+			{
+				if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+					handleTvBack()
+				return true
+			}
+			if(gameplay && !mappingOpen && !lightbarOpen && event.keyCode == KeyEvent.KEYCODE_MENU)
 			{
 				if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
 				{
@@ -1994,6 +2117,41 @@ class StreamActivity : AppCompatActivity()
 
 	private var lastControllerBackAt = 0L
 
+	private fun handleTvBack()
+	{
+		if(!::viewModel.isInitialized)
+			return
+		val dialog = autoPauseInfo != null || viewModel.session.state.value is StreamStateLoginPinRequest
+		when(StreamBackPolicy.onBack(dialog, mappingOpen || lightbarOpen || panelOpen, tvBackArmedAt, SystemClock.elapsedRealtime()))
+		{
+			StreamBackPolicy.Result.DEFER -> Unit
+			StreamBackPolicy.Result.CLOSE_OVERLAY ->
+			{
+				tvBackArmedAt = 0L
+				when
+				{
+					mappingOpen -> mappingOpen = false
+					lightbarOpen -> lightbarOpen = false
+					panelOpen ->
+					{
+						panelOpen = false
+						updatePointerCapture("TV remote closed options")
+					}
+				}
+			}
+			StreamBackPolicy.Result.ARM ->
+			{
+				tvBackArmedAt = SystemClock.elapsedRealtime()
+				Toast.makeText(this, R.string.stream_back_again, Toast.LENGTH_SHORT).show()
+			}
+			StreamBackPolicy.Result.EXIT ->
+			{
+				tvBackArmedAt = 0L
+				finish()
+			}
+		}
+	}
+
 	/** A Back that came from the controller never leaves the stream screen (it is consumed in dispatchKeyEvent; this guards the other routes). */
 	private val backGuard = object: OnBackPressedCallback(true) {
 		override fun handleOnBackPressed()
@@ -2001,6 +2159,12 @@ class StreamActivity : AppCompatActivity()
 			if(SystemClock.elapsedRealtime() - lastControllerBackAt < 600)
 			{
 				StreamBackground.log("input: Back from the controller ignored (the controller never closes the stream screen)")
+				return
+			}
+			// Television system Back uses the same double-press guard when the key was not consumed above.
+			if(isTvDevice && ::viewModel.isInitialized && viewModel.session.state.value === StreamStateConnected && autoPauseInfo == null)
+			{
+				handleTvBack()
 				return
 			}
 			isEnabled = false

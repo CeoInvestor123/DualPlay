@@ -109,6 +109,11 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean("stream_status_overlay", false)
 		set(value) { sharedPreferences.edit().putBoolean("stream_status_overlay", value).apply() }
 
+	/** Compact mid-stream readout: FPS, bitrate, RTT, loss, controller battery and network type. */
+	var statusOverlayMini
+		get() = sharedPreferences.getBoolean("stream_status_mini", false)
+		set(value) { sharedPreferences.edit().putBoolean("stream_status_mini", value).apply() }
+
 	// NIXANI v37: auto-pause (phone call, controller disconnected) and whether it taps OPTIONS so the game pauses too; both default on
 	var autoPause
 		get() = sharedPreferences.getBoolean("auto_pause", true)

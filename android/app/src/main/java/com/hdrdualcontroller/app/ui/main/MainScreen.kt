@@ -87,6 +87,7 @@ import com.hdrdualcontroller.app.psn.PsnRemote
 import com.hdrdualcontroller.app.psn.PsnRemoteConsole
 import com.hdrdualcontroller.app.psn.PinlessRegistration
 import com.hdrdualcontroller.app.psn.PsnAutoRegister
+import com.hdrdualcontroller.app.stream.LiveStream
 import com.hdrdualcontroller.app.stream.Ps4Caps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -95,6 +96,11 @@ import com.hdrdualcontroller.app.stream.HdrSupport
 import com.hdrdualcontroller.app.stream.StreamActivity
 import com.hdrdualcontroller.app.ui.AppScaffold
 import com.hdrdualcontroller.app.ui.DrawableIcon
+import com.hdrdualcontroller.app.ui.TvFocusRestore
+import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.rememberTelevision
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import com.hdrdualcontroller.app.ui.settings.SettingsShortcutTile
 import com.hdrdualcontroller.app.ui.theme.DualPlayColors
 
@@ -133,6 +139,14 @@ fun MainScreen(
 )
 {
 	val context = LocalContext.current
+	val tv = rememberTelevision()
+	val homeFocus = remember { FocusRequester() }
+	LaunchedEffect(tv) {
+		if(!tv) return@LaunchedEffect
+		TvFocusRestore.consume()
+		kotlinx.coroutines.delay(50)
+		runCatching { homeFocus.requestFocus() }
+	}
 	val scope = rememberCoroutineScope()
 	val viewModel: MainViewModel = viewModel(factory = viewModelFactory { MainViewModel(getDatabase(context), Preferences(context)) })
 	// NIXANI: Fast connect: get PSN ready (CA file, token, STUN lists) while the console list is on screen.
@@ -222,6 +236,12 @@ fun MainScreen(
 
 	fun connectRemote(console: PsnRemoteConsole)
 	{
+		if(LiveStream.shouldReturnToStream())
+		{
+			Toast.makeText(context, R.string.stream_resume_existing, Toast.LENGTH_SHORT).show()
+			LiveStream.bringToFront(context)
+			return
+		}
 		val requested = Preferences(context).videoProfile
 		var profile = HdrSupport.adjust(context, requested)
 		if(profile.codec != requested.codec)
@@ -242,6 +262,12 @@ fun MainScreen(
 
 	fun connect(host: DisplayHost)
 	{
+		if(LiveStream.shouldReturnToStream())
+		{
+			Toast.makeText(context, R.string.stream_resume_existing, Toast.LENGTH_SHORT).show()
+			LiveStream.bringToFront(context)
+			return
+		}
 		val registeredHost = host.registeredHost ?: return
 		val requested = Preferences(context).videoProfile
 		// DUALPLAY: si se pidió HDR y el teléfono no puede, se baja a HEVC SDR y se avisa.
@@ -413,7 +439,12 @@ fun MainScreen(
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())
         {
 			// Battery is visible in the toolbar; full diagnostics remain available below the consoles.
-			val dashboardWidth = 760.dp
+			val dashboardWidth = if(maxWidth >= 900.dp) maxWidth else 760.dp
+			val gameColumns = when {
+				maxWidth >= 1200.dp -> 4
+				maxWidth >= 800.dp -> 3
+				else -> 2
+			}
 			LazyColumn(
 				modifier = Modifier.align(Alignment.TopCenter).widthIn(max = dashboardWidth).fillMaxSize(),
 				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
@@ -464,7 +495,9 @@ fun MainScreen(
                             }, enabled = !historyLoading && !psnLoading) { Text("Refresh") }
                         }
                         if (historyLoading || psnLoading) Text("Refreshing PSN history…", style = MaterialTheme.typography.bodySmall)
-                        else historyMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        else RecentHistoryPolicy.caption(psnSignedIn, historyMessage, games.size)?.let {
+							Text(it, style = MaterialTheme.typography.bodySmall)
+						}
                         if (games.isEmpty()) {
                             Text("No titles detected yet. Start a game on a registered local console or refresh your PSN history.",
                                 style = MaterialTheme.typography.bodySmall)
@@ -473,12 +506,14 @@ fun MainScreen(
                         }
                     }
                 }
-                items((games.size + 1) / 2) { row ->
+                val gameRows = if(games.isEmpty()) 0 else (games.size + gameColumns - 1) / gameColumns
+                items(gameRows, key = { row -> games.getOrNull(row * gameColumns)?.key ?: "recent-$row" }) { row ->
                     Row(Modifier.fillMaxWidth()) {
-                        androidx.compose.runtime.key(games[2 * row].key) { RecentTile(games[2 * row], gameRoutes, Modifier.weight(1f)) }
-                        val second = games.getOrNull(2 * row + 1)
-                        if (second != null) androidx.compose.runtime.key(second.key) { RecentTile(second, gameRoutes, Modifier.weight(1f)) }
-                        else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        for(column in 0 until gameColumns) {
+                            val game = games.getOrNull(row * gameColumns + column)
+                            if(game != null) androidx.compose.runtime.key(game.key) { RecentTile(game, gameRoutes, Modifier.weight(1f)) }
+                            else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
 
@@ -536,12 +571,16 @@ fun MainScreen(
         }
         NavigationBar {
             NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
+                modifier = Modifier.focusRequester(homeFocus).dpadTarget(),
                 icon = { Icon(Icons.Filled.PlayArrow, null) }, label = { Text(stringResource(R.string.first_sin_tab_home)) })
             NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
+                modifier = Modifier.dpadTarget(),
                 icon = { DrawableIcon(R.drawable.ic_gamepad, null) }, label = { Text(stringResource(R.string.first_sin_tab_controllers), maxLines = 1) })
             NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 },
+                modifier = Modifier.dpadTarget(),
                 icon = { DrawableIcon(R.drawable.ic_resolution, null) }, label = { Text(stringResource(R.string.first_sin_tab_performance), maxLines = 1) })
             NavigationBarItem(selected = false, onClick = onOpenSettings,
+                modifier = Modifier.dpadTarget(),
                 icon = { DrawableIcon(R.drawable.ic_settings, null) }, label = { Text(stringResource(R.string.title_settings)) })
         }
 
@@ -748,26 +787,26 @@ private fun HostCard(
 				{
 					// NIXANI v40: no-PIN registration through PSN first, the PIN flow stays as the fallback
 					Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-						Button(onClick = onAutoRegister, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+						Button(onClick = onAutoRegister, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
 							Text(stringResource(R.string.ps4pinless_register_auto))
 						}
-						OutlinedButton(onClick = onRegister, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+						OutlinedButton(onClick = onRegister, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
 							Text(stringResource(R.string.ps4pinless_register_pin))
 						}
 					}
 				}
 				else if(!registered)
-					Button(onClick = onRegister, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+					Button(onClick = onRegister, modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget()) {
 						Text(stringResource(R.string.action_register))
 					}
 				else
 				{
-					Button(onClick = onPlay, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+					Button(onClick = onPlay, modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget(),
 						contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
 						Text(stringResource(if(host is DiscoveredDisplayHost) R.string.first_sin_local else R.string.first_sin_direct))
 					}
 					OutlinedButton(onClick = { onAway?.invoke() }, enabled = onAway != null,
-						modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+						modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget(),
 						contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
 						Text(stringResource(R.string.first_sin_away))
 					}
@@ -777,7 +816,7 @@ private fun HostCard(
 				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
 				modifier = Modifier.padding(top = 6.dp, end = 12.dp))
 			if(registered && status == ConsoleStatus.STANDBY)
-				FilledTonalButton(onClick = onWakeup, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 12.dp).heightIn(min = 48.dp)) {
+				FilledTonalButton(onClick = onWakeup, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 12.dp).heightIn(min = 48.dp).dpadTarget()) {
 					Text(stringResource(R.string.action_wakeup))
 				}
 		}
@@ -841,7 +880,7 @@ private fun PsnSignInCard(error: String?, onPsnLogin: () -> Unit)
 			Text(stringResource(R.string.nixani_psn_sign_in_body), style = MaterialTheme.typography.bodyMedium)
 			if(error != null)
 				Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-			Button(onClick = onPsnLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+			Button(onClick = onPsnLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
 				Text(stringResource(R.string.psn_sign_in))
 			}
 		}
@@ -896,7 +935,7 @@ private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 					contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
 					Text(stringResource(R.string.first_sin_local))
 				}
-				Button(onClick = onPlay, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+				Button(onClick = onPlay, modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget(),
 					contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
 					Text(stringResource(R.string.first_sin_away))
 				}

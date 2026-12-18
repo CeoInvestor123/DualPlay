@@ -25,4 +25,9 @@ class RecentHistoryPolicyTest {
         assertEquals(12, RecentHistoryPolicy.merge(games, emptyList()).size)
         assertEquals(2, RecentHistoryPolicy.merge(listOf(games[0]), listOf(games[0].copy(ps5 = true))).size)
     }
+    @Test fun localTitlesStayVisibleWithoutAPsnAccount() {
+        assertEquals(null, RecentHistoryPolicy.caption(false, "Sign in to PSN to load account history", 2))
+        assertEquals("Sign in to PSN to load account history", RecentHistoryPolicy.caption(false, "Sign in to PSN to load account history", 0))
+        assertEquals("PSN returned no recent games", RecentHistoryPolicy.caption(true, "PSN returned no recent games", 1))
+    }
 }

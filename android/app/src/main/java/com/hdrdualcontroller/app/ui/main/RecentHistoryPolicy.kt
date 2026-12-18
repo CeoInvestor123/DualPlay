@@ -32,4 +32,10 @@ internal object RecentHistoryPolicy {
         }
         return titles.values.sortedByDescending(::stamp).take(12)
     }
+
+    /** A sign-in hint must not hide titles already observed on a registered console. */
+    fun caption(signedIn: Boolean, remoteMessage: String?, gameCount: Int): String? {
+        if(gameCount > 0 && !signedIn) return null
+        return remoteMessage
+    }
 }

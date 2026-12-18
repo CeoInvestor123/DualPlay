@@ -44,6 +44,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.hdrdualcontroller.app.ui.dpadTarget
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -91,6 +94,13 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
 	var pasted by remember { mutableStateOf("") }
 	var pasteError by remember { mutableStateOf(false) }
     var browserError by remember { mutableStateOf(false) }
+    val primaryFocus = remember { FocusRequester() }
+    LaunchedEffect(state, isTv) {
+        if(!isTv || state is LoginState.WebLogin || state is LoginState.GettingAccount || state is LoginState.ResettingWebLogin)
+            return@LaunchedEffect
+        kotlinx.coroutines.delay(50)
+        runCatching { primaryFocus.requestFocus() }
+    }
 
     // The user explicitly requests a new session; wait for cookie removal before
     // creating a new WebView. This never changes browser cookies or app account data.
@@ -162,7 +172,7 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
                             OutlinedButton(onClick = { retryWebLogin() }) {
                                 Text(stringResource(R.string.psn_login_retry))
                             }
-                            OutlinedButton(onClick = { state = LoginState.PasteUrl }) {
+                            OutlinedButton(onClick = { state = LoginState.PasteUrl }, modifier = Modifier.focusRequester(primaryFocus).dpadTarget()) {
                                 Text(stringResource(R.string.psn_login_use_browser))
                             }
                         }
@@ -208,8 +218,8 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
                         Text(stringResource(R.string.psn_login_web_error, current.message),
                             color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
                         Text(stringResource(R.string.psn_login_web_help), textAlign = TextAlign.Center)
-                        Button(onClick = { retryWebLogin() }) { Text(stringResource(R.string.psn_login_retry)) }
-                        OutlinedButton(onClick = { state = LoginState.PasteUrl }) {
+                        Button(onClick = { retryWebLogin() }, modifier = Modifier.focusRequester(primaryFocus).dpadTarget()) { Text(stringResource(R.string.psn_login_retry)) }
+                        OutlinedButton(onClick = { state = LoginState.PasteUrl }, modifier = Modifier.dpadTarget()) {
                             Text(stringResource(R.string.psn_login_use_browser))
                         }
                     }
@@ -230,8 +240,8 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
 						Text(
 							stringResource(R.string.psn_login_error, current.message),
 							color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-						Button(onClick = { retryWebLogin() }) { Text(stringResource(R.string.psn_login_retry)) }
-						OutlinedButton(onClick = { state = LoginState.PasteUrl }) { Text(stringResource(R.string.psn_login_use_browser)) }
+						Button(onClick = { retryWebLogin() }, modifier = Modifier.focusRequester(primaryFocus).dpadTarget()) { Text(stringResource(R.string.psn_login_retry)) }
+						OutlinedButton(onClick = { state = LoginState.PasteUrl }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.psn_login_use_browser)) }
 					}
 
 				LoginState.PasteUrl ->
@@ -241,7 +251,7 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
                         Text(stringResource(R.string.psn_login_redirect_private), style = MaterialTheme.typography.bodySmall)
 						OutlinedButton(
 							onClick = { openBrowserChoice() },
-							modifier = Modifier.fillMaxWidth()
+							modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus).dpadTarget()
 						) { Text(stringResource(R.string.psn_login_open_browser)) }
                         if (browserError) Text(stringResource(R.string.psn_login_browser_unavailable), color = MaterialTheme.colorScheme.error)
 						OutlinedTextField(
@@ -298,6 +308,7 @@ private fun PsnWebView(
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     isFocusable = true
                     isFocusableInTouchMode = true
+                    post { runCatching { requestFocus() } }
                 }
                 val pkg = runCatching { WebView.getCurrentWebViewPackage() }.getOrNull()
                 PsnDiag.log("PSN embedded sign-in: platform=" + (if (isTv) "Android TV" else "Android") +

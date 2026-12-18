@@ -168,6 +168,15 @@
     <string name="onboarding_register_body">On the PS5 open Settings → System → Remote Play → Link Device to get an 8-digit PIN, then enter it here. You only need to do this once per console.</string>
     <!-- NIXANI: stream status overlay -->
     <string name="stream_status_toggle">Status</string>
+    <string name="stream_status_mini">Mini</string>
+    <string name="stream_resume_existing">Resuming the active stream</string>
+    <string name="stream_back_again">Press Back again to leave the stream</string>
+    <string name="stream_mini_fps">FPS %1$s</string>
+    <string name="stream_mini_bitrate">Bitrate %1$s Mbps</string>
+    <string name="stream_mini_rtt">RTT %1$s ms</string>
+    <string name="stream_mini_loss">Loss %1$s%%</string>
+    <string name="stream_mini_battery">Battery %1$s</string>
+    <string name="stream_mini_network">Network %1$s</string>
     <string name="stream_status_title">Stream status</string>
     <string name="stream_status_hint">Stream status. Tap to change the size, long-press to move it to another corner.</string>
     <string name="stream_status_state_idle">Idle</string>

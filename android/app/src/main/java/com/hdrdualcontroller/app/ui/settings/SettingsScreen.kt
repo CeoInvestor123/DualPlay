@@ -67,6 +67,7 @@ import com.hdrdualcontroller.app.settings.SettingsViewModel
 import com.hdrdualcontroller.app.ui.AppScaffold
 import com.hdrdualcontroller.app.ui.main.HomeMusicSettings
 import com.hdrdualcontroller.app.ui.DrawableIcon
+import com.hdrdualcontroller.app.ui.dpadTarget
 
 private tailrec fun Context.findActivity(): Activity? = when(this)
 {
@@ -87,7 +88,7 @@ enum class SettingsCategory(@StringRes val title: Int, @DrawableRes val icon: In
 
 @Composable
 fun SettingsShortcutTile(@DrawableRes icon: Int, @StringRes label: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Card(onClick = onClick, modifier = modifier.heightIn(min = 88.dp)) {
+    Card(onClick = onClick, modifier = modifier.heightIn(min = 88.dp).dpadTarget()) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.Start) {
             DrawableIcon(icon, null)
@@ -576,7 +577,7 @@ private fun ClickItem(@DrawableRes icon: Int, @StringRes title: Int, summary: St
 		headlineContent = { Text(stringResource(title)) },
 		supportingContent = { Text(summary) },
 		leadingContent = { DrawableIcon(icon, null) },
-		modifier = Modifier.clickable(onClick = onClick))
+		modifier = Modifier.clickable(onClick = onClick).dpadTarget())
 }
 
 @Composable
@@ -587,7 +588,7 @@ private fun SwitchItem(@DrawableRes icon: Int, @StringRes title: Int, @StringRes
 		supportingContent = { Text(stringResource(summary)) },
 		leadingContent = { DrawableIcon(icon, null) },
 		trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-		modifier = Modifier.clickable { onChange(!checked) })
+		modifier = Modifier.clickable { onChange(!checked) }.dpadTarget())
 }
 
 @Composable

@@ -20,6 +20,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hdrdualcontroller.app.psn.PsnRemote
+import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.psn.PsnAccountStore
 import org.json.JSONArray
 import java.security.MessageDigest
@@ -152,7 +153,7 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
             if (cover != null) Image(cover.asImageBitmap(), game.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Text(game.name, Modifier.padding(12.dp), style = MaterialTheme.typography.titleLarge)
             if (selected != null) IconButton(onClick = selected.connect,
-                modifier = Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.72f))) {
+                modifier = Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.72f)).dpadTarget(CircleShape)) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = "Connect to " + selected.name, tint = Color.White)
             }
         }
@@ -166,7 +167,7 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
                         FilterChip(selected = selected.id == route.id, enabled = route in choices, onClick = {
                             preferred = route.id
                             prefs.edit().putString(game.nameKey, route.id).apply()
-                        }, label = { Text((routes.indexOf(route) + 1).toString()) }, modifier = Modifier.weight(1f))
+                        }, label = { Text((routes.indexOf(route) + 1).toString()) }, modifier = Modifier.weight(1f).dpadTarget())
                     }
                 }
             }

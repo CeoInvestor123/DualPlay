@@ -9,6 +9,7 @@ import android.media.AudioManager
 import com.hdrdualcontroller.app.input.SystemInput
 import android.view.KeyEvent
 import android.view.MotionEvent
+import com.hdrdualcontroller.app.stream.LiveStream
 import com.hdrdualcontroller.app.stream.StreamBackground
 import com.hdrdualcontroller.app.input.LivePhysicalInput
 import androidx.activity.ComponentActivity
@@ -37,9 +38,18 @@ class MainActivity: ComponentActivity()
 		return LivePhysicalInput.onKey(event) || super.dispatchKeyEvent(event)
 	}
 
+	override fun onNewIntent(intent: android.content.Intent) {
+		super.onNewIntent(intent)
+		setIntent(intent)
+		if(LiveStream.shouldReturnToStream()) LiveStream.bringToFront(this)
+	}
+
 	override fun onResume() {
 		super.onResume()
 		volumeControlStream = AudioManager.STREAM_MUSIC
+		// The TV launcher brings this root activity forward. A stream that survived Home
+		// lives in StreamActivity and has to be moved back on top.
+		if(LiveStream.shouldReturnToStream()) LiveStream.bringToFront(this)
 	}
 	private var timingDeviceId: Int? = null
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
@@ -67,6 +77,7 @@ class MainActivity: ComponentActivity()
 		super.onCreate(savedInstanceState)
         // App-local sensor rotation: does not alter the user's Android rotation lock.
         if(!isTvDevice) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+		if(LiveStream.shouldReturnToStream()) LiveStream.bringToFront(this)
 		setContent {
 			DualPlayTheme {
 				// Surface fija el color de texto y el fondo para todas las pantallas (también la guía de primer arranque).
