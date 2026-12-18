@@ -28,7 +28,7 @@ int main()
     assert(audio_latency_can_catch_up(1000000));
     assert(audio_latency_high_water(35) == 130);
     assert(audio_latency_high_water(80) == 150);
-    assert(audio_latency_keep_after_trim(35) == 65);
+    assert(audio_latency_keep_after_trim(35) == 50);
     assert(audio_latency_keep_after_trim(80) == 90);
     assert(audio_latency_target_after_stability(80) == 70);
     assert(audio_latency_target_after_stability(55) == 50);

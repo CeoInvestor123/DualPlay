@@ -14,7 +14,7 @@ static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint64_
     const uint64_t spacing = (mode == 1 ? 650000u : 750000u) / fps;
     const uint64_t earliest = previous + spacing;
     if(earliest <= now) return now;
-    const uint64_t cap = mode == 1 ? 2000u : 6000u;
+    const uint64_t cap = mode == 1 ? 2000u : (gap >= interval / 2 ? 3000u : 6000u);
     // A second early frame should not extend a previously scheduled delay indefinitely.
     const uint64_t slack = (interval - gap) / 2;
     const uint64_t delay = slack < cap ? slack : cap;

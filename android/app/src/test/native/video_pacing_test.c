@@ -5,6 +5,7 @@ int main(void)
     assert(video_present_us(12000, 0, 0, 60, 0) == 12000);
     assert(video_present_us(11000, 10000, 10000, 60, 0) == 17000);
     assert(video_present_us(20000, 10000, 10000, 60, 0) == 22500);
+    assert(video_present_us(19000, 14000, 10000, 60, 0) == 22000);
     assert(video_present_us(27000, 10000, 10000, 60, 0) == 27000);
     assert(video_present_us(90000, 10000, 10000, 60, 0) == 90000);
     assert(video_present_us(11000, 10000, 10000, 30, 0) == 11000);

@@ -209,6 +209,10 @@ fun ControllerMappingContent(
 				HorizontalDivider()
 				DeadZoneRow(R.string.map_opt_dz_right_title, profile.deadZoneRight, snapshot, left = false) { update(profile.copy(deadZoneRight = it), "dead zone right=" + it + "%") }
 				HorizontalDivider()
+				SensitivityRow("Left stick sensitivity", profile.sensitivityLeft) { update(profile.copy(sensitivityLeft = it), "sensitivity left=$it%") }
+                HorizontalDivider()
+                SensitivityRow("Right stick sensitivity", profile.sensitivityRight) { update(profile.copy(sensitivityRight = it), "sensitivity right=$it%") }
+                HorizontalDivider()
 				ToggleRow(R.string.map_opt_touchpad_title, R.string.map_opt_touchpad_summary, profile.touchpadPressOnly) { update(profile.copy(touchpadPressOnly = it), "touchpad press only=" + it) }
 			}
 		}
@@ -313,6 +317,20 @@ private fun ToggleRow(title: Int, summary: Int, checked: Boolean, onChange: (Boo
 		supportingContent = { Text(stringResource(summary)) },
 		trailingContent = { Switch(checked = checked, onCheckedChange = null) },
 		modifier = Modifier.clickable { onChange(!checked) })
+}
+
+@Composable
+private fun SensitivityRow(title: String, value: Int, onChange: (Int) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f))
+            Text("$value%", color = MaterialTheme.colorScheme.primary)
+        }
+        Slider(value = value.toFloat(), onValueChange = { onChange(it.toInt()) },
+            valueRange = 50f..150f, steps = 19)
+        Text("100% is linear. Higher values increase small movements; full stick travel is unchanged.",
+            style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable

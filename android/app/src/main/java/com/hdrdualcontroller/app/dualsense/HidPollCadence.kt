@@ -16,7 +16,8 @@ internal object HidPollCadence {
         // A slow Binder read already used its time slot. Keep a short output
         // window for triggers/rumble while avoiding a second full wait.
         val gap = when {
-            bluetooth && interactive && !recovering && elapsedMs >= period / 2 -> 12L
+            bluetooth && interactive && !recovering && elapsedMs >= period / 2 -> 16L
+            bluetooth && interactive && !recovering -> 24L
             interactive && !recovering -> 20L
             else -> 10L
         }

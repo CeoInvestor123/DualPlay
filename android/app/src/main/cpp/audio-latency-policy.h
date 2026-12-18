@@ -27,7 +27,7 @@ static inline double audio_latency_high_water(double target)
 }
 static inline double audio_latency_keep_after_trim(double target)
 {
-    return target + 10.0 < 65.0 ? 65.0 : target + 10.0;
+    return target + 10.0 < 50.0 ? 50.0 : target + 10.0;
 }
 
 // Do not consume the recovering queue faster than real time immediately

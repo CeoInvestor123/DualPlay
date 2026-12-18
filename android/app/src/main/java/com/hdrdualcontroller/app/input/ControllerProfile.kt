@@ -77,7 +77,9 @@ class ControllerProfile(
 	/** percent of full deflection, 0..30 */
 	val deadZoneLeft: Int = 0,
 	val deadZoneRight: Int = 0,
-	val touchpadPressOnly: Boolean = false)
+	val touchpadPressOnly: Boolean = false,
+	val sensitivityLeft: Int = 100,
+	val sensitivityRight: Int = 100)
 {
 	/** Target of [source]; null = Nothing. */
 	fun target(source: MapSource): PsButton? = if(source in targets) targets[source] else source.defaultTarget
@@ -88,7 +90,7 @@ class ControllerProfile(
 	val remappedCount get() = targets.size
 
 	/** True when no target differs from the default and no option is set. */
-	val isDefault get() = targets.isEmpty() && !swapSticks && !flipLeftY && !flipRightY && deadZoneLeft == 0 && deadZoneRight == 0 && !touchpadPressOnly
+	val isDefault get() = targets.isEmpty() && !swapSticks && !flipLeftY && !flipRightY && deadZoneLeft == 0 && deadZoneRight == 0 && !touchpadPressOnly && sensitivityLeft == 100 && sensitivityRight == 100
 
 	/** Whether the polled buttons (Mute, Edge extras) have to be read from the controller's HID report. */
 	val needsPolling get() = MapSource.entries.any { it.isPolled && target(it) != null }
@@ -101,8 +103,10 @@ class ControllerProfile(
 		flipRightY: Boolean = this.flipRightY,
 		deadZoneLeft: Int = this.deadZoneLeft,
 		deadZoneRight: Int = this.deadZoneRight,
-		touchpadPressOnly: Boolean = this.touchpadPressOnly) =
-		ControllerProfile(targets, swapSticks, flipLeftY, flipRightY, deadZoneLeft.coerceIn(0, MAX_DEAD_ZONE), deadZoneRight.coerceIn(0, MAX_DEAD_ZONE), touchpadPressOnly)
+		touchpadPressOnly: Boolean = this.touchpadPressOnly,
+		sensitivityLeft: Int = this.sensitivityLeft,
+		sensitivityRight: Int = this.sensitivityRight) =
+		ControllerProfile(targets, swapSticks, flipLeftY, flipRightY, deadZoneLeft.coerceIn(0, MAX_DEAD_ZONE), deadZoneRight.coerceIn(0, MAX_DEAD_ZONE), touchpadPressOnly, sensitivityLeft.coerceIn(50, 150), sensitivityRight.coerceIn(50, 150))
 
 	/**
 	 * [physical]: the merged state of the physical controller (key, motion and touchpad events). [polledBits]: the extra buttons read
@@ -144,6 +148,8 @@ class ControllerProfile(
 
 		var (lx, ly) = deadZone(physical.leftX.toInt(), physical.leftY.toInt(), deadZoneLeft)
 		var (rx, ry) = deadZone(physical.rightX.toInt(), physical.rightY.toInt(), deadZoneRight)
+		val left = applySensitivity(lx, ly, sensitivityLeft); lx = left.first; ly = left.second
+		val right = applySensitivity(rx, ry, sensitivityRight); rx = right.first; ry = right.second
 		if(flipLeftY) ly = flip(ly)
 		if(flipRightY) ry = flip(ry)
 		if(swapSticks)
@@ -172,6 +178,8 @@ class ControllerProfile(
 		if(deadZoneLeft != 0) parts += "@dzl=$deadZoneLeft"
 		if(deadZoneRight != 0) parts += "@dzr=$deadZoneRight"
 		if(touchpadPressOnly) parts += "@tp=1"
+		if(sensitivityLeft != 100) parts += "@sl=$sensitivityLeft"
+		if(sensitivityRight != 100) parts += "@sr=$sensitivityRight"
 		return parts.joinToString(";")
 	}
 
@@ -186,7 +194,7 @@ class ControllerProfile(
 		fun parse(text: String?): ControllerProfile
 		{
 			val targets = LinkedHashMap<MapSource, PsButton?>()
-			var swap = false; var flipL = false; var flipR = false; var dzl = 0; var dzr = 0; var tp = false
+			var swap = false; var flipL = false; var flipR = false; var dzl = 0; var dzr = 0; var tp = false; var sl = 100; var sr = 100
 			for(part in (text ?: "").split(';'))
 			{
 				val kv = part.split('=')
@@ -200,6 +208,8 @@ class ControllerProfile(
 					"@dzl" -> dzl = value.toIntOrNull() ?: 0
 					"@dzr" -> dzr = value.toIntOrNull() ?: 0
 					"@tp" -> tp = value == "1"
+					"@sl" -> sl = value.toIntOrNull() ?: 100
+					"@sr" -> sr = value.toIntOrNull() ?: 100
 					else ->
 					{
 						val source = MapSource.entries.firstOrNull { it.name == key } ?: continue
@@ -209,7 +219,7 @@ class ControllerProfile(
 					}
 				}
 			}
-			return ControllerProfile(targets, swap, flipL, flipR, dzl.coerceIn(0, MAX_DEAD_ZONE), dzr.coerceIn(0, MAX_DEAD_ZONE), tp)
+			return ControllerProfile(targets, swap, flipL, flipR, dzl.coerceIn(0, MAX_DEAD_ZONE), dzr.coerceIn(0, MAX_DEAD_ZONE), tp, sl.coerceIn(50, 150), sr.coerceIn(50, 150))
 		}
 
 		private const val STICK_MAX = 32767
@@ -227,6 +237,17 @@ class ControllerProfile(
 			return (x * scale).toInt().coerceIn(-STICK_MAX, STICK_MAX) to (y * scale).toInt().coerceIn(-STICK_MAX, STICK_MAX)
 		}
 
-		private fun flip(v: Int) = (-v).coerceIn(-STICK_MAX, STICK_MAX)
+		/** Adjust the center response while keeping full travel, direction and zero unchanged. */
+        fun applySensitivity(x: Int, y: Int, percent: Int): Pair<Int, Int> {
+            val gain = percent.coerceIn(50, 150) / 100.0
+            if (gain == 1.0 || (x == 0 && y == 0)) return x to y
+            val magnitude = sqrt(x.toDouble() * x + y.toDouble() * y) / STICK_MAX
+            if (magnitude >= 1.0) return x to y
+            val scale = 1.0 + (gain - 1.0) * (1.0 - magnitude)
+            return (x * scale).toInt().coerceIn(-STICK_MAX, STICK_MAX) to
+                (y * scale).toInt().coerceIn(-STICK_MAX, STICK_MAX)
+        }
+
+        private fun flip(v: Int) = (-v).coerceIn(-STICK_MAX, STICK_MAX)
 	}
 }

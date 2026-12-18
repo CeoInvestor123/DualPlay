@@ -318,26 +318,29 @@ fun MainScreen(
 	)
 	val pairedRemote = routeMatches.values.toSet()
     var recent by remember { mutableStateOf<List<RecentGame>>(emptyList()) }
+    var cachedHistory by remember { mutableStateOf(false) }
     LaunchedEffect(psnSignedIn, psnLoading) {
-        if (!psnSignedIn) recent = emptyList()
-        else if (!psnLoading) recent = withContext(Dispatchers.IO) {
-            runCatching { fetchRecent(context) }.getOrDefault(emptyList())
+        if (!psnSignedIn || psnLoading) { recent = emptyList(); cachedHistory = false }
+        else {
+            val result = withContext(Dispatchers.IO) { loadRecent(context) }
+            recent = result.first
+            cachedHistory = result.second
         }
     }
     val games = (recent + orderedHosts.mapNotNull { host ->
         (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName?.takeIf { it.isNotBlank() }?.let {
             RecentGame(it, "", host.isPS5, "")
         }
-    }).distinctBy { it.name.lowercase() }
+    }).distinctBy { it.name.lowercase() + ":" + it.ps5 }
     val localGames = orderedHosts.mapNotNull { host ->
         if (!host.isRegistered || host.status() != ConsoleStatus.READY) null else
             GameRoute("lan:" + host.registeredHost?.serverMac, host.name.orEmpty(), true, host.isPS5) { connect(host) }
     }
-    val gameRoutes = localGames + visibleRemote.mapIndexedNotNull { index, console ->
+    val gameRoutes = (localGames + visibleRemote.mapIndexedNotNull { index, console ->
         if (!console.remotePlayEnabled || console.synthetic || routeMatches.any { (h,r) ->
                 r == index && orderedHosts[h].isRegistered && orderedHosts[h].status() == ConsoleStatus.READY
             }) null else GameRoute("psn:" + console.duid, console.name, false, console.isPS5) { connectRemote(console) }
-    }
+    }).distinctBy { it.id }
 
 	AppScaffold(
 		title = stringResource(R.string.first_sin_home_title),
@@ -348,6 +351,12 @@ fun MainScreen(
 					stringResource(R.string.action_discover))
 			}
             if(activeTab == 0) {
+                if (dualSenseCard.connected) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        DrawableIcon(R.drawable.ic_gamepad, "Controller battery")
+                        Text(dualSenseCard.batteryPercent?.let { "$it%" } ?: "—")
+                    }
+                }
                 IconToggleButton(
                     checked = homeMusicEnabled,
                     onCheckedChange = { enabled ->
@@ -378,11 +387,10 @@ fun MainScreen(
         if(activeTab == 0) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())
         {
-			// Keep the live status card visible on phones; let it scroll in short landscape/TV windows.
-			val pinController = maxHeight >= 420.dp
+			// Battery is visible in the toolbar; full diagnostics remain available below the consoles.
 			val dashboardWidth = 760.dp
 			LazyColumn(
-				modifier = Modifier.align(Alignment.TopCenter).widthIn(max = dashboardWidth).fillMaxSize().padding(bottom = if(pinController) DualSenseCardHeight + 16.dp else 0.dp),
+				modifier = Modifier.align(Alignment.TopCenter).widthIn(max = dashboardWidth).fillMaxSize(),
 				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
 				verticalArrangement = Arrangement.spacedBy(12.dp)
 			) {
@@ -405,6 +413,40 @@ fun MainScreen(
 							onRegister = { fabExpanded = false; onRegister() })
 					}
 				}
+
+                if (gameRoutes.isNotEmpty()) item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (gameRoutes.any { it.local }) "Local available · Local first" else "Remote available · Local first",
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        gameRoutes.chunked(3).forEachIndexed { rowIndex, chunk ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                chunk.forEachIndexed { index, route ->
+                                    Card(Modifier.weight(1f)) {
+                                        Text("${rowIndex * 3 + index + 1}  " + route.name,
+                                            Modifier.padding(10.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+				if (games.isNotEmpty()) {
+                    item {
+                        Column(Modifier.padding(vertical = 4.dp)) {
+                            Text("Recently Played", style = MaterialTheme.typography.titleLarge)
+                            if (cachedHistory) Text("Saved history · refresh unavailable", style = MaterialTheme.typography.bodySmall)
+                            Text("Connect to console · open the game there", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    items((games.size + 1) / 2) { row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            androidx.compose.runtime.key(games[2 * row].key) { RecentTile(games[2 * row], gameRoutes, Modifier.weight(1f)) }
+                            val second = games.getOrNull(2 * row + 1)
+                            if (second != null) androidx.compose.runtime.key(second.key) { RecentTile(second, gameRoutes, Modifier.weight(1f)) }
+                            else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
 
 				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
 					PsnMessage(stringResource(R.string.main_empty_body))
@@ -437,30 +479,10 @@ fun MainScreen(
 				if(visibleRemote.isNotEmpty() && pairedRemote.size == visibleRemote.size) item {
 					PsnMessage(stringResource(R.string.first_sin_psn_combined))
 				}
-				if (games.isNotEmpty()) {
-                    item {
-                        Column(Modifier.padding(10.dp)) {
-                            Text("Recently Played", style = MaterialTheme.typography.titleLarge)
-                            Text("Connect to a console, then open the game there. Installation not checked.", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    items((games.size + 1) / 2) { row ->
-                        Row(Modifier.fillMaxWidth()) {
-                            RecentTile(games[2 * row], gameRoutes, Modifier.weight(1f))
-                            val second = games.getOrNull(2 * row + 1)
-                            if (second != null) RecentTile(second, gameRoutes, Modifier.weight(1f))
-                            else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-                if(!pinController) item {
+                item {
 					DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
 				}
 			}
-			if(pinController) DualSenseStatusCard(
-				state = dualSenseCard,
-				modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-					.widthIn(max = dashboardWidth).fillMaxWidth().height(DualSenseCardHeight))
         }
         } else {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),

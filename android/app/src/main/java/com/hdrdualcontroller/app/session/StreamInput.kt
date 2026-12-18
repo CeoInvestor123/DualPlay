@@ -38,7 +38,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private var thermalCheckedAt = -1000L
 	private var thermalStatus = 0
 	@Volatile private var effectiveProcessingHz = 500
-	val fasterDeliveryAllowed: Boolean get() = effectiveProcessingHz >= 500 && !recoveryConservative
+	val fasterDeliveryAllowed: Boolean get() = effectiveProcessingHz >= 500 && !recoveryProbe.analogConservative(android.os.SystemClock.elapsedRealtime())
 	private var lastMotionDevice = -1
 	private var lastMotionSampleMs = 0L
 	private var processingBackoffUntil = 0L
@@ -83,7 +83,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 
 	// Only actual incoming analog events schedule work. No busy loop or fabricated reports.
 	// Buttons, hats, releases and ownership changes remain synchronous.
-	private fun queueAnalog() {
+	private fun queueAnalog(allowInline: Boolean) {
 		if(!pipRouting.allowsGameplay || gameInputSuppressed || autoPaused) return
 		if(analogPending) {
 			// The pending task consumes the newest stick state. Measure from that event.
@@ -95,18 +95,27 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			thermalCheckedAt = now
 			thermalStatus = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
 		}
-		val requested = if(recoveryConservative) minOf(preferences.controllerProcessingHz.takeIf { it > 0 } ?: 250, 250) else preferences.controllerProcessingHz
+		val requested = if(recoveryProbe.analogConservative(android.os.SystemClock.elapsedRealtime())) minOf(preferences.controllerProcessingHz.takeIf { it > 0 } ?: 250, 250) else preferences.controllerProcessingHz
 		if (processingCostMs >= 1.0) processingBackoffUntil = now + 5000L
 		effectiveProcessingHz = ControllerProcessingPolicy.ceiling(requested, thermalStatus,
 			processingCostMs, now < processingBackoffUntil)
-		if(analogHandler == null) {
+		val delay = (lastAnalogAt + (1000L + effectiveProcessingHz - 1) / effectiveProcessingHz - now).coerceAtLeast(0L)
+        // A fresh real event that is already due does not need a Handler hop.
+        // Keep the same thermal/load ceiling and measure this as a real dispatch.
+        if (delay == 0L && allowInline) {
+            val start = android.os.SystemClock.elapsedRealtimeNanos()
+            lastAnalogAt = now
+            controllerStateUpdated()
+            processingCostMs = processingCostMs * 0.85 + (android.os.SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0 * 0.15
+            return
+        }
+        if(analogHandler == null) {
 			val worker = android.os.HandlerThread("FirstSinAnalogInput", android.os.Process.THREAD_PRIORITY_FOREGROUND).also { it.start() }
 			analogThread = worker
 			analogHandler = android.os.Handler(worker.looper)
 		}
 		analogQueuedNs = android.os.SystemClock.elapsedRealtimeNanos()
 		analogPending = true
-		val delay = (lastAnalogAt + 1000L / effectiveProcessingHz - now).coerceAtLeast(0L)
 		scheduledAtNs = analogQueuedNs
 		analogDelayMs = delay
 		val task = object : Runnable { override fun run() = runAnalog(this) }
@@ -717,7 +726,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(log)
 			touchLog("Button mapping: controller " + (device?.name ?: "none") + ", layout " + layout + ", " + profile.remappedCount + " remapped, " +
 			"swap sticks=" + profile.swapSticks + ", flip Y L/R=" + profile.flipLeftY + "/" + profile.flipRightY +
-			", dead zone L/R=" + profile.deadZoneLeft + "/" + profile.deadZoneRight + "%, touchpad press only=" + profile.touchpadPressOnly +
+			", dead zone L/R=" + profile.deadZoneLeft + "/" + profile.deadZoneRight + "%, sensitivity L/R=" + profile.sensitivityLeft + "/" + profile.sensitivityRight + "%, touchpad press only=" + profile.touchpadPressOnly +
 			(if(profile.remappedCount > 0) " [" + profile.serialize() + "]" else ""))
 	}
 
@@ -1285,7 +1294,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			lastMotionDevice = event.deviceId
 			lastMotionSampleMs = event.eventTime // first event after device/ownership change: current only
 		}
-		if (!gameInputSuppressed && !autoPaused && !recoveryConservative && !pipRouting.feedHid &&
+		if (!gameInputSuppressed && !autoPaused && !recoveryProbe.analogConservative(android.os.SystemClock.elapsedRealtime()) && !pipRouting.feedHid &&
 			!synchronized(watchdog) { watchdog.feeding }) {
 			for (i in ControllerProcessingPolicy.historyStart(event.historySize) until event.historySize) {
 				val stamp = event.getHistoricalEventTime(i)
@@ -1307,8 +1316,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		val wasMoving = hasMeaningfulAxes()
 		val oldL2 = motionControllerState.l2State
 		val oldR2 = motionControllerState.r2State
-		fun Float.signedAxis() = (this * Short.MAX_VALUE).toInt().toShort()
-		fun Float.unsignedAxis() = (this * UByte.MAX_VALUE.toFloat()).toUInt().toUByte()
+		fun Float.signedAxis() = (this.coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+		fun Float.unsignedAxis() = (this.coerceIn(0f, 1f) * UByte.MAX_VALUE.toFloat()).toInt().toUByte()
 		motionControllerState.leftX = axis(MotionEvent.AXIS_X).signedAxis()
 		motionControllerState.leftY = axis(MotionEvent.AXIS_Y).signedAxis()
 		motionControllerState.rightX = axis(MotionEvent.AXIS_Z).signedAxis()
@@ -1342,7 +1351,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(hatBefore != dpadButtons || moving != wasMoving || (oldL2 == 0.toUByte()) != (motionControllerState.l2State == 0.toUByte()) || (oldR2 == 0.toUByte()) != (motionControllerState.r2State == 0.toUByte())) {
 			cancelAnalog()
 			controllerStateUpdated()
-		} else queueAnalog()
+		} else queueAnalog(history < 0)
 	}
 
 	private fun hasMeaningfulAxes(): Boolean = motionControllerState.l2State.toInt() > 8 ||
