@@ -7,7 +7,7 @@ static inline double audio_latency_target_after_underflow(double target)
 }
 static inline double audio_latency_target_after_stability(double target)
 {
-    return target > 40.0 ? target - 5.0 : 35.0;
+    return target >= 60.0 ? target - 10.0 : (target > 40.0 ? target - 5.0 : 35.0);
 }
 // Stable low-latency playback can drain smaller persistent excesses.
 static inline double audio_latency_margin(double target)
@@ -48,5 +48,7 @@ static inline double audio_latency_playback_step(bool catching_up, double buffer
 {
     if(!catching_up || buffered <= target + callback_ms) return 1.0;
     if(buffered <= target + 14.0) return 1.01;
-    return buffered > target + 25.0 ? 1.04 : 1.02;
+    // Avoid jumping straight from two to four percent for modest excess.
+    if(buffered <= target + 20.0) return 1.02;
+    return buffered > target + 32.0 ? 1.04 : 1.03;
 }

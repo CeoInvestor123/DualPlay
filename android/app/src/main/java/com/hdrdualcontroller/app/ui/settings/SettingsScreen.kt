@@ -398,7 +398,23 @@ fun SettingsScreen(
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_low_latency_title, R.string.preferences_low_latency_summary, lowLatency) {
 				lowLatency = it; prefs.lowLatency = it
 			}
-			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_keep_background_title, R.string.preferences_keep_background_summary, keepBackground) {
+			if (lowLatency) {
+                val timing = remember { context.getSharedPreferences("streamTools", 0) }
+                var chosen by remember { mutableStateOf(timing.getInt("pacing", 0).coerceIn(0, 2)) }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Text("Frame pacing · Next session", style = MaterialTheme.typography.titleMedium)
+                    listOf("Balanced", "Ultra Low", "Competition").forEachIndexed { index, label ->
+                        FilterChip(selected = chosen == index, onClick = {
+                            chosen = index
+                            timing.edit().putInt("pacing", index).apply()
+                        }, label = { Text(label) })
+                    }
+                    Text(listOf("Smooth bursts with up to 6 ms of scheduling.",
+                        "Limit burst smoothing to 2 ms.",
+                        "Release frames immediately. Motion may look less even.")[chosen])
+                }
+            }
+            SwitchItem(R.drawable.ic_discover_on, R.string.preferences_keep_background_title, R.string.preferences_keep_background_summary, keepBackground) {
 				keepBackground = it; prefs.keepBackground = it
 			}
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_pip_title, R.string.preferences_pip_summary, pipMode) {
@@ -663,4 +679,3 @@ private fun HomeUploadDialog(current: String, onDismiss: () -> Unit, onSave: (St
 		confirmButton = { TextButton(enabled = valid, onClick = { onSave(text.trim()) }) { Text(if(text.isBlank()) "Use Auto" else stringResource(R.string.preferences_home_upload_save)) } },
 		dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.preferences_home_upload_cancel)) } })
 }
-

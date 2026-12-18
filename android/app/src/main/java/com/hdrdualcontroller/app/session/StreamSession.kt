@@ -86,9 +86,12 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var decoderSurface: Surface? = null
 	private var scaler: FsrOutput? = null
 	private var outputGeneration = 0L
+    private var waitingForLargerOutput = false
+    private external fun setPacingMode(mode: Int)
 
-	private fun routeWindow(window: Surface, w: Int, h: Int) {
-		val token = ++outputGeneration
+	private fun routeWindow(window: Surface, w: Int, h: Int, retry: Boolean = false) {
+		waitingForLargerOutput = false
+        val token = ++outputGeneration
 		val old = scaler
 		scaler = null
 		decoderSurface = null
@@ -111,13 +114,17 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		val x = profile.width.toInt()
 		val y = profile.height.toInt()
 		if (profile.codec.toString().contains("HDR", true) || x <= 0 || y <= 0 || w < x || h < y) {
-			backgroundLog("FSR direct fallback: codec=${profile.codec} input=${x}x$y output=${w}x$h")
+			waitingForLargerOutput = x > 0 && y > 0 && !profile.codec.toString().contains("HDR", true) && (w < x || h < y)
+            backgroundLog("FSR direct fallback: codec=${profile.codec} input=${x}x$y output=${w}x$h")
 			attach(window)
 			return
 		}
 		backgroundLog("FSR requested input=${x}x$y output=${w}x$h sharpening=" + prefs.getInt("sharp", 40).coerceIn(0,100))
         scaler = FsrOutput(context, window, x, y, profile.maxFPS.toInt().coerceIn(1, 120),
-			prefs.getInt("sharp", 40).coerceIn(0, 100), ::backgroundLog, ::attach) { reason ->
+			prefs.getInt("sharp", 40).coerceIn(0, 100), ::backgroundLog, { ready ->
+                attach(ready)
+                if (retry && current()) requestKeyframes("FSR resize ready")
+            }) { reason ->
 			if (token == outputGeneration) {
 				backgroundLog("FSR direct fallback: " + reason)
 				if (decoderSurface != null) session?.setSurface(null)
@@ -355,6 +362,10 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		connectLogged = false
 		PsnHolepunch.setFastConnect(Preferences(context).fastConnect)
 		PsnHolepunch.setLowLatency(Preferences(context).lowLatency)
+        val pacing = context.getSharedPreferences("streamTools", 0).getInt("pacing", 0).coerceIn(0, 2)
+        setPacingMode(pacing)
+        backgroundLog("Frame pacing: " + listOf("Balanced", "Ultra Low", "Competition")[pacing] +
+            ", low latency enabled=" + Preferences(context).lowLatency)
 		PsnHolepunch.setAudioMuted(false) // NIXANI v37: a new session never starts muted by an old auto-pause
 		// NIXANI: UPnP policy for this network (mobile data / known-absent -> skip, known router -> full wait, else short wait)
 		upnpNetwork = null
@@ -692,7 +703,14 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				surfaceHeight = height
 				this@StreamSession.surface = surface
 				activeSurfaceAttachment = attachment
-				if(!sameSurface) routeWindow(surface, width, height) else scaler?.resize(width, height)
+				val profile = connectInfo.videoProfile
+                if (!sameSurface) routeWindow(surface, width, height)
+                else if (waitingForLargerOutput && width >= profile.width.toInt() && height >= profile.height.toInt()) {
+                    // EGL needs exclusive ownership of the window. Only retry size failures.
+                    backgroundLog("FSR: retry after eligible resize ${width}x$height")
+                    if (decoderSurface != null) session?.setSurface(null)
+                    routeWindow(surface, width, height, retry = true)
+                } else scaler?.resize(width, height)
 				if(surfaceLost)
 				{
 					surfaceLost = false

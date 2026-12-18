@@ -1,13 +1,24 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-// Spread bunched 60 fps outputs without blocking dequeue or building a backlog.
-static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint32_t fps)
+// Release on time after a stall. Only delay early frames, never accumulate
+// an unbounded display queue. Mode 0 balanced, 1 ultra low, 2 competition.
+static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint64_t last_release,
+                                        uint32_t fps, unsigned mode)
 {
-    if(!previous || fps < 50 || fps > 120) return now;
-    const uint64_t earliest = previous + 825000u / fps;
+    if(!previous || !last_release || fps < 50 || fps > 120 || mode >= 2 || now < last_release)
+        return now;
+    const uint64_t interval = 1000000u / fps;
+    const uint64_t gap = now - last_release;
+    if(gap >= interval || previous > now + 6000) return now;
+    const uint64_t spacing = (mode == 1 ? 650000u : 750000u) / fps;
+    const uint64_t earliest = previous + spacing;
     if(earliest <= now) return now;
-    return earliest - now > 6000 ? now + 6000 : earliest;
+    const uint64_t cap = mode == 1 ? 2000u : 6000u;
+    // A second early frame should not extend a previously scheduled delay indefinitely.
+    const uint64_t slack = (interval - gap) / 2;
+    const uint64_t delay = slack < cap ? slack : cap;
+    return earliest - now > delay ? now + delay : earliest;
 }
 
 static inline bool video_pacing_old(uint64_t age_us, uint32_t fps)

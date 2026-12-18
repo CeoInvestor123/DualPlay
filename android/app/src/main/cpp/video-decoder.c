@@ -17,7 +17,18 @@
 #include <chiaki/time.h>
 
 static bool nixani_low_latency = true;
+#ifdef __ANDROID__
+static unsigned pacing_mode = 0;
 
+JNIEXPORT void JNICALL Java_com_hdrdualcontroller_app_session_StreamSession_setPacingMode(
+        JNIEnv *env, jobject self, jint mode)
+{
+    (void)env;
+    (void)self;
+    __atomic_store_n(&pacing_mode, mode >= 0 && mode <= 2 ? (unsigned)mode : 0u, __ATOMIC_RELAXED);
+}
+
+#endif
 void android_chiaki_set_low_latency(bool enabled)
 {
 	__atomic_store_n(&nixani_low_latency, enabled, __ATOMIC_RELAXED);
@@ -512,7 +523,8 @@ static void release_picture(AndroidChiakiVideoDecoder *decoder, AMediaCodec *cod
 	media_status_t released;
 #ifdef __ANDROID__
 	uint64_t present = request_render && android_chiaki_low_latency()
-		? video_present_us(now, decoder->last_present_us, decoder->target_fps) : now;
+		? video_present_us(now, decoder->last_present_us, decoder->last_release_us,
+            decoder->target_fps, __atomic_load_n(&pacing_mode, __ATOMIC_RELAXED)) : now;
 	if(request_render && present > now)
 		released = AMediaCodec_releaseOutputBufferAtTime(codec, (size_t)status, (int64_t)present * 1000);
 	else

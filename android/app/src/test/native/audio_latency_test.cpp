@@ -30,6 +30,9 @@ int main()
     assert(audio_latency_high_water(80) == 150);
     assert(audio_latency_keep_after_trim(35) == 65);
     assert(audio_latency_keep_after_trim(80) == 90);
+    assert(audio_latency_target_after_stability(80) == 70);
+    assert(audio_latency_target_after_stability(55) == 50);
+    assert(audio_latency_playback_step(true, 60, 35, 5) == 1.03);
     double target = 35;
     for (int i = 0; i < 10; ++i) target = audio_latency_target_after_underflow(target);
     assert(target == 80);

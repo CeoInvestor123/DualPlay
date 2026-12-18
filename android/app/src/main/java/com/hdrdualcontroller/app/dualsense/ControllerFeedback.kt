@@ -449,6 +449,8 @@ class ControllerFeedback(
         } catch (_: java.util.concurrent.RejectedExecutionException) {}
     }
 
+    // Deadline belongs to the single output executor. Never sleep under the HID gate.
+    private var nextOutputMs = 0L
     private fun submit(delayMs: Long = 0L)
     {
         if (closed || !drainScheduled.compareAndSet(false, true)) return
@@ -456,13 +458,20 @@ class ControllerFeedback(
             executor.schedule({
                 // Leave the latest rumble in the single pending slot while HID is busy.
                 // Never queue a trail of old motor states or discard the stop report.
+                val waitMs = nextOutputMs - android.os.SystemClock.elapsedRealtime()
+                if (waitMs > 0L) {
+                    drainScheduled.set(false)
+                    if (!closed && pending.get() != null) submit(waitMs)
+                    return@schedule
+                }
                 val gated = route == Route.BLUETOOTH && effectsEnabled
                 val acquired = !gated || HidTransportGate.tryOutput()
                 try { if (!closed && acquired) drain() }
                 finally {
                     if (gated && acquired) HidTransportGate.end()
+                    if (acquired) nextOutputMs = android.os.SystemClock.elapsedRealtime() + MIN_INTERVAL_MS
                     drainScheduled.set(false)
-                    if (!closed && pending.get() != null) submit(if (acquired) 0L else 4L)
+                    if (!closed && pending.get() != null) submit(if (acquired) MIN_INTERVAL_MS else if (pending.get()?.triggers != null) 2L else 4L)
                 }
             }, delayMs, TimeUnit.MILLISECONDS)
         } catch (_: Exception) { drainScheduled.set(false) }
@@ -627,8 +636,7 @@ class ControllerFeedback(
             }
             Route.NONE -> dropTrigger(change)
         }
-        // New events overwrite pending while we sleep: only the latest state is sent.
-        try { Thread.sleep(MIN_INTERVAL_MS) } catch (_: InterruptedException) {}
+
     }
 
     /** Scales the force of the game's effect by the strength setting and the PS5's trigger intensity; logs the first few. */
