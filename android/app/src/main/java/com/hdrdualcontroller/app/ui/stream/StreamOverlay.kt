@@ -110,7 +110,9 @@ import com.hdrdualcontroller.app.session.StreamStateQuit
 import com.hdrdualcontroller.app.stream.MetricHealth
 import com.hdrdualcontroller.app.ui.color
 import com.hdrdualcontroller.app.stream.StreamErrorKind
+import com.hdrdualcontroller.app.stream.StreamToolOrder
 import com.hdrdualcontroller.app.stream.TransformMode
+import com.hdrdualcontroller.app.ui.dpadTarget
 
 /** Estado y acciones del panel de opciones del stream; la actividad lo posee y lo conecta con la sesión. */
 class StreamOptions(
@@ -152,8 +154,8 @@ fun StreamOverlay(
 		// long-press = next corner); everything around it still reaches the on-screen controls.
 		if(status != null && status.visible && state is StreamStateConnected)
 			StreamStatusPanel(
-				lines = if(status.size == 0) (status.compactLines + status.lines).distinct() else status.lines,
-				size = status.size,
+				lines = if(status.mini) status.miniLines else if(status.size == 0) (status.compactLines + status.lines).distinct() else status.lines,
+				size = if(status.mini) 0 else status.size,
                 ratings = status.ratings,
                 controllerStatus = controllerStatus,
 				onTap = status.onCycleSize,
@@ -361,11 +363,9 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		Text("${options.controlsOpacityPercent}%", style = MaterialTheme.typography.labelLarge)
 	}
 	val prefs = LocalContext.current.getSharedPreferences("streamTools", 0)
-    val defaults = listOf("status","mapping","break","lightbar","pip")
+    val defaults = StreamToolOrder.current
     var order by remember {
-        mutableStateOf(prefs.getString("order", null)?.split(",")?.takeIf {
-            it.size == defaults.size && it.toSet() == defaults.toSet()
-        } ?: defaults)
+        mutableStateOf(StreamToolOrder.resolve(prefs.getString("order", null)?.split(",")?.filter { it.isNotBlank() }))
     }
     var showBreak by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(prefs.getBoolean("breaks", false)) }
@@ -402,7 +402,7 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
     }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         order.forEach { id -> key(id) {
             DisposableEffect(id) { onDispose { boxes.remove(id) } }
-            val toolMod = Modifier.heightIn(min = 48.dp).onPlaced { boxes[id] = it.boundsInParent() }
+            val toolMod = Modifier.heightIn(min = 48.dp).dpadTarget().onPlaced { boxes[id] = it.boundsInParent() }
                 .alpha(if (moving == id) 0.55f else 1f)
             when(id) {
                 "break" -> FilterChip(selected = showBreak, onClick = { showBreak = !showBreak },
@@ -412,6 +412,12 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 					selected = status.visible,
 					onClick = status.onToggle,
 					label = { Text(stringResource(R.string.stream_status_toggle).uppercase()) },
+					modifier = toolMod) }
+                "mini" -> { if(status != null)
+				FilterChip(
+					selected = status.mini,
+					onClick = status.onMini,
+					label = { Text(stringResource(R.string.stream_status_mini).uppercase()) },
 					modifier = toolMod) }
                 "mapping" -> { if(mapping != null)
 				FilterChip(
@@ -451,7 +457,7 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		onValueChange = { options.onControlsOpacity(it.toInt()) },
 		valueRange = 20f..100f)
 
-	OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+	OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
 		Text(stringResource(R.string.stream_end_session))
 	}
 }
@@ -478,7 +484,7 @@ private fun DisplayModeChip(mode: TransformMode, label: Int, options: StreamOpti
 		selected = options.displayMode == mode,
 		onClick = { options.onDisplayMode(mode) },
 		label = { Text(stringResource(label)) },
-		modifier = Modifier.heightIn(min = 48.dp))
+		modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
 }
 
 @Composable
@@ -598,9 +604,12 @@ class StreamStatusInfo(
 	val visible: Boolean,
 	val lines: List<String>,
 	val compactLines: List<String>,
+	val miniLines: List<String> = emptyList(),
+	val mini: Boolean = false,
 	val size: Int,
 	val corner: Int,
 	val onToggle: () -> Unit,
+	val onMini: () -> Unit = {},
 	val onCycleSize: () -> Unit,
 	val onMoveCorner: () -> Unit,
     val ratings: Map<String, MetricHealth> = emptyMap(),

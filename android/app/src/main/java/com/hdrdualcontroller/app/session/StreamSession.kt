@@ -647,7 +647,56 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var surfaceHeight = 0
 	private var surfaceAttachment = 0
 	private var activeSurfaceAttachment = 0
+	private var pictureRecoveryArmed = false
 	private val idrHandler = Handler(Looper.getMainLooper())
+
+	/** The activity left the screen without PiP. The next real surface must rebuild the decoder. */
+	fun armPictureRecovery() { pictureRecoveryArmed = true }
+
+	/**
+	 * Puts the existing session's decoder back on [surface] and asks for a keyframe.
+	 * The Remote Play connection is not restarted. Returns false while the surface is not ready.
+	 */
+	fun recoverPicture(surface: Surface?, width: Int, height: Int, reason: String): Boolean
+	{
+		val stateNow = _state.value
+		val sessionLive = session != null && stateNow !is StreamStateQuit && stateNow !is StreamStateCreateError &&
+			stateNow !is StreamStatePsnError && stateNow !== StreamStateIdle
+		val valid = surface?.takeIf { it.isValid }
+		when(com.hdrdualcontroller.app.stream.StreamResumePolicy.picture(
+			sessionLive, valid != null, width, height, surfaceLost, decoderSurface != null,
+			pictureRecoveryArmed, valid != null && this.surface === valid))
+		{
+			com.hdrdualcontroller.app.stream.StreamResumePolicy.Picture.WAIT ->
+			{
+				if(sessionLive)
+				{
+					pictureRecoveryArmed = true
+					backgroundLog("picture recovery waiting for a surface (" + reason + ")")
+				}
+				return false
+			}
+			com.hdrdualcontroller.app.stream.StreamResumePolicy.Picture.KEYFRAME ->
+			{
+				pictureRecoveryArmed = false
+				requestKeyframes(reason)
+				backgroundLog("picture recovery keyframe only (" + reason + ")")
+				return true
+			}
+			com.hdrdualcontroller.app.stream.StreamResumePolicy.Picture.REATTACH ->
+			{
+				pictureRecoveryArmed = false
+				session?.setSurface(null)
+				decoderSurface = null
+				this.surface = null
+				surfaceLost = true
+				backgroundLog("picture recovery reattaching decoder (" + reason + ")")
+				val target = valid ?: return false
+				applyOutputSurface(target, width, height, surfaceAttachment)
+				return true
+			}
+		}
+	}
 
 	/** Asks the console for a keyframe, now and twice more shortly after (the first request can arrive before the new decoder is ready). */
 	private fun requestKeyframes(why: String)
@@ -667,6 +716,53 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		idrHandler.postDelayed({ send(3) }, 1200)
 	}
 
+	private fun applyOutputSurface(surface: Surface, width: Int, height: Int, attachment: Int = activeSurfaceAttachment)
+	{
+		// During PIN entry, ignore repeated callbacks for the same live surface.
+		if(state.value is StreamStateLoginPinRequest && !surfaceLost && this.surface === surface && surface.isValid)
+			return
+		val sameSurface = this.surface === surface && !surfaceLost
+		if(!surface.isValid) {
+			backgroundLog("surface change ignored: output surface is invalid")
+			return
+		}
+		// A PiP resize can emit several callbacks on the same Surface. Do not
+		// trigger another display mode vote unless the surface/profile changed.
+		val hint = displayRefreshHint
+		val rate = hint ?: connectInfo.videoProfile.maxFPS.toFloat()
+		val mode = if(hint != null) Surface.CHANGE_FRAME_RATE_ALWAYS else Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+		if(!sameSurface || rate != lastSurfaceVoteRate || mode != lastSurfaceVoteMode) {
+			if(runCatching { surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, mode) }.isSuccess) {
+				lastSurfaceVoteRate = rate
+				lastSurfaceVoteMode = mode
+			}
+		}
+		displayRefreshSurface = if(hint != null) surface else null
+		if(sameSurface && (width != surfaceWidth || height != surfaceHeight))
+			backgroundLog("surface resized to " + width + "x" + height + "; existing decoder retained")
+		surfaceWidth = width
+		surfaceHeight = height
+		this.surface = surface
+		if(attachment != 0) activeSurfaceAttachment = attachment
+		val profile = connectInfo.videoProfile
+		if (!sameSurface) routeWindow(surface, width, height)
+		else if (waitingForLargerOutput && width >= profile.width.toInt() && height >= profile.height.toInt()) {
+			// EGL needs exclusive ownership of the window. Only retry size failures.
+			backgroundLog("FSR: retry after eligible resize ${width}x$height")
+			if (decoderSurface != null) session?.setSurface(null)
+			routeWindow(surface, width, height, retry = true)
+		} else scaler?.resize(width, height)
+		if(surfaceLost)
+		{
+			surfaceLost = false
+			val gap = if(surfaceLostAtMs > 0L) android.os.SystemClock.elapsedRealtime() - surfaceLostAtMs else 0L
+			surfaceLostAtMs = 0L
+			backgroundLog("surface reattached (" + width + "x" + height + "), no-surface interval " + gap +
+				" ms; decoder restarted without reconnecting")
+			requestKeyframes("picture recovery after the surface came back")
+		}
+	}
+
 	fun attachToSurfaceView(surfaceView: SurfaceView)
 	{
 		val attachment = ++surfaceAttachment
@@ -676,50 +772,19 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int)
 			{
 				if(attachment != surfaceAttachment) return
-				val surface = holder.surface
-				// During PIN entry, ignore repeated callbacks for the same live surface.
-				if(state.value is StreamStateLoginPinRequest && !surfaceLost && this@StreamSession.surface === surface && surface.isValid)
-					return
-				val sameSurface = this@StreamSession.surface === surface && !surfaceLost
-				if(!surface.isValid) {
-					backgroundLog("surface change ignored: output surface is invalid")
-					return
-				}
-				// A PiP resize can emit several callbacks on the same Surface. Do not
-				// trigger another display mode vote unless the surface/profile changed.
-				val hint = displayRefreshHint
-				val rate = hint ?: connectInfo.videoProfile.maxFPS.toFloat()
-				val mode = if(hint != null) Surface.CHANGE_FRAME_RATE_ALWAYS else Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
-				if(!sameSurface || rate != lastSurfaceVoteRate || mode != lastSurfaceVoteMode) {
-					if(runCatching { surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, mode) }.isSuccess) {
-						lastSurfaceVoteRate = rate
-						lastSurfaceVoteMode = mode
+				if(pictureRecoveryArmed && holder.surface?.isValid == true)
+				{
+					// Home destroyed or froze the output. Rebuild even if Android reused the Surface object.
+					pictureRecoveryArmed = false
+					surfaceLost = true
+					if(this@StreamSession.surface === holder.surface) this@StreamSession.surface = null
+					if(decoderSurface != null)
+					{
+						session?.setSurface(null)
+						decoderSurface = null
 					}
 				}
-				displayRefreshSurface = if(hint != null) surface else null
-				if(sameSurface && (width != surfaceWidth || height != surfaceHeight))
-					backgroundLog("surface resized to " + width + "x" + height + "; existing decoder retained")
-				surfaceWidth = width
-				surfaceHeight = height
-				this@StreamSession.surface = surface
-				activeSurfaceAttachment = attachment
-				val profile = connectInfo.videoProfile
-                if (!sameSurface) routeWindow(surface, width, height)
-                else if (waitingForLargerOutput && width >= profile.width.toInt() && height >= profile.height.toInt()) {
-                    // EGL needs exclusive ownership of the window. Only retry size failures.
-                    backgroundLog("FSR: retry after eligible resize ${width}x$height")
-                    if (decoderSurface != null) session?.setSurface(null)
-                    routeWindow(surface, width, height, retry = true)
-                } else scaler?.resize(width, height)
-				if(surfaceLost)
-				{
-					surfaceLost = false
-					val gap = if(surfaceLostAtMs > 0L) android.os.SystemClock.elapsedRealtime() - surfaceLostAtMs else 0L
-					surfaceLostAtMs = 0L
-					backgroundLog("surface reattached (" + width + "x" + height + "), no-surface interval " + gap +
-						" ms; decoder restarted without reconnecting")
-					requestKeyframes("picture recovery after the surface came back")
-				}
+				applyOutputSurface(holder.surface, width, height, attachment)
 			}
 
 			override fun surfaceDestroyed(holder: SurfaceHolder)

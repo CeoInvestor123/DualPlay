@@ -28,6 +28,7 @@ import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.ui.onboarding.OnboardingScreen
+import com.hdrdualcontroller.app.ui.TvFocusRestore
 
 private object Routes
 {
@@ -133,7 +134,10 @@ fun AppNavHost()
 		composable(Routes.PSN_LOGIN) {
 			PsnLoginScreen(
 				onBack = { navController.popBackStack() },
-				onLoggedIn = { navController.popBackStack() })
+				onLoggedIn = {
+					TvFocusRestore.mark()
+					navController.popBackStack()
+				})
 		}
 
 		composable(

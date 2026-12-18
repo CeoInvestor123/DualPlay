@@ -14,6 +14,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.hdrdualcontroller.app.R
@@ -28,13 +33,22 @@ fun AppScaffold(
 	content: @Composable (PaddingValues) -> Unit
 )
 {
+	val backFocus = remember { FocusRequester() }
+	val tv = rememberTelevision()
+	LaunchedEffect(tv, onBack) {
+		if(tv && onBack != null && TvFocusRestore.consume())
+		{
+			kotlinx.coroutines.delay(50)
+			runCatching { backFocus.requestFocus() }
+		}
+	}
 	Scaffold(
 		topBar = {
 			TopAppBar(
 				title = { Text(title) },
 				navigationIcon = {
 					if(onBack != null)
-						IconButton(onClick = onBack) {
+						IconButton(onClick = onBack, modifier = Modifier.focusRequester(backFocus).dpadTarget()) {
 							Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
 						}
 				},
