@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="psn_login_embedded">Built-in PlayStation sign-in</string>
+    <string name="psn_login_resetting">Starting a fresh sign-in session…</string>
+    <string name="psn_login_web_error">Sony sign-in page could not load: %s</string>
+    <string name="psn_login_web_help">Try a fresh sign-in session. If the problem persists, update Android System WebView and check PlayStation service status.</string>
+    <string name="psn_login_web_network">Network error %1$d</string>
+    <string name="psn_login_web_http">Server response HTTP %1$d</string>
+    <string name="psn_login_web_tls">Secure connection could not be verified. Check the device date and time and system updates.</string>
+    <string name="psn_login_web_renderer">The embedded browser stopped. Please try again.</string>
+    <string name="psn_login_browser_unavailable">No compatible browser could be opened. Return to built-in sign-in.</string>
+    <string name="psn_login_redirect_private">The redirect URL contains a private one-time sign-in code. Only paste it into this First Sin screen.</string>
+</resources>

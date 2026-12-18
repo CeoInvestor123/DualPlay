@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="psn_login_embedded">Inicio de sesión de PlayStation integrado</string>
+    <string name="psn_login_resetting">Iniciando una nueva sesión…</string>
+    <string name="psn_login_web_error">No se pudo cargar la página de Sony: %s</string>
+    <string name="psn_login_web_help">Intenta una nueva sesión. Si el problema persiste, actualiza Android System WebView y comprueba el estado de PlayStation.</string>
+    <string name="psn_login_web_network">Error de red %1$d</string>
+    <string name="psn_login_web_http">Respuesta del servidor HTTP %1$d</string>
+    <string name="psn_login_web_tls">No se pudo verificar la conexión segura. Comprueba la fecha, la hora y las actualizaciones del dispositivo.</string>
+    <string name="psn_login_web_renderer">El navegador integrado se detuvo. Inténtalo de nuevo.</string>
+    <string name="psn_login_browser_unavailable">No se pudo abrir un navegador compatible. Vuelve al inicio integrado.</string>
+    <string name="psn_login_redirect_private">La URL contiene un código privado de un solo uso. Pégala únicamente en esta pantalla de First Sin.</string>
+</resources>
