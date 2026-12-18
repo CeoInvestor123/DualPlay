@@ -193,7 +193,11 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 		val p = proxy ?: return null
 		val method = getReportMethod ?: return null
 		val pend = Pending(device, reportId, CountDownLatch(1), AtomicReference(null))
-		if(!pending.compareAndSet(null, pend)) return null
+		if(!HidTransportGate.beginRead()) return null
+		if(!pending.compareAndSet(null, pend)) {
+			HidTransportGate.end()
+			return null
+		}
 		try
 		{
 			val types = method.parameterTypes
@@ -222,6 +226,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 		finally
 		{
 			pending.compareAndSet(pend, null)
+			HidTransportGate.end()
 		}
 	}
 

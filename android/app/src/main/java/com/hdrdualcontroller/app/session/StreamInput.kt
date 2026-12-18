@@ -34,7 +34,13 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private var processingCostMs = 0.0
 	private var thermalCheckedAt = -1000L
 	private var thermalStatus = 0
-	private var effectiveProcessingHz = 250
+	@Volatile private var effectiveProcessingHz = 500
+	val fasterDeliveryAllowed: Boolean get() = effectiveProcessingHz >= 500 && !recoveryConservative
+	private var lastMotionDevice = -1
+	private var lastMotionSampleMs = 0L
+	private var processingBackoffUntil = 0L
+	@Volatile private var historicalSamples = 0
+	private var diagHistorical = 0
 	private var analogTask: Runnable? = null
 	private val recoveryProbe = ControllerRecoveryProbe()
 	val recoveryConservative: Boolean get() = recoveryProbe.conservative
@@ -66,6 +72,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				lastAnalogAt = android.os.SystemClock.uptimeMillis()
 				com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observeFrom(analogQueuedNs) { controllerStateUpdated() }
 				processingCostMs = processingCostMs * 0.85 + (android.os.SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0 * 0.15
+				if (start - analogQueuedNs > 8_000_000L) processingBackoffUntil = lastAnalogAt + 5000L
 			}
 		}
 	}
@@ -81,11 +88,9 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			thermalStatus = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
 		}
 		val requested = if(recoveryConservative) minOf(preferences.controllerProcessingHz.takeIf { it > 0 } ?: 250, 250) else preferences.controllerProcessingHz
-		effectiveProcessingHz = when {
-			thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE || processingCostMs >= 3.0 -> 125
-			thermalStatus >= android.os.PowerManager.THERMAL_STATUS_MODERATE || processingCostMs >= 1.0 -> minOf(if(requested == 0) 250 else requested, 250)
-			else -> if(requested == 0) 500 else requested
-		}
+		if (processingCostMs >= 1.0) processingBackoffUntil = now + 5000L
+		effectiveProcessingHz = ControllerProcessingPolicy.ceiling(requested, thermalStatus,
+			processingCostMs, now < processingBackoffUntil)
 		if(analogHandler == null) {
 			val worker = android.os.HandlerThread("FirstSinAnalogInput", android.os.Process.THREAD_PRIORITY_FOREGROUND).also { it.start() }
 			analogThread = worker
@@ -602,6 +607,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	@Synchronized
 	fun releaseAll(reason: String)
 	{
+		lastMotionDevice = -1
 		val held = InputMerge.newlyPressed(ControllerState(), controllerState)
 		touchSources.reset()
 		keyControllerState.buttons = 0U
@@ -953,6 +959,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	{
 		if(on == autoPaused)
 			return
+		lastMotionDevice = -1
 		cancelAnalog()
 		if(on)
 		{
@@ -1004,6 +1011,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	{
 		if(on == gameInputSuppressed)
 			return
+		lastMotionDevice = -1
 		cancelAnalog()
 		if(on)
 		{
@@ -1056,13 +1064,13 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			return
 		val noJoystick = k > diagKeys && m == diagMotion && !gameInputSuppressed
 		touchLog("DualSense: input [5 s] joystick events=" + (m - diagMotion) + ", key events=" + (k - diagKeys) + ", input candidates=" + (s - diagSent) +
-			", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
+			", historical samples processed=" + (historicalSamples - diagHistorical) + ", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
 			rawPhysical().l2State + "/" + rawPhysical().r2State + " buttons=0x" + Integer.toHexString(rawPhysical().buttons.toInt()) +
 			" polled=0x" + Integer.toHexString(polledBits) + " | ownership=" + inputRoute() + ", routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +
 			", HID bridge=" + pipRouting.feedHid + ", HID report cached=" + (hidLatest != null) + ", HID report age ms=" +
-				(if(lastHidSnapshotAt == 0L) "unavailable" else (android.os.SystemClock.elapsedRealtime() - lastHidSnapshotAt).toString()) + ", analog processing ceiling Hz=" + effectiveProcessingHz + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
+				(if(lastHidSnapshotAt == 0L) "unavailable" else (android.os.SystemClock.elapsedRealtime() - lastHidSnapshotAt).toString()) + ", configured processing Hz=" + preferences.controllerProcessingHz + ", analog processing ceiling Hz=" + effectiveProcessingHz + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
 			(if(synchronized(watchdog) { watchdog.feeding }) " (HID watchdog: game fed from the HID report, events lost)" else ""))
-		diagMotion = m; diagKeys = k; diagSent = s; diagSuppressed = sup
+		diagMotion = m; diagKeys = k; diagSent = s; diagSuppressed = sup; diagHistorical = historicalSamples
 	}
 
 	@Synchronized
@@ -1256,23 +1264,48 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(event.source and InputDevice.SOURCE_CLASS_JOYSTICK != InputDevice.SOURCE_CLASS_JOYSTICK || event.actionMasked != MotionEvent.ACTION_MOVE)
 			return false
 		motionEvents++
+		noteController(event.device, event.source)
+		// Consume only recent real samples, keeping the current sample last.
+		// Never replay history into a paused or recovering route.
+		if (lastMotionDevice != event.deviceId) {
+			lastMotionDevice = event.deviceId
+			lastMotionSampleMs = event.eventTime // first event after device/ownership change: current only
+		}
+		if (!gameInputSuppressed && !autoPaused && !recoveryConservative && !pipRouting.feedHid &&
+			!synchronized(watchdog) { watchdog.feeding }) {
+			for (i in ControllerProcessingPolicy.historyStart(event.historySize) until event.historySize) {
+				val stamp = event.getHistoricalEventTime(i)
+				if (stamp > lastMotionSampleMs && ControllerProcessingPolicy.recentHistory(stamp, event.eventTime,
+						android.os.SystemClock.uptimeMillis())) {
+					historicalSamples++
+					lastMotionSampleMs = stamp
+					applyMotionSample(event, i)
+				}
+			}
+		}
+		lastMotionSampleMs = maxOf(lastMotionSampleMs, event.eventTime)
+		applyMotionSample(event, -1)
+		return true
+	}
+
+	private fun applyMotionSample(event: MotionEvent, history: Int) {
+		fun axis(id: Int): Float = if (history < 0) event.getAxisValue(id) else event.getHistoricalAxisValue(id, history)
 		val wasMoving = hasMeaningfulAxes()
 		val oldL2 = motionControllerState.l2State
 		val oldR2 = motionControllerState.r2State
-		noteController(event.device, event.source)
 		fun Float.signedAxis() = (this * Short.MAX_VALUE).toInt().toShort()
 		fun Float.unsignedAxis() = (this * UByte.MAX_VALUE.toFloat()).toUInt().toUByte()
-		motionControllerState.leftX = event.getAxisValue(MotionEvent.AXIS_X).signedAxis()
-		motionControllerState.leftY = event.getAxisValue(MotionEvent.AXIS_Y).signedAxis()
-		motionControllerState.rightX = event.getAxisValue(MotionEvent.AXIS_Z).signedAxis()
-		motionControllerState.rightY = event.getAxisValue(MotionEvent.AXIS_RZ).signedAxis()
-		motionControllerState.l2State = event.getAxisValue(MotionEvent.AXIS_LTRIGGER).unsignedAxis()
-		motionControllerState.r2State = event.getAxisValue(MotionEvent.AXIS_RTRIGGER).unsignedAxis()
+		motionControllerState.leftX = axis(MotionEvent.AXIS_X).signedAxis()
+		motionControllerState.leftY = axis(MotionEvent.AXIS_Y).signedAxis()
+		motionControllerState.rightX = axis(MotionEvent.AXIS_Z).signedAxis()
+		motionControllerState.rightY = axis(MotionEvent.AXIS_RZ).signedAxis()
+		motionControllerState.l2State = axis(MotionEvent.AXIS_LTRIGGER).unsignedAxis()
+		motionControllerState.r2State = axis(MotionEvent.AXIS_RTRIGGER).unsignedAxis()
 		// NIXANI v26: the hat is tracked per input device. Before, every joystick event rewrote the one shared D-pad bits, so a
 		// second device (or a second report stream of the same controller) reporting "hat centred" could release, and a
 		// device that stopped reporting while held could latch, the D-pad of another.
-		val dpadX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
-		val dpadY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+		val dpadX = axis(MotionEvent.AXIS_HAT_X)
+		val dpadY = axis(MotionEvent.AXIS_HAT_Y)
 		val dpadButtons = DPadMath.hatButtons(dpadX, dpadY)
 		val hatBefore = synchronized(hatByDevice)
 		{
@@ -1296,7 +1329,6 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			cancelAnalog()
 			controllerStateUpdated()
 		} else queueAnalog()
-		return true
 	}
 
 	private fun hasMeaningfulAxes(): Boolean = motionControllerState.l2State.toInt() > 8 ||

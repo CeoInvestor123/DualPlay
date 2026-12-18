@@ -726,6 +726,7 @@ class StreamActivity : AppCompatActivity()
 			com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.reset()
 		}
 		viewModel.input.setWindowInputActive(owned, reason)
+		updateJoystickDelivery()
 		if(changed && owned) edgeMonitor.requestStateRefresh()
 		controllerRouteState = viewModel.input.inputRoute()
 	}
@@ -1003,6 +1004,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		if(!::viewModel.isInitialized || !::binding.isInitialized)
 			return
+		updateJoystickDelivery()
 		val want = wantPointerCapture()
 		if(want)
 		{
@@ -1976,12 +1978,26 @@ class StreamActivity : AppCompatActivity()
 	 * them (they arrive as a pointer MOVE at about (0,0)) and the activity's fallback below never ran: buttons (dispatchKeyEvent) kept
 	 * working while movement was dead. Touch and touchpad events are not joystick class and are untouched.
 	 */
+	private var unbufferedJoystick = false
+	private fun updateJoystickDelivery() {
+		if(!::binding.isInitialized || !::viewModel.isInitialized || !binding.surfaceView.isAttachedToWindow) return
+		val requested = viewModel.preferences.controllerProcessingHz
+		val want = ownsGameplayWindow() && viewModel.session.state.value === StreamStateConnected &&
+			!panelOpen && !mappingOpen && !lightbarOpen && autoPauseInfo == null &&
+			!viewModel.input.gameInputSuppressed && !viewModel.input.autoPaused &&
+			(requested == 0 || requested >= 500) && viewModel.input.fasterDeliveryAllowed
+		if(want == unbufferedJoystick) return
+		binding.surfaceView.requestUnbufferedDispatch(if(want) InputDevice.SOURCE_CLASS_JOYSTICK else InputDevice.SOURCE_CLASS_NONE)
+		unbufferedJoystick = want
+		viewModel.input.edgeLog("Controller: unbuffered Android joystick dispatch requested=" + want + "; not hardware polling")
+	}
 	private val controllerTiming = com.hdrdualcontroller.app.dualsense.liveControllerTiming
 	private var timingDeviceId: Int? = null
 
 	// Observe Android joystick samples only; these are not raw HID reports.
 	override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
 		if(!::viewModel.isInitialized) return super.dispatchGenericMotionEvent(event)
+		if(event.isFromSource(InputDevice.SOURCE_JOYSTICK)) updateJoystickDelivery()
 		if(event.isFromSource(InputDevice.SOURCE_JOYSTICK) && !ownsGameplayWindow()) {
 			syncGameplayInput("motion without foreground ownership")
 			return super.dispatchGenericMotionEvent(event)

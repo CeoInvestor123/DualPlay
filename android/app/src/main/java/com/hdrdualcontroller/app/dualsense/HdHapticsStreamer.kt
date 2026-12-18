@@ -62,6 +62,7 @@ class HdHapticsStreamer(
 	private var statClipped = 0
 	private var statFailed = 0
 	private var statLate = 0
+	private var statInputPriorityDrops = 0
 	private var statSynthFrames = 0
 	private var totalFrames = 0L
 	private var totalSent = 0L
@@ -280,6 +281,8 @@ class HdHapticsStreamer(
 			val target = device
 			if(target != null && sender.available && System.nanoTime() >= isolatedUntilNs)
 			{
+				if (HidTransportGate.tryOutput()) {
+				try {
 				if(initializedDevice != target) {
 					if(sendState(target)) initializedDevice = target
 					else { statFailed++; totalFailed++ } // Still attempt PCM; state report failure is not proof of transport failure.
@@ -297,6 +300,8 @@ class HdHapticsStreamer(
 				statSendNs += dt
 				if(dt > statSendMaxNs) statSendMaxNs = dt
 				statSends++
+				} finally { HidTransportGate.end() }
+				} else statInputPriorityDrops++ // Optional PCM yields to input; never catch up.
 			} else initializedDevice = null
 			nextAt += periodNs
 			// Never compress two reports into a catch-up burst after a slow Binder send.
@@ -329,6 +334,8 @@ class HdHapticsStreamer(
 		val sends = statSends
 		val failed = statFailed
 		val late = statLate
+		val inputPriorityDrops = statInputPriorityDrops
+		statInputPriorityDrops = 0
 		statSendNs = 0; statSendMaxNs = 0; statSends = 0; statFailed = 0; statLate = 0
 		synchronized(lock)
 		{
@@ -348,7 +355,7 @@ class HdHapticsStreamer(
 		val line = "DualSense: HD haptics [1 s #" + activeWindows + "]: in frames=" + frames + " (" + frames * 30 + " samples, 100/s expected) " +
 			"peak=%.1f%% rms=%.1f%% of int16 full scale | out(int8) peak=%d/127 rms=%.1f gain=x%.2f compand=^%.2f boost=x%.2f clipped samples=%d | ".format(peak * 100.0 / 32768, rms * 100.0 / 32768, outPeak, outRms, gain, compandExponent, boostMix, clipped) +
 			"reports sent=" + sends + " failed=" + failed + " (0x" + (if(singleBlock) "32" else "39") + ", ~" + (if(singleBlock) 94 else 47) + "/s expected) " +
-			"dropped samples=" + trimmed + " partial blocks=" + partial + " late resets=" + late + " queueMax=" + maxQueued * 1000 / OutputReportBuilder.HAPTICS_SAMPLE_RATE + "ms " +
+			"input-priority dropped blocks=" + inputPriorityDrops + " dropped samples=" + trimmed + " partial blocks=" + partial + " late resets=" + late + " queueMax=" + maxQueued * 1000 / OutputReportBuilder.HAPTICS_SAMPLE_RATE + "ms " +
 			"send avg=" + sendAvgUs + "us max=" + sendMaxUs + "us" + (if(synth > 0) " synth frames=" + synth else "")
 		Log.i(TAG, line)
 		try { log?.invoke(line) } catch(_: Throwable) {}

@@ -6,6 +6,11 @@ package com.hdrdualcontroller.app.dualsense
  * This is request pacing, not the controller's hardware report rate.
  */
 internal object HidPollCadence {
+    fun failureDelayMs(failures: Int, recovering: Boolean): Long {
+        val base = if (recovering) 100L else 200L
+        return (base * (1L shl (failures - 1).coerceIn(0, 4))).coerceAtMost(1000L)
+    }
+
     fun delayMs(elapsedMs: Long, interactive: Boolean, recovering: Boolean = true): Long {
         val period = if (interactive) (if (recovering) 20L else 35L) else 150L
         return (period - elapsedMs.coerceAtLeast(0L)).coerceAtLeast(if (interactive && !recovering) 20L else 10L)

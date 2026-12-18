@@ -1,0 +1,17 @@
+package com.hdrdualcontroller.app.session
+
+/** Event-driven processing ceiling, not raw HID or console network polling. */
+internal object ControllerProcessingPolicy {
+    fun ceiling(requested: Int, thermal: Int, costMs: Double, backoff: Boolean): Int {
+        val target = if (requested == 0) 500 else requested.coerceIn(125, 1000)
+        val cap = when {
+            thermal >= 3 || costMs >= 3.0 -> 125 // Android THERMAL_STATUS_SEVERE
+            thermal >= 2 || costMs >= 1.0 || backoff -> 250
+            else -> 1000
+        }
+        return minOf(target, cap)
+    }
+    fun historyStart(size: Int): Int = (size - 8).coerceAtLeast(0)
+    fun recentHistory(sampleMs: Long, eventMs: Long, nowMs: Long): Boolean =
+        sampleMs < eventMs && nowMs - sampleMs in 0L..24L
+}

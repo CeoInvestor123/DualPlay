@@ -4,6 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class HidPollCadenceTest {
+    @Test fun repeatedFailuresBackOffWithoutStarvingRecovery() {
+        assertEquals(100L, HidPollCadence.failureDelayMs(1, true))
+        assertEquals(200L, HidPollCadence.failureDelayMs(1, false))
+        assertEquals(800L, HidPollCadence.failureDelayMs(4, true))
+        assertEquals(1000L, HidPollCadence.failureDelayMs(20, false))
+    }
     @Test fun readTimeCountsTowardForegroundInterval() {
         assertEquals(20L, HidPollCadence.delayMs(0, true))
         assertEquals(14L, HidPollCadence.delayMs(6, true))

@@ -250,7 +250,7 @@ class DualSenseEdgeMonitor(
 				{
 					cachedBt = null; btCheckedAt = 0L
 					failures++
-					if(failures % 4 == 0) {
+					if(failures == 4 || failures % 16 == 0) {
 						log("DualSense Edge: " + failures + " failed reads (" + transport + "); renewing HID transport")
 						reader?.close(); reader = null; cachedBt = null; btCheckedAt = 0L
 						usbConnection?.close(); usbConnection = null
@@ -258,7 +258,7 @@ class DualSenseEdgeMonitor(
 					if(lastBits != 0) { lastBits = 0; onButtons(0) }
 					clearState()
 					clearTouch()
-					sleep(if(failures >= 12) 1000 else 100)
+					sleep(HidPollCadence.failureDelayMs(failures, recoveringInput()))
 					continue
 				}
 				if(timingTransport != transport) { liveHidResponseTiming.reset(); timingTransport = transport }
