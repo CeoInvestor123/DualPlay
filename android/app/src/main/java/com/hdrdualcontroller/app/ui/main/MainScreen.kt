@@ -317,6 +317,27 @@ fun MainScreen(
 		visibleRemote.map { ConsoleRouteMatcher.Remote(it.name, it.isPS5, it.synthetic, it.remotePlayEnabled) }
 	)
 	val pairedRemote = routeMatches.values.toSet()
+    var recent by remember { mutableStateOf<List<RecentGame>>(emptyList()) }
+    LaunchedEffect(psnSignedIn, psnLoading) {
+        if (!psnSignedIn) recent = emptyList()
+        else if (!psnLoading) recent = withContext(Dispatchers.IO) {
+            runCatching { fetchRecent(context) }.getOrDefault(emptyList())
+        }
+    }
+    val games = (recent + orderedHosts.mapNotNull { host ->
+        (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName?.takeIf { it.isNotBlank() }?.let {
+            RecentGame(it, "", host.isPS5, "")
+        }
+    }).distinctBy { it.name.lowercase() }
+    val localGames = orderedHosts.mapNotNull { host ->
+        if (!host.isRegistered || host.status() != ConsoleStatus.READY) null else
+            GameRoute("lan:" + host.registeredHost?.serverMac, host.name.orEmpty(), true, host.isPS5) { connect(host) }
+    }
+    val gameRoutes = localGames + visibleRemote.mapIndexedNotNull { index, console ->
+        if (!console.remotePlayEnabled || console.synthetic || routeMatches.any { (h,r) ->
+                r == index && orderedHosts[h].isRegistered && orderedHosts[h].status() == ConsoleStatus.READY
+            }) null else GameRoute("psn:" + console.duid, console.name, false, console.isPS5) { connectRemote(console) }
+    }
 
 	AppScaffold(
 		title = stringResource(R.string.first_sin_home_title),
@@ -416,7 +437,23 @@ fun MainScreen(
 				if(visibleRemote.isNotEmpty() && pairedRemote.size == visibleRemote.size) item {
 					PsnMessage(stringResource(R.string.first_sin_psn_combined))
 				}
-				if(!pinController) item {
+				if (games.isNotEmpty()) {
+                    item {
+                        Column(Modifier.padding(10.dp)) {
+                            Text("Recently Played", style = MaterialTheme.typography.titleLarge)
+                            Text("Connect to a console, then open the game there. Installation not checked.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    items((games.size + 1) / 2) { row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            RecentTile(games[2 * row], gameRoutes, Modifier.weight(1f))
+                            val second = games.getOrNull(2 * row + 1)
+                            if (second != null) RecentTile(second, gameRoutes, Modifier.weight(1f))
+                            else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                if(!pinController) item {
 					DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
 				}
 			}

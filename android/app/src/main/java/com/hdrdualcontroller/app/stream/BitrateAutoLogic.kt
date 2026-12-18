@@ -164,15 +164,21 @@ object BitrateAutoLogic
 	fun decideAway(i: AutoInputs): AutoDecision
 	{
 		val learned = i.learnedKbps
-		val strong5g = i.transport == AutoTransport.CELLULAR &&
-			i.radioFamily in setOf("mobile-nr", "mobile-nsa") &&
-			(i.linkMbps ?: 0) >= 30 && i.height >= 1080 && i.fps >= 60
-		val cold = when {
-			strong5g -> if(i.qualityPriority) 16000 else 12000
-			i.qualityPriority -> 10000
-			else -> AWAY_START_KBPS
-		}
-		var kbps = learned?.takeIf { it > 0 } ?: cold
+		// A Wi-Fi PHY rate is not WAN capacity. Leave more headroom on unmeasured paths.
+        val limit = ceilingKbps(i.width, i.height, i.fps)
+        val budget = linkCapKbps(i, limit).first
+        val share = when {
+            i.homeUploadMbps != null && i.homeUploadMbps > 0 -> 100
+            i.transport == AutoTransport.CELLULAR && i.radioFamily in setOf("mobile-nr","mobile-nsa") -> if(i.qualityPriority) 65 else 50
+            i.transport == AutoTransport.CELLULAR -> if(i.qualityPriority) 55 else 40
+            else -> if(i.qualityPriority) 68 else 50
+        }
+        val prior = i.history
+        val cold = when {
+            prior != null && (prior.avgLossPercent >= 1.0 || prior.lostFramesPerMin >= 10) -> min(budget, prior.level * 4 / 5)
+            else -> max(MIN_KBPS, budget * share / 100)
+        }
+        var kbps = learned?.takeIf { it > 0 } ?: cold
 		var why = if(learned != null && learned > 0) "learned from previous away session: $learned kbps" else "first away session: $cold kbps"
 		// Repair legacy low estimates after a clean, active session. Do not override
 		// a recent congestion reduction (learned < prior request) or missing evidence.
@@ -180,24 +186,24 @@ object BitrateAutoLogic
 		if(learned != null && learned in MIN_KBPS..3999 && h != null && learned > h.level &&
 			h.durationSec >= 60 && h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 &&
 			h.peakMeasuredKbps > 0 && h.rttMs in 1..99) {
-			kbps = max(kbps, min(cold, h.level + AWAY_STEP_UP_KBPS))
+			kbps = max(kbps, min(budget, h.level + AWAY_STEP_UP_KBPS))
 			why += "; bounded low-history recovery probe"
 		}
 		// Old learned floors without corresponding recent segment evidence are not a measured cap.
 		// Probe by at most 1 Mbps, still limited by current radio and configured home upload.
 		if(i.transport == AutoTransport.CELLULAR && learned != null && learned in MIN_KBPS..2999 && h == null) {
-			kbps = max(kbps, min(cold, learned + 1000))
+			kbps = max(kbps, min(budget, learned + 1000))
 			why += "; bounded probe of uncorroborated cellular history"
 		}
 		if(i.qualityPriority) why += "; quality-priority Auto"
 		var uploadCap = 0
 		if(i.homeUploadMbps != null && i.homeUploadMbps > 0.0)
 		{
-			uploadCap = max(MIN_KBPS, (i.homeUploadMbps * 1000.0 * 0.7).toInt())
+			uploadCap = max(MIN_KBPS, (i.homeUploadMbps * 1000.0 * 0.80).toInt())
 			if(kbps > uploadCap)
 			{
 				kbps = uploadCap
-				why += "; capped at 70% of the home upload speed (" + uploadCap + " kbps)"
+				why += "; capped at 80% of the home upload speed (" + uploadCap + " kbps)"
 			}
 		}
 		// Historical encoder targets reflect scene demand, not a persistent path limit.
@@ -265,21 +271,10 @@ object BitrateAutoLogic
 		val ceiling = ceilingKbps(i.width, i.height, i.fps)
 		val floor = floorKbps(i.width, i.height, i.fps)
 		val (linkCap, linkText) = linkCapKbps(i, ceiling)
-		// away from home: conservative start and ceiling (Internet path, relay through Sony's holepunch)
-		// v37: a clean 10 Mbps session away from home (RTT 30 ms, no loss) showed there is room: start at half the ceiling and
-		// climb by a quarter of it per clean session up to 5/6 of the ceiling (25 Mbps at 1080p60); mobile data stays at 2/3.
-		var maxAllowed = if(i.away) min(linkCap, round500(ceiling * 5 / 6)) else linkCap
-		// NIXANI v39: away from home the upload of the home internet is the limit. With the home upload speed set, start and maximum are at most
-		// 70% of it; when it is not set, the first away session starts at 10 Mbps instead of 15.
-		var uploadCap = 0
-		if(i.away && i.homeUploadMbps != null && i.homeUploadMbps > 0.0)
-		{
-			uploadCap = max(MIN_KBPS, (i.homeUploadMbps * 1000.0 * 0.7).toInt())
-			maxAllowed = min(maxAllowed, uploadCap)
-		}
-		val first = if(i.away) min(maxAllowed, if(uploadCap > 0) uploadCap else min(10000, round500(ceiling / 2))) else min(linkCap, round500(ceiling * 5 / 6))
-		val step = if(i.away) max(2500, round500(ceiling / 4)) else max(2000, round500(ceiling / 6))
-		val h = i.history
+		val maxAllowed = linkCap
+        val first = min(linkCap, round500(ceiling * 5 / 6))
+        val step = max(2000, round500(ceiling / 6))
+        val h = i.history
 		var kbps: Int
 		var why: String
 		if(h == null)
@@ -337,8 +332,7 @@ object BitrateAutoLogic
 		kbps = min(max(kbps, floor), maxAllowed)
 		if(kbps != unclamped)
 			why += "; limited to " + kbps + " by " + (if(unclamped > maxAllowed) "the link/away ceiling" else "the floor")
-		return AutoDecision(round500(kbps).coerceIn(MIN_KBPS, MAX_KBPS), why + " [link: " + linkText + ", ceiling " + ceiling + ", " + (if(i.away) "away" else "local") +
-			(if(i.away) ", home upload " + (if(uploadCap > 0) String.format(java.util.Locale.US, "%.1f", i.homeUploadMbps) + " Mbps -> cap " + uploadCap + " kbps" else "not set -> first start 10000 kbps") else "") + "]")
+		return AutoDecision(round500(kbps).coerceIn(MIN_KBPS, MAX_KBPS), why + " [link: " + linkText + ", ceiling " + ceiling + ", local]")
 	}
 
 	fun round500(v: Int) = ((v + 250) / 500) * 500

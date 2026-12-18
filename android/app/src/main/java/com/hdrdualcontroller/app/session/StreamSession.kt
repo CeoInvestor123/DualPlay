@@ -111,11 +111,12 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		val x = profile.width.toInt()
 		val y = profile.height.toInt()
 		if (profile.codec.toString().contains("HDR", true) || x <= 0 || y <= 0 || w < x || h < y) {
-			backgroundLog("FSR direct fallback: HDR or smaller output")
+			backgroundLog("FSR direct fallback: codec=${profile.codec} input=${x}x$y output=${w}x$h")
 			attach(window)
 			return
 		}
-		scaler = FsrOutput(context, window, x, y, profile.maxFPS.toInt().coerceIn(1, 120),
+		backgroundLog("FSR requested input=${x}x$y output=${w}x$h sharpening=" + prefs.getInt("sharp", 40).coerceIn(0,100))
+        scaler = FsrOutput(context, window, x, y, profile.maxFPS.toInt().coerceIn(1, 120),
 			prefs.getInt("sharp", 40).coerceIn(0, 100), ::backgroundLog, ::attach) { reason ->
 			if (token == outputGeneration) {
 				backgroundLog("FSR direct fallback: " + reason)

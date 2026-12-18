@@ -2,6 +2,10 @@
 
 package com.hdrdualcontroller.app.ui.stream
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -356,37 +360,91 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 			modifier = Modifier.weight(1f))
 		Text("${options.controlsOpacityPercent}%", style = MaterialTheme.typography.labelLarge)
 	}
-	// NIXANI: STATUS button, next to the picture size choices; the status panel stays after the stream panel closes.
-	if(status != null || mapping != null || pip != null || lightbar != null)
-		FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-			if(status != null)
+	val prefs = LocalContext.current.getSharedPreferences("streamTools", 0)
+    val defaults = listOf("status","mapping","break","lightbar","pip")
+    var order by remember {
+        mutableStateOf(prefs.getString("order", null)?.split(",")?.takeIf {
+            it.size == defaults.size && it.toSet() == defaults.toSet()
+        } ?: defaults)
+    }
+    var showBreak by remember { mutableStateOf(false) }
+    var enabled by remember { mutableStateOf(prefs.getBoolean("breaks", false)) }
+    val boxes = remember { mutableMapOf<String, androidx.compose.ui.geometry.Rect>() }
+    var moving by remember { mutableStateOf<String?>(null) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    FlowRow(Modifier.fillMaxWidth().padding(top = 8.dp).pointerInput(Unit) {
+        var start = order
+        var point = androidx.compose.ui.geometry.Offset.Zero
+        detectDragGesturesAfterLongPress(
+            onDragStart = { p ->
+                start = order
+                point = p
+                moving = boxes.entries.firstOrNull { it.value.contains(p) }?.key
+                if (moving != null) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            },
+            onDragCancel = { order = start; moving = null },
+            onDragEnd = {
+                prefs.edit().putString("order", order.joinToString(",")).apply()
+                moving = null
+            }
+        ) { _, delta ->
+            point += delta
+            val from = moving
+            val to = boxes.entries.firstOrNull { it.value.contains(point) }?.key
+            if (from != null && to != null && to != from) {
+                val updated = order.toMutableList()
+                val index = updated.indexOf(to)
+                updated.remove(from)
+                updated.add(index, from)
+                order = updated
+            }
+        }
+    }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        order.forEach { id -> key(id) {
+            DisposableEffect(id) { onDispose { boxes.remove(id) } }
+            val toolMod = Modifier.heightIn(min = 48.dp).onPlaced { boxes[id] = it.boundsInParent() }
+                .alpha(if (moving == id) 0.55f else 1f)
+            when(id) {
+                "break" -> FilterChip(selected = showBreak, onClick = { showBreak = !showBreak },
+                    label = { Text("BREAK") }, modifier = toolMod)
+                "status" -> { if(status != null)
 				FilterChip(
 					selected = status.visible,
 					onClick = status.onToggle,
 					label = { Text(stringResource(R.string.stream_status_toggle).uppercase()) },
-					modifier = Modifier.heightIn(min = 48.dp))
-			// NIXANI v29: MAPPING, next to STATUS: opens the button mapping over the stream.
-			if(mapping != null)
+					modifier = toolMod) }
+                "mapping" -> { if(mapping != null)
 				FilterChip(
 					selected = mapping.visible,
 					onClick = mapping.onOpen,
 					label = { Text(stringResource(R.string.stream_mapping_toggle).uppercase()) },
-					modifier = Modifier.heightIn(min = 48.dp))
-			// NIXANI lightbar: opens the lightbar colour sheet.
-			if(lightbar != null)
+					modifier = toolMod) }
+                "lightbar" -> { if(lightbar != null)
 				FilterChip(
 					selected = lightbar.visible,
 					onClick = lightbar.onOpen,
 					label = { Text(stringResource(R.string.stream_lightbar_toggle).uppercase()) },
-					modifier = Modifier.heightIn(min = 48.dp))
-			// NIXANI v34: PIP, next to STATUS and MAPPING: shrinks the stream into a floating window.
-			if(pip != null)
+					modifier = toolMod) }
+                "pip" -> { if(pip != null)
 				FilterChip(
 					selected = false,
 					onClick = pip.onEnter,
 					label = { Text(stringResource(R.string.stream_pip_toggle).uppercase()) },
-					modifier = Modifier.heightIn(min = 48.dp))
-		}
+					modifier = toolMod) }
+                else -> Unit
+            }
+        } }
+    }
+    if (order != defaults) {
+        androidx.compose.material3.TextButton(onClick = {
+            order = defaults
+            prefs.edit().remove("order").apply()
+        }) { Text("Reset button order") }
+    }
+    if (showBreak) SwitchRow("Hourly reminder · Take a 10-minute break", enabled) {
+        enabled = it
+        prefs.edit().putBoolean("breaks", it).apply()
+    }
 
 	Slider(
 		value = options.controlsOpacityPercent.toFloat(),

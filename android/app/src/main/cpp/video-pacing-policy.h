@@ -5,7 +5,7 @@
 static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint32_t fps)
 {
     if(!previous || fps < 50 || fps > 120) return now;
-    const uint64_t earliest = previous + 750000u / fps;
+    const uint64_t earliest = previous + 825000u / fps;
     if(earliest <= now) return now;
     return earliest - now > 6000 ? now + 6000 : earliest;
 }

@@ -243,7 +243,7 @@ class StreamActivity : AppCompatActivity()
 				finish()
 			onSessionStateChanged(it)
 		})
-		applyDisplayMode(TransformMode.FIT)
+		applyDisplayMode(TransformMode.values().firstOrNull { it.name == streamPrefs.getString("picture", null) } ?: TransformMode.FIT)
 
 		statusOverlayOn = Preferences(this).statusOverlayEnabled
 		statusSize = Preferences(this).statusOverlaySize
@@ -354,7 +354,21 @@ class StreamActivity : AppCompatActivity()
 	private var pipFocusAttempts = 0
 	private val pipFocusRetry = Runnable { restorePipFocus("scheduled retry") }
 	private var endingSession = false
-	private var sessionActive = false
+	private val streamPrefs by lazy { getSharedPreferences("streamTools", 0) }
+    private val reminderHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var activeMinutes = 0
+    private val reminderTick = object : Runnable {
+        override fun run() {
+            if (!sessionActive || endingSession || isDestroyed) return
+            if (!streamPrefs.getBoolean("breaks", false)) activeMinutes = 0
+            else if (++activeMinutes >= 60) {
+                activeMinutes = 0
+                android.widget.Toast.makeText(applicationContext, "Time for a 10-minute break.", android.widget.Toast.LENGTH_LONG).show()
+            }
+            reminderHandler.postDelayed(this, 60000L)
+        }
+    }
+    private var sessionActive = false
 	private var serviceStarted = false
 	private var ownDimmed = false
 	private var blackPending = false
@@ -419,6 +433,11 @@ class StreamActivity : AppCompatActivity()
 	{
 		val changed = active != sessionActive
 		sessionActive = active
+        if (changed) {
+            reminderHandler.removeCallbacks(reminderTick)
+            activeMinutes = 0
+            if (active) reminderHandler.postDelayed(reminderTick, 60000L)
+        }
 		StreamBackground.pipHomeInput.update(pipHomeToken, active && inPip && !endingSession)
 		binding.mainStreamLayout.keepScreenOn = active
 		binding.surfaceView.keepScreenOn = active
@@ -1197,7 +1216,8 @@ class StreamActivity : AppCompatActivity()
 	override fun onDestroy()
 	{
 		StreamBackground.pipHomeInput.update(pipHomeToken, false)
-		super.onDestroy()
+		reminderHandler.removeCallbacks(reminderTick)
+        super.onDestroy()
 		// NIXANI: no runnable may fire on a destroyed window; and viewModel is a lateinit that does not exist when onCreate
 		// finished the activity because the intent had no connect info (this used to throw UninitializedPropertyAccessException).
 		uiVisibilityHandler.removeCallbacksAndMessages(null)
@@ -1325,8 +1345,11 @@ class StreamActivity : AppCompatActivity()
 	private fun updateStatusLines()
 	{
 		flushStatusLog()
-		val connectInfo = viewModel.session.connectInfo
-		val state = viewModel.session.state.value ?: StreamStateIdle
+		val transport = viewModel.session.controllerFeedbackTransport
+        if(controllerCardState.connected && controllerCardState.transport == "Unknown" && !transport.isNullOrBlank())
+            controllerCardState = controllerCardState.copy(transport = transport)
+        val connectInfo = viewModel.session.connectInfo
+        val state = viewModel.session.state.value ?: StreamStateIdle
 		val connected = state is StreamStateConnected
 		val raw = if(connected) runCatching { viewModel.session.session?.getStreamStats() }.getOrNull() else null
 		if(raw != null && raw.size >= 7)
@@ -1891,6 +1914,7 @@ class StreamActivity : AppCompatActivity()
 	private fun applyDisplayMode(mode: TransformMode)
 	{
 		displayMode = mode
+        streamPrefs.edit().putString("picture", mode.name).apply()
 		val videoProfile = viewModel.session.connectInfo.videoProfile
 		binding.aspectRatioLayout.aspectRatio = videoProfile.width.toFloat() / videoProfile.height.toFloat()
 		binding.aspectRatioLayout.mode = mode
