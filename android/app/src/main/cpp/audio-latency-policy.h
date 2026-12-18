@@ -12,7 +12,7 @@ static inline double audio_latency_target_after_stability(double target)
 static inline bool audio_latency_should_catch_up(double buffered, double target, uint64_t above_us)
 {
     return buffered > target + 10.0 && (buffered >= target + 45.0 ||
-        (buffered >= target + 20.0 && above_us >= 200000) || above_us >= 300000);
+        (buffered >= target + 20.0 && above_us >= 150000) || above_us >= 250000);
 }
 
 // Keep jitter headroom but bound excessive staging latency.
@@ -36,4 +36,11 @@ static inline bool audio_latency_can_catch_up(uint64_t since_underflow_us)
 static inline bool audio_latency_can_decay(double buffered, double target, uint64_t since_underflow_us, uint64_t since_decay_us)
 {
     return target > 35.0 && buffered >= target - 5.0 && since_underflow_us >= 5000000 && since_decay_us >= 5000000;
+}
+
+// Start draining a persistently elevated queue sooner, but keep the same starvation guard.
+static inline double audio_latency_playback_step(bool catching_up, double buffered, double target, double callback_ms)
+{
+    if(!catching_up || buffered <= target + callback_ms) return 1.0;
+    return buffered > target + 25.0 ? 1.04 : 1.02;
 }

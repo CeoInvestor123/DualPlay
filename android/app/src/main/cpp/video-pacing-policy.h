@@ -20,3 +20,10 @@ static inline uint32_t video_pacing_low1_millifps(const uint32_t *sorted, uint32
     uint64_t value = (uint64_t)n * 1000000000u / sum;
     return value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
 }
+
+// Shorten the empty output poll only during the expected decode window. No frame
+// is held for pacing, and an idle decoder retains the normal 1 ms sleep.
+static inline uint32_t video_pacing_poll_us(bool low_latency, uint64_t age_us, uint32_t fps)
+{
+    return low_latency && fps >= 50 && age_us >= 3000 && age_us <= 1000000u / fps ? 500u : 1000u;
+}

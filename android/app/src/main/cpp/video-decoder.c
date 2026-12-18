@@ -628,13 +628,23 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 		{
 			lat_report(decoder, chiaki_time_now_monotonic_us(), false);
 		}
+		uint32_t idle_poll_us = OUTPUT_POLL_SLEEP_US;
+		if(status == AMEDIACODEC_INFO_TRY_AGAIN_LATER && decoder->timestamp_cur > 0)
+		{
+			const uint64_t pts = decoder->timestamp_cur - 1;
+			const size_t idx = (size_t)pts & 255;
+			const uint64_t now_us = chiaki_time_now_monotonic_us();
+			const uint64_t submitted = decoder->submit_us[idx];
+			if(decoder->submit_pts[idx] == pts && submitted && now_us >= submitted && decoder->last_release_us < submitted)
+				idle_poll_us = video_pacing_poll_us(android_chiaki_low_latency(), now_us - submitted, decoder->target_fps);
+		}
 		chiaki_mutex_unlock(&decoder->codec_mutex);
 		// Avoid a fixed 1 ms delay between ready pictures; yield after a bounded burst
 		// so input and surface changes can proceed. Empty/error queues retain the idle sleep.
 		if(status < 0)
 		{
 			ready_burst = 0;
-			usleep(OUTPUT_POLL_SLEEP_US);
+			usleep(idle_poll_us);
 		}
 		else if(++ready_burst >= 1)
 		{

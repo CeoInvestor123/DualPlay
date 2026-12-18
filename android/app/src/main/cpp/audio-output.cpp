@@ -413,7 +413,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 					ao->catchup_start_us = now_us;
 					ao->catchup_start_ms = fill_ms;
 					ao->trims.fetch_add(1, std::memory_order_relaxed);
-					CHIAKI_LOGI(ao->log, "Latency: audio catch-up #%u started: buffered %.1f ms for %llu ms, playing 4%% faster toward adaptive target (gradual, no cut)",
+					CHIAKI_LOGI(ao->log, "Latency: audio catch-up #%u started: buffered %.1f ms for %llu ms, playing up to 4%% faster toward adaptive target (gradual, no cut)",
 						(unsigned)ao->trims.load(std::memory_order_relaxed), fill_ms, (unsigned long long)((now_us - ao->high_since_us) / 1000));
 				}
 			}
@@ -424,7 +424,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		{
 			ao->catching_up = false;
 			ao->high_since_us = 0;
-			CHIAKI_LOGI(ao->log, "Latency: audio catch-up finished: buffered %.1f ms -> %.1f ms in %llu ms (method: 4%% faster playback)",
+			CHIAKI_LOGI(ao->log, "Latency: audio catch-up finished: buffered %.1f ms -> %.1f ms in %llu ms (method: adaptive 2–4%% faster playback)",
 				ao->catchup_start_ms, fill_ms, (unsigned long long)((now_us - ao->catchup_start_us) / 1000));
 		}
 	}
@@ -460,7 +460,8 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		}
 	}
 
-	const double step = ao->catching_up ? 1.04 : 1.0;
+	const double callback_ms = rate > 0 ? num_frames * 1000.0 / rate : 0.0;
+	const double step = audio_latency_playback_step(ao->catching_up, fill_ms_of(ao, channels, rate), ao->target_ms, callback_ms);
 	size_t avail_frames = stage_frames(ao, channels);
 	int32_t produced = 0;
 	for(int32_t i = 0; i < num_frames; i++)

@@ -87,7 +87,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			else -> if(requested == 0) 500 else requested
 		}
 		if(analogHandler == null) {
-			val worker = android.os.HandlerThread("FirstSinAnalogInput", android.os.Process.THREAD_PRIORITY_DEFAULT).also { it.start() }
+			val worker = android.os.HandlerThread("FirstSinAnalogInput", android.os.Process.THREAD_PRIORITY_FOREGROUND).also { it.start() }
 			analogThread = worker
 			analogHandler = android.os.Handler(worker.looper)
 		}

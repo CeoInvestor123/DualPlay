@@ -83,6 +83,7 @@ class HdHapticsStreamer(
 		lastRealFrameNs = System.nanoTime()
 		synchronized(lock)
 		{
+			if(System.nanoTime() < isolatedUntilNs) return
 			statFrames++
 			totalFrames++
 			var i = 0
@@ -114,6 +115,7 @@ class HdHapticsStreamer(
 	{
 		synchronized(lock)
 		{
+			if(System.nanoTime() < isolatedUntilNs) return
 			statSynthFrames++
 			var i = 0
 			while(i + 1 < stereoInt8.size)
@@ -180,7 +182,8 @@ class HdHapticsStreamer(
 	private fun run()
 	{
 		// Controller output must not compete at urgent-audio priority with actual playback.
-		android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+		// Input dispatch has foreground priority; optional haptics must not outrank it.
+		android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT)
 		var device: BluetoothDevice? = null
 		var deviceCheckedAt = 0L
 		var initializedDevice: BluetoothDevice? = null
@@ -275,7 +278,7 @@ class HdHapticsStreamer(
 				deviceCheckedAt = now
 			}
 			val target = device
-			if(target != null && sender.available)
+			if(target != null && sender.available && System.nanoTime() >= isolatedUntilNs)
 			{
 				if(initializedDevice != target) {
 					if(sendState(target)) initializedDevice = target
@@ -286,6 +289,8 @@ class HdHapticsStreamer(
 				else
 					OutputReportBuilder.hapticsBluetooth(block, nextSequence(), packetCounter, controllerBuffer)
 				packetCounter = (packetCounter + (if(singleBlock) 1 else 2)) and 0xff
+				// Recovery can start while the state report is in flight. Do not send stale PCM.
+				if(System.nanoTime() < isolatedUntilNs) continue
 				val t0 = System.nanoTime()
 				if(sender.send(target, report)) { sent++; totalSent++ } else { statFailed++; totalFailed++; initializedDevice = null }
 				val dt = System.nanoTime() - t0
@@ -294,7 +299,11 @@ class HdHapticsStreamer(
 				statSends++
 			} else initializedDevice = null
 			nextAt += periodNs
-			if(nextAt < System.nanoTime() - periodNs) { nextAt = System.nanoTime(); statLate++ } // atrasado: sin ráfagas de recuperación
+			// Never compress two reports into a catch-up burst after a slow Binder send.
+			val sentAt = System.nanoTime()
+			val pacedAt = HapticSendCadence.nextAt(nextAt, sentAt, periodNs)
+			if(pacedAt != nextAt) statLate++
+			nextAt = pacedAt
 		}
 		Log.i(TAG, "Háptica HD: $sent reportes enviados")
 	}

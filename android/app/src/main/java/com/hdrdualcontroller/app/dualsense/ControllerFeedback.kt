@@ -366,7 +366,7 @@ class ControllerFeedback(
                     // The waveform follows the game's motor values (smoothed ~15 ms, RumbleSynth), and stops when the game says 0.
                     synth.fill(frame, l / 2, r / 2)
                     // Real haptics win: the synthetic waveform only plays while no PS5 haptics frame arrived in the last 60 ms.
-                    if (streamer.realFrameAgeMs() > 60) streamer.onSynthFrame(frame)
+                    if (!hapticsIsolated() && streamer.realFrameAgeMs() > 60) streamer.onSynthFrame(frame)
                     val wait = next - System.nanoTime()
                     if (wait > 0) java.util.concurrent.locks.LockSupport.parkNanos(wait) else next = System.nanoTime()
                 }
@@ -378,6 +378,7 @@ class ControllerFeedback(
     fun isolateHapticsForInputRecovery() {
         hapticsIsolatedUntil = android.os.SystemClock.elapsedRealtime() + 2500L
         synthLeft = 0; synthRight = 0
+        pending.updateAndGet { it?.triggers?.let { triggers -> Pending(triggers, null, null) } }
         hdStreamer?.discardBufferedFrames()
     }
     private fun hapticsIsolated() = android.os.SystemClock.elapsedRealtime() < hapticsIsolatedUntil
@@ -567,7 +568,10 @@ class ControllerFeedback(
         if (!effectsEnabled) { pending.set(null); drainLightbar(); return }
         val raw = pending.getAndSet(null) ?: return
         // NIXANI: intensity curve applied once here, so Bluetooth, USB and the vibrator all get the same shaped strength.
-        val change = Pending(raw.triggers?.let { tuneTriggers(it) }, shapedRumble(raw.rumble), shapedRumble(raw.rumbleLight))
+        val isolated = hapticsIsolated()
+        val change = Pending(raw.triggers?.let { tuneTriggers(it) },
+            if (isolated) null else shapedRumble(raw.rumble), if (isolated) null else shapedRumble(raw.rumbleLight))
+        if (change.triggers == null && change.rumble == null && change.rumbleLight == null) return
         logRumbleStats()
         if (change.triggers != null) triggerEvents++
         if (change.rumble != null)

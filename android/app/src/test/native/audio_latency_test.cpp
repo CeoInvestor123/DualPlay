@@ -4,11 +4,16 @@ int main()
 {
     assert(audio_latency_should_catch_up(77, 35, 300000));
     assert(!audio_latency_should_catch_up(45, 35, 500000));
-    assert(!audio_latency_should_catch_up(49, 35, 299999));
-    assert(audio_latency_should_catch_up(49, 35, 300000));
+    assert(!audio_latency_should_catch_up(49, 35, 249999));
+    assert(audio_latency_should_catch_up(49, 35, 250000));
     assert(audio_latency_should_catch_up(80, 35, 0));
-    assert(!audio_latency_should_catch_up(55, 35, 199999));
-    assert(audio_latency_should_catch_up(55, 35, 200000));
+    assert(!audio_latency_should_catch_up(55, 35, 149999));
+    assert(audio_latency_should_catch_up(55, 35, 150000));
+    assert(audio_latency_playback_step(false, 80, 35, 5) == 1.0);
+    assert(audio_latency_playback_step(true, 40, 35, 5) == 1.0);
+    assert(audio_latency_playback_step(true, 55, 35, 5) == 1.02);
+    assert(audio_latency_playback_step(true, 75, 35, 5) == 1.04);
+    assert(audio_latency_playback_step(true, 55, 35, 25) == 1.0);
     assert(!audio_latency_can_decay(80, 80, 4999999, 5000000));
     assert(!audio_latency_can_decay(30, 80, 5000000, 5000000));
     assert(audio_latency_can_decay(80, 80, 5000000, 5000000));
