@@ -863,6 +863,8 @@ class StreamActivity : AppCompatActivity()
 	}
 
 	private val pipDismissCheck = Runnable {
+		// TV launchers can leave the activity stopped without dismissing the session.
+		if(isTvDevice && keepBackground()) return@Runnable
 		if(!resumedNow && !isFinishing && !isDestroyed && isInteractive() && lifecycle.currentState == Lifecycle.State.CREATED)
 			endSession("PiP window closed")
 	}
