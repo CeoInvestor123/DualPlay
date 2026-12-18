@@ -51,11 +51,15 @@ class DualSenseEdgeMonitor(
 	// NIXANI: one id per start(). A single shared flag let the old poller carry on (running was true again) when onPause/onResume
 	// called stop() and start() quickly, so pollers piled up, each with its own Bluetooth profile proxy and receiver.
 	@Volatile private var runId = 0
-	private var thread: Thread? = null
+	@Volatile private var thread: Thread? = null
 	private val refreshGeneration = AtomicInteger()
 
 	/** Invalidate a report acquired before the new foreground ownership epoch. */
-	fun requestStateRefresh() { refreshGeneration.incrementAndGet() }
+	fun requestStateRefresh() {
+        refreshGeneration.incrementAndGet()
+        // Wake a sleeping poller without cancelling an in-flight HID request.
+        java.util.concurrent.locks.LockSupport.unpark(thread)
+    }
 
 	@Synchronized fun start()
 	{
@@ -64,9 +68,13 @@ class DualSenseEdgeMonitor(
 		running = true
 		val id = ++runId
 		thread = Thread({
-			try { loop(id) }
+			HidTransportGate.streamStarted()
+            try { loop(id) }
 			catch(e: Throwable) { try { log("DualSense Edge: input poller stopped: " + e.javaClass.simpleName + ": " + e.message) } catch(_: Throwable) {} }
-			finally { synchronized(this) { if(current(id)) { running = false; thread = null } } }
+			finally {
+                HidTransportGate.streamStopped()
+                synchronized(this) { if(current(id)) { running = false; thread = null } }
+            }
 		}, "DualSenseEdgeInput").also { it.isDaemon = true; it.start() }
 	}
 
@@ -360,7 +368,7 @@ class DualSenseEdgeMonitor(
 
 	private fun sleep(ms: Long)
 	{
-		try { Thread.sleep(ms) } catch(_: InterruptedException) {}
+		java.util.concurrent.locks.LockSupport.parkNanos(ms.coerceAtLeast(1L) * 1_000_000L)
 	}
 
 	@SuppressLint("MissingPermission")

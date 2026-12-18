@@ -188,12 +188,12 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 	}
 
 	/** Requests one input report (default Bluetooth 0x31). Returns the report including its id, or null. */
-	fun requestInputReport(device: BluetoothDevice, reportId: Int = DualSenseStatusParser.REPORT_BT, timeoutMs: Long = 1500L): ByteArray?
+	fun requestInputReport(device: BluetoothDevice, reportId: Int = DualSenseStatusParser.REPORT_BT, timeoutMs: Long = 1500L, statusOnly: Boolean = false): ByteArray?
 	{
 		val p = proxy ?: return null
 		val method = getReportMethod ?: return null
 		val pend = Pending(device, reportId, CountDownLatch(1), AtomicReference(null))
-		if(!HidTransportGate.beginRead()) return null
+		if(!(if(statusOnly) HidTransportGate.beginStatusRead() else HidTransportGate.beginRead())) return null
 		if(!pending.compareAndSet(null, pend)) {
 			HidTransportGate.end()
 			return null

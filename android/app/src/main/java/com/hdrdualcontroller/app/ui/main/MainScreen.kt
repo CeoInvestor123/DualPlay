@@ -184,6 +184,7 @@ fun MainScreen(
 
 	// NIXANI: away-from-home consoles from the PSN account.
 	var psnSignedIn by remember { mutableStateOf(false) }
+    var psnHistoryAccount by remember { mutableStateOf<String?>(null) }
 	var psnLoading by remember { mutableStateOf(false) }
 	var psnError by remember { mutableStateOf<String?>(null) }
 	var psnConsoles by remember { mutableStateOf<List<PsnRemoteConsole>>(emptyList()) }
@@ -198,14 +199,18 @@ fun MainScreen(
 			// NIXANI: diagnostic build: publish the log from earlier runs and run the network self test once per launch.
 			withContext(Dispatchers.IO) { PsnDiag.init(context); PsnDiag.publish(context) }
 			scope.launch(Dispatchers.IO) { PsnDiag.selfTest(context) }
-			val signedIn = withContext(Dispatchers.IO) { PsnRemote.isSignedIn(context) }
-			psnSignedIn = signedIn
+			val (signedIn, historyAccount) = withContext(Dispatchers.IO) {
+                val store = com.hdrdualcontroller.app.psn.PsnAccountStore(context)
+                (store.tokens != null) to store.accountId
+            }
+            psnHistoryAccount = historyAccount.takeIf { signedIn }
+            psnSignedIn = signedIn
 			if(signedIn)
 			{
 				val result = withContext(Dispatchers.IO) { runCatching { PsnRemote.listConsoles(context) } }
 				result.onSuccess { psnConsoles = it }
 					.onFailure {
-						if(it is PsnRemote.NotSignedInException) psnSignedIn = false
+						if(it is PsnRemote.NotSignedInException) { psnSignedIn = false; psnHistoryAccount = null }
 						psnError = it.message ?: it.javaClass.simpleName
 					}
 			}
@@ -317,21 +322,41 @@ fun MainScreen(
 		visibleRemote.map { ConsoleRouteMatcher.Remote(it.name, it.isPS5, it.synthetic, it.remotePlayEnabled) }
 	)
 	val pairedRemote = routeMatches.values.toSet()
-    var recent by remember { mutableStateOf<List<RecentGame>>(emptyList()) }
-    var cachedHistory by remember { mutableStateOf(false) }
-    LaunchedEffect(psnSignedIn, psnLoading) {
-        if (!psnSignedIn || psnLoading) { recent = emptyList(); cachedHistory = false }
-        else {
-            val result = withContext(Dispatchers.IO) { loadRecent(context) }
-            recent = result.first
-            cachedHistory = result.second
+    var historyRefresh by remember { mutableStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        historyRefresh++
+        onPauseOrDispose { }
+    }
+    var recent by remember(psnHistoryAccount) { mutableStateOf<List<RecentGame>>(emptyList()) }
+    var historyMessage by remember(psnHistoryAccount) { mutableStateOf<String?>(null) }
+    var historyLoading by remember(psnHistoryAccount) { mutableStateOf(false) }
+    val historyAccount = psnHistoryAccount
+    LaunchedEffect(historyAccount, psnSignedIn, psnLoading, historyRefresh) {
+        if (!psnSignedIn || historyAccount == null) {
+            recent = emptyList()
+            historyMessage = "Sign in to PSN to load account history"
+            historyLoading = false
+        } else if (!psnLoading) {
+            historyLoading = true
+            try {
+                recent = withContext(Dispatchers.IO) { cachedRecent(context, historyAccount) }
+                val result = withContext(Dispatchers.IO) { loadRecent(context, historyAccount) }
+                recent = result.games
+                historyMessage = result.message
+            } finally { historyLoading = false }
         }
     }
-    val games = (recent + orderedHosts.mapNotNull { host ->
-        (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName?.takeIf { it.isNotBlank() }?.let {
-            RecentGame(it, "", host.isPS5, "")
-        }
-    }).distinctBy { it.name.lowercase() + ":" + it.ps5 }
+    val observedGames = orderedHosts.mapNotNull { host ->
+        if (!host.isRegistered || host.status() != ConsoleStatus.READY) null else
+            (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName?.trim()?.takeIf { it.isNotBlank() }?.let {
+                RecentGame(it, "", host.isPS5, "", locallyDetected = true)
+            }
+    }.distinctBy { it.nameKey }
+    var localHistory by remember { mutableStateOf<List<RecentGame>>(emptyList()) }
+    LaunchedEffect(observedGames) {
+        localHistory = withContext(Dispatchers.IO) { rememberLocalGames(context, observedGames) }
+    }
+    val games = RecentHistoryPolicy.merge(recent, localHistory)
     val localGames = orderedHosts.mapNotNull { host ->
         if (!host.isRegistered || host.status() != ConsoleStatus.READY) null else
             GameRoute("lan:" + host.registeredHost?.serverMac, host.name.orEmpty(), true, host.isPS5) { connect(host) }
@@ -430,21 +455,30 @@ fun MainScreen(
                         }
                     }
                 }
-				if (games.isNotEmpty()) {
-                    item {
-                        Column(Modifier.padding(vertical = 4.dp)) {
-                            Text("Recently Played", style = MaterialTheme.typography.titleLarge)
-                            if (cachedHistory) Text("Saved history · refresh unavailable", style = MaterialTheme.typography.bodySmall)
+                item {
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Recently Played", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                if (!psnSignedIn) refreshPsn() else historyRefresh++
+                            }, enabled = !historyLoading && !psnLoading) { Text("Refresh") }
+                        }
+                        if (historyLoading || psnLoading) Text("Refreshing PSN history…", style = MaterialTheme.typography.bodySmall)
+                        else historyMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        if (games.isEmpty()) {
+                            Text("No titles detected yet. Start a game on a registered local console or refresh your PSN history.",
+                                style = MaterialTheme.typography.bodySmall)
+                        } else {
                             Text("Connect to console · open the game there", style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    items((games.size + 1) / 2) { row ->
-                        Row(Modifier.fillMaxWidth()) {
-                            androidx.compose.runtime.key(games[2 * row].key) { RecentTile(games[2 * row], gameRoutes, Modifier.weight(1f)) }
-                            val second = games.getOrNull(2 * row + 1)
-                            if (second != null) androidx.compose.runtime.key(second.key) { RecentTile(second, gameRoutes, Modifier.weight(1f)) }
-                            else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                        }
+                }
+                items((games.size + 1) / 2) { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        androidx.compose.runtime.key(games[2 * row].key) { RecentTile(games[2 * row], gameRoutes, Modifier.weight(1f)) }
+                        val second = games.getOrNull(2 * row + 1)
+                        if (second != null) androidx.compose.runtime.key(second.key) { RecentTile(second, gameRoutes, Modifier.weight(1f)) }
+                        else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                     }
                 }
 

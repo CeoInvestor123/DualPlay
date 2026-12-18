@@ -6,6 +6,15 @@ import java.util.concurrent.locks.ReentrantLock
 /** One outstanding HID request across monitor instances; optional HD output yields to input. */
 internal object HidTransportGate {
     private val lock = ReentrantLock(true)
+    private val streamReaders = java.util.concurrent.atomic.AtomicInteger()
+    fun streamStarted() { streamReaders.incrementAndGet() }
+    fun streamStopped() { streamReaders.decrementAndGet() }
+    fun beginStatusRead(): Boolean {
+        if (streamReaders.get() > 0 || !tryOutput()) return false
+        if (streamReaders.get() == 0) return true
+        end()
+        return false
+    }
     fun beginRead(): Boolean = try {
         lock.tryLock(20L, TimeUnit.MILLISECONDS)
     } catch (e: InterruptedException) {

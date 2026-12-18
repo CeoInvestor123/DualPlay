@@ -199,7 +199,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		var status: DualSenseStatusParser.Status? = null
 		if(bt != null && rd != null && rd.ready)
 		{
-			val report = rd.requestInputReport(bt)
+			val report = rd.requestInputReport(bt, timeoutMs = 250L, statusOnly = true)
 			status = DualSenseStatusParser.parse(report, DualSenseStatusParser.REPORT_BT)
 			if(status == null && report != null)
 				log("DualSense card: unparsable Bluetooth report (" + report.size + " bytes, id 0x" + Integer.toHexString(report[0].toInt() and 0xFF) + ")")

@@ -41,6 +41,7 @@
         android:banner="@drawable/tv_banner"
         android:label="@string/app_name"
         android:isGame="true"
+        android:appCategory="game"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"

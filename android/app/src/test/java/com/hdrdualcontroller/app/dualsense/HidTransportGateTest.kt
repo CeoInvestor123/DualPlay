@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HidTransportGateTest {
+    @Test fun homeStatusYieldsToEveryActiveStreamMonitor() {
+        HidTransportGate.streamStarted()
+        HidTransportGate.streamStarted()
+        try {
+            assertFalse(HidTransportGate.beginStatusRead())
+            assertTrue(HidTransportGate.beginRead())
+            HidTransportGate.end()
+        } finally { HidTransportGate.streamStopped() }
+        try {
+            assertFalse(HidTransportGate.beginStatusRead())
+        } finally { HidTransportGate.streamStopped() }
+        assertTrue(HidTransportGate.beginStatusRead())
+        HidTransportGate.end()
+    }
+
     @Test fun optionalOutputYieldsWhileReadOwnsTransport() {
         assertTrue(HidTransportGate.beginRead())
         try {

@@ -1,0 +1,28 @@
+package com.hdrdualcontroller.app.ui.main
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class RecentHistoryPolicyTest {
+    @Test fun localObservationFillsEmptyPsnHistoryAndSurvivesDisappearance() {
+        val local = RecentGame("Game A", "", true, "2026-12-17T13:30:00Z", locallyDetected = true)
+        val saved = RecentHistoryPolicy.merge(emptyList(), listOf(local))
+        assertEquals(listOf(local), RecentHistoryPolicy.merge(emptyList(), saved))
+    }
+    @Test fun mergeRetainsPsnArtAndSortsByLatestActualObservation() {
+        val psn = RecentGame("Title", "cover", true, "2026-12-17T12:00:00Z", "PPSA12345")
+        val observed = RecentGame("TITLE", "", true, "2026-12-17T14:00:00Z", locallyDetected = true)
+        val other = RecentGame("Other", "", true, "2026-12-17T13:00:00Z")
+        val games = RecentHistoryPolicy.merge(listOf(psn, other), listOf(observed))
+        assertEquals(listOf("Title", "Other"), games.map { it.name })
+        assertEquals(psn.image, games[0].image)
+        assertEquals(psn.titleId, games[0].titleId)
+        assertEquals(observed.date, games[0].date)
+        assertTrue(games[0].locallyDetected)
+    }
+    @Test fun keepPlatformVariantsAndBoundHistory() {
+        val games = (1..20).map { RecentGame("Game $it", "", false, "2026-12-17T12:${it}:00Z") }
+        assertEquals(12, RecentHistoryPolicy.merge(games, emptyList()).size)
+        assertEquals(2, RecentHistoryPolicy.merge(listOf(games[0]), listOf(games[0].copy(ps5 = true))).size)
+    }
+}

@@ -882,7 +882,7 @@ class StreamActivity : AppCompatActivity()
                 controllerCardState = if(status.connected && status.transport == "Unknown" && feedbackTransport != null)
                     status.copy(transport = feedbackTransport) else status
             } } },
-		{ viewModel.input.windowInputActive }, { !viewModel.input.recoveryConservative && viewModel.input.inputRoute() != "game" },
+		{ viewModel.input.windowInputActive }, { viewModel.input.recoveryConservative || viewModel.input.inputRoute() == "bridge" },
 		{ !viewModel.input.isolatingController() }) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
@@ -1135,7 +1135,17 @@ class StreamActivity : AppCompatActivity()
 		volumeControlStream = AudioManager.STREAM_MUSIC
 		if(!::viewModel.isInitialized) // NIXANI: onCreate returned early (no connect info)
 			return
-		viewModel.input.reloadProfile() // changes made in Settings apply at once
+		val platformGameMode = runCatching { getSystemService(android.app.GameManager::class.java)?.gameMode }.getOrNull()
+        val gameModeLabel = when(platformGameMode) {
+            android.app.GameManager.GAME_MODE_STANDARD -> "standard"
+            android.app.GameManager.GAME_MODE_PERFORMANCE -> "performance"
+            android.app.GameManager.GAME_MODE_BATTERY -> "battery"
+            android.app.GameManager.GAME_MODE_CUSTOM -> "custom"
+            android.app.GameManager.GAME_MODE_UNSUPPORTED -> "unsupported"
+            else -> "unavailable"
+        }
+        logStatus("Android Game Mode: " + gameModeLabel + " (platform-reported; Samsung Game Booster may differ)")
+        viewModel.input.reloadProfile() // changes made in Settings apply at once
 		highRefreshChoice?.let { applyHighRefresh(it) } // NIXANI v33: the system may reset the refresh rate while paused
 		resumedNow = true
 		uiVisibilityHandler.removeCallbacks(pipDismissCheck)
