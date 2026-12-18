@@ -111,6 +111,7 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	decoder->frames_surface_released = 0;
 	decoder->release_failures = 0;
 	decoder->target_fps = fps >= 1 && fps <= 240 ? fps : 60;
+	decoder->last_present_us = 0;
 	decoder->last_release_us = 0;
 	decoder->gap_count = 0;
 	decoder->release_stutters = 0;
@@ -168,6 +169,7 @@ static void kill_decoder_locked(AndroidChiakiVideoDecoder *decoder)
 	decoder->codec = NULL;
 	decoder->window = NULL;
 	decoder->shutdown_output = true;
+	decoder->last_present_us = 0;
 	decoder->last_release_us = 0;
 	memset(decoder->submit_us, 0, sizeof(decoder->submit_us));
 	// Both input and output paths are now disabled. Never stop while an output
@@ -240,6 +242,7 @@ static void set_surface_locked(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, 
 			{
 				if(decoder->window) ANativeWindow_release(decoder->window);
 				decoder->window = new_window;
+				decoder->last_present_us = 0;
 				decoder->last_release_us = 0;
 			}
 			else
@@ -362,6 +365,7 @@ create_codec:
 	CHIAKI_LOGI(decoder->log, "Decoder selected: %s (attempt %u; low latency requested %s)",
 		codec_name_buf[0] ? codec_name_buf : "platform default", attempt, low_latency && attempt < 3 ? "yes" : "no");
 	decoder->output_codec = decoder->codec;
+	decoder->last_present_us = 0;
 	decoder->last_release_us = 0;
 	ChiakiErrorCode err = chiaki_thread_create(&decoder->output_thread, android_chiaki_video_decoder_output_thread_func, decoder);
 	if(err != CHIAKI_ERR_SUCCESS)
@@ -505,7 +509,19 @@ static void release_picture(AndroidChiakiVideoDecoder *decoder, AMediaCodec *cod
 		__atomic_add_fetch(&decoder->frames_decoded, 1, __ATOMIC_RELAXED);
 	}
 	bool request_render = picture && render;
-	if(AMediaCodec_releaseOutputBuffer(codec, (size_t)status, request_render) != AMEDIA_OK)
+	media_status_t released;
+#ifdef __ANDROID__
+	uint64_t present = request_render && android_chiaki_low_latency()
+		? video_present_us(now, decoder->last_present_us, decoder->target_fps) : now;
+	if(request_render && present > now)
+		released = AMediaCodec_releaseOutputBufferAtTime(codec, (size_t)status, (int64_t)present * 1000);
+	else
+#endif
+		released = AMediaCodec_releaseOutputBuffer(codec, (size_t)status, request_render);
+#ifdef __ANDROID__
+	if(request_render) decoder->last_present_us = released == AMEDIA_OK ? present : 0;
+#endif
+	if(released != AMEDIA_OK)
 	{
 		__atomic_add_fetch(&decoder->release_failures, 1, __ATOMIC_RELAXED);
 		return;

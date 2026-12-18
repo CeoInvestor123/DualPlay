@@ -30,6 +30,7 @@ typedef struct android_chiaki_video_decoder_t
 	uint64_t release_failures;
 	uint32_t target_fps;
 	uint64_t last_release_us;
+	uint64_t last_present_us;
 	uint32_t release_gaps_us[1024];
 	uint32_t gap_count;
 	uint64_t release_stutters; // gaps exceeding three requested frame periods

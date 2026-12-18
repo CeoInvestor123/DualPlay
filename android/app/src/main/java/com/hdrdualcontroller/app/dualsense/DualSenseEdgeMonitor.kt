@@ -268,7 +268,7 @@ class DualSenseEdgeMonitor(
 					if(started - timingLogAt >= 5000L) {
 						timingLogAt = started
 						val sample = liveHidResponseTiming.snapshot(stamp)
-						log("HID GET_REPORT responses ($transport): rate=" + sample.rateHz + " Hz, jitter=" + sample.jitterMs + " ms, max gap=" + sample.maxIntervalMs + " ms; hardware polling rate unavailable")
+						log("HID GET_REPORT responses ($transport): samples=" + sample.samples + ", rate=" + sample.rateHz + " Hz, jitter=" + sample.jitterMs + " ms, max gap=" + sample.maxIntervalMs + " ms; hardware polling rate unavailable")
 					}
 				} else liveHidResponseTiming.reset()
 				failures = 0
@@ -340,7 +340,7 @@ class DualSenseEdgeMonitor(
 				deliveredGeneration = requestGeneration
 				val elapsed = SystemClock.elapsedRealtime() - started
 				if(requestGeneration == refreshGeneration.get())
-					sleep(HidPollCadence.delayMs(elapsed, interactivePolling(), recoveringInput()))
+					sleep(HidPollCadence.delayMs(elapsed, interactivePolling(), recoveringInput(), transport == "Bluetooth"))
 			}
 		}
 		finally

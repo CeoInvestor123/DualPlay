@@ -11,8 +11,15 @@ internal object HidPollCadence {
         return (base * (1L shl (failures - 1).coerceIn(0, 4))).coerceAtMost(1000L)
     }
 
-    fun delayMs(elapsedMs: Long, interactive: Boolean, recovering: Boolean = true): Long {
+    fun delayMs(elapsedMs: Long, interactive: Boolean, recovering: Boolean = true, bluetooth: Boolean = false): Long {
         val period = if (interactive) (if (recovering) 20L else 35L) else 150L
-        return (period - elapsedMs.coerceAtLeast(0L)).coerceAtLeast(if (interactive && !recovering) 20L else 10L)
+        // A slow Binder read already used its time slot. Keep a short output
+        // window for triggers/rumble while avoiding a second full wait.
+        val gap = when {
+            bluetooth && interactive && !recovering && elapsedMs >= period -> 12L
+            interactive && !recovering -> 20L
+            else -> 10L
+        }
+        return (period - elapsedMs.coerceAtLeast(0L)).coerceAtLeast(gap)
     }
 }

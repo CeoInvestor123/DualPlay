@@ -241,6 +241,25 @@ fun SettingsScreen(
                 }
             }
             if(category == SettingsCategory.VIDEO) {
+                val fsr = remember { context.getSharedPreferences("fsr1", 0) }
+                var enabled by remember { mutableStateOf(fsr.getBoolean("enabled", false)) }
+                var sharp by remember { mutableStateOf(fsr.getInt("sharp", 40)) }
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("AMD FSR 1.0 (experimental)", Modifier.weight(1f))
+                    androidx.compose.material3.Switch(checked = enabled, onCheckedChange = {
+                        enabled = it
+                        fsr.edit().putBoolean("enabled", it).apply()
+                    })
+                }
+                if (enabled) {
+                    Text("Sharpening $sharp% · Next SDR session · Requires at least stream resolution",
+                        Modifier.padding(horizontal = 16.dp))
+                    androidx.compose.material3.Slider(value = sharp.toFloat(), onValueChange = {
+                        sharp = it.toInt()
+                    }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        valueRange = 0f..100f, steps = 19,
+                        onValueChangeFinished = { fsr.edit().putInt("sharp", sharp).apply() })
+                }
 			ClickItem(R.drawable.ic_fps, R.string.performance_preset_title, stringResource(performancePreset)) {
 				showPerformancePreset = true
 			}

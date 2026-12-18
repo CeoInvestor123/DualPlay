@@ -9,9 +9,14 @@ static inline double audio_latency_target_after_stability(double target)
 {
     return target > 40.0 ? target - 5.0 : 35.0;
 }
+// Stable low-latency playback can drain smaller persistent excesses.
+static inline double audio_latency_margin(double target)
+{
+    return target <= 35.0 ? 7.0 : 10.0;
+}
 static inline bool audio_latency_should_catch_up(double buffered, double target, uint64_t above_us)
 {
-    return buffered > target + 10.0 && (buffered >= target + 45.0 ||
+    return buffered > target + audio_latency_margin(target) && (buffered >= target + 45.0 ||
         (buffered >= target + 20.0 && above_us >= 150000) || above_us >= 250000);
 }
 
@@ -42,5 +47,6 @@ static inline bool audio_latency_can_decay(double buffered, double target, uint6
 static inline double audio_latency_playback_step(bool catching_up, double buffered, double target, double callback_ms)
 {
     if(!catching_up || buffered <= target + callback_ms) return 1.0;
+    if(buffered <= target + 14.0) return 1.01;
     return buffered > target + 25.0 ? 1.04 : 1.02;
 }

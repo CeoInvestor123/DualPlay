@@ -7,10 +7,15 @@ internal object ControllerProcessingPolicy {
         val cap = when {
             thermal >= 3 || costMs >= 3.0 -> 125 // Android THERMAL_STATUS_SEVERE
             thermal >= 2 || costMs >= 1.0 || backoff -> 250
+            thermal == 1 || costMs >= 0.65 -> 500
             else -> 1000
         }
         return minOf(target, cap)
     }
+    // Handler delays include the deliberate rate limit. Only excess wait is worker lag.
+    fun workerLate(waitNs: Long, scheduledMs: Long): Boolean =
+        waitNs - scheduledMs * 1_000_000L > 8_000_000L
+
     fun historyStart(size: Int): Int = (size - 8).coerceAtLeast(0)
     fun recentHistory(sampleMs: Long, eventMs: Long, nowMs: Long): Boolean =
         sampleMs < eventMs && nowMs - sampleMs in 0L..24L

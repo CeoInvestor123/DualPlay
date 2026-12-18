@@ -13,6 +13,12 @@ class ControllerProcessingPolicyTest {
         assertEquals(125, ControllerProcessingPolicy.ceiling(1000, 3, 0.1, false))
         assertEquals(125, ControllerProcessingPolicy.ceiling(125, 2, 0.1, true))
     }
+    @Test fun intentionalWaitDoesNotCauseBackoff() {
+        assertFalse(ControllerProcessingPolicy.workerLate(9_000_000L, 8L))
+        assertTrue(ControllerProcessingPolicy.workerLate(10_000_000L, 1L))
+        assertEquals(500, ControllerProcessingPolicy.ceiling(1000, 0, 0.75, false))
+        assertEquals(500, ControllerProcessingPolicy.ceiling(1000, 1, 0.1, false))
+    }
     @Test fun historyIsBoundedAndFresh() {
         assertEquals(0, ControllerProcessingPolicy.historyStart(3))
         assertEquals(12, ControllerProcessingPolicy.historyStart(20))

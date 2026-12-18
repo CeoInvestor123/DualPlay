@@ -30,6 +30,9 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private var analogHandler: android.os.Handler? = null
 	private var analogPending = false
 	private var analogQueuedNs = 0L
+	private var scheduledAtNs = 0L
+	private var analogDelayMs = 0L
+	private val analogRuns = com.hdrdualcontroller.app.dualsense.ControllerTimingWindow()
 	private var lastAnalogAt = 0L
 	private var processingCostMs = 0.0
 	private var thermalCheckedAt = -1000L
@@ -72,7 +75,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				lastAnalogAt = android.os.SystemClock.uptimeMillis()
 				com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observeFrom(analogQueuedNs) { controllerStateUpdated() }
 				processingCostMs = processingCostMs * 0.85 + (android.os.SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0 * 0.15
-				if (start - analogQueuedNs > 8_000_000L) processingBackoffUntil = lastAnalogAt + 5000L
+				analogRuns.record(start)
+				if (ControllerProcessingPolicy.workerLate(start - scheduledAtNs, analogDelayMs)) processingBackoffUntil = lastAnalogAt + 5000L
 			}
 		}
 	}
@@ -81,7 +85,11 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	// Buttons, hats, releases and ownership changes remain synchronous.
 	private fun queueAnalog() {
 		if(!pipRouting.allowsGameplay || gameInputSuppressed || autoPaused) return
-		if(analogPending) return
+		if(analogPending) {
+			// The pending task consumes the newest stick state. Measure from that event.
+			analogQueuedNs = android.os.SystemClock.elapsedRealtimeNanos()
+			return
+		}
 		val now = android.os.SystemClock.uptimeMillis()
 		if(now - thermalCheckedAt >= 1000L) {
 			thermalCheckedAt = now
@@ -99,9 +107,13 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		analogQueuedNs = android.os.SystemClock.elapsedRealtimeNanos()
 		analogPending = true
 		val delay = (lastAnalogAt + 1000L / effectiveProcessingHz - now).coerceAtLeast(0L)
+		scheduledAtNs = analogQueuedNs
+		analogDelayMs = delay
 		val task = object : Runnable { override fun run() = runAnalog(this) }
 		analogTask = task
-		if(analogHandler?.postDelayed(task, delay) != true) { analogTask = null; analogPending = false }
+		val handler = analogHandler
+		val posted = if(delay == 0L) handler?.post(task) else handler?.postDelayed(task, delay)
+		if(posted != true) runAnalog(task)
 	}
 
 	private fun cancelAnalog(stop: Boolean = false) {
@@ -113,6 +125,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			analogThread = null
 			analogHandler = null
 			lastAnalogAt = 0L
+			analogRuns.reset()
 		}
 	}
 
@@ -1068,7 +1081,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			rawPhysical().l2State + "/" + rawPhysical().r2State + " buttons=0x" + Integer.toHexString(rawPhysical().buttons.toInt()) +
 			" polled=0x" + Integer.toHexString(polledBits) + " | ownership=" + inputRoute() + ", routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +
 			", HID bridge=" + pipRouting.feedHid + ", HID report cached=" + (hidLatest != null) + ", HID report age ms=" +
-				(if(lastHidSnapshotAt == 0L) "unavailable" else (android.os.SystemClock.elapsedRealtime() - lastHidSnapshotAt).toString()) + ", configured processing Hz=" + preferences.controllerProcessingHz + ", analog processing ceiling Hz=" + effectiveProcessingHz + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
+				(if(lastHidSnapshotAt == 0L) "unavailable" else (android.os.SystemClock.elapsedRealtime() - lastHidSnapshotAt).toString()) + ", configured processing Hz=" + preferences.controllerProcessingHz + ", analog processing ceiling Hz=" + effectiveProcessingHz +
+				", observed analog worker Hz=" + (analogRuns.snapshot(android.os.SystemClock.elapsedRealtimeNanos()).rateHz ?: "unavailable") + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
 			(if(synchronized(watchdog) { watchdog.feeding }) " (HID watchdog: game fed from the HID report, events lost)" else ""))
 		diagMotion = m; diagKeys = k; diagSent = s; diagSuppressed = sup; diagHistorical = historicalSamples
 	}

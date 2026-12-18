@@ -2,6 +2,12 @@
 #include "video-pacing-policy.h"
 int main(void)
 {
+    assert(video_present_us(12000, 0, 60) == 12000);
+    assert(video_present_us(11000, 10000, 60) == 17000);
+    assert(video_present_us(20000, 10000, 60) == 22500);
+    assert(video_present_us(27000, 10000, 60) == 27000);
+    assert(video_present_us(90000, 10000, 60) == 90000);
+    assert(video_present_us(11000, 10000, 30) == 11000);
     assert(!video_pacing_old(33000, 60));
     assert(video_pacing_old(34000, 60));
     assert(!video_pacing_old(34000, 30));

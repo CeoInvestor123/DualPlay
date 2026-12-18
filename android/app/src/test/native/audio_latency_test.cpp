@@ -3,7 +3,10 @@
 int main()
 {
     assert(audio_latency_should_catch_up(77, 35, 300000));
-    assert(!audio_latency_should_catch_up(45, 35, 500000));
+    assert(audio_latency_should_catch_up(45, 35, 500000));
+    assert(!audio_latency_should_catch_up(42, 35, 500000));
+    assert(!audio_latency_should_catch_up(59, 50, 500000));
+    assert(audio_latency_playback_step(true, 44, 35, 5) == 1.01);
     assert(!audio_latency_should_catch_up(49, 35, 249999));
     assert(audio_latency_should_catch_up(49, 35, 250000));
     assert(audio_latency_should_catch_up(80, 35, 0));

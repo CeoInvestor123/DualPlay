@@ -402,7 +402,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	{
 		if(!ao->catching_up)
 		{
-			if(fill_ms > ao->target_ms + 10.0 &&
+			if(fill_ms > ao->target_ms + audio_latency_margin(ao->target_ms) &&
 				audio_latency_can_catch_up(now_us - ao->last_underflow_us))
 			{
 				if(ao->high_since_us == 0)
@@ -424,7 +424,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		{
 			ao->catching_up = false;
 			ao->high_since_us = 0;
-			CHIAKI_LOGI(ao->log, "Latency: audio catch-up finished: buffered %.1f ms -> %.1f ms in %llu ms (method: adaptive 2–4%% faster playback)",
+			CHIAKI_LOGI(ao->log, "Latency: audio catch-up finished: buffered %.1f ms -> %.1f ms in %llu ms (method: adaptive 1–4%% faster playback)",
 				ao->catchup_start_ms, fill_ms, (unsigned long long)((now_us - ao->catchup_start_us) / 1000));
 		}
 	}

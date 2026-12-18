@@ -449,17 +449,22 @@ class ControllerFeedback(
         } catch (_: java.util.concurrent.RejectedExecutionException) {}
     }
 
-    private fun submit()
+    private fun submit(delayMs: Long = 0L)
     {
         if (closed || !drainScheduled.compareAndSet(false, true)) return
         try {
-            executor.execute {
-                try { if (!closed) drain() }
+            executor.schedule({
+                // Leave the latest rumble in the single pending slot while HID is busy.
+                // Never queue a trail of old motor states or discard the stop report.
+                val gated = route == Route.BLUETOOTH && effectsEnabled
+                val acquired = !gated || HidTransportGate.tryOutput()
+                try { if (!closed && acquired) drain() }
                 finally {
+                    if (gated && acquired) HidTransportGate.end()
                     drainScheduled.set(false)
-                    if (pending.get() != null) submit()
+                    if (!closed && pending.get() != null) submit(if (acquired) 0L else 4L)
                 }
-            }
+            }, delayMs, TimeUnit.MILLISECONDS)
         } catch (_: Exception) { drainScheduled.set(false) }
     }
 

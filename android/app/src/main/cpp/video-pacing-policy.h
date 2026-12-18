@@ -1,6 +1,15 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+// Spread bunched 60 fps outputs without blocking dequeue or building a backlog.
+static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint32_t fps)
+{
+    if(!previous || fps < 50 || fps > 120) return now;
+    const uint64_t earliest = previous + 750000u / fps;
+    if(earliest <= now) return now;
+    return earliest - now > 6000 ? now + 6000 : earliest;
+}
+
 static inline bool video_pacing_old(uint64_t age_us, uint32_t fps)
 {
     return fps && age_us > 2000000u / fps;

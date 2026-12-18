@@ -83,6 +83,55 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 
 	private var surfaceTexture: SurfaceTexture? = null
 	private var surface: Surface? = null
+	private var decoderSurface: Surface? = null
+	private var scaler: FsrOutput? = null
+	private var outputGeneration = 0L
+
+	private fun routeWindow(window: Surface, w: Int, h: Int) {
+		val token = ++outputGeneration
+		val old = scaler
+		scaler = null
+		decoderSurface = null
+		if (old != null) {
+			session?.setSurface(null)
+			old.close()
+		}
+		fun current() = token == outputGeneration && window.isValid
+		fun attach(output: Surface) {
+			if (!current()) return
+			decoderSurface = output
+			session?.setSurface(output)
+		}
+		val prefs = context.getSharedPreferences("fsr1", 0)
+		val profile = connectInfo.videoProfile
+		if (!prefs.getBoolean("enabled", false)) {
+			attach(window)
+			return
+		}
+		val x = profile.width.toInt()
+		val y = profile.height.toInt()
+		if (profile.codec.toString().contains("HDR", true) || x <= 0 || y <= 0 || w < x || h < y) {
+			backgroundLog("FSR direct fallback: HDR or smaller output")
+			attach(window)
+			return
+		}
+		scaler = FsrOutput(context, window, x, y, profile.maxFPS.toInt().coerceIn(1, 120),
+			prefs.getInt("sharp", 40).coerceIn(0, 100), ::backgroundLog, ::attach) { reason ->
+			if (token == outputGeneration) {
+				backgroundLog("FSR direct fallback: " + reason)
+				if (decoderSurface != null) session?.setSurface(null)
+				decoderSurface = null
+				val failed = scaler
+				scaler = null
+				failed?.close {
+					if (current()) {
+						attach(window)
+						requestKeyframes("direct output after FSR fallback")
+					}
+				}
+			}
+		}.also { it.start(w, h) }
+	}
 
 	// Native feedback sender already handles periodic keepalive and history packets.
 	// Only suppress exact duplicate JNI submissions within the same native session.
@@ -445,7 +494,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val startCode = session.start()
 			if(!startCode.isSuccess)
 				throw CreateError(startCode) // the thread could not start; shutdown() still frees the session (without joining)
-			val surface = surface
+			val surface = decoderSurface
 			if(surface != null)
 				session.setSurface(surface)
 			input.onSessionStarted()
@@ -642,7 +691,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				surfaceHeight = height
 				this@StreamSession.surface = surface
 				activeSurfaceAttachment = attachment
-				if(!sameSurface) session?.setSurface(surface)
+				if(!sameSurface) routeWindow(surface, width, height) else scaler?.resize(width, height)
 				if(surfaceLost)
 				{
 					surfaceLost = false
@@ -660,6 +709,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				if(attachment != activeSurfaceAttachment) return
 				activeSurfaceAttachment = 0
 				this@StreamSession.surface = null
+				outputGeneration++
+				decoderSurface = null
 				displayRefreshSurface = null
 				lastSurfaceVoteRate = null
 				lastSurfaceVoteMode = null
@@ -668,6 +719,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				surfaceLost = true
 				backgroundLog("surface lost: video decoding stopped (the decoder output surface is detached), session, audio and input keep running")
 				session?.setSurface(null)
+				scaler?.close()
+				scaler = null
 			}
 		})
 	}
@@ -681,6 +734,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					return
 				surfaceTexture = surface
 				this@StreamSession.surface = Surface(surfaceTexture)
+				decoderSurface = this@StreamSession.surface
 				session?.setSurface(this@StreamSession.surface)
 			}
 
