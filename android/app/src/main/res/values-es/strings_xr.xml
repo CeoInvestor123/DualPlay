@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_xr_glasses_title">Modo gafas XR</string>
+    <string name="preferences_xr_glasses_summary">Mete el HUD Mini, Estado y Opciones en la zona óptica nítida, escala el stream dentro de un marco negro puro y bloquea 60/120 Hz para gafas VITURE en Pocket TV o una pantalla USB-C del teléfono.</string>
+    <string name="preferences_xr_scale_title">Escala de pantalla XR</string>
+    <string name="preferences_xr_scale_summary">%1$d%% · 90–100%%. Reduce el stream dentro de un marco negro para leer con comodidad el HUD de las esquinas.</string>
+    <string name="preferences_xr_pocket_title">Apagado de pantalla de bolsillo</string>
+    <string name="preferences_xr_pocket_summary">Solo en el teléfono. Atenúa la pantalla al mínimo con un velo negro táctil mientras el stream y el DualSense siguen activos. Toca dos veces la pantalla del teléfono para despertarla.</string>
+    <string name="stream_xr_pocket_blackout">Apagado de pantalla de bolsillo</string>
+    <string name="stream_xr_pocket_wake">Modo bolsillo XR — toca dos veces para despertar la pantalla</string>
+</resources>

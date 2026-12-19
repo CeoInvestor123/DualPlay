@@ -204,6 +204,18 @@ class Preferences(context: Context)
 	var dimPhoneScreen
 		get() = sharedPreferences.getBoolean(dimPhoneScreenKey, false)
 		set(value) { sharedPreferences.edit().putBoolean(dimPhoneScreenKey, value).apply() }
+
+	var xrGlassesMode
+		get() = sharedPreferences.getBoolean("xr_glasses_mode", false)
+		set(value) { sharedPreferences.edit().putBoolean("xr_glasses_mode", value).apply() }
+
+	var xrScreenScalePercent
+		get() = sharedPreferences.getInt("xr_screen_scale_percent", 96).coerceIn(90, 100)
+		set(value) { sharedPreferences.edit().putInt("xr_screen_scale_percent", value.coerceIn(90, 100)).apply() }
+
+	var xrPocketBlackout
+		get() = sharedPreferences.getBoolean("xr_pocket_blackout", false)
+		set(value) { sharedPreferences.edit().putBoolean("xr_pocket_blackout", value).apply() }
 	var notificationPermissionAsked
 		get() = sharedPreferences.getBoolean("notification_permission_asked", false)
 		set(value) { sharedPreferences.edit().putBoolean("notification_permission_asked", value).apply() }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="preferences_xr_glasses_title">XR Glasses Mode</string>
+    <string name="preferences_xr_glasses_summary">Insets the Mini, Status and Options HUD into the optical sweet spot, scales the stream inside a pure-black frame, and locks 60/120 Hz for VITURE glasses on Pocket TV or a USB-C phone display.</string>
+    <string name="preferences_xr_scale_title">XR Screen Scale</string>
+    <string name="preferences_xr_scale_summary">%1$d%% · 90–100%%. Shrinks the stream inside a black frame so in-game corner HUDs stay comfortable to read.</string>
+    <string name="preferences_xr_pocket_title">Pocket Screen Blackout</string>
+    <string name="preferences_xr_pocket_summary">Phone only. Dims the handheld screen to minimum brightness with a black touch guard while the stream and DualSense stay active. Double-tap the phone screen to wake it.</string>
+    <string name="stream_xr_pocket_blackout">Pocket Screen Blackout</string>
+    <string name="stream_xr_pocket_wake">XR Pocket Mode — double-tap to wake screen</string>
+</resources>

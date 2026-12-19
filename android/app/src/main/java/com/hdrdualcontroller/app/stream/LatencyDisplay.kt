@@ -31,4 +31,21 @@ object LatencyDisplay
 		val rates = sameSize.map { Math.round(it.refreshRate) }.distinct().sorted().joinToString("/")
 		return Choice(best.modeId, best.refreshRate, "display modes " + rates + " Hz, stream " + fps + " fps, current " + Math.round(current.refreshRate) + " Hz, chose " + Math.round(best.refreshRate) + " Hz (mode " + best.modeId + ")")
 	}
+
+	/** XR Glasses Mode: lock to an exact 60 Hz or 120 Hz mode at the current size. */
+	@Suppress("DEPRECATION")
+	fun chooseXr(activity: Activity, fps: Int): Choice?
+	{
+		if(fps <= 0)
+			return null
+		val display: Display = activity.display ?: return null
+		val current = display.mode
+		val sameSize = display.supportedModes.filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+		val wanted = XrGlassesPolicy.chooseRefreshHz(sameSize.map { it.refreshRate }, fps) ?: return null
+		val best = sameSize
+			.filter { abs(it.refreshRate - wanted) < 1f }
+			.maxByOrNull { it.refreshRate } ?: return null
+		val rates = sameSize.map { Math.round(it.refreshRate) }.distinct().sorted().joinToString("/")
+		return Choice(best.modeId, best.refreshRate, "XR refresh lock: display modes " + rates + " Hz, stream " + fps + " fps, current " + Math.round(current.refreshRate) + " Hz, chose " + Math.round(best.refreshRate) + " Hz (mode " + best.modeId + ")")
+	}
 }

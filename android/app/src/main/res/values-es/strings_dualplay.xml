@@ -93,7 +93,7 @@
     <string name="main_empty_body">Vincula tu PS5 o PS4 una vez con un PIN y podrás jugar desde este teléfono. Ambos dispositivos deben estar en la misma red Wi-Fi (mejor en 5 GHz).</string>
     <string name="main_empty_searching">Buscando consolas en tu red…</string>
     <string name="main_empty_discovery_off">La detección automática está desactivada. Actívala con el botón de arriba a la derecha para encontrar consolas en tu red.</string>
-    <string name="settings_section_video">Vídeo</string>
+    <string name="settings_section_video">Vídeo / Pantalla</string>
     <string name="settings_section_controller">Mando</string>
     <string name="settings_section_audio">Audio y micrófono</string>
     <string name="settings_section_advanced">Avanzado</string>
