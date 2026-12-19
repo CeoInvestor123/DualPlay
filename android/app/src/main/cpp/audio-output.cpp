@@ -28,6 +28,15 @@ extern "C" void android_chiaki_set_audio_muted(bool muted)
 	nixani_audio_muted.store(muted, std::memory_order_relaxed);
 }
 
+static std::atomic<int> nixani_audio_volume_percent { 100 };
+
+extern "C" void android_chiaki_set_audio_volume(int percent)
+{
+	if(percent < 0) percent = 0;
+	if(percent > 100) percent = 100;
+	nixani_audio_volume_percent.store(percent, std::memory_order_relaxed);
+}
+
 #define BUFFER_CHUNK_SIZE 1024
 #define BUFFER_CHUNKS_COUNT 32
 
@@ -510,6 +519,16 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	// NIXANI v37: auto-pause mutes the stream audio; the buffer keeps draining so nothing piles up and there is no burst on unmute
 	if(nixani_audio_muted.load(std::memory_order_relaxed))
 		memset(out, 0, (size_t)num_frames * (size_t)channels * sizeof(int16_t));
+	else
+	{
+		int volume = nixani_audio_volume_percent.load(std::memory_order_relaxed);
+		if(volume < 100)
+		{
+			size_t samples = (size_t)num_frames * (size_t)channels;
+			for(size_t i = 0; i < samples; i++)
+				out[i] = (int16_t)((int32_t)out[i] * volume / 100);
+		}
+	}
 	// bytes really played (used by the "audio buffered" log in the producer)
 	{
 		uint64_t left_bytes = ao->stage_len * sizeof(int16_t);

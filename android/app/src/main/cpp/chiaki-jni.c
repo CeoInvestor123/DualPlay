@@ -1734,6 +1734,14 @@ JNIEXPORT void JNICALL JNI_FCN(setAudioMuted)(JNIEnv *env, jobject obj, jboolean
 	android_chiaki_set_audio_muted(muted ? true : false);
 }
 
+/** DUALPLAY: gameplay stream volume, 0-100. */
+JNIEXPORT void JNICALL JNI_FCN(setAudioVolume)(JNIEnv *env, jobject obj, jint percent)
+{
+	(void)env;
+	(void)obj;
+	android_chiaki_set_audio_volume((int)percent);
+}
+
 /** NIXANI: Settings > Fast connect. */
 JNIEXPORT void JNICALL JNI_FCN(setFastConnect)(JNIEnv *env, jobject obj, jboolean enabled)
 {

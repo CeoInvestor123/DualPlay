@@ -126,7 +126,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
                 if (retry && current()) requestKeyframes("FSR resize ready")
             }) { reason ->
 			if (token == outputGeneration) {
-				backgroundLog("FSR direct fallback: " + reason)
+				backgroundLog("FSR direct fallback: " + reason + "; decoder will be recreated and primed with the cached codec config")
 				if (decoderSurface != null) session?.setSurface(null)
 				decoderSurface = null
 				val failed = scaler
@@ -367,6 +367,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
         backgroundLog("Frame pacing: " + listOf("Balanced", "Ultra Low", "Competition")[pacing] +
             ", low latency enabled=" + Preferences(context).lowLatency)
 		PsnHolepunch.setAudioMuted(false) // NIXANI v37: a new session never starts muted by an old auto-pause
+		PsnHolepunch.setAudioVolume(Preferences(context).gameplayVolumePercent)
 		// NIXANI: UPnP policy for this network (mobile data / known-absent -> skip, known router -> full wait, else short wait)
 		upnpNetwork = null
 		PsnHolepunch.setUpnpPolicy(NetworkProfile.POLICY_UNKNOWN)

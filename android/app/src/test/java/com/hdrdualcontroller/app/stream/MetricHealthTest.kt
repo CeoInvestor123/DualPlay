@@ -24,6 +24,10 @@ class MetricHealthTest {
         assertEquals(GOOD, MetricHealth.controllerRate(120.0, 100, "USB", true))
         assertEquals(GOOD, MetricHealth.jitter(0.5, 100.0, 100))
         assertEquals(POOR, MetricHealth.gap(90.0, 100.0, 100))
+        assertEquals(UNKNOWN, MetricHealth.battery(null))
+        assertEquals(POOR, MetricHealth.battery(10))
+        assertEquals(FAIR, MetricHealth.battery(20))
+        assertEquals(GOOD, MetricHealth.battery(80))
     }
     @Test fun ratingsDebounceAndReset() {
         val w = MetricHealthWindow()

@@ -105,6 +105,7 @@ private class ChiakiNative
 		@JvmStatic external fun setFastConnect(enabled: Boolean)
 		@JvmStatic external fun setLowLatency(enabled: Boolean)
 		@JvmStatic external fun setAudioMuted(muted: Boolean)
+		@JvmStatic external fun setAudioVolume(percent: Int)
 		@JvmStatic external fun checkAudioOutput(ptr: Long, why: String)
 		@JvmStatic external fun setIdrOnLoss(enabled: Boolean)
 		@JvmStatic external fun holepunchPrewarm()
@@ -406,6 +407,7 @@ object PsnHolepunch
 	fun setLowLatency(enabled: Boolean) = ChiakiNative.setLowLatency(enabled)
 	/** NIXANI v37: auto-pause mutes / unmutes the stream audio. */
 	fun setAudioMuted(muted: Boolean) = ChiakiNative.setAudioMuted(muted)
+	fun setAudioVolume(percent: Int) = ChiakiNative.setAudioVolume(percent.coerceIn(0, 100))
 	/** NIXANI v37: ask the console for a keyframe when a frame is lost (applies to the next session). */
 	fun setIdrOnLoss(enabled: Boolean) = ChiakiNative.setIdrOnLoss(enabled)
 	/** NIXANI: fetch the STUN server lists ahead of a connection (blocking). */

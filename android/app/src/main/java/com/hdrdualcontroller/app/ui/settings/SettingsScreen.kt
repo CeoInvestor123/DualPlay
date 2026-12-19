@@ -147,6 +147,8 @@ fun SettingsScreen(
 	var pipMode by remember { mutableStateOf(prefs.pictureInPicture) }
 	var dimPhone by remember { mutableStateOf(prefs.dimPhoneScreen) }
 	var statusPerf by remember { mutableStateOf(prefs.statusPerformanceEnabled) } // NIXANI v36
+	var autoRotate by remember { mutableStateOf(prefs.autoScreenRotation) }
+	var gameplayVolume by remember { mutableStateOf(prefs.gameplayVolumePercent) }
 	var autoPause by remember { mutableStateOf(prefs.autoPause) } // NIXANI v37
 	var pauseOptions by remember { mutableStateOf(prefs.pauseWithOptions) }
 	val phonePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -227,7 +229,7 @@ fun SettingsScreen(
             if(category == null) {
                 val categories = SettingsCategory.values().filter { it != SettingsCategory.DEVELOPER || debug }
                 val columns = if(LocalConfiguration.current.screenWidthDp >= 680) 3 else 2
-                val tiles: List<Pair<SettingsCategory?, Int>> = categories.map { it to it.title } + listOf(null to R.string.preferences_logs_title)
+                val tiles: List<Pair<SettingsCategory?, Int>> = listOf(null to R.string.preferences_logs_title) + categories.map { it to it.title }
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     tiles.chunked(columns).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -387,6 +389,17 @@ fun SettingsScreen(
                     }, modifier = Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.first_sin_music_clear)) }
                 }
 			ClickItem(R.drawable.ic_gamepad, R.string.preferences_mic_gain_title, stringResource(R.string.preferences_mic_gain_value, micGain)) { showMicGain = true }
+                Text(stringResource(R.string.first_sin_gameplay_volume) + " $gameplayVolume%", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                androidx.compose.material3.Slider(
+                    value = gameplayVolume.toFloat(),
+                    onValueChange = {
+                        gameplayVolume = it.toInt()
+                        prefs.gameplayVolumePercent = gameplayVolume
+                        com.hdrdualcontroller.app.lib.PsnHolepunch.setAudioVolume(gameplayVolume)
+                    },
+                    valueRange = 0f..100f,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                )
 
             }
             if(category == SettingsCategory.CONNECTION) {
@@ -434,6 +447,14 @@ fun SettingsScreen(
 			}
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_status_perf_title, R.string.preferences_status_perf_summary, statusPerf) {
 				statusPerf = it; prefs.statusPerformanceEnabled = it
+			}
+			SwitchItem(R.drawable.ic_discover_on, R.string.first_sin_auto_rotate_title, R.string.first_sin_auto_rotate_summary, autoRotate) {
+				autoRotate = it; prefs.autoScreenRotation = it
+				context.findActivity()?.let { activity ->
+					if(!activity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK))
+						activity.requestedOrientation = if(it) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+							else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
+				}
 			}
 
             }

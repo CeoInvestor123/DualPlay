@@ -127,7 +127,9 @@ class StreamOptions(
 	val onDisplayMode: (TransformMode) -> Unit,
 	val onControlsOpacity: (Int) -> Unit,
 	val controllerRoute: String = "android",
-	val onRecoverController: (() -> Unit)? = null
+	val onRecoverController: (() -> Unit)? = null,
+	val gameplayVolumePercent: Int = 100,
+	val onGameplayVolume: (Int) -> Unit = {}
 )
 
 @Composable
@@ -456,6 +458,12 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		value = options.controlsOpacityPercent.toFloat(),
 		onValueChange = { options.onControlsOpacity(it.toInt()) },
 		valueRange = 20f..100f)
+	Text(stringResource(R.string.first_sin_gameplay_volume) + " ${options.gameplayVolumePercent}%",
+		style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+	Slider(
+		value = options.gameplayVolumePercent.toFloat(),
+		onValueChange = { options.onGameplayVolume(it.toInt()) },
+		valueRange = 0f..100f)
 
 	OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
 		Text(stringResource(R.string.stream_end_session))

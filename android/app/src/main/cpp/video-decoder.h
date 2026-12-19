@@ -57,6 +57,13 @@ typedef struct android_chiaki_video_decoder_t
 	uint32_t nixani_lat_p95_us;
 	int32_t nixani_out_width;
 	int32_t nixani_out_height;
+	// DUALPLAY: latest HEVC VPS/SPS/PPS or H.264 SPS/PPS. Survives surface detach so a
+	// recreated AMediaCodec (Amlogic and similar) can be primed before the recovery IDR.
+	uint8_t codec_config[4096];
+	size_t codec_config_size;
+	// Set when this AMediaCodec instance has not yet seen the cached parameter sets in a picture.
+	// Home resume and FSR direct fallback both recreate the codec through set_surface.
+	bool codec_config_pending;
 } AndroidChiakiVideoDecoder;
 
 /** NIXANI: "Low latency mode" (Settings): vendor decoder keys, late-frame dropping, audio buffer trimming. Default on. */

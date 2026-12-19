@@ -28,6 +28,7 @@ enum class MetricHealth {
             if(samples < 30 || rate == null || !valid(rate) || rate <= 0 || !valid(v)) UNKNOWN else lower(v, 3 * 1000 / rate, 8 * 1000 / rate)
         fun jitter(v: Double?, rate: Double?, samples: Int): MetricHealth =
             if(samples < 30 || rate == null || !valid(rate) || rate <= 0 || !valid(v)) UNKNOWN else lower(v, 0.25 * 1000 / rate, 0.75 * 1000 / rate)
+        fun battery(percent: Int?): MetricHealth = higher(percent?.toDouble(), 30.0, 15.0)
         fun bitrate(v: Double?, requested: Int, fps: Double?, target: Int, loss: Double?): MetricHealth {
             if(v == null || fps == null || loss == null || !valid(v) || !valid(fps) || !valid(loss) || requested <= 0) return UNKNOWN
             if(loss > 2 || fps < target * 0.75) return POOR

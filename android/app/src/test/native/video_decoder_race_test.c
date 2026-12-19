@@ -30,6 +30,7 @@ AMediaFormat *AMediaFormat_new(void) { return calloc(1, sizeof(AMediaFormat)); }
 void AMediaFormat_delete(AMediaFormat *f) { free(f); }
 void AMediaFormat_setString(AMediaFormat *f, const char *k, const char *v) { (void)f; (void)k; (void)v; }
 void AMediaFormat_setInt32(AMediaFormat *f, const char *k, int32_t v) { (void)f; (void)k; (void)v; }
+void AMediaFormat_setBuffer(AMediaFormat *f, const char *k, const void *data, size_t size) { (void)f; (void)k; (void)data; (void)size; }
 bool AMediaFormat_getInt32(AMediaFormat *f, const char *k, int32_t *v) { (void)f; (void)k; (void)v; return false; }
 AMediaCodec *AMediaCodec_createDecoderByType(const char *m) { (void)m; atomic_fetch_add(&g_codecs, 1); return calloc(1, sizeof(AMediaCodec)); }
 AMediaCodec *AMediaCodec_createCodecByName(const char *name) {

@@ -494,14 +494,17 @@ fun MainScreen(
                                 if (!psnSignedIn) refreshPsn() else historyRefresh++
                             }, enabled = !historyLoading && !psnLoading) { Text("Refresh") }
                         }
-                        if (historyLoading || psnLoading) Text("Refreshing PSN history…", style = MaterialTheme.typography.bodySmall)
-                        else RecentHistoryPolicy.caption(psnSignedIn, historyMessage, games.size)?.let {
-							Text(it, style = MaterialTheme.typography.bodySmall)
+                        if (historyLoading || psnLoading) Text("Refreshing PSN history…", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary)
+                        else RecentHistoryPolicy.caption(psnSignedIn, historyMessage, games.size)?.let { message ->
+							val error = message.contains("unavailable", ignoreCase = true) || message.contains("HTTP")
+							Text(message, style = MaterialTheme.typography.bodySmall,
+								color = if(error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
 						}
-                        if (games.isEmpty()) {
+                        if (games.isEmpty() && !historyLoading && !psnLoading) {
                             Text("No titles detected yet. Start a game on a registered local console or refresh your PSN history.",
                                 style = MaterialTheme.typography.bodySmall)
-                        } else {
+                        } else if(games.isNotEmpty()) {
                             Text("Connect to console · open the game there", style = MaterialTheme.typography.bodySmall)
                         }
                     }

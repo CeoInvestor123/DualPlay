@@ -126,6 +126,16 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean("auto_pause_perm_asked", false)
 		set(value) { sharedPreferences.edit().putBoolean("auto_pause_perm_asked", value).apply() }
 
+	/** App-local sensor rotation for phones. Default on, matching previous First Sin behaviour. */
+	var autoScreenRotation
+		get() = sharedPreferences.getBoolean("auto_screen_rotation", true)
+		set(value) { sharedPreferences.edit().putBoolean("auto_screen_rotation", value).apply() }
+
+	/** Gameplay stream volume, 0-100. Independent of Android media volume keys. */
+	var gameplayVolumePercent
+		get() = sharedPreferences.getInt("gameplay_volume_percent", 100).coerceIn(0, 100)
+		set(value) { sharedPreferences.edit().putInt("gameplay_volume_percent", value.coerceIn(0, 100)).apply() }
+
 	// NIXANI v36: performance stats in the status overlay (default on)
 	var statusPerformanceEnabled
 		get() = sharedPreferences.getBoolean("status_overlay_performance", true)

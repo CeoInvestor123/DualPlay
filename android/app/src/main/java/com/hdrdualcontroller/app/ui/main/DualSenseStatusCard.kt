@@ -185,8 +185,17 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 				Text("Device: " + (if(!state.connected) "Not connected" else if(state.edge) "DualSense Edge" else state.name ?: "DualSense"))
 				Text("Connection: " + (if(state.connected) state.transport else "Not connected"))
-				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable"))
-				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown"))
+				val batteryHealth = MetricHealth.battery(state.batteryPercent.takeIf { state.connected })
+				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable") +
+					(if(state.connected && state.charging) " · Charging" else "") +
+					" · " + batteryHealth.label(), color = batteryHealth.color())
+				val headsetHealth = when {
+					!state.connected || state.headphonesPlugged == null -> MetricHealth.UNKNOWN
+					state.headphonesPlugged == true -> MetricHealth.GOOD
+					else -> MetricHealth.FAIR
+				}
+				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown") +
+					" · " + headsetHealth.label(), color = headsetHealth.color())
 				Text("Controller appearance: " + if(colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "Original White" else "Midnight Black")
                 Row {
                     com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.values().forEach { choice ->

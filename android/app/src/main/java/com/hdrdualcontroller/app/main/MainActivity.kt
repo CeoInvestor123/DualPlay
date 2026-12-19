@@ -28,6 +28,14 @@ class MainActivity: ComponentActivity()
 	private val isTvDevice by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
 		(resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION }
 
+	private fun applyAutoRotation()
+	{
+		if(isTvDevice) return
+		requestedOrientation = if(com.hdrdualcontroller.app.common.Preferences(this).autoScreenRotation)
+			android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+		else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
+	}
+
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean {
 		if(SystemInput.isVolumeKey(event.keyCode) ||
 			(isTvDevice && SystemInput.isTvRemoteNavigation(event.keyCode, event.source, event.device?.sources ?: 0)))
@@ -47,6 +55,7 @@ class MainActivity: ComponentActivity()
 	override fun onResume() {
 		super.onResume()
 		volumeControlStream = AudioManager.STREAM_MUSIC
+		applyAutoRotation()
 		// The TV launcher brings this root activity forward. A stream that survived Home
 		// lives in StreamActivity and has to be moved back on top.
 		if(LiveStream.shouldReturnToStream()) LiveStream.bringToFront(this)
@@ -75,8 +84,7 @@ class MainActivity: ComponentActivity()
 	{
 		enableEdgeToEdge()
 		super.onCreate(savedInstanceState)
-        // App-local sensor rotation: does not alter the user's Android rotation lock.
-        if(!isTvDevice) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        applyAutoRotation()
 		if(LiveStream.shouldReturnToStream()) LiveStream.bringToFront(this)
 		setContent {
 			DualPlayTheme {
