@@ -21,6 +21,9 @@ uint32_t android_chiaki_audio_output_buffered_tenths_ms(void *audio_output);
 /** NIXANI v38: reopens the audio output if the stream is dead (after a call / route change). */
 void android_chiaki_audio_output_check(void *audio_output, const char *why);
 
+/** After Home/resume, allow the drifted queue to catch up toward the live target. */
+void android_chiaki_audio_output_on_resume(void *audio_output, const char *why);
+
 /** NIXANI v37: mute / unmute the stream audio (auto-pause). */
 void android_chiaki_set_audio_muted(bool muted);
 

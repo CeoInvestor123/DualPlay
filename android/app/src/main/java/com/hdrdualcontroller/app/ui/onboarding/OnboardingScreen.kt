@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.psn.PsnAccountStore
+import com.hdrdualcontroller.app.ui.dpadTarget
 
 private const val STEP_COUNT = 4
 
@@ -99,7 +100,7 @@ fun OnboardingScreen(onPsnLogin: () -> Unit, onFinish: (registerNow: Boolean) ->
 							CircleShape))
 				}
 			}
-			TextButton(onClick = { onFinish(false) }, modifier = Modifier.heightIn(min = 48.dp)) {
+			TextButton(onClick = { onFinish(false) }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) {
 				Text(stringResource(R.string.onboarding_skip))
 			}
 		}
@@ -129,7 +130,7 @@ fun OnboardingScreen(onPsnLogin: () -> Unit, onFinish: (registerNow: Boolean) ->
 						color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge,
 						modifier = Modifier.padding(top = 16.dp))
 				else
-					OutlinedButton(onClick = onPsnLogin, modifier = Modifier.padding(top = 16.dp).heightIn(min = 48.dp)) {
+					OutlinedButton(onClick = onPsnLogin, modifier = Modifier.padding(top = 16.dp).heightIn(min = 48.dp).dpadTarget()) {
 						Text(stringResource(R.string.psn_sign_in))
 					}
 				2 -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp))
@@ -147,17 +148,17 @@ fun OnboardingScreen(onPsnLogin: () -> Unit, onFinish: (registerNow: Boolean) ->
 		if(step < STEP_COUNT - 1)
 			Button(
 				onClick = { step++ },
-				modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+				modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget()
 			) { Text(stringResource(R.string.onboarding_next)) }
 		else
 		{
 			Button(
 				onClick = { onFinish(true) },
-				modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+				modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget()
 			) { Text(stringResource(R.string.action_register)) }
 			TextButton(
 				onClick = { onFinish(false) },
-				modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+				modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
 			) { Text(stringResource(R.string.onboarding_later)) }
 		}
 	}
@@ -191,7 +192,7 @@ private fun PermissionButton(@StringRes label: Int, granted: Boolean, onRequest:
 			color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge,
 			modifier = Modifier.heightIn(min = 48.dp).padding(top = 12.dp))
 	else
-		OutlinedButton(onClick = onRequest, modifier = Modifier.heightIn(min = 48.dp)) {
+		OutlinedButton(onClick = onRequest, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) {
 			Text(stringResource(R.string.onboarding_permission_allow, stringResource(label)))
 		}
 }

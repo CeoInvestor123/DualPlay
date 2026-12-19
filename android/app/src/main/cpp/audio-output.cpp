@@ -80,6 +80,7 @@ struct AudioOutput
 	uint64_t last_underflow_us = 0;
 	uint64_t last_target_increase_us = 0;
 	uint64_t last_target_decay_us = 0;
+	std::atomic<uint64_t> resume_at_us { 0 };
 	std::atomic<uint32_t> underflows { 0 };
 	std::atomic<uint32_t> target_tenths_ms { 350 };
 	uint64_t high_since_us = 0;
@@ -196,6 +197,17 @@ static void audio_output_request_reopen(AudioOutput *ao, const char *why)
  * NIXANI v38: called by the stream screen when a call ends, the audio route changes or the app resumes: reopens the output if it is dead,
  * and otherwise makes sure it is started.
  */
+extern "C" void android_chiaki_audio_output_on_resume(void *audio_output, const char *why)
+{
+	if(!audio_output)
+		return;
+	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
+	if(ao->freed.load())
+		return;
+	ao->resume_at_us.store(chiaki_time_now_monotonic_us(), std::memory_order_relaxed);
+	CHIAKI_LOGI(ao->log, "Latency: audio resume sync armed (%s)", why ? why : "resume");
+}
+
 extern "C" void android_chiaki_audio_output_check(void *audio_output, const char *why)
 {
 	if(!audio_output)
@@ -407,12 +419,14 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	ao->target_tenths_ms.store((uint32_t)(ao->target_ms * 10), std::memory_order_relaxed);
 
 	// NIXANI v33: decide whether to catch up. Use a starvation-adaptive target; play 4 % faster only above the high watermark. No samples are cut.
+	uint64_t resume_at = ao->resume_at_us.load(std::memory_order_relaxed);
+	uint64_t since_resume_us = resume_at == 0 || now_us < resume_at ? 3000000 : now_us - resume_at;
 	if(low)
 	{
 		if(!ao->catching_up)
 		{
 			if(fill_ms > ao->target_ms + audio_latency_margin(ao->target_ms) &&
-				audio_latency_can_catch_up(now_us - ao->last_underflow_us))
+				audio_latency_can_catch_up_now(now_us - ao->last_underflow_us, since_resume_us))
 			{
 				if(ao->high_since_us == 0)
 					ao->high_since_us = now_us;
@@ -504,7 +518,8 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		if(low)
 		{
 			// Back off immediately on starvation; at most one target increase per second.
-			if(now_us - ao->last_target_increase_us >= 1000000)
+			if(now_us - ao->last_target_increase_us >= 1000000 &&
+				audio_latency_should_raise_target_after_underflow(since_resume_us))
 			{
 				ao->target_ms = audio_latency_target_after_underflow(ao->target_ms);
 				ao->last_target_increase_us = now_us;

@@ -139,9 +139,9 @@
     <string name="stream_status_toggle">Estado</string>
     <string name="stream_status_mini">Mini</string>
     <string name="stream_resume_existing">Reanudando la sesión activa</string>
-    <string name="stream_back_again">Pulsa Atrás otra vez para salir de la sesión</string>
+    <string name="stream_back_again">Pulsa Atrás otra vez para desconectar</string>
     <string name="stream_mini_fps">FPS %1$s</string>
-    <string name="stream_mini_bitrate">Bitrate %1$s Mbps</string>
+    <string name="stream_mini_bitrate">Recibido %1$s Mbps</string>
     <string name="stream_mini_rtt">RTT %1$s ms</string>
     <string name="stream_mini_loss">Pérdida %1$s%%</string>
     <string name="stream_mini_battery">Batería %1$s</string>

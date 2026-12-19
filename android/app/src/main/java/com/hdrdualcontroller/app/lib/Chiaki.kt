@@ -107,6 +107,7 @@ private class ChiakiNative
 		@JvmStatic external fun setAudioMuted(muted: Boolean)
 		@JvmStatic external fun setAudioVolume(percent: Int)
 		@JvmStatic external fun checkAudioOutput(ptr: Long, why: String)
+		@JvmStatic external fun syncAudioAfterResume(ptr: Long, why: String)
 		@JvmStatic external fun setIdrOnLoss(enabled: Boolean)
 		@JvmStatic external fun holepunchPrewarm()
 		@JvmStatic external fun setPacketLossMax(maxLoss: Double)
@@ -556,6 +557,11 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, h
 	fun checkAudioOutput(why: String)
 	{
 		handle.use(Unit) { ChiakiNative.checkAudioOutput(it, why) }
+	}
+
+	fun syncAudioAfterResume(why: String)
+	{
+		handle.use(Unit) { ChiakiNative.syncAudioAfterResume(it, why) }
 	}
 
 	fun requestIdr()

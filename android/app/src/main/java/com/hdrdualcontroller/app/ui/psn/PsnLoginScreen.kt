@@ -169,7 +169,7 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
                         ) {
                             Text(stringResource(R.string.psn_login_embedded), Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleMedium)
-                            OutlinedButton(onClick = { retryWebLogin() }) {
+                            OutlinedButton(onClick = { retryWebLogin() }, modifier = Modifier.dpadTarget()) {
                                 Text(stringResource(R.string.psn_login_retry))
                             }
                             OutlinedButton(onClick = { state = LoginState.PasteUrl }, modifier = Modifier.focusRequester(primaryFocus).dpadTarget()) {
@@ -269,11 +269,11 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
 								val code = if(PsnLoginRedirectPolicy.accepts(pasted.trim(), PsnAuth.REDIRECT_PAGE)) PsnAuth.extractCode(pasted.trim()) else null
 								if(code == null) pasteError = true else exchange(code)
 							},
-							modifier = Modifier.fillMaxWidth()
+							modifier = Modifier.fillMaxWidth().dpadTarget()
 						) { Text(stringResource(R.string.psn_login_paste_submit)) }
 						OutlinedButton(
 							onClick = { retryWebLogin() },
-							modifier = Modifier.fillMaxWidth()
+							modifier = Modifier.fillMaxWidth().dpadTarget()
 						) { Text(stringResource(R.string.psn_login_retry)) }
 					}
 			}

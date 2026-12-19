@@ -252,14 +252,14 @@ fun SettingsScreen(
                     androidx.compose.material3.Switch(checked = enabled, onCheckedChange = {
                         enabled = it
                         fsr.edit().putBoolean("enabled", it).apply()
-                    })
+                    }, modifier = Modifier.dpadTarget(androidx.compose.foundation.shape.CircleShape))
                 }
                 if (enabled) {
                     Text("Sharpening $sharp% · Next SDR session · Requires at least stream resolution",
                         Modifier.padding(horizontal = 16.dp))
                     androidx.compose.material3.Slider(value = sharp.toFloat(), onValueChange = {
                         sharp = it.toInt()
-                    }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget(),
                         valueRange = 0f..100f, steps = 19,
                         onValueChangeFinished = { fsr.edit().putInt("sharp", sharp).apply() })
                 }
@@ -289,18 +289,18 @@ fun SettingsScreen(
             }
             if(category == SettingsCategory.CONTROLLER) {
                 Text("Controller input processing", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                TextButton(onClick = { showInputRate = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                TextButton(onClick = { showInputRate = true }, modifier = Modifier.padding(horizontal = 8.dp).dpadTarget()) {
                     Text(if(inputRate == 0) "Automatic" else "$inputRate Hz" + if(inputRate == 1000) " (experimental)" else "")
                 }
                 Text("Analog processing ceiling; 500/1000 Hz and Automatic request unbuffered joystick delivery when stable. Actual Android/HID rates vary. Thermal/load fallback applies. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
                 if(showInputRate) AlertDialog(onDismissRequest = { showInputRate = false }, title = { Text("Input processing rate") }, text = {
                     Column { listOf(0, 125, 250, 500, 1000).forEach { hz ->
-                        Row(Modifier.fillMaxWidth().selectable(selected = inputRate == hz, onClick = { inputRate = hz; prefs.controllerProcessingHz = hz; showInputRate = false }).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().selectable(selected = inputRate == hz, onClick = { inputRate = hz; prefs.controllerProcessingHz = hz; showInputRate = false }).dpadTarget().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = inputRate == hz, onClick = null)
                             Text(if(hz == 0) "Automatic (recommended)" else "$hz Hz" + if(hz == 1000) " (experimental)" else "", Modifier.padding(start = 16.dp))
                         }
                     } }
-                }, confirmButton = { TextButton(onClick = { showInputRate = false }) { Text("Close") } })
+                }, confirmButton = { TextButton(onClick = { showInputRate = false }, modifier = Modifier.dpadTarget()) { Text("Close") } })
 			ClickItem(R.drawable.ic_gamepad, R.string.preferences_button_remap_title, stringResource(R.string.preferences_button_remap_summary), onOpenButtonMapping)
 			SwitchItem(R.drawable.ic_gamepad, R.string.preferences_swap_cross_moon_title, R.string.preferences_swap_cross_moon_summary, swapCrossMoon) {
 				swapCrossMoon = it; prefs.swapCrossMoon = it
@@ -386,7 +386,7 @@ fun SettingsScreen(
                         HomeMusicSettings.clear(context)
                         homeMusicSelected = false
                         homeMusicEnabled = false
-                    }, modifier = Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.first_sin_music_clear)) }
+                    }, modifier = Modifier.padding(horizontal = 16.dp).dpadTarget()) { Text(stringResource(R.string.first_sin_music_clear)) }
                 }
 			ClickItem(R.drawable.ic_gamepad, R.string.preferences_mic_gain_title, stringResource(R.string.preferences_mic_gain_value, micGain)) { showMicGain = true }
                 Text(stringResource(R.string.first_sin_gameplay_volume) + " $gameplayVolume%", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -398,7 +398,7 @@ fun SettingsScreen(
                         com.hdrdualcontroller.app.lib.PsnHolepunch.setAudioVolume(gameplayVolume)
                     },
                     valueRange = 0f..100f,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget()
                 )
 
             }
@@ -421,7 +421,7 @@ fun SettingsScreen(
                         FilterChip(selected = chosen == index, onClick = {
                             chosen = index
                             timing.edit().putInt("pacing", index).apply()
-                        }, label = { Text(label) })
+                        }, label = { Text(label) }, modifier = Modifier.dpadTarget())
                     }
                     Text(listOf("Smooth bursts with up to 6 ms of scheduling.",
                         "Limit burst smoothing to 2 ms.",
@@ -516,12 +516,12 @@ fun SettingsScreen(
 		AlertDialog(onDismissRequest = { showResetBandwidth = false },
 			title = { Text(stringResource(R.string.first_sin_reset_bandwidth)) },
 			text = { Text(stringResource(R.string.first_sin_reset_bandwidth_summary)) },
-			confirmButton = { TextButton(onClick = {
+			confirmButton = { TextButton(modifier = Modifier.dpadTarget(), onClick = {
 				com.hdrdualcontroller.app.stream.BitrateAuto.resetLearned(context)
 				lastAutoRequest = prefs.bitrateAutoLast
 				showResetBandwidth = false
 			}) { Text(stringResource(R.string.first_sin_reset_confirm)) } },
-			dismissButton = { TextButton(onClick = { showResetBandwidth = false }) { Text(stringResource(R.string.action_cancel)) } })
+			dismissButton = { TextButton(onClick = { showResetBandwidth = false }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_cancel)) } })
 	if(showPerformancePreset)
 		ChoiceDialog(
 			R.string.performance_preset_title,
@@ -631,6 +631,7 @@ private fun <T> ChoiceDialog(
 					Row(
 						Modifier.fillMaxWidth()
 							.selectable(selected = option == selected, onClick = { onSelect(option); onDismiss() })
+							.dpadTarget()
 							.padding(vertical = 8.dp),
 						verticalAlignment = Alignment.CenterVertically
 					) {
@@ -641,7 +642,7 @@ private fun <T> ChoiceDialog(
 			}
 		},
 		confirmButton = {},
-		dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } })
+		dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_cancel)) } })
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -658,9 +659,9 @@ private fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSav
 			Column {
 				androidx.compose.foundation.layout.FlowRow(
 					horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-					FilterChip(selected = text.isEmpty(), onClick = { text = "" }, label = { Text(stringResource(R.string.preferences_bitrate_chip_auto)) })
+					FilterChip(selected = text.isEmpty(), onClick = { text = "" }, label = { Text(stringResource(R.string.preferences_bitrate_chip_auto)) }, modifier = Modifier.dpadTarget())
 					for(p in presets)
-						FilterChip(selected = text == p.toString(), onClick = { text = p.toString() }, label = { Text(stringResource(R.string.preferences_bitrate_chip_mbps, p / 1000)) })
+						FilterChip(selected = text == p.toString(), onClick = { text = p.toString() }, label = { Text(stringResource(R.string.preferences_bitrate_chip_mbps, p / 1000)) }, modifier = Modifier.dpadTarget())
 				}
 				OutlinedTextField(
 					value = text,
@@ -674,9 +675,9 @@ private fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSav
 			}
 		},
 		confirmButton = {
-			TextButton(onClick = { onSave(text.toIntOrNull()); onDismiss() }) { Text(stringResource(R.string.action_ok)) }
+			TextButton(onClick = { onSave(text.toIntOrNull()); onDismiss() }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_ok)) }
 		},
-		dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } })
+		dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_cancel)) } })
 }
 
 /** NIXANI v39: Settings "Home upload speed (Mbps)". Empty = not set; accepts a decimal with "." or ",". */
@@ -698,6 +699,6 @@ private fun HomeUploadDialog(current: String, onDismiss: () -> Unit, onSave: (St
 				supportingText = { Text("Leave empty for Auto. Enter your home upload speed for a manual cap. Auto learns available streaming bandwidth between sessions, not total ISP upload speed.") },
 				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
 		},
-		confirmButton = { TextButton(enabled = valid, onClick = { onSave(text.trim()) }) { Text(if(text.isBlank()) "Use Auto" else stringResource(R.string.preferences_home_upload_save)) } },
-		dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.preferences_home_upload_cancel)) } })
+		confirmButton = { TextButton(enabled = valid, onClick = { onSave(text.trim()) }, modifier = Modifier.dpadTarget()) { Text(if(text.isBlank()) "Use Auto" else stringResource(R.string.preferences_home_upload_save)) } },
+		dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.preferences_home_upload_cancel)) } })
 }

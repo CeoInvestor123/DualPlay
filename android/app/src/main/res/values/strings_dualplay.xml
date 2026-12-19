@@ -170,9 +170,9 @@
     <string name="stream_status_toggle">Status</string>
     <string name="stream_status_mini">Mini</string>
     <string name="stream_resume_existing">Resuming the active stream</string>
-    <string name="stream_back_again">Press Back again to leave the stream</string>
+    <string name="stream_back_again">Press Back again to disconnect</string>
     <string name="stream_mini_fps">FPS %1$s</string>
-    <string name="stream_mini_bitrate">Bitrate %1$s Mbps</string>
+    <string name="stream_mini_bitrate">Received %1$s Mbps</string>
     <string name="stream_mini_rtt">RTT %1$s ms</string>
     <string name="stream_mini_loss">Loss %1$s%%</string>
     <string name="stream_mini_battery">Battery %1$s</string>

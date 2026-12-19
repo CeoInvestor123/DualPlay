@@ -7,6 +7,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import android.view.KeyEvent
@@ -155,17 +156,27 @@ fun StreamOverlay(
 		// NIXANI: status overlay; drawn under the options panel. Only the box itself takes touches (tap = next size,
 		// long-press = next corner); everything around it still reaches the on-screen controls.
 		if(status != null && status.visible && state is StreamStateConnected)
-			StreamStatusPanel(
-				lines = if(status.mini) status.miniLines else if(status.size == 0) (status.compactLines + status.lines).distinct() else status.lines,
-				size = if(status.mini) 0 else status.size,
-                ratings = status.ratings,
-                controllerStatus = controllerStatus,
-				onTap = status.onCycleSize,
-				onLongPress = status.onMoveCorner,
-				modifier = Modifier
-					.align(when(status.corner) { 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; 3 -> Alignment.BottomStart; else -> Alignment.TopStart })
-					.windowInsetsPadding(WindowInsets.safeDrawing)
-					.padding(if(status.size == 0) 8.dp else 16.dp))
+		{
+			val overlayMod = Modifier
+				.align(when(status.corner) { 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; 3 -> Alignment.BottomStart; else -> Alignment.TopStart })
+				.windowInsetsPadding(WindowInsets.safeDrawing)
+				.padding(if(status.mini || status.size == 0) 8.dp else 16.dp)
+			if(status.mini)
+				StreamMiniPanel(
+					lines = status.miniLines,
+					ratings = status.ratings,
+					onLongPress = status.onMoveCorner,
+					modifier = overlayMod)
+			else
+				StreamStatusPanel(
+					lines = if(status.size == 0) (status.compactLines + status.lines).distinct() else status.lines,
+					size = status.size,
+					ratings = status.ratings,
+					controllerStatus = controllerStatus,
+					onTap = status.onCycleSize,
+					onLongPress = status.onMoveCorner,
+					modifier = overlayMod)
+		}
 
 		// Botón fijo de arriba: abre el panel sin depender del gesto de borde.
 		if(state is StreamStateConnected && !panelOpen)
@@ -177,6 +188,7 @@ fun StreamOverlay(
 					.padding(top = 2.dp)
 					.size(48.dp)
 					.alpha(0.4f)
+					.dpadTarget(androidx.compose.foundation.shape.CircleShape)
 			) {
 				Icon(
 					painterResource(R.drawable.ic_gamepad), stringResource(R.string.stream_overlay_open),
@@ -249,7 +261,7 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit)
 			stringResource(R.string.stream_connecting_hint),
 			style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB4C2D6),
 			textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp, start = 32.dp, end = 32.dp))
-		OutlinedButton(onClick = onCancel, modifier = Modifier.padding(top = 24.dp).heightIn(min = 48.dp)) {
+		OutlinedButton(onClick = onCancel, modifier = Modifier.padding(top = 24.dp).heightIn(min = 48.dp).dpadTarget()) {
 			Text(stringResource(R.string.action_cancel))
 		}
 	}
@@ -293,7 +305,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 					Text(
 						if(controllerDetails) stringResource(R.string.first_sin_controller_details) else stringResource(R.string.stream_options_title),
 						style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = { if(controllerDetails) controllerDetails = false else onClose() }, modifier = Modifier.heightIn(min = 48.dp).then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(controllerDetails) R.string.action_back else R.string.action_done)) }
+					TextButton(onClick = { if(controllerDetails) controllerDetails = false else onClose() }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget().then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(controllerDetails) R.string.action_back else R.string.action_done)) }
 				}
 
                 Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails) { rememberScrollState() })) {
@@ -335,7 +347,7 @@ private fun PanelToggles(options: StreamOptions)
 		}
 		Text(stringResource(routeLabel), style = MaterialTheme.typography.bodySmall,
 			color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-		OutlinedButton(onClick = options.onRecoverController, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+		OutlinedButton(onClick = options.onRecoverController, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
 			Text(stringResource(R.string.stream_controller_recover))
 		}
 	}
@@ -411,13 +423,13 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
                     label = { Text("BREAK") }, modifier = toolMod)
                 "status" -> { if(status != null)
 				FilterChip(
-					selected = status.visible,
+					selected = status.visible && !status.mini,
 					onClick = status.onToggle,
 					label = { Text(stringResource(R.string.stream_status_toggle).uppercase()) },
 					modifier = toolMod) }
                 "mini" -> { if(status != null)
 				FilterChip(
-					selected = status.mini,
+					selected = status.visible && status.mini,
 					onClick = status.onMini,
 					label = { Text(stringResource(R.string.stream_status_mini).uppercase()) },
 					modifier = toolMod) }
@@ -447,7 +459,7 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
         androidx.compose.material3.TextButton(onClick = {
             order = defaults
             prefs.edit().remove("order").apply()
-        }) { Text("Reset button order") }
+        }, modifier = Modifier.dpadTarget()) { Text("Reset button order") }
     }
     if (showBreak) SwitchRow("Hourly reminder · Take a 10-minute break", enabled) {
         enabled = it
@@ -457,13 +469,15 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 	Slider(
 		value = options.controlsOpacityPercent.toFloat(),
 		onValueChange = { options.onControlsOpacity(it.toInt()) },
-		valueRange = 20f..100f)
+		valueRange = 20f..100f,
+		modifier = Modifier.dpadTarget())
 	Text(stringResource(R.string.first_sin_gameplay_volume) + " ${options.gameplayVolumePercent}%",
 		style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	Slider(
 		value = options.gameplayVolumePercent.toFloat(),
 		onValueChange = { options.onGameplayVolume(it.toInt()) },
-		valueRange = 0f..100f)
+		valueRange = 0f..100f,
+		modifier = Modifier.dpadTarget())
 
 	OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
 		Text(stringResource(R.string.stream_end_session))
@@ -477,7 +491,8 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 		Modifier
 			.fillMaxWidth()
 			.heightIn(min = 48.dp)
-			.clickable(role = Role.Switch) { onChange(!checked) },
+			.clickable(role = Role.Switch) { onChange(!checked) }
+			.dpadTarget(),
 		verticalAlignment = Alignment.CenterVertically
 	) {
 		Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
@@ -512,13 +527,13 @@ private fun ErrorDialog(kind: StreamErrorKind, detail: String, onReconnect: (() 
 		},
 		confirmButton = {
 			if(onReconnect != null)
-				Button(onClick = onReconnect, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_reconnect)) }
+				Button(onClick = onReconnect, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_reconnect)) }
 			else
-				Button(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_quit_session)) }
+				Button(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_quit_session)) }
 		},
 		dismissButton = {
 			if(onReconnect != null)
-				TextButton(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_quit_session)) }
+				TextButton(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_quit_session)) }
 		})
 }
 
@@ -577,7 +592,7 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 							OutlinedButton(
 								onClick = { append(key.digit) },
 								enabled = !submitted && pin.length < 4,
-								modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+								modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget(RoundedCornerShape(12.dp)),
 								shape = RoundedCornerShape(12.dp),
 								contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
 							) {
@@ -591,7 +606,7 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 						}
 					}
 				}
-				TextButton(onClick = { erase() }, enabled = !submitted && pin.isNotEmpty()) {
+				TextButton(onClick = { erase() }, enabled = !submitted && pin.isNotEmpty(), modifier = Modifier.dpadTarget()) {
 					Text(stringResource(R.string.first_sin_pin_erase))
 				}
 			}
@@ -600,7 +615,7 @@ private fun PinDialog(incorrect: Boolean, onSubmit: (String) -> Unit, onQuit: ()
 			if(submitted) Text(stringResource(R.string.first_sin_pin_submitting), modifier = Modifier.padding(8.dp))
 		},
 		dismissButton = {
-			TextButton(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_quit_session)) }
+			TextButton(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_quit_session)) }
 		})
 }
 
@@ -646,6 +661,7 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
 			.border(1.dp, Color(0x55FFFFFF), shape)
 			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
                 onClick = onTap, onLongClick = onLongPress)
+			.then(Modifier.focusPropertiesOff())
 			.semantics { contentDescription = hint }
 			.padding(pad)
 			.widthIn(max = maxWidth)
@@ -704,6 +720,32 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
 	}
 }
 
+/** Compact performance readout. It never takes D-pad or controller focus. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StreamMiniPanel(lines: List<String>, ratings: Map<String, MetricHealth>, onLongPress: () -> Unit, modifier: Modifier = Modifier)
+{
+	val shape = RoundedCornerShape(8.dp)
+	Column(
+		modifier
+			.background(Color(0x99000000), shape)
+			.border(1.dp, Color(0x44FFFFFF), shape)
+			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
+				onClick = {}, onLongClick = onLongPress)
+			.then(Modifier.focusPropertiesOff())
+			.padding(horizontal = 8.dp, vertical = 6.dp)
+			.widthIn(max = 220.dp)
+	) {
+		for(line in lines) {
+			val rating = ratings[line]
+			Text(line, color = rating?.color() ?: Color.White, fontSize = 11.sp)
+		}
+	}
+}
+
+private fun Modifier.focusPropertiesOff(): Modifier =
+	this.focusProperties { canFocus = false }
+
 /** NIXANI v34: picture-in-picture button of the options panel. */
 class StreamPipInfo(val onEnter: () -> Unit)
 
@@ -724,7 +766,7 @@ private fun AutoPauseScreen(info: StreamAutoPauseInfo)
 			Text(stringResource(R.string.auto_pause_title), color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
 			Text(stringResource(info.reasonRes), color = Color.White, fontSize = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
 			Text(stringResource(info.hintRes), color = Color.White.copy(alpha = 0.8f), textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
-			Button(onClick = info.onResume, modifier = Modifier.padding(top = 24.dp)) { Text(stringResource(R.string.auto_pause_resume)) }
+			Button(onClick = info.onResume, modifier = Modifier.padding(top = 24.dp).dpadTarget()) { Text(stringResource(R.string.auto_pause_resume)) }
 		}
 	}
 }
@@ -781,7 +823,7 @@ private fun MappingSheet(mapping: StreamMappingInfo)
 				Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically)
 				{
 					Text(stringResource(R.string.stream_mapping_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = mapping.onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_done)) }
+					TextButton(onClick = mapping.onClose, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_done)) }
 				}
 				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()))
 				{
@@ -850,7 +892,7 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 				Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically)
 				{
 					Text(stringResource(R.string.stream_lightbar_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = info.onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.action_done)) }
+					TextButton(onClick = info.onClose, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_done)) }
 				}
 				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp))
 				{
@@ -876,12 +918,13 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 						Switch(checked = state.override == null && !state.randomEnabled, onCheckedChange = { on ->
 							if(on) com.hdrdualcontroller.app.dualsense.LightbarController.useGameColor()
 							else com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(state.shown)
-						})
+						}, modifier = Modifier.dpadTarget(androidx.compose.foundation.shape.CircleShape))
 					}
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.first_sin_rgb_random), modifier = Modifier.weight(1f))
                         Switch(checked = state.randomEnabled, enabled = state.sessionActive,
-                            onCheckedChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomEnabled(it) })
+                            onCheckedChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomEnabled(it) },
+                            modifier = Modifier.dpadTarget(androidx.compose.foundation.shape.CircleShape))
                     }
                     if(state.randomEnabled) {
                         Text(stringResource(R.string.first_sin_rgb_interval), style = MaterialTheme.typography.labelLarge)
@@ -889,15 +932,18 @@ private fun LightbarSheet(info: StreamLightbarInfo)
                             for(seconds in com.hdrdualcontroller.app.dualsense.LightbarLogic.RANDOM_INTERVALS) {
                                 FilterChip(selected = state.randomInterval == seconds,
                                     onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomInterval(seconds) },
-                                    label = { Text(stringResource(R.string.first_sin_rgb_seconds, seconds)) })
+                                    label = { Text(stringResource(R.string.first_sin_rgb_seconds, seconds)) },
+                                    modifier = Modifier.dpadTarget())
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.first_sin_rgb_smooth), modifier = Modifier.weight(1f))
-                            Switch(checked = state.randomSmooth, onCheckedChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomSmooth(it) })
+                            Switch(checked = state.randomSmooth, onCheckedChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomSmooth(it) },
+                                modifier = Modifier.dpadTarget(androidx.compose.foundation.shape.CircleShape))
                         }
                         Text(stringResource(R.string.stream_lightbar_brightness) + ": " + (state.randomBrightness * 100).toInt() + "%")
-                        Slider(value = state.randomBrightness, onValueChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness(it) })
+                        Slider(value = state.randomBrightness, onValueChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness(it) },
+                            modifier = Modifier.dpadTarget())
                         Text(stringResource(R.string.first_sin_rgb_hint), style = MaterialTheme.typography.bodySmall)
                     }
 					Text(stringResource(R.string.stream_lightbar_presets), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
@@ -909,6 +955,7 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 									.size(48.dp)
 									.background(Color(0xFF000000.toInt() or p), RoundedCornerShape(10.dp))
 									.border(if(!state.randomEnabled && state.override == p) 3.dp else 1.dp, if(!state.randomEnabled && state.override == p) MaterialTheme.colorScheme.primary else Color.Gray, RoundedCornerShape(10.dp))
+									.dpadTarget(RoundedCornerShape(10.dp))
 									.clickable {
 										val h = com.hdrdualcontroller.app.dualsense.LightbarLogic.rgbToHsv(p)
 										hue = h.first; saturation = if(h.second < 0.05f) 1f else h.second; brightness = h.third
@@ -919,12 +966,12 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 					Slider(value = hue, enabled = !state.randomEnabled, onValueChange = {
 						hue = it
 						com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
-					}, valueRange = 0f..360f)
+					}, valueRange = 0f..360f, modifier = Modifier.dpadTarget())
 					Text(stringResource(R.string.stream_lightbar_brightness) + ": " + (brightness * 100).toInt() + "%", style = MaterialTheme.typography.labelLarge)
 					Slider(value = brightness, enabled = !state.randomEnabled, onValueChange = {
 						brightness = it
 						com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
-					}, valueRange = 0.05f..1f)
+					}, valueRange = 0.05f..1f, modifier = Modifier.dpadTarget())
 					Spacer(Modifier.height(12.dp))
 				}
 			}

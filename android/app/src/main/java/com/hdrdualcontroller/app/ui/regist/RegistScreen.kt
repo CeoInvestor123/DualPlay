@@ -46,6 +46,7 @@ import com.hdrdualcontroller.app.psn.PsnAccountStore
 import com.hdrdualcontroller.app.regist.RegistViewModel
 import com.hdrdualcontroller.app.regist.RegistViewModel.ConsoleVersion
 import com.hdrdualcontroller.app.ui.AppScaffold
+import com.hdrdualcontroller.app.ui.dpadTarget
 
 private const val PIN_LENGTH = 8
 
@@ -139,7 +140,7 @@ fun RegistScreen(
 						if((option == ConsoleVersion.PS4_LT_7) != usesOnlineId)
 							psnId = ""
 						viewModel.ps4Version.value = option
-					}),
+					}).dpadTarget(),
 					verticalAlignment = Alignment.CenterVertically
 				) {
 					RadioButton(selected = version == option, onClick = null)
@@ -154,7 +155,7 @@ fun RegistScreen(
 						val saved = psnStore.accountId
 						if(saved != null) psnId = saved else onPsnLogin()
 					},
-					modifier = Modifier.fillMaxWidth()
+					modifier = Modifier.fillMaxWidth().dpadTarget()
 				) { Text(stringResource(R.string.regist_get_account_id_from_psn)) }
 
 				Text(
@@ -170,7 +171,7 @@ fun RegistScreen(
 					textAlign = TextAlign.Center,
 					modifier = Modifier.fillMaxWidth().clickable {
 						context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(context.getString(R.string.regist_psn_account_id_help_url))))
-					})
+					}.dpadTarget())
 			}
 
 			OutlinedTextField(
@@ -205,7 +206,7 @@ fun RegistScreen(
 				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
 				modifier = Modifier.fillMaxWidth())
 
-			Button(onClick = ::register, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_regist)) }
+			Button(onClick = ::register, modifier = Modifier.fillMaxWidth().dpadTarget()) { Text(stringResource(R.string.action_regist)) }
 		}
 	}
 }

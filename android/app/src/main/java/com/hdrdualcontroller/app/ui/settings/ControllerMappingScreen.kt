@@ -20,6 +20,7 @@ import com.hdrdualcontroller.app.input.ButtonMapping
 import com.hdrdualcontroller.app.input.LivePhysicalInput
 import com.hdrdualcontroller.app.input.LiveSnapshot
 import com.hdrdualcontroller.app.input.PhysicalInputState
+import com.hdrdualcontroller.app.ui.dpadTarget
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -177,7 +178,8 @@ fun ControllerMappingContent(
 						FilterChip(
 							selected = option == layout,
 							onClick = { chosen = option; prefs.controllerLayout = option.name },
-							label = { Text(stringResource(option.titleRes())) })
+							label = { Text(stringResource(option.titleRes())) },
+							modifier = Modifier.dpadTarget())
 					}
 				}
 				Text(stringResource(R.string.map_only_physical), style = MaterialTheme.typography.bodySmall,
@@ -219,7 +221,7 @@ fun ControllerMappingContent(
 
 		OutlinedButton(
 			onClick = { update(ControllerProfile(), "reset to defaults") },
-			modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+			modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).dpadTarget()
 		) {
 			Column(horizontalAlignment = Alignment.CenterHorizontally) {
 				Text(stringResource(R.string.map_reset_title))
@@ -232,7 +234,7 @@ fun ControllerMappingContent(
 			ListItem(
 				headlineContent = { Text(stringResource(R.string.map_advanced_keys_title)) },
 				supportingContent = { Text(stringResource(R.string.map_advanced_keys_summary)) },
-				modifier = Modifier.clickable(onClick = onOpenKeyLearning))
+				modifier = Modifier.clickable(onClick = onOpenKeyLearning).dpadTarget())
 	}
 }
 
@@ -282,7 +284,7 @@ private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefa
 	val pressed = source in snap.pressed
 	val analog = when(source) { MapSource.L2 -> snap.l2; MapSource.R2 -> snap.r2; else -> 0 }
 	Row(
-		Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { open = true }.padding(start = 8.dp, end = 8.dp),
+		Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { open = true }.dpadTarget().padding(start = 8.dp, end = 8.dp),
 		verticalAlignment = Alignment.CenterVertically
 	) {
 		Text(
@@ -292,7 +294,7 @@ private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefa
 			fontWeight = if(pressed) FontWeight.Bold else null)
 		Box(Modifier.padding(start = 8.dp)) {
 			Box(Modifier.liveHighlight(pressed)) {
-				TextButton(onClick = { open = true }) {
+				TextButton(onClick = { open = true }, modifier = Modifier.dpadTarget()) {
 					Text(
 						stringResource(target?.labelRes() ?: R.string.map_nothing) + " ▾",
 						color = if(pressed) Accent else if(isDefault) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
@@ -300,9 +302,9 @@ private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefa
 				}
 			}
 			DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-				DropdownMenuItem(text = { Text(stringResource(R.string.map_nothing)) }, onClick = { open = false; onPick(null) })
+				DropdownMenuItem(text = { Text(stringResource(R.string.map_nothing)) }, onClick = { open = false; onPick(null) }, modifier = Modifier.dpadTarget())
 				PsButton.entries.forEach { ps ->
-					DropdownMenuItem(text = { Text(stringResource(ps.labelRes())) }, onClick = { open = false; onPick(ps) })
+					DropdownMenuItem(text = { Text(stringResource(ps.labelRes())) }, onClick = { open = false; onPick(ps) }, modifier = Modifier.dpadTarget())
 				}
 			}
 		}
@@ -316,7 +318,7 @@ private fun ToggleRow(title: Int, summary: Int, checked: Boolean, onChange: (Boo
 		headlineContent = { Text(stringResource(title)) },
 		supportingContent = { Text(stringResource(summary)) },
 		trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-		modifier = Modifier.clickable { onChange(!checked) })
+		modifier = Modifier.clickable { onChange(!checked) }.dpadTarget())
 }
 
 @Composable
@@ -327,7 +329,7 @@ private fun SensitivityRow(title: String, value: Int, onChange: (Int) -> Unit) {
             Text("$value%", color = MaterialTheme.colorScheme.primary)
         }
         Slider(value = value.toFloat(), onValueChange = { onChange(it.toInt()) },
-            valueRange = 50f..150f, steps = 19)
+            valueRange = 50f..150f, steps = 19, modifier = Modifier.dpadTarget())
         Text("100% is linear. Higher values increase small movements; full stick travel is unchanged.",
             style = MaterialTheme.typography.bodySmall)
     }
@@ -343,7 +345,7 @@ private fun DeadZoneRow(title: Int, value: Int, live: State<LiveSnapshot>, left:
 			Text(stringResource(title), Modifier.weight(1f))
 			Text(stringResource(R.string.map_opt_dz_value, value), color = MaterialTheme.colorScheme.primary)
 		}
-		Slider(value = value.toFloat(), onValueChange = { onChange(it.toInt()) }, valueRange = 0f..ControllerProfile.MAX_DEAD_ZONE.toFloat(), steps = ControllerProfile.MAX_DEAD_ZONE - 1)
+		Slider(value = value.toFloat(), onValueChange = { onChange(it.toInt()) }, valueRange = 0f..ControllerProfile.MAX_DEAD_ZONE.toFloat(), steps = ControllerProfile.MAX_DEAD_ZONE - 1, modifier = Modifier.dpadTarget())
 		// Live stick deflection (0..50% of full travel) with the dead zone marked: a drifting stick shows up as a bar past the line.
 		val shown = (raw / 0.5f).coerceIn(0f, 1f)
 		val mark = (value / 100f / 0.5f).coerceIn(0f, 1f)

@@ -2,7 +2,7 @@
 
 package com.hdrdualcontroller.app.stream
 
-/** Television Back during a stream: close an overlay, or leave only on a second press. */
+/** Back during a live stream: close an overlay, or leave only on a second press. */
 internal object StreamBackPolicy {
 	const val WINDOW_MS = 2000L
 

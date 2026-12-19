@@ -1728,6 +1728,17 @@ JNIEXPORT void JNICALL JNI_FCN(checkAudioOutput)(JNIEnv *env, jobject obj, jlong
 		(*env)->ReleaseStringUTFChars(env, why, w);
 }
 
+JNIEXPORT void JNICALL JNI_FCN(syncAudioAfterResume)(JNIEnv *env, jobject obj, jlong ptr, jstring why)
+{
+	AndroidChiakiSession *session = (AndroidChiakiSession *)(uintptr_t)ptr;
+	if(!session || !session->audio_output)
+		return;
+	const char *w = why ? (*env)->GetStringUTFChars(env, why, NULL) : NULL;
+	android_chiaki_audio_output_on_resume(session->audio_output, w ? w : "resume");
+	if(w)
+		(*env)->ReleaseStringUTFChars(env, why, w);
+}
+
 /** NIXANI v37: auto-pause mutes the stream audio. */
 JNIEXPORT void JNICALL JNI_FCN(setAudioMuted)(JNIEnv *env, jobject obj, jboolean muted)
 {

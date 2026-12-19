@@ -396,7 +396,8 @@ fun MainScreen(
 	AppScaffold(
 		title = stringResource(R.string.first_sin_home_title),
 		actions = {
-			IconButton(onClick = { viewModel.discoveryManager.active = !discoveryActive }) {
+			IconButton(onClick = { viewModel.discoveryManager.active = !discoveryActive },
+				modifier = Modifier.dpadTarget(CircleShape)) {
 				DrawableIcon(
 					if(discoveryActive) R.drawable.ic_discover_on else R.drawable.ic_discover_off,
 					stringResource(R.string.action_discover))
@@ -408,8 +409,9 @@ fun MainScreen(
                         Text(dualSenseCard.batteryPercent?.let { "$it%" } ?: "—")
                     }
                 }
-                IconToggleButton(
+                    IconToggleButton(
                     checked = homeMusicEnabled,
+                    modifier = Modifier.dpadTarget(CircleShape),
                     onCheckedChange = { enabled ->
                         if(enabled && HomeMusicSettings.uri(context) == null) {
                             homeMusicPicker.launch(arrayOf("audio/*"))
@@ -429,7 +431,7 @@ fun MainScreen(
                     )
                 }
             }
-			IconButton(onClick = onOpenSettings) {
+			IconButton(onClick = onOpenSettings, modifier = Modifier.dpadTarget(CircleShape)) {
 				DrawableIcon(R.drawable.ic_settings, stringResource(R.string.action_settings))
 			}
 		}
@@ -492,7 +494,7 @@ fun MainScreen(
                             Text("Recently Played", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                             TextButton(onClick = {
                                 if (!psnSignedIn) refreshPsn() else historyRefresh++
-                            }, enabled = !historyLoading && !psnLoading) { Text("Refresh") }
+                            }, enabled = !historyLoading && !psnLoading, modifier = Modifier.dpadTarget()) { Text("Refresh") }
                         }
                         if (historyLoading || psnLoading) Text("Refreshing PSN history…", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary)
@@ -563,12 +565,12 @@ fun MainScreen(
                     Text(stringResource(R.string.first_sin_controller_details), style = MaterialTheme.typography.headlineSmall)
                     DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
                     DualSenseDiagnosticsContent(dualSenseCard)
-                    Button(onClick = onOpenControllerSettings) { Text(stringResource(R.string.settings_section_controller)) }
+                    Button(onClick = onOpenControllerSettings, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.settings_section_controller)) }
                 } else {
                     Text(stringResource(R.string.first_sin_tab_performance), style = MaterialTheme.typography.headlineSmall)
                     Text("Live network, video and audio measurements appear in the in-game Status overlay. Review saved session logs here.")
                     SettingsShortcutTile(R.drawable.ic_resolution, R.string.settings_section_video, onOpenVideoSettings, Modifier.fillMaxWidth())
-                    FilledTonalButton(onClick = onOpenLogs) { Text("Session logs") }
+                    FilledTonalButton(onClick = onOpenLogs, modifier = Modifier.dpadTarget()) { Text("Session logs") }
                 }
             }
         }
@@ -602,7 +604,7 @@ fun MainScreen(
 			},
 			confirmButton = {},
 			dismissButton = {
-				TextButton(onClick = { PsnAutoRegister.cancel() }) { Text(stringResource(android.R.string.cancel)) }
+				TextButton(onClick = { PsnAutoRegister.cancel() }, modifier = Modifier.dpadTarget()) { Text(stringResource(android.R.string.cancel)) }
 			})
 	}
 
@@ -610,7 +612,7 @@ fun MainScreen(
 		AlertDialog(
 			onDismissRequest = { autoRegistMessage = null },
 			text = { Text(message) },
-			confirmButton = { TextButton(onClick = { autoRegistMessage = null }) { Text(stringResource(android.R.string.ok)) } })
+			confirmButton = { TextButton(onClick = { autoRegistMessage = null }, modifier = Modifier.dpadTarget()) { Text(stringResource(android.R.string.ok)) } })
 	}
 
 	hostToDelete?.let { host ->
@@ -618,12 +620,12 @@ fun MainScreen(
 			onDismissRequest = { hostToDelete = null },
 			text = { Text(stringResource(R.string.alert_message_delete_manual_host, host.manualHost.host)) },
 			confirmButton = {
-				TextButton(onClick = { hostToDelete = null; viewModel.deleteManualHost(host.manualHost) }) {
+				TextButton(onClick = { hostToDelete = null; viewModel.deleteManualHost(host.manualHost) }, modifier = Modifier.dpadTarget()) {
 					Text(stringResource(R.string.action_delete))
 				}
 			},
 			dismissButton = {
-				TextButton(onClick = { hostToDelete = null }) { Text(stringResource(R.string.action_keep)) }
+				TextButton(onClick = { hostToDelete = null }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_keep)) }
 			})
 	}
 }
@@ -637,18 +639,20 @@ private fun AddConsoleMenu(expanded: Boolean, onToggle: () -> Unit, onAddManual:
 		{
 			ExtendedFloatingActionButton(
 				onClick = onAddManual,
+				modifier = Modifier.dpadTarget(),
 				containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
 				contentColor = MaterialTheme.colorScheme.onSurface,
 				icon = { DrawableIcon(R.drawable.ic_add_manual, null) },
 				text = { Text(stringResource(R.string.action_add_manual)) })
 			ExtendedFloatingActionButton(
 				onClick = onRegister,
+				modifier = Modifier.dpadTarget(),
 				containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
 				contentColor = MaterialTheme.colorScheme.onSurface,
 				icon = { DrawableIcon(R.drawable.ic_register, null) },
 				text = { Text(stringResource(R.string.action_register)) })
 		}
-		OutlinedButton(onClick = onToggle, modifier = Modifier.heightIn(min = 48.dp)) {
+		OutlinedButton(onClick = onToggle, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) {
 			DrawableIcon(if(expanded) R.drawable.ic_close else R.drawable.ic_add, null)
 			Text(stringResource(R.string.main_add_console), modifier = Modifier.padding(start = 8.dp))
 		}
@@ -683,14 +687,14 @@ private fun EmptyState(discoveryActive: Boolean, onRegister: () -> Unit, onAddMa
 			stringResource(if(discoveryActive) R.string.main_empty_searching else R.string.main_empty_discovery_off),
 			style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
 			textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-		Button(onClick = onRegister, modifier = Modifier.padding(top = 24.dp).heightIn(min = 48.dp)) {
+		Button(onClick = onRegister, modifier = Modifier.padding(top = 24.dp).heightIn(min = 48.dp).dpadTarget()) {
 			Text(stringResource(R.string.action_register))
 		}
-		OutlinedButton(onClick = onAddManual, modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp)) {
+		OutlinedButton(onClick = onAddManual, modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).dpadTarget()) {
 			Text(stringResource(R.string.action_add_manual))
 		}
 		// NIXANI
-		TextButton(onClick = onAwayFromHome, modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp)) {
+		TextButton(onClick = onAwayFromHome, modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).dpadTarget()) {
 			Text(stringResource(R.string.nixani_psn_away_button))
 		}
 	}
@@ -717,7 +721,7 @@ private fun HostCard(
 	val appName = (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName
 
 	Card(
-		Modifier.fillMaxWidth(),
+		Modifier.fillMaxWidth().dpadTarget(RoundedCornerShape(24.dp), includeChildren = true),
 		shape = RoundedCornerShape(24.dp),
 		colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
 	) {
@@ -742,22 +746,25 @@ private fun HostCard(
 						maxLines = 1, overflow = TextOverflow.Ellipsis)
 				}
 				Box {
-					IconButton(onClick = { menuOpen = true }) {
+					IconButton(onClick = { menuOpen = true }, modifier = Modifier.dpadTarget(CircleShape)) {
 						DrawableIcon(R.drawable.ic_overflow, stringResource(R.string.action_more))
 					}
 					DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
 						if(registered)
 							DropdownMenuItem(
 								text = { Text(stringResource(R.string.action_wakeup)) },
-								onClick = { menuOpen = false; onWakeup() })
+								onClick = { menuOpen = false; onWakeup() },
+								modifier = Modifier.dpadTarget())
 						if(canEditDelete)
 						{
 							DropdownMenuItem(
 								text = { Text(stringResource(R.string.action_edit)) },
-								onClick = { menuOpen = false; onEdit() })
+								onClick = { menuOpen = false; onEdit() },
+								modifier = Modifier.dpadTarget())
 							DropdownMenuItem(
 								text = { Text(stringResource(R.string.action_delete)) },
-								onClick = { menuOpen = false; onDelete() })
+								onClick = { menuOpen = false; onDelete() },
+								modifier = Modifier.dpadTarget())
 						}
 					}
 				}
@@ -858,7 +865,7 @@ private fun PsnSectionHeader(loading: Boolean, onRefresh: () -> Unit)
 		if(loading)
 			CircularProgressIndicator(Modifier.size(24.dp).padding(end = 4.dp), strokeWidth = 2.dp)
 		else
-			TextButton(onClick = onRefresh) { Text(stringResource(R.string.nixani_psn_refresh)) }
+			TextButton(onClick = onRefresh, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.nixani_psn_refresh)) }
 	}
 }
 
@@ -874,7 +881,7 @@ private fun PsnMessage(text: String)
 private fun PsnSignInCard(error: String?, onPsnLogin: () -> Unit)
 {
 	Card(
-		Modifier.fillMaxWidth(),
+		Modifier.fillMaxWidth().dpadTarget(RoundedCornerShape(24.dp), includeChildren = true),
 		shape = RoundedCornerShape(24.dp),
 		colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
 	) {
@@ -894,7 +901,7 @@ private fun PsnSignInCard(error: String?, onPsnLogin: () -> Unit)
 private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 {
 	Card(
-		Modifier.fillMaxWidth(),
+		Modifier.fillMaxWidth().dpadTarget(RoundedCornerShape(24.dp), includeChildren = true),
 		shape = RoundedCornerShape(24.dp),
 		colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
 	) {

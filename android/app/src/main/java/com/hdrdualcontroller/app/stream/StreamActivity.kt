@@ -317,8 +317,8 @@ class StreamActivity : AppCompatActivity()
                         ratings = statusRatings,
 						size = statusSize,
 						corner = statusCorner,
-						onToggle = { setStatusOverlay(!statusOverlayOn, log = true) },
-						onMini = { applyStatusMini(!statusMini) },
+						onToggle = { applyOverlayMode(overlayMode().toggleStatus()) },
+						onMini = { applyOverlayMode(overlayMode().toggleMini()) },
 						onCycleSize = ::cycleStatusSize,
 						onMoveCorner = ::moveStatusCorner),
 					mapping = StreamMappingInfo(
@@ -1222,7 +1222,7 @@ class StreamActivity : AppCompatActivity()
 		uiVisibilityHandler.removeCallbacks(watchdogRunnable)
 		uiVisibilityHandler.postDelayed(watchdogRunnable, 500)
 		startAutoPauseSources()
-		viewModel.session.checkAudioOutput("stream screen resumed")
+		viewModel.session.syncAudioAfterResume("stream screen resumed")
 		runCatching {
 			val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 			dm.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
@@ -1377,31 +1377,40 @@ class StreamActivity : AppCompatActivity()
 
 	// ---- NIXANI: status overlay ----
 
-	private fun applyStatusMini(enabled: Boolean)
-	{
-		statusMini = enabled
-		viewModel.preferences.statusOverlayMini = enabled
-		if(enabled && !statusOverlayOn)
-			setStatusOverlay(true, log = false)
-		logStatus("Status overlay: mini " + (if(enabled) "on" else "off"))
-		if(statusOverlayOn)
-			updateStatusLines()
-	}
+	private fun overlayMode() = StreamOverlayMode.from(statusOverlayOn, statusMini)
 
-	private fun setStatusOverlay(enabled: Boolean, log: Boolean)
+	private fun applyOverlayMode(mode: StreamOverlayMode)
 	{
-		statusOverlayOn = enabled
-		Preferences(this).statusOverlayEnabled = enabled
+		statusOverlayOn = mode.overlayOn()
+		statusMini = mode.mini()
+		Preferences(this).statusOverlayEnabled = statusOverlayOn
+		viewModel.preferences.statusOverlayMini = statusMini
 		uiVisibilityHandler.removeCallbacks(statusRefreshRunnable)
 		statusPrevSample = null
 		statusRates = null
-		if(enabled)
+		if(statusOverlayOn)
 		{
 			updateStatusLines()
 			uiVisibilityHandler.postDelayed(statusRefreshRunnable, STATUS_REFRESH_MS)
 		}
-		if(log)
-			logStatus("Status overlay: " + (if(enabled) "on" else "off") + ", size=" + arrayOf("small", "medium", "large")[statusSize])
+		logStatus("Status overlay: " + mode.name.lowercase() + ", size=" + arrayOf("small", "medium", "large")[statusSize])
+	}
+
+	private fun applyStatusMini(enabled: Boolean)
+	{
+		applyOverlayMode(if(enabled) StreamOverlayMode.MINI else if(statusOverlayOn) StreamOverlayMode.FULL else StreamOverlayMode.OFF)
+	}
+
+	private fun setStatusOverlay(enabled: Boolean, log: Boolean)
+	{
+		if(!enabled)
+			applyOverlayMode(StreamOverlayMode.OFF)
+		else if(statusMini)
+			applyOverlayMode(StreamOverlayMode.MINI)
+		else
+			applyOverlayMode(StreamOverlayMode.FULL)
+		if(!log)
+			return
 	}
 
 	/** Small -> Medium -> Large -> Small. */
@@ -2130,7 +2139,7 @@ class StreamActivity : AppCompatActivity()
 			if(gameplay && event.keyCode == KeyEvent.KEYCODE_BACK)
 			{
 				if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
-					handleTvBack()
+					handleStreamBack()
 				return true
 			}
 			if(gameplay && !mappingOpen && !lightbarOpen && event.keyCode == KeyEvent.KEYCODE_MENU)
@@ -2169,7 +2178,7 @@ class StreamActivity : AppCompatActivity()
 
 	private var lastControllerBackAt = 0L
 
-	private fun handleTvBack()
+	private fun handleStreamBack()
 	{
 		if(!::viewModel.isInitialized)
 			return
@@ -2213,10 +2222,10 @@ class StreamActivity : AppCompatActivity()
 				StreamBackground.log("input: Back from the controller ignored (the controller never closes the stream screen)")
 				return
 			}
-			// Television system Back uses the same double-press guard when the key was not consumed above.
-			if(isTvDevice && ::viewModel.isInitialized && viewModel.session.state.value === StreamStateConnected && autoPauseInfo == null)
+			// System Back on TV remotes and phones asks for a second press before leaving a live stream.
+			if(::viewModel.isInitialized && viewModel.session.state.value === StreamStateConnected && autoPauseInfo == null)
 			{
-				handleTvBack()
+				handleStreamBack()
 				return
 			}
 			isEnabled = false
