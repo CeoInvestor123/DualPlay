@@ -670,6 +670,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	 * The Remote Play connection is not restarted. Returns false while the surface is not ready.
 	 */
 	fun decoderAttached(): Boolean = decoderSurface != null && session?.hasVideoDecoder() == true
+	fun fsrActive(): Boolean = scaler != null
 
 	fun pictureLost(): Boolean
 	{

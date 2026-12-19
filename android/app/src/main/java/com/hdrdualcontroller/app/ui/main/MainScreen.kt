@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -100,6 +102,7 @@ import com.hdrdualcontroller.app.ui.DrawableIcon
 import com.hdrdualcontroller.app.ui.TvFocusRestore
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.rememberTelevision
+import com.hdrdualcontroller.app.ui.tvActivate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.hdrdualcontroller.app.ui.settings.SettingsShortcutTile
@@ -352,6 +355,7 @@ fun MainScreen(
     var historyRefresh by remember { mutableStateOf(0) }
     LifecycleResumeEffect(Unit) {
         historyRefresh++
+        refreshPsn()
         onPauseOrDispose { }
     }
     var recent by remember(psnHistoryAccount) { mutableStateOf<List<RecentGame>>(emptyList()) }
@@ -449,7 +453,7 @@ fun MainScreen(
 			}
 		}
 	) { padding ->
-		Column(Modifier.fillMaxSize().padding(padding)) {
+		Column(Modifier.fillMaxSize().background(DualPlayColors.Background).padding(padding)) {
         if(activeTab == 0) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())
         {
@@ -459,7 +463,7 @@ fun MainScreen(
 			LazyColumn(
 				modifier = Modifier.align(Alignment.TopCenter).widthIn(max = dashboardWidth).fillMaxSize(),
 				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-				verticalArrangement = Arrangement.spacedBy(12.dp)
+				verticalArrangement = Arrangement.spacedBy(10.dp)
 			) {
 				item {
 					HomeHeaderBar(
@@ -486,51 +490,60 @@ fun MainScreen(
 							context.getSharedPreferences("homeUi", 0).edit().putBoolean("localFirst", localFirst).apply()
 						})
 				}
-				item {
-					AddConsoleMenu(expanded = fabExpanded, onToggle = { fabExpanded = !fabExpanded },
-						onAddManual = { fabExpanded = false; onAddManual() },
-						onRegister = { fabExpanded = false; onRegister() })
-				}
-
                 if (gameRoutes.isNotEmpty()) item {
-                    HomeConsoleLegend(gameRoutes)
+                    HomeConsoleLegend(gameRoutes, onSelect = { route ->
+                        gameRoutes.find { it.id == route.id }?.connect?.invoke()
+                    })
                 }
                 item {
                     Column(Modifier.padding(vertical = 4.dp)) {
                         val historyRefreshing = historyLoading || psnLoading
                         val needsSignIn = RecentHistoryPolicy.refreshNeedsSignIn(psnSignedIn, hasRefreshToken, historyMessage)
+                        val expiredBanner = RecentHistoryPolicy.expiredBanner(psnSignedIn, hasRefreshToken, historyMessage)
+                        var recentMenu by remember { mutableStateOf(false) }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("Recently Played", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                            if (needsSignIn && !historyRefreshing) {
-                                Button(onClick = onPsnLogin, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) {
-                                    Text(if (psnSignedIn) "Re-sign in" else "Sign in")
+                            Box {
+                                IconButton(onClick = { recentMenu = true }, modifier = Modifier.dpadTarget(CircleShape)) {
+                                    DrawableIcon(R.drawable.ic_overflow, "Recently Played actions")
                                 }
-                            }
-                            TextButton(onClick = {
-                                if (!historyRefreshing) {
-                                    if (needsSignIn) onPsnLogin()
-                                    else if (!psnSignedIn) refreshPsn() else historyRefresh++
+                                DropdownMenu(expanded = recentMenu, onDismissRequest = { recentMenu = false }) {
+                                    DropdownMenuItem(text = { Text(if (historyRefreshing) "Refreshing…" else "Refresh") }, onClick = {
+                                        recentMenu = false
+                                        if (!historyRefreshing) {
+                                            if (needsSignIn) onPsnLogin()
+                                            else if (!psnSignedIn) refreshPsn() else historyRefresh++
+                                        }
+                                    }, modifier = Modifier.dpadTarget())
+                                    DropdownMenuItem(text = { Text(if (psnSignedIn) "Re-sign in" else "Sign in") }, onClick = {
+                                        recentMenu = false
+                                        onPsnLogin()
+                                    }, modifier = Modifier.dpadTarget())
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.main_add_console)) }, onClick = {
+                                        recentMenu = false
+                                        fabExpanded = true
+                                    }, modifier = Modifier.dpadTarget())
                                 }
-                            }, modifier = Modifier.alpha(if (historyRefreshing) 0.55f else 1f).dpadTarget()) {
-                                Text(if (historyRefreshing) "Refreshing…" else "Refresh")
                             }
                         }
-                        if (needsSignIn && !historyRefreshing) {
-                            Text("PSN sign-in expired. Re-sign in to refresh Recently Played.",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        if (expiredBanner != null && !historyRefreshing) {
+                            Text(expiredBanner, style = MaterialTheme.typography.bodySmall,
+                                color = if(RecentHistoryPolicy.signInExpired(expiredBanner) || !psnSignedIn)
+                                    MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (historyLoading || psnLoading) Text("Refreshing PSN history…", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary)
                         else RecentHistoryPolicy.caption(psnSignedIn, historyMessage, games.size)?.let { message ->
-							val error = message.contains("unavailable", ignoreCase = true) || message.contains("HTTP")
-							Text(message, style = MaterialTheme.typography.bodySmall,
-								color = if(error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+							if(expiredBanner == null || !message.contains("expired", ignoreCase = true)) {
+								val error = message.contains("unavailable", ignoreCase = true) || message.contains("HTTP") ||
+									RecentHistoryPolicy.permissionDenied(message)
+								Text(message, style = MaterialTheme.typography.bodySmall,
+									color = if(error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+							}
 						}
                         if (games.isEmpty() && !historyLoading && !psnLoading) {
                             Text("No titles detected yet. Start a game on a registered local console or refresh your PSN history.",
                                 style = MaterialTheme.typography.bodySmall)
-                        } else if(games.isNotEmpty()) {
-                            Text("Connect to console · open the game there", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -545,6 +558,11 @@ fun MainScreen(
                     }
                 }
 
+				item {
+					AddConsoleMenu(expanded = fabExpanded, onToggle = { fabExpanded = !fabExpanded },
+						onAddManual = { fabExpanded = false; onAddManual() },
+						onRegister = { fabExpanded = false; onRegister() })
+				}
 				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
 					PsnMessage(stringResource(R.string.main_empty_body))
 				}
@@ -597,20 +615,14 @@ fun MainScreen(
                 }
             }
         }
-        NavigationBar {
-            NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
-                modifier = Modifier.focusRequester(homeFocus).dpadTarget(),
-                icon = { DrawableIcon(R.drawable.ic_console_simple, null) }, label = { Text(stringResource(R.string.first_sin_tab_home)) })
-            NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
-                modifier = Modifier.dpadTarget(),
-                icon = { DrawableIcon(R.drawable.ic_gamepad, null) }, label = { Text("Controller", maxLines = 1) })
-            NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 },
-                modifier = Modifier.dpadTarget(),
-                icon = { DrawableIcon(R.drawable.ic_resolution, null) }, label = { Text(stringResource(R.string.first_sin_tab_performance), maxLines = 1) })
-            NavigationBarItem(selected = false, onClick = onOpenSettings,
-                modifier = Modifier.dpadTarget(),
-                icon = { DrawableIcon(R.drawable.ic_settings, null) }, label = { Text(stringResource(R.string.title_settings)) })
-        }
+        HomeBottomBar(
+            activeTab = activeTab,
+            homeFocus = homeFocus,
+            onHome = { activeTab = 0 },
+            onController = { activeTab = 1 },
+            onPerformance = { activeTab = 2 },
+            onSettings = onOpenSettings)
+
 
         }
 	}
@@ -662,11 +674,15 @@ private fun HomeHeaderBar(
 	discoveryActive: Boolean
 )
 {
-	Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-		Image(androidx.compose.ui.res.painterResource(R.drawable.first_sin_art),
-			contentDescription = null, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)))
+	Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+		Icon(
+			painter = androidx.compose.ui.res.painterResource(R.drawable.ic_first_sin_flame),
+			contentDescription = null,
+			tint = MaterialTheme.colorScheme.primary,
+			modifier = Modifier.size(28.dp))
 		Text(stringResource(R.string.first_sin_home_title), style = MaterialTheme.typography.titleLarge,
-			modifier = Modifier.padding(start = 10.dp).weight(1f))
+			fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+			modifier = Modifier.padding(start = 8.dp).weight(1f))
 		IconButton(onClick = onDiscover, modifier = Modifier.dpadTarget(CircleShape)) {
 			DrawableIcon(if(discoveryActive) R.drawable.ic_discover_on else R.drawable.ic_discover_off,
 				stringResource(R.string.action_discover))
@@ -680,45 +696,90 @@ private fun HomeHeaderBar(
 					if(musicEnabled) R.string.first_sin_music_turn_off else R.string.first_sin_music_turn_on),
 				tint = if(musicEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
 		}
+		Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 18.dp).background(DualPlayColors.Hairline))
 		Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, end = 4.dp)) {
 			DrawableIcon(R.drawable.ic_gamepad, "Controller battery")
 			Text(if(controller.connected) controller.batteryPercent?.let { "$it%" } ?: "—" else "—",
-				style = MaterialTheme.typography.labelLarge)
+				style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 4.dp))
 		}
 	}
+	Box(Modifier.fillMaxWidth().height(1.dp).background(DualPlayColors.Hairline))
 }
 
 @Composable
 private fun HomeNetworkSortBar(networkLabel: String, localFirst: Boolean, onToggleLocalFirst: () -> Unit)
 {
-	Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-		Box(Modifier.size(8.dp).background(if(HomeNetworkStatus.online(networkLabel)) DualPlayColors.Ready else DualPlayColors.Off, CircleShape))
+	Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+		Icon(
+			painter = androidx.compose.ui.res.painterResource(R.drawable.ic_wifi),
+			contentDescription = null,
+			tint = if(HomeNetworkStatus.online(networkLabel)) DualPlayColors.Ready else DualPlayColors.Off,
+			modifier = Modifier.size(18.dp))
 		Text(networkLabel, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp).weight(1f))
 		TextButton(onClick = onToggleLocalFirst, modifier = Modifier.dpadTarget()) {
 			Text(if(localFirst) "Local first" else "Remote first")
+			Text("  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
 		}
 	}
 }
 
 @Composable
-private fun HomeConsoleLegend(routes: List<GameRoute>)
+private fun HomeConsoleLegend(routes: List<GameRoute>, onSelect: (GameRoute) -> Unit)
 {
 	Row(
 		Modifier.fillMaxWidth()
-			.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(50))
-			.padding(horizontal = 8.dp, vertical = 6.dp),
+			.border(1.dp, DualPlayColors.Hairline, RoundedCornerShape(50))
+			.padding(horizontal = 10.dp, vertical = 8.dp),
 		horizontalArrangement = Arrangement.spacedBy(8.dp),
 		verticalAlignment = Alignment.CenterVertically
 	) {
 		routes.forEachIndexed { index, route ->
+			if(index > 0)
+				Text("|", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-				modifier = Modifier.weight(1f, fill = false)) {
+				modifier = Modifier.weight(1f, fill = false).tvActivate { onSelect(route) }.dpadTarget(RoundedCornerShape(50))) {
 				Box(Modifier.size(22.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
 					Text("${index + 1}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium)
 				}
 				Text(route.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
 			}
 		}
+	}
+}
+
+@Composable
+private fun HomeBottomBar(
+	activeTab: Int,
+	homeFocus: FocusRequester,
+	onHome: () -> Unit,
+	onController: () -> Unit,
+	onPerformance: () -> Unit,
+	onSettings: () -> Unit
+)
+{
+	Column(Modifier.fillMaxWidth().background(DualPlayColors.Background)) {
+		Box(Modifier.fillMaxWidth().height(1.dp).background(DualPlayColors.Hairline))
+		Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+			HomeTab("Home", R.drawable.ic_console_simple, activeTab == 0, Modifier.focusRequester(homeFocus), onHome)
+			HomeTab("Controller", R.drawable.ic_gamepad, activeTab == 1, Modifier, onController)
+			HomeTab(stringResource(R.string.first_sin_tab_performance), R.drawable.ic_resolution, activeTab == 2, Modifier, onPerformance)
+			HomeTab(stringResource(R.string.title_settings), R.drawable.ic_settings, false, Modifier, onSettings)
+		}
+	}
+}
+
+@Composable
+private fun HomeTab(label: String, icon: Int, selected: Boolean, modifier: Modifier, onClick: () -> Unit)
+{
+	val tint = if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+	Column(
+		modifier.tvActivate(onClick = onClick).dpadTarget(RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+		horizontalAlignment = Alignment.CenterHorizontally
+	) {
+		Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+		Text(label, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+		Box(Modifier.padding(top = 3.dp).size(width = 18.dp, height = 2.dp)
+			.background(if(selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(50)))
 	}
 }
 

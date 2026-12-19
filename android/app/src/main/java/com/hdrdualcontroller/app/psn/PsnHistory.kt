@@ -25,19 +25,29 @@ internal object PsnHistory {
 
 	fun fetchTitlesJson(context: Context): JSONObject {
 		PsnDiag.init(context)
+		val store = PsnAccountStore(context)
+		val token = PsnRemote.validToken(context)
 		return try {
-			requestTitles(PsnRemote.validToken(context), TITLES_ME)
+			requestTitles(token, TITLES_ME)
 		} catch(e: HistoryHttpException) {
-			if(e.code == 401 || e.code == 403) {
-				PsnDiag.log("PSN history: HTTP " + e.code + ", refreshing the access token and retrying")
-				requestTitles(PsnRemote.validToken(context, forceRefresh = true), TITLES_ME)
-			} else throw e
+			when(e.code) {
+				401 -> {
+					PsnDiag.log("PSN history: HTTP 401, refreshing the access token and retrying")
+					requestWithFallback(PsnRemote.validToken(context, forceRefresh = true), store.accountId)
+				}
+				403, 404 -> {
+					PsnDiag.log("PSN history: HTTP " + e.code + " on users/me/titles, retrying the account titles path")
+					requestAccountTitles(token, store.accountId) ?: throw e
+				}
+				else -> throw e
+			}
 		}
 	}
 
 	fun classify(error: Exception): String = when(error) {
 		is HistoryHttpException -> when(error.code) {
-			401, 403 -> "PSN sign-in expired"
+			401 -> "PSN sign-in expired"
+			403 -> "PSN history permission denied"
 			404 -> "PSN history endpoint not found"
 			429 -> "PSN history rate limited"
 			in 500..599 -> "PSN history server error HTTP " + error.code
@@ -51,6 +61,20 @@ internal object PsnHistory {
 		is org.json.JSONException -> "PSN history response was not usable"
 		is IOException -> "PSN history connection failed"
 		else -> error.javaClass.simpleName.ifBlank { "PSN history request failed" }
+	}
+
+	fun expired(reason: String) = reason == "PSN sign-in expired"
+
+	private fun requestWithFallback(token: String, accountId: String?): JSONObject =
+		try { requestTitles(token, TITLES_ME) }
+		catch(e: HistoryHttpException) {
+			if(e.code == 403 || e.code == 404) requestAccountTitles(token, accountId) ?: throw e
+			else throw e
+		}
+
+	private fun requestAccountTitles(token: String, accountId: String?): JSONObject? {
+		val decimal = accountId?.let { PsnAuth.userIdFromAccountId(it) } ?: return null
+		return requestTitles(token, titlesUrl(decimal))
 	}
 
 	private fun requestTitles(token: String, url: String): JSONObject {

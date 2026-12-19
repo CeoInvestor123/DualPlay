@@ -3,11 +3,12 @@
 package com.hdrdualcontroller.app.stream
 
 /**
- * MINI overlay labels stay complete. Layout must wrap rather than clip, and a
- * connected controller keeps the last real battery / network reading.
+ * MINI overlay is a single left-to-right telemetry strip. Only live measured
+ * fields are included; missing values are omitted rather than filled with placeholders.
  */
 internal object MiniOverlayFormat {
 	const val UNKNOWN = "--"
+	const val SEPARATOR = " | "
 
 	fun fps(value: String) = "FPS $value"
 	fun bitrate(value: String) = "Received $value Mbps"
@@ -28,6 +29,51 @@ internal object MiniOverlayFormat {
 		return live ?: held ?: UNKNOWN
 	}
 
+	fun measured(value: String?): String? =
+		value?.trim()?.takeIf { it.isNotEmpty() && it != UNKNOWN && !it.equals("Unknown", true) && it != "null" }
+
+	fun resolutionLabel(width: Int?, height: Int?): String? {
+		val w = width?.takeIf { it > 0 } ?: return null
+		val h = height?.takeIf { it > 0 } ?: return null
+		return if(h == 1080 || h == 720 || h == 2160) "${h}p" else "${w}x$h"
+	}
+
+	fun pipelineLabel(resolution: String?, codec: String?, fsr: Boolean, gles: Boolean): String? {
+		val res = measured(resolution)
+		val tags = buildList {
+			if(gles) add("GLES")
+			if(fsr) add("FSR")
+			measured(codec)?.let { add(it) }
+		}
+		return when {
+			res != null && tags.isNotEmpty() -> "$res (${tags.joinToString(", ")})"
+			res != null -> res
+			tags.isNotEmpty() -> tags.joinToString(", ")
+			else -> null
+		}
+	}
+
+	fun bar(
+		pipeline: String?,
+		rttMs: String?,
+		bitrateMbps: String?,
+		lossPercent: String?,
+		fps: String?,
+		battery: String?,
+		network: String?
+	): String {
+		val parts = buildList {
+			measured(pipeline)?.let { add(it) }
+			measured(rttMs)?.let { add("RTT $it ms") }
+			measured(bitrateMbps)?.let { add("BT $it Mbps") }
+			measured(lossPercent)?.let { add("Loss $it%") }
+			measured(fps)?.let { add("$it FPS") }
+			measured(battery)?.takeIf { it != UNKNOWN }?.let { add("Battery $it") }
+			measured(network)?.takeIf { it != UNKNOWN }?.let { add(it) }
+		}
+		return parts.joinToString(SEPARATOR)
+	}
+
 	fun lines(
 		fps: String,
 		bitrate: String,
@@ -46,5 +92,11 @@ internal object MiniOverlayFormat {
 		line.startsWith("Battery ") -> line.removePrefix("Battery ").let { it == UNKNOWN || it.endsWith("%") }
 		line.startsWith("Network ") -> line.length > 8
 		else -> false
+	}
+
+	fun intactBar(bar: String): Boolean {
+		if(bar.isBlank() || bar.contains('\n')) return false
+		if(bar.startsWith(SEPARATOR) || bar.endsWith(SEPARATOR) || bar.contains("$SEPARATOR$SEPARATOR")) return false
+		return bar.split(SEPARATOR).all { it.isNotBlank() && it != UNKNOWN }
 	}
 }

@@ -46,9 +46,21 @@ internal object RecentHistoryPolicy {
         return text.contains("psn sign-in expired") || text.contains("auth expired")
     }
 
+    fun permissionDenied(message: String?): Boolean {
+        if(message.isNullOrBlank()) return false
+        return message.lowercase().contains("permission denied")
+    }
+
     /** Refresh without a usable refresh token must open sign-in instead of failing silently. */
     fun refreshNeedsSignIn(signedIn: Boolean, hasRefreshToken: Boolean, message: String?): Boolean {
         if(!signedIn || !hasRefreshToken) return true
         return signInExpired(message)
+    }
+
+    fun expiredBanner(signedIn: Boolean, hasRefreshToken: Boolean, message: String?): String? {
+        if(!signedIn) return "Sign in to PSN to load account history"
+        if(!hasRefreshToken || signInExpired(message))
+            return "PSN sign-in expired. Re-sign in to refresh Recently Played."
+        return null
     }
 }

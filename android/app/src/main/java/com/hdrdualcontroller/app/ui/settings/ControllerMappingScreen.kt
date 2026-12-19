@@ -21,6 +21,7 @@ import com.hdrdualcontroller.app.input.LivePhysicalInput
 import com.hdrdualcontroller.app.input.LiveSnapshot
 import com.hdrdualcontroller.app.input.PhysicalInputState
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.tvActivate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -235,7 +236,7 @@ fun ControllerMappingContent(
 			ListItem(
 				headlineContent = { Text(stringResource(R.string.map_advanced_keys_title)) },
 				supportingContent = { Text(stringResource(R.string.map_advanced_keys_summary)) },
-				modifier = Modifier.clickable(onClick = onOpenKeyLearning).dpadTarget())
+				modifier = Modifier.tvActivate(onClick = onOpenKeyLearning).dpadTarget())
 	}
 }
 
@@ -285,7 +286,7 @@ private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefa
 	val pressed = source in snap.pressed
 	val analog = when(source) { MapSource.L2 -> snap.l2; MapSource.R2 -> snap.r2; else -> 0 }
 	Row(
-		Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { open = true }.dpadTarget().padding(start = 8.dp, end = 8.dp),
+		Modifier.fillMaxWidth().heightIn(min = 52.dp).tvActivate { open = true }.dpadTarget().padding(start = 8.dp, end = 8.dp),
 		verticalAlignment = Alignment.CenterVertically
 	) {
 		Text(
@@ -319,7 +320,7 @@ private fun ToggleRow(title: Int, summary: Int, checked: Boolean, onChange: (Boo
 		headlineContent = { Text(stringResource(title)) },
 		supportingContent = { Text(stringResource(summary)) },
 		trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-		modifier = Modifier.clickable { onChange(!checked) }.dpadTarget())
+		modifier = Modifier.tvActivate { onChange(!checked) }.dpadTarget())
 }
 
 @Composable

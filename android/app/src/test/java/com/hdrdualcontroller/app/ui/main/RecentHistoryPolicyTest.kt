@@ -35,8 +35,14 @@ class RecentHistoryPolicyTest {
         assertTrue(RecentHistoryPolicy.signInExpired("Saved PSN history · refresh unavailable (PSN sign-in expired)"))
         assertTrue(RecentHistoryPolicy.signInExpired("PSN auth expired"))
         assertFalse(RecentHistoryPolicy.signInExpired("PSN history unavailable (PSN history host unreachable)"))
+        assertFalse(RecentHistoryPolicy.signInExpired("PSN history unavailable (PSN history permission denied)"))
         assertFalse(RecentHistoryPolicy.signInExpired("Sign in to PSN to load account history"))
         assertFalse(RecentHistoryPolicy.signInExpired(null))
+        assertTrue(RecentHistoryPolicy.permissionDenied("PSN history unavailable (PSN history permission denied)"))
+        assertEquals("Sign in to PSN to load account history", RecentHistoryPolicy.expiredBanner(false, false, null))
+        assertEquals("PSN sign-in expired. Re-sign in to refresh Recently Played.",
+            RecentHistoryPolicy.expiredBanner(true, true, "PSN history unavailable (PSN sign-in expired)"))
+        assertEquals(null, RecentHistoryPolicy.expiredBanner(true, true, "PSN history unavailable (PSN history permission denied)"))
     }
     @Test fun refreshWithoutAValidTokenGuidesResignIn() {
         assertTrue(RecentHistoryPolicy.refreshNeedsSignIn(false, false, null))

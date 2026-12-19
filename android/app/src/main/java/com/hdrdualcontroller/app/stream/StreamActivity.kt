@@ -129,6 +129,7 @@ class StreamActivity : AppCompatActivity()
 	private var statusMini by mutableStateOf(false)
 	private var statusLines by mutableStateOf<List<String>>(emptyList())
 	private var statusMiniLines by mutableStateOf<List<String>>(emptyList())
+	private var statusMiniBar by mutableStateOf("")
 	private val metricWindow = MetricHealthWindow()
     private var statusRatings by mutableStateOf<Map<String, MetricHealth>>(emptyMap())
     private var statusCompactLines by mutableStateOf<List<String>>(emptyList())
@@ -348,6 +349,7 @@ class StreamActivity : AppCompatActivity()
 						lines = statusLines,
 						compactLines = statusCompactLines,
 						miniLines = statusMiniLines,
+						miniBar = statusMiniBar,
 						mini = statusMini,
                         ratings = statusRatings,
 						size = statusSize,
@@ -1508,7 +1510,8 @@ class StreamActivity : AppCompatActivity()
 			updateStatusLines()
 	}
 
-	private fun moveStatusCorner() = applyStatusCorner((statusCorner + 1) % 4)
+	private fun moveStatusCorner() = applyStatusCorner(
+		if(statusMini) OverlayLayoutPolicy.nextMiniBand(statusCorner) else (statusCorner + 1) % 4)
 
 	private fun applyStatusCorner(corner: Int)
 	{
@@ -1729,6 +1732,29 @@ class StreamActivity : AppCompatActivity()
 			f2(rates?.bitrateKbps?.let { it / 1000.0 }),
 			rttText,
 			f1(if(connected && statusLossMeasured) rates?.lossPercent else null),
+			batteryText,
+			networkText)
+		val rawNow = if(connected) statusRaw else null
+		val decodedW = rawNow?.getOrNull(11)?.toInt()
+		val decodedH = rawNow?.getOrNull(12)?.toInt()
+		val streamW = rawNow?.getOrNull(9)?.toInt()
+		val streamH = rawNow?.getOrNull(10)?.toInt()
+		val resolution = MiniOverlayFormat.resolutionLabel(decodedW, decodedH)
+			?: MiniOverlayFormat.resolutionLabel(streamW, streamH)
+			?: MiniOverlayFormat.resolutionLabel(profile.width, profile.height)
+		val codecLabel = when(profile.codec) {
+			Codec.CODEC_H264 -> "H264"
+			Codec.CODEC_H265 -> "HEVC"
+			else -> "HEVC-HDR"
+		}
+		val pipeline = MiniOverlayFormat.pipelineLabel(
+			resolution, codecLabel, viewModel.session.fsrActive(), viewModel.session.fsrActive())
+		statusMiniBar = MiniOverlayFormat.bar(
+			pipeline,
+			rttText.takeIf { it != unknown },
+			f2(rates?.bitrateKbps?.let { it / 1000.0 }).takeIf { it != unknown },
+			f1(if(connected && statusLossMeasured) rates?.lossPercent else null).takeIf { it != unknown },
+			f1(rates?.decodedFps).takeIf { it != unknown },
 			batteryText,
 			networkText)
 		rateLine(statusMiniLines[0], "mini-fps", fpsHealth)

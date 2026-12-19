@@ -38,6 +38,7 @@ import com.hdrdualcontroller.app.input.ButtonMapping
 import com.hdrdualcontroller.app.input.PsButton
 import com.hdrdualcontroller.app.ui.AppScaffold
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.tvActivate
 
 internal fun PsButton.labelRes() = when(this)
 {
@@ -90,13 +91,13 @@ fun ButtonMappingScreen(onBack: () -> Unit)
 						Text(if(keys.isEmpty()) stringResource(R.string.remap_unassigned)
 							else keys.joinToString(", ") { KeyEvent.keyCodeToString(it).removePrefix("KEYCODE_") })
 					},
-					modifier = Modifier.clickable { learning = button }.dpadTarget())
+					modifier = Modifier.tvActivate { learning = button }.dpadTarget())
 				HorizontalDivider()
 			}
 			ListItem(
 				headlineContent = { Text(stringResource(R.string.remap_reset_title)) },
 				supportingContent = { Text(stringResource(R.string.remap_reset_summary)) },
-				modifier = Modifier.clickable { save(ButtonMapping(emptyMap(), prefs.swapCrossMoon)) }.dpadTarget())
+				modifier = Modifier.tvActivate { save(ButtonMapping(emptyMap(), prefs.swapCrossMoon)) }.dpadTarget())
 		}
 	}
 
