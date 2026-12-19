@@ -24,6 +24,9 @@ void android_chiaki_audio_output_check(void *audio_output, const char *why);
 /** NIXANI v37: mute / unmute the stream audio (auto-pause). */
 void android_chiaki_set_audio_muted(bool muted);
 
+/** DUALPLAY: gameplay stream volume, 0-100. Independent of auto-pause mute. */
+void android_chiaki_set_audio_volume(int percent);
+
 #ifdef __cplusplus
 }
 #endif

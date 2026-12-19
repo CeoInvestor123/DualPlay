@@ -9,6 +9,7 @@
 typedef struct AMediaCodec AMediaCodec;
 typedef int media_status_t;
 #define AMEDIA_OK 0
+#define AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG 2
 #define AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM 4
 #define AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED (-2)
 #define AMEDIACODEC_INFO_TRY_AGAIN_LATER (-1)

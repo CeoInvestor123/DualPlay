@@ -14,6 +14,12 @@ gcc -D__ANDROID_API__=31 -g -O1 -fsanitize=address,undefined -fno-omit-frame-poi
   -o "$OUT/race_test" -lpthread
 "$OUT/race_test"
 
+gcc -D__ANDROID_API__=31 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wno-unused-function \
+  -I"$HERE/stubs" -I"$SRC" -I"$LIB/include" \
+  "$HERE/video_decoder_codec_config_test.c" "$SRC/video-decoder.c" "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" \
+  -o "$OUT/codec_config_test" -lpthread
+"$OUT/codec_config_test"
+
 gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \
   -I"$LIB/include" "$HERE/packet_stats_test.c" "$LIB/src/packetstats.c" \
   "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" -o "$OUT/packet_stats_test" -lpthread

@@ -94,6 +94,14 @@ class StreamActivity : AppCompatActivity()
 	private lateinit var viewModel: StreamViewModel
 	private lateinit var binding: ActivityStreamBinding
 	private lateinit var insetsController: WindowInsetsControllerCompat
+	private fun applyAutoRotation()
+	{
+		if(isTvDevice) return
+		requestedOrientation = if(Preferences(this).autoScreenRotation)
+			android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+		else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
+	}
+
 	private val isTvDevice by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
 		(resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION }
 
@@ -138,8 +146,7 @@ class StreamActivity : AppCompatActivity()
 	override fun onCreate(savedInstanceState: Bundle?)
 	{
 		super.onCreate(savedInstanceState)
-        // App-local sensor rotation: does not alter the user's Android rotation lock.
-        if(!isTvDevice) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        applyAutoRotation()
 
 		val connectInfo = IntentCompat.getParcelableExtra(intent, EXTRA_CONNECT_INFO, ConnectInfo::class.java)
 		if(connectInfo == null)
@@ -290,6 +297,11 @@ class StreamActivity : AppCompatActivity()
 							controlsOpacity = it
 							viewModel.preferences.touchControlsOpacity = it
 							applyControlsOpacity()
+						},
+						gameplayVolumePercent = viewModel.preferences.gameplayVolumePercent,
+						onGameplayVolume = {
+							viewModel.preferences.gameplayVolumePercent = it
+							PsnHolepunch.setAudioVolume(it)
 						},
 						controllerRoute = controllerRouteState,
 						onRecoverController = if(state is StreamStateConnected && autoPauseInfo == null) ::recoverControllerManually else null),
@@ -1176,8 +1188,10 @@ class StreamActivity : AppCompatActivity()
 		super.onResume()
 		// Keep immersive gameplay volume on Android's media stream.
 		volumeControlStream = AudioManager.STREAM_MUSIC
+		applyAutoRotation()
 		if(!::viewModel.isInitialized) // NIXANI: onCreate returned early (no connect info)
 			return
+		runCatching { PsnHolepunch.setAudioVolume(Preferences(this).gameplayVolumePercent) }
 		val platformGameMode = runCatching { getSystemService(android.app.GameManager::class.java)?.gameMode }.getOrNull()
         val gameModeLabel = when(platformGameMode) {
             android.app.GameManager.GAME_MODE_STANDARD -> "standard"

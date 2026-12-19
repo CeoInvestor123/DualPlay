@@ -1,0 +1,180 @@
+// DUALPLAY: host test that a recreated AMediaCodec is primed with cached HEVC VPS/SPS/PPS.
+// Amlogic c2.amlogic.hevc.decoder accepts IDR input without parameter sets and then outputs 0 frames.
+#include "video-decoder.h"
+#include <media/NdkMediaCodec.h>
+#include <chiaki/log.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+struct AMediaCodec { int started; };
+struct ANativeWindow { int dummy; };
+struct AMediaFormat { int has_csd0; size_t csd0_size; };
+
+static int g_failures;
+static unsigned char g_input[8192];
+static uint8_t g_queued[32][8192];
+static size_t g_queued_size[32];
+static uint32_t g_queued_flags[32];
+static int g_queued_count;
+static int g_csd0_on_configure;
+static size_t g_csd0_size;
+static int g_codecs, g_deleted;
+
+#define FAIL(...) do { fprintf(stderr, "FAIL: " __VA_ARGS__); fprintf(stderr, "\n"); g_failures++; } while(0)
+
+ANativeWindow *ANativeWindow_fromSurface(JNIEnv *e, jobject s) { (void)e; (void)s; return calloc(1, sizeof(ANativeWindow)); }
+void ANativeWindow_release(ANativeWindow *w) { free(w); }
+AMediaFormat *AMediaFormat_new(void) { return calloc(1, sizeof(AMediaFormat)); }
+void AMediaFormat_delete(AMediaFormat *f) { free(f); }
+void AMediaFormat_setString(AMediaFormat *f, const char *k, const char *v) { (void)f; (void)k; (void)v; }
+void AMediaFormat_setInt32(AMediaFormat *f, const char *k, int32_t v) { (void)f; (void)k; (void)v; }
+void AMediaFormat_setBuffer(AMediaFormat *f, const char *k, const void *data, size_t size)
+{
+	(void)data;
+	if(k && strcmp(k, "csd-0") == 0)
+	{
+		f->has_csd0 = 1;
+		f->csd0_size = size;
+	}
+}
+bool AMediaFormat_getInt32(AMediaFormat *f, const char *k, int32_t *v) { (void)f; (void)k; (void)v; return false; }
+AMediaCodec *AMediaCodec_createDecoderByType(const char *m) { (void)m; g_codecs++; return calloc(1, sizeof(AMediaCodec)); }
+AMediaCodec *AMediaCodec_createCodecByName(const char *name) { (void)name; return NULL; }
+media_status_t AMediaCodec_setParameters(AMediaCodec *c, const AMediaFormat *params) { (void)c; (void)params; return 0; }
+media_status_t AMediaCodec_getName(AMediaCodec *c, char **n) { (void)c; *n = NULL; return -1; }
+void AMediaCodec_releaseName(AMediaCodec *c, char *n) { (void)c; (void)n; }
+media_status_t AMediaCodec_configure(AMediaCodec *c, AMediaFormat *f, ANativeWindow *w, void *x, uint32_t fl)
+{
+	(void)c; (void)w; (void)x; (void)fl;
+	if(f && f->has_csd0)
+	{
+		g_csd0_on_configure++;
+		g_csd0_size = f->csd0_size;
+	}
+	return 0;
+}
+media_status_t AMediaCodec_start(AMediaCodec *c) { c->started = 1; return 0; }
+media_status_t AMediaCodec_setOutputSurface(AMediaCodec *c, ANativeWindow *w) { (void)c; (void)w; return 0; }
+media_status_t AMediaCodec_stop(AMediaCodec *c) { c->started = 0; return 0; }
+media_status_t AMediaCodec_delete(AMediaCodec *c) { g_deleted++; free(c); return 0; }
+ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c, int64_t t) { (void)c; (void)t; return 0; }
+uint8_t *AMediaCodec_getInputBuffer(AMediaCodec *c, size_t i, size_t *sz) { (void)c; (void)i; *sz = sizeof(g_input); return g_input; }
+media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *c, size_t i, int32_t o, size_t s, uint64_t t, uint32_t f)
+{
+	(void)c; (void)i; (void)o; (void)t;
+	if(g_queued_count < 32 && s <= sizeof(g_queued[0]))
+	{
+		memcpy(g_queued[g_queued_count], g_input, s);
+		g_queued_size[g_queued_count] = s;
+		g_queued_flags[g_queued_count] = f;
+		g_queued_count++;
+	}
+	return 0;
+}
+ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *c, AMediaCodecBufferInfo *info, int64_t t)
+{
+	(void)c; (void)info; (void)t;
+	usleep(200);
+	return AMEDIACODEC_INFO_TRY_AGAIN_LATER;
+}
+media_status_t AMediaCodec_releaseOutputBuffer(AMediaCodec *c, size_t i, bool r) { (void)c; (void)i; (void)r; return 0; }
+AMediaFormat *AMediaCodec_getOutputFormat(AMediaCodec *c) { (void)c; return NULL; }
+
+const char *chiaki_codec_name(ChiakiCodec c) { (void)c; return "stub"; }
+
+static void quiet_log(ChiakiLogLevel l, const char *msg, void *u) { (void)l; (void)msg; (void)u; }
+
+// Minimal Annex-B HEVC VPS/SPS/PPS (nal_unit_type 32/33/34) plus a dummy IDR (type 19).
+static const uint8_t k_header[] = {
+	0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0x0c, 0x01,
+	0x00, 0x00, 0x00, 0x01, 0x42, 0x01, 0x01, 0x60,
+	0x00, 0x00, 0x00, 0x01, 0x44, 0x01, 0xc0, 0xf3
+};
+static const uint8_t k_idr[] = {
+	0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0xaa, 0xbb, 0xcc
+};
+
+int main(void)
+{
+	ChiakiLog log;
+	AndroidChiakiVideoDecoder dec;
+	chiaki_log_init(&log, 0, quiet_log, NULL);
+	if(android_chiaki_video_decoder_init(&dec, &log, 1920, 1080, CHIAKI_CODEC_H265, 60) != CHIAKI_ERR_SUCCESS)
+		return 2;
+
+	android_chiaki_video_decoder_set_surface(&dec, NULL, (jobject)1);
+	if(!android_chiaki_video_decoder_has_codec(&dec))
+		FAIL("decoder missing after first attach");
+	if(g_csd0_on_configure != 0)
+		FAIL("first configure should not invent codec config");
+
+	if(!android_chiaki_video_decoder_video_sample((uint8_t *)k_header, sizeof(k_header), 0, false, &dec))
+		FAIL("profile header sample rejected");
+	if(dec.codec_config_size != sizeof(k_header) || memcmp(dec.codec_config, k_header, sizeof(k_header)) != 0)
+		FAIL("profile header was not cached");
+
+	int queued_after_header = g_queued_count;
+	android_chiaki_video_decoder_set_surface(&dec, NULL, NULL); // Home / surfaceDestroyed
+	if(android_chiaki_video_decoder_has_codec(&dec))
+		FAIL("codec still present after detach");
+	if(dec.codec_config_size != sizeof(k_header))
+		FAIL("cached codec config was lost on detach");
+
+	// Header can also arrive while the surface is gone; keep the latest copy.
+	android_chiaki_video_decoder_video_sample((uint8_t *)k_header, sizeof(k_header), 0, false, &dec);
+
+	g_queued_count = 0;
+	g_csd0_on_configure = 0;
+	android_chiaki_video_decoder_set_surface(&dec, NULL, (jobject)1); // surfaceCreated
+	if(!android_chiaki_video_decoder_has_codec(&dec))
+		FAIL("decoder missing after resume attach");
+	if(g_csd0_on_configure < 1 || g_csd0_size != sizeof(k_header))
+		FAIL("recreated decoder was not configured with cached csd-0");
+	if(g_queued_count < 1)
+		FAIL("cached codec config was not replayed after decoder recreation");
+	if(g_queued_flags[0] != AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)
+		FAIL("replayed header was not flagged CODEC_CONFIG (flags=%u)", g_queued_flags[0]);
+	if(g_queued_size[0] != sizeof(k_header) || memcmp(g_queued[0], k_header, sizeof(k_header)) != 0)
+		FAIL("replayed codec config bytes differ from the cached header");
+
+	int queued_before_idr = g_queued_count;
+	if(!android_chiaki_video_decoder_video_sample((uint8_t *)k_idr, sizeof(k_idr), 0, false, &dec))
+		FAIL("recovery IDR rejected");
+	if(g_queued_count != queued_before_idr + 2)
+		FAIL("recovery IDR was not preceded by cached codec config (queued %d -> %d)", queued_before_idr, g_queued_count);
+	if(g_queued_flags[queued_before_idr] != AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)
+		FAIL("picture after resume was not preceded by CODEC_CONFIG");
+	if(g_queued_size[queued_before_idr] != sizeof(k_header) || memcmp(g_queued[queued_before_idr], k_header, sizeof(k_header)) != 0)
+		FAIL("codec config immediately before the recovery IDR does not match the cache");
+	if(g_queued_flags[queued_before_idr + 1] & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)
+		FAIL("IDR was incorrectly flagged as codec config");
+	if(g_queued_size[queued_before_idr + 1] != sizeof(k_idr) || memcmp(g_queued[queued_before_idr + 1], k_idr, sizeof(k_idr)) != 0)
+		FAIL("recovery IDR bytes were altered");
+
+	// FSR direct fallback: detach and recreate without another profile-header sample.
+	android_chiaki_video_decoder_set_surface(&dec, NULL, NULL);
+	g_queued_count = 0;
+	g_csd0_on_configure = 0;
+	android_chiaki_video_decoder_set_surface(&dec, NULL, (jobject)1);
+	if(g_csd0_on_configure < 1 || g_csd0_size != sizeof(k_header))
+		FAIL("FSR fallback decoder was not configured with cached csd-0");
+	if(g_queued_count < 1 || g_queued_flags[0] != AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)
+		FAIL("FSR fallback did not replay cached codec config at codec start");
+	int before_fsr_idr = g_queued_count;
+	if(!android_chiaki_video_decoder_video_sample((uint8_t *)k_idr, sizeof(k_idr), 0, false, &dec))
+		FAIL("FSR recovery IDR rejected");
+	if(g_queued_count != before_fsr_idr + 2)
+		FAIL("FSR recovery IDR was not preceded by cached codec config");
+	if(g_queued_flags[before_fsr_idr] != AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG
+		|| memcmp(g_queued[before_fsr_idr], k_header, sizeof(k_header)) != 0)
+		FAIL("FSR path did not place the cached header immediately before the IDR");
+
+	android_chiaki_video_decoder_fini(&dec);
+	if(g_codecs != g_deleted)
+		FAIL("codec leak: created %d deleted %d", g_codecs, g_deleted);
+	(void)queued_after_header;
+	puts(g_failures ? "RESULT: FAILED" : "RESULT: OK");
+	return g_failures ? 1 : 0;
+}

@@ -58,7 +58,30 @@ class BitrateAutoLogicTest
 	@Test fun awayUsesTheLearnedEstimate()
 	{
 		assertEquals(12000, BitrateAutoLogic.decide(awayInputs(learned = 12000)).kbps)
-		assertEquals(2000, BitrateAutoLogic.decide(awayInputs(learned = 1000)).kbps)
+		assertEquals(15000, BitrateAutoLogic.decide(awayInputs(learned = 1000)).kbps)
+	}
+
+	@Test fun beta30ShortLowDemandHistoryDoesNotTrapLocalAutoAtFloor()
+	{
+		val h = hist(2000, dur = 41, loss = 0.0, lost = 0.0, peak = 832, rtt = 0)
+		val d = BitrateAutoLogic.decide(inputs(link = 864, rssi = -41, freq = 5560, history = h))
+		assertEquals(25000, d.kbps)
+		assertTrue(d.reason.contains("uninformative"))
+		assertTrue(d.reason.contains("requested 2000 kbps"))
+		assertTrue(d.reason.contains("received peak 832 kbps"))
+	}
+
+	@Test fun beta30CleanAwayWifiDoesNotKeepStale2000LearnedEstimate()
+	{
+		val h = hist(2000, dur = 41, peak = 832, rtt = 0)
+		assertEquals(15000, BitrateAutoLogic.decide(awayInputs(history = h, learned = 2000)).kbps)
+		assertEquals(2000, BitrateAutoLogic.decide(awayInputs(history = hist(2000, loss = 8.0), learned = 2000)).kbps)
+	}
+
+	@Test fun beta30LossyShortHistoryStillDoesNotJumpUp()
+	{
+		val h = hist(8000, dur = 20, loss = 6.0, lost = 40.0, peak = 2000, rtt = 10)
+		assertTrue(BitrateAutoLogic.decide(inputs(history = h)).kbps <= 8000)
 	}
 
 	@Test fun homeUploadCapsAwayStartAndMaximum()

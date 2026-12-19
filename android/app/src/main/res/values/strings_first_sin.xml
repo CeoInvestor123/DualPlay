@@ -29,5 +29,8 @@
     <string name="first_sin_music_select_failed">Cannot retain access to this audio file. Choose another local file.</string>
     <string name="first_sin_music_turn_on">Turn home screen music on</string>
     <string name="first_sin_music_turn_off">Turn home screen music off</string>
+    <string name="first_sin_auto_rotate_title">Auto screen rotation</string>
+    <string name="first_sin_auto_rotate_summary">Follow the phone sensor for portrait and landscape. Off locks the current orientation. Does not change Android rotation lock.</string>
+    <string name="first_sin_gameplay_volume">Gameplay volume</string>
 </resources>
 

@@ -126,6 +126,19 @@ object BitrateAutoLogic
 		return AutoVerdict.NEUTRAL
 	}
 
+	/**
+	 * A short or low-demand session with no loss does not measure path capacity. The requested rate and the
+	 * received peak stay distinct: a 2000 kbps request that delivered 832 kbps is quiet video, not a 2000 cap.
+	 */
+	fun uninformativeCleanHistory(h: AutoHistory): Boolean
+	{
+		if(h.avgLossPercent >= 0.5 || h.lostFramesPerMin >= 5.0)
+			return false
+		if(h.durationSec < 45)
+			return true
+		return h.peakMeasuredKbps < h.level * 7 / 10
+	}
+
 	const val AWAY_START_KBPS = 8000
 	const val AWAY_MIN_KBPS = MIN_KBPS
 	const val AWAY_MAX_KBPS = 30000
@@ -180,9 +193,18 @@ object BitrateAutoLogic
         }
         var kbps = learned?.takeIf { it > 0 } ?: cold
 		var why = if(learned != null && learned > 0) "learned from previous away session: $learned kbps" else "first away session: $cold kbps"
+		val h = i.history
+		// A clean short or low-demand 2000 kbps history is not a WAN cap. Keep genuine congestion reductions.
+		if(learned != null && learned > 0 && learned < cold &&
+			(h == null && learned <= MIN_KBPS || h != null && uninformativeCleanHistory(h) && h.level <= learned + 500))
+		{
+			kbps = cold
+			why = "previous away history was too short or low-demand to judge (requested " +
+				(h?.level ?: learned) + " kbps, received peak " + (h?.peakMeasuredKbps ?: 0) +
+				" kbps): using the current-path start " + cold + " kbps instead of learned " + learned
+		}
 		// Repair legacy low estimates after a clean, active session. Do not override
 		// a recent congestion reduction (learned < prior request) or missing evidence.
-		val h = i.history
 		if(learned != null && learned in MIN_KBPS..3999 && h != null && learned > h.level &&
 			h.durationSec >= 60 && h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 &&
 			h.peakMeasuredKbps > 0 && h.rttMs in 1..99) {
@@ -327,6 +349,14 @@ object BitrateAutoLogic
 		{
 			kbps = max(MIN_KBPS, round500(i.consoleTargetKbps))
 			why += "; clamped to the console target_bitrate of the last session (" + i.consoleTargetKbps + " kbps)"
+		}
+		// Clean short/low-demand history must not pin Auto to a stale 2000 kbps request (then the 1080p floor).
+		if(h != null && uninformativeCleanHistory(h) && h.level < first && kbps < first)
+		{
+			kbps = first
+			why = "previous " + h.level + " kbps history is uninformative (duration " + h.durationSec +
+				" s, requested " + h.level + " kbps, received peak " + h.peakMeasuredKbps +
+				" kbps, avg loss " + fmt1(h.avgLossPercent) + "%): using the current-link start " + first
 		}
 		val unclamped = kbps
 		kbps = min(max(kbps, floor), maxAllowed)

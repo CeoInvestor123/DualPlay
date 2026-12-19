@@ -10,5 +10,6 @@ AMediaFormat *AMediaFormat_new(void);
 void AMediaFormat_delete(AMediaFormat *f);
 void AMediaFormat_setString(AMediaFormat *f, const char *k, const char *v);
 void AMediaFormat_setInt32(AMediaFormat *f, const char *k, int32_t v);
+void AMediaFormat_setBuffer(AMediaFormat *f, const char *k, const void *data, size_t size);
 bool AMediaFormat_getInt32(AMediaFormat *f, const char *k, int32_t *v);
 #endif
