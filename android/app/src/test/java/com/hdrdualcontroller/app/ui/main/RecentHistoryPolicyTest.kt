@@ -30,4 +30,12 @@ class RecentHistoryPolicyTest {
         assertEquals("Sign in to PSN to load account history", RecentHistoryPolicy.caption(false, "Sign in to PSN to load account history", 0))
         assertEquals("PSN returned no recent games", RecentHistoryPolicy.caption(true, "PSN returned no recent games", 1))
     }
+    @Test fun expiredPsnHistoryOffersResignWithoutMatchingUnrelatedErrors() {
+        assertTrue(RecentHistoryPolicy.signInExpired("PSN history unavailable (PSN sign-in expired)"))
+        assertTrue(RecentHistoryPolicy.signInExpired("Saved PSN history · refresh unavailable (PSN sign-in expired)"))
+        assertTrue(RecentHistoryPolicy.signInExpired("PSN auth expired"))
+        assertFalse(RecentHistoryPolicy.signInExpired("PSN history unavailable (PSN history host unreachable)"))
+        assertFalse(RecentHistoryPolicy.signInExpired("Sign in to PSN to load account history"))
+        assertFalse(RecentHistoryPolicy.signInExpired(null))
+    }
 }

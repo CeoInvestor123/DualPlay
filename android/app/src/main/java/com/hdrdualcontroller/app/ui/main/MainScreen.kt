@@ -59,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -490,11 +491,22 @@ fun MainScreen(
                 }
                 item {
                     Column(Modifier.padding(vertical = 4.dp)) {
+                        val historyRefreshing = historyLoading || psnLoading
+                        val historyExpired = RecentHistoryPolicy.signInExpired(historyMessage)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("Recently Played", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                            if (historyExpired && !historyRefreshing) {
+                                TextButton(onClick = onPsnLogin, modifier = Modifier.dpadTarget()) {
+                                    Text(if (psnSignedIn) "Re-sign in" else "Sign in")
+                                }
+                            }
                             TextButton(onClick = {
-                                if (!psnSignedIn) refreshPsn() else historyRefresh++
-                            }, enabled = !historyLoading && !psnLoading, modifier = Modifier.dpadTarget()) { Text("Refresh") }
+                                if (!historyRefreshing) {
+                                    if (!psnSignedIn) refreshPsn() else historyRefresh++
+                                }
+                            }, modifier = Modifier.alpha(if (historyRefreshing) 0.55f else 1f).dpadTarget()) {
+                                Text(if (historyRefreshing) "Refreshing…" else "Refresh")
+                            }
                         }
                         if (historyLoading || psnLoading) Text("Refreshing PSN history…", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary)
@@ -864,8 +876,10 @@ private fun PsnSectionHeader(loading: Boolean, onRefresh: () -> Unit)
 		}
 		if(loading)
 			CircularProgressIndicator(Modifier.size(24.dp).padding(end = 4.dp), strokeWidth = 2.dp)
-		else
-			TextButton(onClick = onRefresh, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.nixani_psn_refresh)) }
+		TextButton(onClick = { if(!loading) onRefresh() },
+			modifier = Modifier.alpha(if(loading) 0.55f else 1f).dpadTarget()) {
+			Text(stringResource(R.string.nixani_psn_refresh))
+		}
 	}
 }
 

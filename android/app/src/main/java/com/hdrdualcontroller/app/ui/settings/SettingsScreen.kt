@@ -271,8 +271,8 @@ fun SettingsScreen(
 			}
 			PerformanceOverlaySelector(overlayMode) { mode ->
 				overlayMode = mode
-				val (enabled, mini) = mode.storedFlags()
-				prefs.statusOverlayEnabled = enabled
+				val (overlayOn, mini) = mode.storedFlags()
+				prefs.statusOverlayEnabled = overlayOn
 				prefs.statusOverlayMini = mini
 			}
 			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title)) { showResolution = true }
@@ -456,8 +456,8 @@ fun SettingsScreen(
 			}
 			PerformanceOverlaySelector(overlayMode) { mode ->
 				overlayMode = mode
-				val (enabled, mini) = mode.storedFlags()
-				prefs.statusOverlayEnabled = enabled
+				val (overlayOn, mini) = mode.storedFlags()
+				prefs.statusOverlayEnabled = overlayOn
 				prefs.statusOverlayMini = mini
 			}
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_status_perf_title, R.string.preferences_status_perf_summary, statusPerf) {
