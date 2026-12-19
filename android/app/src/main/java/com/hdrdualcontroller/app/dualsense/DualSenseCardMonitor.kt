@@ -248,12 +248,15 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 
 	private fun publish(state: State, key: String)
 	{
+		val previous = lastPublished
 		lastPublished = state
 		if(key != lastKey)
 		{
 			lastKey = key
 			log(if(state.connected) "DualSense card: " + key else "DualSense card: no DualSense connected")
 		}
+		if(previous == state)
+			return
 		mainHandler.post { listener(state) }
 	}
 

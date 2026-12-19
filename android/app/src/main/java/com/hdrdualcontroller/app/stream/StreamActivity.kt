@@ -110,6 +110,7 @@ class StreamActivity : AppCompatActivity()
 
 	// Estado del overlay en Compose.
 	private var panelOpen by mutableStateOf(false)
+	private var controllerRecoverStatus by mutableStateOf<String?>(null)
 	private var controllerCardState by mutableStateOf(DualSenseCardMonitor.State())
 	private var controllerRouteState by mutableStateOf("android")
 	private var physicalMicPressed = false
@@ -333,6 +334,7 @@ class StreamActivity : AppCompatActivity()
 						},
 						controllerRoute = controllerRouteState,
 						onRecoverController = if(state is StreamStateConnected && autoPauseInfo == null) ::recoverControllerManually else null,
+						controllerRecoverStatus = controllerRecoverStatus,
 						pocketBlackoutAvailable = XrGlassesPolicy.pocketBlackoutAvailable(isTvDevice),
 						pocketBlackout = xrPocketOption,
 						onPocketBlackout = { enabled ->
@@ -842,13 +844,22 @@ class StreamActivity : AppCompatActivity()
 	/** User-visible fallback: reset only controller routing, not the console or streaming session. */
 	private fun recoverControllerManually() {
 		if(!resumedNow || inPip || isInPictureInPictureMode || isFinishing ||
-			viewModel.session.state.value !== StreamStateConnected || autoPauseInfo != null || mappingOpen || lightbarOpen) return
-		panelOpen = false
+			viewModel.session.state.value !== StreamStateConnected || autoPauseInfo != null || mappingOpen || lightbarOpen) {
+			controllerRecoverStatus = getString(R.string.stream_controller_recovery_unavailable)
+			Toast.makeText(this, R.string.stream_controller_recovery_unavailable, Toast.LENGTH_SHORT).show()
+			return
+		}
 		viewModel.input.setWindowInputActive(false, "manual controller recovery")
 		releaseAllControls("manual controller recovery")
 		syncGameplayInput("manual controller recovery")
-		startControllerIsolation("manual controller recovery")
+		// Keep Stream options open so TV D-pad focus stays on Recover controller.
+		edgeMonitor.requestStateRefresh()
+		viewModel.input.beginControllerRecovery()
+		edgeMonitor.requestStateRefresh()
+		viewModel.session.isolateControllerHaptics()
+		controllerRecoverStatus = getString(R.string.stream_controller_recovery_requested)
 		Toast.makeText(this, R.string.stream_controller_recovery_requested, Toast.LENGTH_SHORT).show()
+		if(isTvDevice) focusOptionsPanelForTv("manual controller recovery")
 	}
 
 	private fun startControllerIsolation(reason: String) {

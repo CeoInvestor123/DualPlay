@@ -96,7 +96,13 @@ object PsnDiag
 	fun publish(context: Context)
 	{
 		val file = privateFile ?: return
-		val bytes = synchronized(lock) { runCatching { redact(file.readText()).toByteArray(Charsets.UTF_8) }.getOrNull() } ?: return
+		val bytes = synchronized(lock) {
+			runCatching {
+				val raw = file.readText()
+				val bounded = if(raw.length <= 200_000) raw else raw.takeLast(200_000)
+				redact(bounded).toByteArray(Charsets.UTF_8)
+			}.getOrNull()
+		} ?: return
 		runCatching { context.getExternalFilesDir(null)?.let { File(it, FILE_NAME).writeBytes(bytes) } }
 		try
 		{

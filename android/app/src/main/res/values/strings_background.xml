@@ -22,4 +22,5 @@
     <string name="stream_controller_route_android">Controller input: Android owns focus</string>
     <string name="stream_controller_recover">Recover controller</string>
     <string name="stream_controller_recovery_requested">Controller recovery requested</string>
+    <string name="stream_controller_recovery_unavailable">Controller recovery is unavailable right now</string>
 </resources>
