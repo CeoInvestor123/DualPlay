@@ -11,7 +11,7 @@ class PsnTokenPersistenceTest {
 
 	@Test fun savedTokensReloadInsteadOfKeepingAStaleCopy() {
 		val stale = PsnTokens("old-access", "old-refresh", 1L, remotePlayScope)
-		val fresh = PsnTokens("new-access", "new-refresh", 9_999L, remotePlayScope + " psn:mobile.v2.core")
+		val fresh = PsnTokens("new-access", "new-refresh", 9_999L, remotePlayScope)
 		val encoded = PsnTokenPersistence.encode(fresh)
 		val decoded = PsnTokenPersistence.decode(
 			encoded.accessToken, encoded.refreshToken, encoded.expiresAtMs, encoded.scope, encoded.loginVersion)

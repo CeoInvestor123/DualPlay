@@ -15,6 +15,7 @@ import javax.net.ssl.SSLException
 /**
  * Recently played titles for the signed-in PSN account.
  * The live gamelist host is m.np.playstation.com; m.np.playstation.net no longer resolves.
+ * Calls use the isolated PS App history token, never the Remote Play access token.
  */
 internal object PsnHistory {
 	const val TITLES_ME =
@@ -26,14 +27,16 @@ internal object PsnHistory {
 	fun fetchTitlesJson(context: Context): JSONObject {
 		PsnDiag.init(context)
 		val store = PsnAccountStore(context)
-		val token = PsnRemote.validToken(context)
+		val token = PsnHistoryAuth.validToken(context) ?: throw HistoryNotSyncedException()
 		return try {
 			requestTitles(token, TITLES_ME)
 		} catch(e: HistoryHttpException) {
 			when(e.code) {
 				401 -> {
-					PsnDiag.log("PSN history: HTTP 401, refreshing the access token and retrying")
-					requestWithFallback(PsnRemote.validToken(context, forceRefresh = true), store.accountId)
+					PsnDiag.log("PSN history: HTTP 401, refreshing the history token and retrying")
+					val refreshed = PsnHistoryAuth.validToken(context, forceRefresh = true)
+						?: throw HistoryNotSyncedException()
+					requestWithFallback(refreshed, store.accountId)
 				}
 				403, 404 -> {
 					PsnDiag.log("PSN history: HTTP " + e.code + " on users/me/titles, retrying the account titles path")
@@ -45,15 +48,16 @@ internal object PsnHistory {
 	}
 
 	fun classify(error: Exception): String = when(error) {
+		is HistoryNotSyncedException -> "Sync PSN game history to load account titles"
 		is HistoryHttpException -> when(error.code) {
-			401 -> "PSN sign-in expired"
+			401 -> "PSN game history needs a sync"
 			403 -> "PSN history permission denied"
 			404 -> "PSN history endpoint not found"
 			429 -> "PSN history rate limited"
 			in 500..599 -> "PSN history server error HTTP " + error.code
 			else -> "HTTP " + error.code
 		}
-		is PsnRemote.NotSignedInException -> "PSN sign-in expired"
+		is PsnRemote.NotSignedInException -> "Sign in to PSN to load account history"
 		is UnknownHostException -> "PSN history host unreachable"
 		is SocketTimeoutException -> "PSN history timed out"
 		is ConnectException -> "PSN history connection failed"
@@ -64,6 +68,9 @@ internal object PsnHistory {
 	}
 
 	fun expired(reason: String) = reason == "PSN sign-in expired"
+
+	fun needsSync(reason: String) =
+		reason.contains("sync", ignoreCase = true) || reason.contains("history needs", ignoreCase = true)
 
 	private fun requestWithFallback(token: String, accountId: String?): JSONObject =
 		try { requestTitles(token, TITLES_ME) }
@@ -103,3 +110,4 @@ internal object PsnHistory {
 }
 
 internal class HistoryHttpException(val code: Int) : IOException("HTTP $code")
+internal class HistoryNotSyncedException : IOException("PSN game history is not synced")

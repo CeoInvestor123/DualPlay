@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.hdrdualcontroller.app.psn.PsnHistory
 import com.hdrdualcontroller.app.psn.HistoryHttpException
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.tvActivate
 import com.hdrdualcontroller.app.psn.PsnAccountStore
 import org.json.JSONArray
 import java.security.MessageDigest
@@ -70,7 +71,8 @@ private fun decodeHistory(raw: String?): List<RecentGame> = runCatching {
     (0 until minOf(rows.length(), 12)).mapNotNull { i ->
         val row = rows.optJSONObject(i) ?: return@mapNotNull null
         RecentGame(row.optString("name"), row.optString("image"), row.optBoolean("ps5"),
-            row.optString("date"), row.optString("titleId"), row.optBoolean("local"))
+            row.optString("date"), row.optString("titleId"), row.optBoolean("local"),
+            row.optString("console"))
             .takeIf { it.name.isNotBlank() }
     }
 }.getOrDefault(emptyList())
@@ -78,7 +80,8 @@ private fun decodeHistory(raw: String?): List<RecentGame> = runCatching {
 private fun encodeHistory(games: List<RecentGame>): String = JSONArray().apply {
     games.forEach { game ->
         put(JSONObject().put("name", game.name).put("image", game.image).put("ps5", game.ps5)
-            .put("date", game.date).put("titleId", game.titleId).put("local", game.locallyDetected))
+            .put("date", game.date).put("titleId", game.titleId).put("local", game.locallyDetected)
+            .put("console", game.lastConsole))
     }
 }.toString()
 
@@ -126,16 +129,22 @@ internal fun rememberLocalGames(context: Context, observed: List<RecentGame>): L
 
 @Composable
 internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Modifier) {
-    val choices = routes.filter { !game.ps5 || it.ps5 }
+    val playRoutes = routes.map { RecentPlayRoute(it.id, it.name, it.local, it.ps5) }
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("gameRoutes", 0)
     var preferred by remember(game.nameKey, game.key) { mutableStateOf(prefs.getString(game.nameKey, prefs.getString(game.key, prefs.getString(game.name, null)))) }
-    val selected = choices.find { it.id == preferred } ?: choices.firstOrNull()
+    val resolved = RecentPlayPolicy.resolve(game.ps5, game.lastConsole, preferred, playRoutes)
+    val selected = resolved?.let { pick -> routes.find { it.id == pick.id } }
     val artContext = androidx.compose.ui.platform.LocalContext.current
     val art by produceState<android.graphics.Bitmap?>(null, game.image) {
         value = null
         value = withContext(Dispatchers.IO) { CoverArtCache.get(artContext, game.image) }
     }
-    Column(modifier.padding(5.dp).dpadTarget(RoundedCornerShape(16.dp), includeChildren = true)) {
+    val played = RecentHistoryPolicy.relativePlayed(game.date)
+    Column(
+        modifier.padding(5.dp)
+            .tvActivate(enabled = selected != null) { selected?.connect?.invoke() }
+            .dpadTarget(RoundedCornerShape(16.dp), includeChildren = true)
+    ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
             val cover = art
@@ -155,12 +164,12 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 routes.forEachIndexed { index, route ->
-                    val enabled = route in choices
+                    val enabled = !game.ps5 || route.ps5
                     val picked = selected.id == route.id
                     Box(
                         Modifier.weight(1f).heightIn(min = 36.dp)
                             .background(if(picked) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(10.dp))
-                            .clickable(enabled = enabled) {
+                            .tvActivate(enabled = enabled) {
                                 preferred = route.id
                                 prefs.edit().putString(game.nameKey, route.id).apply()
                             }
@@ -176,7 +185,12 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(top = 4.dp)) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(if (selected.local) Color(0xFF54E76A) else Color(0xFF4FE3E9)))
-                Text(HomeConsolePolicy.routeCaption(selected.name, selected.local), maxLines = 1,
+                Text(
+                    listOfNotNull(
+                        selected.name.trim().ifBlank { "Console" },
+                        played.takeIf { it.isNotBlank() }
+                    ).joinToString(" · "),
+                    maxLines = 1,
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (preferred != null && selected.id != preferred) Text("Preferred console unavailable", style = MaterialTheme.typography.labelSmall)

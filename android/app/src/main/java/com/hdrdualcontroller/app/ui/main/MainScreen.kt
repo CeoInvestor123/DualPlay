@@ -138,6 +138,7 @@ fun MainScreen(
 	onRegisterHost: (host: String, assignManualHostId: Long?) -> Unit,
 	onEditManual: (manualHostId: Long) -> Unit,
 	onPsnLogin: () -> Unit = {},
+	onSyncPsnHistory: () -> Unit = {},
 	onOpenVideoSettings: () -> Unit = onOpenSettings,
 	onOpenControllerSettings: () -> Unit = onOpenSettings,
     onOpenLogs: () -> Unit = onOpenSettings
@@ -204,6 +205,7 @@ fun MainScreen(
 	var psnConsoles by remember { mutableStateOf<List<PsnRemoteConsole>>(emptyList()) }
 
 	var hasRefreshToken by remember { mutableStateOf(false) }
+	var historySynced by remember { mutableStateOf(false) }
 
 	fun refreshPsn()
 	{
@@ -224,6 +226,9 @@ fun MainScreen(
 						val tokens = store.tokens
 						Triple(tokens != null, store.accountId, tokens?.refreshToken?.isNotBlank() == true)
 					}.getOrElse { Triple(false, null, false) }
+				}
+				historySynced = withContext(Dispatchers.IO) {
+					runCatching { com.hdrdualcontroller.app.psn.PsnHistoryStore(context).tokens != null }.getOrDefault(false)
 				}
 				psnHistoryAccount = snapshot.second.takeIf { snapshot.first }
 				psnSignedIn = snapshot.first
@@ -386,6 +391,9 @@ fun MainScreen(
                 }
                 recent = result.games
                 historyMessage = result.message
+                historySynced = withContext(Dispatchers.IO) {
+                    runCatching { com.hdrdualcontroller.app.psn.PsnHistoryStore(context).tokens != null }.getOrDefault(false)
+                }
             } catch(cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch(error: Exception) {
@@ -396,7 +404,7 @@ fun MainScreen(
     val observedGames = orderedHosts.mapNotNull { host ->
         if (!host.isRegistered || host.status() != ConsoleStatus.READY) null else
             (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName?.trim()?.takeIf { it.isNotBlank() }?.let {
-                RecentGame(it, "", host.isPS5, "", locallyDetected = true)
+                RecentGame(it, "", host.isPS5, "", locallyDetected = true, lastConsole = host.name.orEmpty())
             }
     }.distinctBy { it.nameKey }
     var localHistory by remember { mutableStateOf<List<RecentGame>>(emptyList()) }
@@ -519,7 +527,8 @@ fun MainScreen(
                     Column(Modifier.padding(vertical = 4.dp)) {
                         val historyRefreshing = historyLoading || psnLoading
                         val needsSignIn = RecentHistoryPolicy.refreshNeedsSignIn(psnSignedIn, hasRefreshToken, historyMessage)
-                        val expiredBanner = RecentHistoryPolicy.expiredBanner(psnSignedIn, hasRefreshToken, historyMessage)
+                        val statusLine = RecentHistoryPolicy.statusLine(
+                            psnSignedIn, hasRefreshToken, historySynced, historyMessage, games.size)
                         var recentMenu by remember { mutableStateOf(false) }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("Recently Played", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
@@ -539,6 +548,10 @@ fun MainScreen(
                                         recentMenu = false
                                         onPsnLogin()
                                     }, modifier = Modifier.dpadTarget())
+                                    DropdownMenuItem(text = { Text("Sync PSN game history") }, onClick = {
+                                        recentMenu = false
+                                        if (psnSignedIn) onSyncPsnHistory() else onPsnLogin()
+                                    }, modifier = Modifier.dpadTarget())
                                     DropdownMenuItem(text = { Text(stringResource(R.string.main_add_console)) }, onClick = {
                                         recentMenu = false
                                         fabExpanded = true
@@ -546,21 +559,15 @@ fun MainScreen(
                                 }
                             }
                         }
-                        if (expiredBanner != null && !historyRefreshing) {
-                            Text(expiredBanner, style = MaterialTheme.typography.bodySmall,
-                                color = if(RecentHistoryPolicy.signInExpired(expiredBanner) || !psnSignedIn)
-                                    MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                         if (historyLoading || psnLoading) Text("Refreshing PSN history…", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary)
-                        else RecentHistoryPolicy.caption(psnSignedIn, historyMessage, games.size)?.let { message ->
-							if(expiredBanner == null || !message.contains("expired", ignoreCase = true)) {
-								val error = message.contains("unavailable", ignoreCase = true) || message.contains("HTTP") ||
-									RecentHistoryPolicy.permissionDenied(message)
-								Text(message, style = MaterialTheme.typography.bodySmall,
-									color = if(error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-							}
-						}
+                        else statusLine?.let { message ->
+                            val error = RecentHistoryPolicy.signInExpired(message) || !psnSignedIn ||
+                                message.contains("unavailable", ignoreCase = true) || message.contains("HTTP") ||
+                                RecentHistoryPolicy.permissionDenied(message)
+                            Text(message, style = MaterialTheme.typography.bodySmall,
+                                color = if(error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         if (games.isEmpty() && !historyLoading && !psnLoading) {
                             Text("No titles detected yet. Start a game on a registered local console or refresh your PSN history.",
                                 style = MaterialTheme.typography.bodySmall)

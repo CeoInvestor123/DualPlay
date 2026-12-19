@@ -17,7 +17,7 @@ internal object QrCodeBitmap {
 			val matrix = QRCodeWriter().encode(
 				text, BarcodeFormat.QR_CODE, sizePx, sizePx,
 				mapOf(
-					EncodeHintType.MARGIN to 1,
+					EncodeHintType.MARGIN to 4,
 					EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
 					EncodeHintType.CHARACTER_SET to "UTF-8"))
 			val pixels = IntArray(sizePx * sizePx)

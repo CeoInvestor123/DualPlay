@@ -1,11 +1,13 @@
 package com.hdrdualcontroller.app.ui.main
 
+import java.time.Duration
 import java.time.Instant
 import java.util.Locale
 
 internal data class RecentGame(
     val name: String, val image: String, val ps5: Boolean, val date: String,
-    val titleId: String = "", val locallyDetected: Boolean = false
+    val titleId: String = "", val locallyDetected: Boolean = false,
+    val lastConsole: String = ""
 ) {
     val nameKey: String get() = name.trim().lowercase(Locale.ROOT) + if (ps5) ":ps5" else ":ps4"
     val key: String get() = titleId.ifBlank { nameKey }
@@ -27,7 +29,8 @@ internal object RecentHistoryPolicy {
                 titles[game.nameKey] = metadata.copy(
                     image = metadata.image.ifBlank { game.image },
                     titleId = metadata.titleId.ifBlank { game.titleId },
-                    date = newest.date, locallyDetected = newest.locallyDetected)
+                    date = newest.date, locallyDetected = newest.locallyDetected,
+                    lastConsole = newest.lastConsole.ifBlank { metadata.lastConsole }.ifBlank { game.lastConsole })
             }
         }
         return titles.values.sortedByDescending(::stamp).take(12)
@@ -51,6 +54,12 @@ internal object RecentHistoryPolicy {
         return message.lowercase().contains("permission denied")
     }
 
+    fun historyNeedsSync(message: String?): Boolean {
+        if(message.isNullOrBlank()) return false
+        val text = message.lowercase()
+        return text.contains("sync psn game history") || text.contains("history needs a sync")
+    }
+
     /** Refresh without a usable refresh token must open sign-in instead of failing silently. */
     fun refreshNeedsSignIn(signedIn: Boolean, hasRefreshToken: Boolean, message: String?): Boolean {
         if(!signedIn || !hasRefreshToken) return true
@@ -62,5 +71,70 @@ internal object RecentHistoryPolicy {
         if(!hasRefreshToken || signInExpired(message))
             return "PSN sign-in expired. Re-sign in to refresh Recently Played."
         return null
+    }
+
+    /**
+     * One status line for Recently Played. Banner and caption used to render the same
+     * "Sign in to PSN to load account history" text twice.
+     */
+    fun statusLine(
+        signedIn: Boolean,
+        hasRefreshToken: Boolean,
+        historySynced: Boolean,
+        message: String?,
+        gameCount: Int
+    ): String? {
+        if(!signedIn) return if(gameCount > 0) null else "Sign in to PSN to load account history"
+        if(!hasRefreshToken)
+            return "PSN sign-in expired. Re-sign in to refresh Recently Played."
+        if(signInExpired(message) && historySynced)
+            return "PSN sign-in expired. Re-sign in to refresh Recently Played."
+        if(!historySynced) {
+            if(gameCount > 0) return "Showing console titles. Sync PSN game history for account covers."
+            return "Sync PSN game history to load account titles"
+        }
+        val caption = caption(signedIn, message, gameCount) ?: return null
+        if(signInExpired(caption) && !historySynced) return null
+        return caption
+    }
+
+    fun relativePlayed(iso: String, now: Instant = Instant.now()): String {
+        val then = runCatching { Instant.parse(iso) }.getOrNull() ?: return ""
+        val minutes = Duration.between(then, now).toMinutes()
+        if(minutes < 1) return "Just now"
+        if(minutes < 60) return "${minutes}m ago"
+        val hours = minutes / 60
+        if(hours < 24) return "${hours}h ago"
+        val days = hours / 24
+        if(days == 1L) return "Yesterday"
+        if(days < 7) return "${days}d ago"
+        return then.toString().take(10)
+    }
+}
+
+internal data class RecentPlayRoute(
+    val id: String, val name: String, val local: Boolean, val ps5: Boolean
+)
+
+/** Resolves which numbered console a Recently Played tap should launch. */
+internal object RecentPlayPolicy {
+    fun compatible(gamePs5: Boolean, routes: List<RecentPlayRoute>): List<RecentPlayRoute> =
+        routes.filter { !gamePs5 || it.ps5 }
+
+    fun resolve(
+        gamePs5: Boolean,
+        lastConsole: String,
+        preferredId: String?,
+        routes: List<RecentPlayRoute>
+    ): RecentPlayRoute? {
+        val choices = compatible(gamePs5, routes)
+        if(choices.isEmpty()) return null
+        preferredId?.let { id -> choices.find { it.id == id } }?.let { return it }
+        val wanted = lastConsole.trim()
+        if(wanted.isNotEmpty()) {
+            choices.find { it.local && it.name.equals(wanted, ignoreCase = true) }?.let { return it }
+            choices.find { it.name.equals(wanted, ignoreCase = true) }?.let { return it }
+        }
+        return choices.firstOrNull { it.local } ?: choices.first()
     }
 }
