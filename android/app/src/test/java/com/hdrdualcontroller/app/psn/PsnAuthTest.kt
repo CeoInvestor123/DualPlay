@@ -32,4 +32,14 @@ class PsnAuthTest
 		assertFalse(PsnAuth.isRedirect("https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize"))
 		assertFalse(PsnAuth.isRedirect(null))
 	}
+
+	@Test
+	fun loginRequestsRemotePlayAndHistoryScopes()
+	{
+		assertTrue(PsnAuth.requestedScope().contains("psn:clientapp"))
+		assertTrue(PsnAuth.requestedScope().contains("psn:mobile.v2.core"))
+		assertTrue(PsnAuth.requestedScope().contains("sessionManager:remotePlaySession.system.update"))
+		assertTrue(PsnAuth.loginUrlFor("0000000700410080" + "11".repeat(16)).contains("psn:mobile.v2.core") ||
+			PsnAuth.loginUrlFor("0000000700410080" + "11".repeat(16)).contains("psn%3Amobile.v2.core"))
+	}
 }

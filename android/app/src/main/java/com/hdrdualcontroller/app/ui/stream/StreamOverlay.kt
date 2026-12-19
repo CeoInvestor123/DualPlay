@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -115,6 +116,7 @@ import com.hdrdualcontroller.app.stream.StreamToolOrder
 import com.hdrdualcontroller.app.stream.TransformMode
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.rememberTelevision
+import com.hdrdualcontroller.app.ui.tvActivate
 
 /** Estado y acciones del panel de opciones del stream; la actividad lo posee y lo conecta con la sesión. */
 class StreamOptions(
@@ -174,19 +176,27 @@ fun StreamOverlay(
 			val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
 			val xrInsetV = (xr?.insetVerticalDp ?: 0).dp
 			val overlayCorner = com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.displayCorner(status.corner, panelOpen)
-			val overlayMod = Modifier
-				.align(when(overlayCorner) { 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; 3 -> Alignment.BottomStart; else -> Alignment.TopStart })
-				.windowInsetsPadding(WindowInsets.safeDrawing)
-				.padding(horizontal = xrInsetH, vertical = xrInsetV)
-				.padding(if(status.mini || status.size == 0) 8.dp else 16.dp)
 			if(status.mini)
-				StreamMiniPanel(
-					lines = status.miniLines,
-					ratings = status.ratings,
+			{
+				val miniTop = com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.miniAtTop(overlayCorner)
+				StreamMiniBar(
+					text = status.miniBar.ifBlank { status.miniLines.joinToString(" | ") },
 					onLongPress = status.onMoveCorner,
 					lowGlare = xr?.lowGlare == true,
-					modifier = overlayMod)
+					modifier = Modifier
+						.align(if(miniTop) Alignment.TopCenter else Alignment.BottomCenter)
+						.windowInsetsPadding(WindowInsets.safeDrawing)
+						.padding(horizontal = xrInsetH, vertical = xrInsetV)
+						.padding(horizontal = 8.dp, vertical = 6.dp)
+						.fillMaxWidth())
+			}
 			else
+			{
+				val overlayMod = Modifier
+					.align(when(overlayCorner) { 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; 3 -> Alignment.BottomStart; else -> Alignment.TopStart })
+					.windowInsetsPadding(WindowInsets.safeDrawing)
+					.padding(horizontal = xrInsetH, vertical = xrInsetV)
+					.padding(if(status.size == 0) 8.dp else 16.dp)
 				StreamStatusPanel(
 					lines = if(status.size == 0) (status.compactLines + status.lines).distinct() else status.lines,
 					size = status.size,
@@ -196,6 +206,7 @@ fun StreamOverlay(
 					onLongPress = status.onMoveCorner,
 					lowGlare = xr?.lowGlare == true,
 					modifier = overlayMod)
+			}
 		}
 
 		// Botón fijo de arriba: abre el panel sin depender del gesto de borde.
@@ -205,7 +216,7 @@ fun StreamOverlay(
 				modifier = Modifier
 					.align(Alignment.TopCenter)
 					.windowInsetsPadding(WindowInsets.displayCutout)
-					.padding(top = 2.dp)
+					.padding(top = if(status?.visible == true && status.mini && com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.miniAtTop(status.corner)) 36.dp else 2.dp)
 					.size(48.dp)
 					.alpha(0.4f)
 					.dpadTarget(androidx.compose.foundation.shape.CircleShape)
@@ -508,7 +519,7 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
             prefs.edit().remove("order").apply()
         }, modifier = Modifier.dpadTarget()) { Text("Reset button order") }
     }
-    if(status != null && status.visible) {
+        if(status != null && status.visible) {
         Text(if(status.mini) "Mini overlay position" else "Status overlay size and position",
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp))
@@ -523,10 +534,20 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
         }
         FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(0, 1, 2, 3).forEach { corner ->
-                FilterChip(selected = status.corner == corner, onClick = { status.onSetCorner(corner) },
-                    label = { Text(com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.cornerLabel(corner)) },
-                    modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+            if(status.mini) {
+                listOf(0, 3).forEach { corner ->
+                    FilterChip(
+                        selected = com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.miniAtTop(status.corner) == (corner == 0),
+                        onClick = { status.onSetCorner(corner) },
+                        label = { Text(com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.miniBandLabel(corner)) },
+                        modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+                }
+            } else {
+                listOf(0, 1, 2, 3).forEach { corner ->
+                    FilterChip(selected = status.corner == corner, onClick = { status.onSetCorner(corner) },
+                        label = { Text(com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.cornerLabel(corner)) },
+                        modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+                }
             }
         }
     }
@@ -564,7 +585,7 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 		Modifier
 			.fillMaxWidth()
 			.heightIn(min = 48.dp)
-			.clickable(role = Role.Switch) { onChange(!checked) }
+			.tvActivate { onChange(!checked) }
 			.dpadTarget(),
 		verticalAlignment = Alignment.CenterVertically
 	) {
@@ -701,6 +722,7 @@ class StreamStatusInfo(
 	val lines: List<String>,
 	val compactLines: List<String>,
 	val miniLines: List<String> = emptyList(),
+	val miniBar: String = "",
 	val mini: Boolean = false,
 	val size: Int,
 	val corner: Int,
@@ -795,32 +817,32 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
 	}
 }
 
-/** Compact performance readout. It never takes D-pad or controller focus. */
+/** PXPlay-style single-row MINI telemetry strip. Never collapses into a vertical box. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StreamMiniPanel(lines: List<String>, ratings: Map<String, MetricHealth>, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
+private fun StreamMiniBar(text: String, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
 {
-	val shape = RoundedCornerShape(8.dp)
-	Column(
+	val shape = RoundedCornerShape(50)
+	val scroll = androidx.compose.foundation.rememberScrollState()
+	Row(
 		modifier
-			.background(if(lowGlare) Color(0x4D000000) else Color(0x99000000), shape)
+			.background(if(lowGlare) Color(0x4D000000) else Color(0xB3000000), shape)
 			.border(1.dp, if(lowGlare) Color(0x28FFFFFF) else Color(0x44FFFFFF), shape)
 			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
 				onClick = {}, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
-			.padding(horizontal = 10.dp, vertical = 8.dp)
-			.widthIn(min = 176.dp, max = 280.dp)
+			.padding(horizontal = 12.dp, vertical = 6.dp)
+			.horizontalScroll(scroll),
+		verticalAlignment = Alignment.CenterVertically
 	) {
-		for(line in lines) {
-			val rating = ratings[line]
-			Text(
-				line,
-				color = rating?.color() ?: Color.White,
-				fontSize = 12.sp,
-				maxLines = 2,
-				softWrap = true,
-				overflow = androidx.compose.ui.text.style.TextOverflow.Visible)
-		}
+		Text(
+			text.ifBlank { "Waiting for live stream stats" },
+			color = if(lowGlare) Color(0xCCFFFFFF) else Color.White,
+			fontSize = 11.sp,
+			fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+			maxLines = 1,
+			softWrap = false,
+			overflow = androidx.compose.ui.text.style.TextOverflow.Visible)
 	}
 }
 
@@ -1026,7 +1048,22 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 				}
 				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp))
 				{
-					Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp))
+					Row(
+						Modifier
+							.fillMaxWidth()
+							.tvActivate(enabled = !state.randomEnabled) {
+								val rgb = state.override ?: state.shown
+								val h = com.hdrdualcontroller.app.dualsense.LightbarLogic.rgbToHsv(rgb)
+								hue = h.first
+								saturation = if(h.second < 0.05f) 1f else h.second
+								brightness = if(h.third < 0.05f) 1f else h.third
+								com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(rgb)
+							}
+							.dpadTarget(RoundedCornerShape(12.dp))
+							.padding(vertical = 4.dp),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.spacedBy(12.dp)
+					)
 					{
 						LightbarSwatch(state.shown, 40.dp)
 						Column {
@@ -1034,6 +1071,9 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 							Text(
 								if(state.randomEnabled) stringResource(R.string.first_sin_rgb_random) else if(state.override != null) stringResource(R.string.stream_lightbar_source_override) else stringResource(R.string.stream_lightbar_source_game),
 								style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+							if(!state.randomEnabled)
+								Text("Press OK to keep this colour and edit Hue / Brightness",
+									style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 						}
 					}
 					Text(
@@ -1087,13 +1127,12 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 									.size(48.dp)
 									.background(Color(0xFF000000.toInt() or p), RoundedCornerShape(10.dp))
 									.border(if(!state.randomEnabled && state.override == p) 3.dp else 1.dp, if(!state.randomEnabled && state.override == p) MaterialTheme.colorScheme.primary else Color.Gray, RoundedCornerShape(10.dp))
-									.dpadTarget(RoundedCornerShape(10.dp))
-									.focusable()
-									.clickable {
+									.tvActivate(enabled = !state.randomEnabled) {
 										val h = com.hdrdualcontroller.app.dualsense.LightbarLogic.rgbToHsv(p)
 										hue = h.first; saturation = if(h.second < 0.05f) 1f else h.second; brightness = h.third
 										com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(p)
-									})
+									}
+									.dpadTarget(RoundedCornerShape(10.dp)))
 					}
 					Text(stringResource(R.string.stream_lightbar_hue) + ": " + hue.toInt() + "°", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
 					Slider(value = hue, enabled = !state.randomEnabled, onValueChange = {

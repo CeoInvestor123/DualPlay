@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -141,15 +142,16 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
             if (cover != null) Image(cover.asImageBitmap(), game.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Text(game.name, Modifier.padding(12.dp), style = MaterialTheme.typography.titleLarge)
             if (selected != null) IconButton(onClick = selected.connect,
-                modifier = Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.72f)).dpadTarget(CircleShape)) {
+                modifier = Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).dpadTarget(CircleShape)) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = "Connect to " + selected.name, tint = Color.White)
             }
         }
-        Text(game.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+        Text(game.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(top = 6.dp))
         if (selected != null) {
             Row(
                 Modifier.fillMaxWidth().padding(top = 6.dp)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(10.dp)),
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp)),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 routes.forEachIndexed { index, route ->
@@ -174,13 +176,10 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(top = 4.dp)) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(if (selected.local) Color(0xFF54E76A) else Color(0xFF4FE3E9)))
-                Text(HomeConsolePolicy.routeCaption(selected.name, selected.local), maxLines = 2)
+                Text(HomeConsolePolicy.routeCaption(selected.name, selected.local), maxLines = 1,
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (preferred != null && selected.id != preferred) Text("Preferred console unavailable", style = MaterialTheme.typography.labelSmall)
-            if (preferred != null) TextButton(onClick = {
-                preferred = null
-                prefs.edit().remove(game.nameKey).remove(game.key).remove(game.name).apply()
-            }, modifier = Modifier.dpadTarget()) { Text("Auto · local first") }
         } else Text("No compatible console")
     }
 }

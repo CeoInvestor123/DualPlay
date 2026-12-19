@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
-
 package com.hdrdualcontroller.app.psn
 
 import org.junit.Assert.assertEquals
@@ -18,8 +16,10 @@ class PsnHistoryTest {
 
 	@Test fun errorsStayInformativeWithoutSecrets() {
 		assertEquals("PSN sign-in expired", PsnHistory.classify(HistoryHttpException(401)))
+		assertEquals("PSN history permission denied", PsnHistory.classify(HistoryHttpException(403)))
 		assertEquals("PSN history host unreachable", PsnHistory.classify(UnknownHostException("m.np.playstation.net")))
 		assertEquals("HTTP 418", PsnHistory.classify(HistoryHttpException(418)))
 		assertFalse(PsnHistory.classify(UnknownHostException("token=secret")).contains("secret"))
+		assertFalse(PsnHistory.classify(HistoryHttpException(403)).contains("expired"))
 	}
 }

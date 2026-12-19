@@ -39,25 +39,30 @@ class PsnAccountStore(context: Context)
 	{
 		val edit = prefs.edit().putString(KEY_ACCOUNT_ID, account.accountId).putString(KEY_ONLINE_ID, account.onlineId)
 		account.tokens?.let { saveTokensTo(edit, it) }
-		edit.apply()
+		edit.commit()
 	}
 
 	// NIXANI: OAuth tokens for away-from-home play (encrypted like the Account ID). Null if signed in before this feature.
 	val tokens: PsnTokens? get()
 	{
-		val access = prefs.getString(KEY_ACCESS_TOKEN, null)?.takeIf { it.isNotEmpty() } ?: return null
-		val refresh = prefs.getString(KEY_REFRESH_TOKEN, null)?.takeIf { it.isNotEmpty() } ?: return null
-		// NIXANI: tokens saved before login v2 (no duid in the authorize URL, scope not recorded) gave 403 on the push websocket:
-		// treat them as signed out so the app asks for a new sign-in. Same if the recorded scope lacks a needed entry.
-		val version = prefs.getInt(KEY_LOGIN_VERSION, 1)
-		val scope = prefs.getString(KEY_SCOPE, null) ?: ""
-		val missing = PsnAuth.REQUIRED_SCOPES.filter { !scope.split(' ').contains(it) }
-		if(version < LOGIN_VERSION || missing.isNotEmpty())
+		val decoded = PsnTokenPersistence.decode(
+			prefs.getString(KEY_ACCESS_TOKEN, null),
+			prefs.getString(KEY_REFRESH_TOKEN, null),
+			prefs.getLong(KEY_TOKEN_EXPIRY, 0L),
+			prefs.getString(KEY_SCOPE, null),
+			prefs.getInt(KEY_LOGIN_VERSION, 1))
+		if(decoded == null)
 		{
-			if(!loggedInvalid) { loggedInvalid = true; PsnDiag.log("stored PSN tokens ignored: login version=" + version + " (need " + LOGIN_VERSION + ") scope missing=" + missing + "; sign in again") }
+			val version = prefs.getInt(KEY_LOGIN_VERSION, 1)
+			val scope = prefs.getString(KEY_SCOPE, null) ?: ""
+			val missing = PsnAuth.REQUIRED_SCOPES.filter { !scope.split(' ').contains(it) }
+			if(!loggedInvalid && (prefs.getString(KEY_ACCESS_TOKEN, null) != null)) {
+				loggedInvalid = true
+				PsnDiag.log("stored PSN tokens ignored: login version=" + version + " (need " + LOGIN_VERSION + ") scope missing=" + missing + "; sign in again")
+			}
 			return null
 		}
-		return PsnTokens(access, refresh, prefs.getLong(KEY_TOKEN_EXPIRY, 0L), scope)
+		return PsnTokenPersistence.reload(decoded)
 	}
 	private var loggedInvalid = false
 
@@ -92,6 +97,6 @@ class PsnAccountStore(context: Context)
 		const val KEY_TOKEN_EXPIRY = "token_expiry"
 		const val KEY_SCOPE = "token_scope"
 		const val KEY_LOGIN_VERSION = "login_version"
-		const val LOGIN_VERSION = 2
+		const val LOGIN_VERSION = PsnTokenPersistence.LOGIN_VERSION
 	}
 }

@@ -30,4 +30,21 @@ class MiniOverlayFormatTest {
 		assertEquals("Wi-Fi", MiniOverlayFormat.networkValue("Unknown", "Wi-Fi"))
 		assertEquals("--", MiniOverlayFormat.networkValue(null, null))
 	}
+
+	@Test fun horizontalBarOmitsUnknownFieldsAndNeverWraps() {
+		val bar = MiniOverlayFormat.bar(
+			pipeline = MiniOverlayFormat.pipelineLabel("1080p", "HEVC-HDR", fsr = true, gles = true),
+			rttMs = "2.0",
+			bitrateMbps = "3.30",
+			lossPercent = "0.00",
+			fps = "60.0",
+			battery = "90%",
+			network = "Wi-Fi")
+		assertEquals("1080p (GLES, FSR, HEVC-HDR) | RTT 2.0 ms | BT 3.30 Mbps | Loss 0.00% | 60.0 FPS | Battery 90% | Wi-Fi", bar)
+		assertTrue(MiniOverlayFormat.intactBar(bar))
+		assertFalse(bar.contains('\n'))
+		val partial = MiniOverlayFormat.bar(null, "12", null, null, "59.8", "--", "Unknown")
+		assertEquals("RTT 12 ms | 59.8 FPS", partial)
+		assertTrue(MiniOverlayFormat.intactBar(partial))
+	}
 }
