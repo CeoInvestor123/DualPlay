@@ -25,8 +25,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +61,8 @@ import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.psn.PsnAccountStore
 import com.hdrdualcontroller.app.psn.PsnAuth
 import com.hdrdualcontroller.app.psn.PsnDiag
+import com.hdrdualcontroller.app.psn.PsnHistoryAuth
+import com.hdrdualcontroller.app.psn.PsnHistoryStore
 import com.hdrdualcontroller.app.psn.PsnHttpException
 import com.hdrdualcontroller.app.psn.PsnLoginPaste
 import com.hdrdualcontroller.app.psn.PsnLoginRedirectPolicy
@@ -151,13 +156,19 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
         pasted = ""
         pasteError = false
 		scope.launch {
+			val cookieHeader = runCatching { PsnHistoryAuth.cookieHeaderFromWebView() }.getOrDefault("")
 			val result = withContext(Dispatchers.IO) { PsnDiag.init(context); PsnAuth.fetchAccount(code, store.accountId) }
-			// La cookie de sesión de Sony no debe quedar en el WebView.
-			CookieManager.getInstance().removeAllCookies(null)
 			result.onSuccess {
 				store.save(it)
+				withContext(Dispatchers.IO) {
+					runCatching { PsnHistoryAuth.trySilentFromCookieHeader(cookieHeader) }
+						.getOrNull()?.let { tokens -> PsnHistoryStore(context).save(tokens) }
+				}
+				// La cookie de sesión de Sony no debe quedar en el WebView.
+				CookieManager.getInstance().removeAllCookies(null)
 				onLoggedIn()
 			}.onFailure {
+				CookieManager.getInstance().removeAllCookies(null)
 				val message = if (it is PsnHttpException) "HTTP " + it.httpCode
                     else it.javaClass.simpleName
                 state = LoginState.Failed(message)
@@ -198,19 +209,23 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
                         // Compose key changes the instance; it does not just update a stale WebView.
                         key(attempt) {
                             val generation = attempt
-                            PsnWebView(
-                                isTv = isTv,
-                                onRedirect = { url ->
-                                    if (state == LoginState.WebLogin && attempt == generation) {
-                                        val code = PsnAuth.extractCode(url)
-                                        if (code != null) exchange(code)
-                                        else state = LoginState.WebFailed(context.getString(R.string.psn_login_paste_invalid))
-                                    }
-                                },
-                                onFailure = { reason ->
-                                    if (state == LoginState.WebLogin && attempt == generation) state = LoginState.WebFailed(reason)
-                                },
-                                modifier = Modifier.weight(1f).fillMaxWidth())
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().fillMaxHeight()) {
+                                PsnWebView(
+                                    isTv = isTv,
+                                    startUrl = PsnAuth.loginUrl,
+                                    acceptRedirect = { url -> PsnLoginRedirectPolicy.accepts(url, PsnAuth.REDIRECT_PAGE) },
+                                    onRedirect = { url ->
+                                        if (state == LoginState.WebLogin && attempt == generation) {
+                                            val code = PsnAuth.extractCode(url)
+                                            if (code != null) exchange(code)
+                                            else state = LoginState.WebFailed(context.getString(R.string.psn_login_paste_invalid))
+                                        }
+                                    },
+                                    onFailure = { reason ->
+                                        if (state == LoginState.WebLogin && attempt == generation) state = LoginState.WebFailed(reason)
+                                    },
+                                    modifier = Modifier.fillMaxSize().height(maxHeight))
+                            }
                         }
                         if (!isTv) Row(Modifier.fillMaxWidth().padding(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -316,37 +331,46 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun PsnWebView(
-    isTv: Boolean, onRedirect: (String) -> Unit,
-    onFailure: (String) -> Unit, modifier: Modifier
+internal fun PsnWebView(
+    isTv: Boolean,
+    startUrl: String,
+    acceptRedirect: (String) -> Boolean,
+    onRedirect: (String) -> Unit,
+    onFailure: (String) -> Unit,
+    modifier: Modifier,
+    allowCustomScheme: Boolean = false
 ) {
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.fillMaxSize(),
         factory = { context ->
             WebView(context).apply {
+                layoutParams = android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                // The working phone path retains its established settings. For Android
-                // TV, use the genuine platform WebView identity rather than spoofing a browser.
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = true
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.safeBrowsingEnabled = true
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                // Phone WebView identity without the embedded "; wv" token; TV keeps the platform UA.
                 if (!isTv) {
                     settings.userAgentString = settings.userAgentString.replace("; wv", "")
                 } else {
-                    settings.useWideViewPort = true
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                    settings.safeBrowsingEnabled = true
-                    // Dedicated, short-lived PSN WebView only: allow identity-provider
-                    // cookies for standard cross-origin sign-in; do not alter other browsers.
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     isFocusable = true
                     isFocusableInTouchMode = true
                     post { runCatching { requestFocus() } }
                 }
+                setBackgroundColor(android.graphics.Color.parseColor("#101014"))
                 val pkg = runCatching { WebView.getCurrentWebViewPackage() }.getOrNull()
                 PsnDiag.log("PSN embedded sign-in: platform=" + (if (isTv) "Android TV" else "Android") +
                     ", WebView=" + (pkg?.packageName ?: "unavailable") + " " + (pkg?.versionName ?: "unknown"))
                 var finished = false
+                var loaded = false
                 val seenSubresourceStatuses = mutableSetOf<Int>()
                 fun fail(reason: String) {
                     if (finished) return
@@ -358,26 +382,48 @@ private fun PsnWebView(
                     finished = true
                     onRedirect(url)
                 }
+                fun maybeLoad() {
+                    if(loaded || finished) return
+                    if(width <= 0 || height <= 0) return
+                    loaded = true
+                    loadUrl(startUrl)
+                }
+                fun relayout() {
+                    requestLayout()
+                    invalidate()
+                    if(loaded && !finished)
+                        evaluateJavascript("window.dispatchEvent(new Event('resize'));", null)
+                    maybeLoad()
+                }
+                addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> relayout() }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         val url = request.url.toString()
-                        if (PsnLoginRedirectPolicy.accepts(url, PsnAuth.REDIRECT_PAGE)) {
+                        if (acceptRedirect(url)) {
                             if (request.isForMainFrame) complete(url)
                             return true
                         }
-                        // Never open non-HTTPS top-level navigation inside the TV login.
-                        if (isTv && request.isForMainFrame && request.url.scheme != "https") {
+                        // Never open unexpected top-level navigation. History sync uses a custom-scheme callback.
+                        if (request.isForMainFrame && request.url.scheme != "https") {
+                            if(allowCustomScheme && acceptRedirect(url)) {
+                                complete(url)
+                                return true
+                            }
                             PsnDiag.log("PSN embedded sign-in: non-HTTPS main-frame navigation not opened")
                             return true
                         }
                         return false
                     }
                     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                        if (url != null && PsnLoginRedirectPolicy.accepts(url, PsnAuth.REDIRECT_PAGE) && !finished) {
+                        if (url != null && acceptRedirect(url) && !finished) {
                             finished = true
                             view.stopLoading()
                             onRedirect(url)
                         }
+                    }
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        view.requestLayout()
+                        view.invalidate()
                     }
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                         if (!request.isForMainFrame || finished) return
@@ -409,13 +455,23 @@ private fun PsnWebView(
                         return true
                     }
                 }
-                loadUrl(PsnAuth.loginUrl)
+                post { maybeLoad() }
             }
         },
         onRelease = { view ->
-            if (isTv) runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(view, false) }
+            runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(view, false) }
             view.destroy()
         },
-        update = { }
+        update = { view ->
+            view.layoutParams = android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            view.post {
+                view.requestLayout()
+                view.invalidate()
+                if(view.width > 0 && view.height > 0)
+                    view.evaluateJavascript("window.dispatchEvent(new Event('resize'));", null)
+            }
+        }
     )
 }

@@ -34,12 +34,20 @@ class PsnAuthTest
 	}
 
 	@Test
-	fun loginRequestsRemotePlayAndHistoryScopes()
+	fun remotePlayOauthKeepsOriginalScopesWithoutHistoryScope()
 	{
-		assertTrue(PsnAuth.requestedScope().contains("psn:clientapp"))
-		assertTrue(PsnAuth.requestedScope().contains("psn:mobile.v2.core"))
-		assertTrue(PsnAuth.requestedScope().contains("sessionManager:remotePlaySession.system.update"))
-		assertTrue(PsnAuth.loginUrlFor("0000000700410080" + "11".repeat(16)).contains("psn:mobile.v2.core") ||
-			PsnAuth.loginUrlFor("0000000700410080" + "11".repeat(16)).contains("psn%3Amobile.v2.core"))
+		val scope = PsnAuth.requestedScope()
+		assertEquals(PsnAuth.REMOTE_PLAY_SCOPE, scope)
+		assertTrue(scope.contains("psn:clientapp"))
+		assertTrue(scope.contains("referenceDataService:countryConfig.read"))
+		assertTrue(scope.contains("pushNotification:webSocket.desktop.connect"))
+		assertTrue(scope.contains("sessionManager:remotePlaySession.system.update"))
+		assertFalse(scope.contains("psn:mobile.v2.core"))
+		val url = PsnAuth.loginUrlFor("0000000700410080" + "11".repeat(16))
+		assertFalse(url.contains("psn:mobile.v2.core"))
+		assertFalse(url.contains("psn%3Amobile.v2.core"))
+		assertFalse(PsnAuth.loginUrlContainsHistoryScope(url))
+		assertTrue(PsnAuth.remotePlayScopeIsClean())
+		assertTrue(url.contains("client_id=ba495a24-818c-472b-b12d-ff231c1b5745"))
 	}
 }

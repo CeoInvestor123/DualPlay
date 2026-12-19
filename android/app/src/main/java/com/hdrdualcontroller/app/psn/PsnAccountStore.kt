@@ -85,6 +85,7 @@ class PsnAccountStore(context: Context)
 	fun clear()
 	{
 		prefs.edit().clear().apply()
+		PsnHistoryStore(appContext).clear()
 	}
 
 	private companion object

@@ -14,6 +14,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.hdrdualcontroller.app.ui.main.MainScreen
 import com.hdrdualcontroller.app.ui.manual.EditManualScreen
+import com.hdrdualcontroller.app.ui.psn.PsnHistorySyncScreen
 import com.hdrdualcontroller.app.ui.psn.PsnLoginScreen
 import com.hdrdualcontroller.app.ui.regist.RegistExecuteScreen
 import com.hdrdualcontroller.app.ui.regist.RegistFlowViewModel
@@ -40,6 +41,7 @@ private object Routes
 	const val BUTTON_MAPPING = "settings/mapping"
 	const val KEY_MAPPING = "settings/mapping/keys"
 	const val PSN_LOGIN = "psn"
+	const val PSN_HISTORY = "psn/history"
 	const val SPIKE_DUALSENSE = "spike/dualsense"
 	const val SPIKE_BLUETOOTH = "spike/bluetooth"
 	const val SPIKE_MOTION = "spike/motion"
@@ -84,7 +86,8 @@ fun AppNavHost()
 				onRegister = { openRegist(null, null) },
 				onRegisterHost = { host, manualId -> openRegist(host, manualId) },
 				onEditManual = { navController.navigate("manual?id=$it") },
-				onPsnLogin = { navController.navigate(Routes.PSN_LOGIN) })
+				onPsnLogin = { navController.navigate(Routes.PSN_LOGIN) },
+				onSyncPsnHistory = { navController.navigate(Routes.PSN_HISTORY) })
 		}
 
 		composable(Routes.SETTINGS, arguments = listOf(navArgument("category") { type = NavType.StringType; defaultValue = "" })) { entry ->
@@ -135,6 +138,15 @@ fun AppNavHost()
 			PsnLoginScreen(
 				onBack = { navController.popBackStack() },
 				onLoggedIn = {
+					TvFocusRestore.mark()
+					navController.popBackStack()
+				})
+		}
+
+		composable(Routes.PSN_HISTORY) {
+			PsnHistorySyncScreen(
+				onBack = { navController.popBackStack() },
+				onSynced = {
 					TvFocusRestore.mark()
 					navController.popBackStack()
 				})

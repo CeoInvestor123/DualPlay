@@ -34,10 +34,10 @@ object PsnAuth
 	private const val TOKEN_URL = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/token"
 	const val REDIRECT_PAGE = "https://remoteplay.dl.playstation.net/remoteplay/redirect"
 	// NIXANI: same scopes as chiaki-ng desktop (gui/include/psnaccountid.h), needed for PSN Remote Play over the Internet.
-	// psn:mobile.v2.core is requested in addition so Recently Played can call users/me/titles.
-	// Remote Play still requires the desktop scopes below; missing history scope never signs the user out.
-	internal const val HISTORY_SCOPE = "psn:mobile.v2.core"
-	private const val SCOPE = "psn:clientapp referenceDataService:countryConfig.read pushNotification:webSocket.desktop.connect sessionManager:remotePlaySession.system.update psn:mobile.v2.core"
+	// Game-history uses a separate PS App OAuth client; never add psn:mobile.v2.core to this Remote Play client.
+	internal const val REMOTE_PLAY_SCOPE =
+		"psn:clientapp referenceDataService:countryConfig.read pushNotification:webSocket.desktop.connect sessionManager:remotePlaySession.system.update"
+	private const val SCOPE = REMOTE_PLAY_SCOPE
 	private val SCOPE_ENCODED = SCOPE.replace(" ", "%20")
 
 	/** Scope entries the push websocket / session manager need; stored tokens lacking any of them are discarded. */
@@ -46,6 +46,8 @@ object PsnAuth
 	fun requestedScope() = SCOPE
 	fun loginUrlContainsHistoryScope(url: String = loginUrlFor("0000000700410080" + "00".repeat(16))) =
 		url.contains("psn:mobile.v2.core") || url.contains("psn%3Amobile.v2.core")
+	fun remotePlayScopeIsClean() =
+		!SCOPE.contains("psn:mobile.v2.core") && !loginUrlContainsHistoryScope()
 
 	// NIXANI: chiaki-ng desktop appends "duid=<client device id>&" to the authorize URL (QmlBackend::psnLoginUrl:
 	// chiaki_holepunch_generate_client_device_uid = DUID_PREFIX + 16 random bytes as hex). Without it the issued token is
