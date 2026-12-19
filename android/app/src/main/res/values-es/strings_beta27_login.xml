@@ -10,4 +10,14 @@
     <string name="psn_login_web_renderer">El navegador integrado se detuvo. Inténtalo de nuevo.</string>
     <string name="psn_login_browser_unavailable">No se pudo abrir un navegador compatible. Vuelve al inicio integrado.</string>
     <string name="psn_login_redirect_private">La URL contiene un código privado de un solo uso. Pégala únicamente en esta pantalla de First Sin.</string>
+    <string name="psn_login_phone_qr">Iniciar sesión desde el teléfono (QR)</string>
+    <string name="psn_login_phone_title">Inicia sesión desde tu teléfono</string>
+    <string name="psn_login_phone_help">Escanea el primer QR con el teléfono, inicia sesión en PlayStation y pega la URL de redirección en esta TV o envíala desde la página del segundo QR. Los códigos QR se generan en este dispositivo.</string>
+    <string name="psn_login_phone_step1">Paso 1: inicio de sesión de PlayStation</string>
+    <string name="psn_login_phone_step1_hint">Escanea este código para abrir la página de PlayStation de este intento.</string>
+    <string name="psn_login_phone_step2">Paso 2: pegar desde el teléfono</string>
+    <string name="psn_login_phone_step2_hint">En la misma Wi-Fi, escanea este código, pega la URL de Sony y pulsa Enviar a la TV.</string>
+    <string name="psn_login_phone_no_lan">No hay una dirección Wi-Fi local, así que la página para pegar desde el teléfono está oculta. Pega abajo la URL o el código.</string>
+    <string name="psn_login_phone_paste_hint">URL de redirección de Sony o código de inicio de sesión</string>
+    <string name="psn_login_phone_complete">Completar inicio de sesión</string>
 </resources>

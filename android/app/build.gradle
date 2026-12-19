@@ -162,6 +162,7 @@ dependencies {
     debugImplementation libs.compose.ui.tooling
 
     implementation libs.security.crypto
+    implementation libs.zxing.core
 
     // DUALPLAY SPIKE D (Bluetooth): solo para llamar a BluetoothHidHost (API oculta). Aislar/quitar si el spike no prospera.
     implementation "org.lsposed.hiddenapibypass:hiddenapibypass:6.1"
