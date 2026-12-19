@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.hdrdualcontroller.app.ui.dpadTarget
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -99,7 +100,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
             confirmButton = { TextButton(onClick = {
                 diagnosticsOpen = false
                 colorway = com.hdrdualcontroller.app.dualsense.ControllerAppearance.get(appearanceContext, state.edge)
-            }) { Text(stringResource(android.R.string.ok)) } })
+            }, modifier = Modifier.dpadTarget()) { Text(stringResource(android.R.string.ok)) } })
 
 	}
 	val subtitle = when
@@ -115,6 +116,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 		modifier = modifier
 			.clip(shape)
 			.clickable { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
+			.dpadTarget(shape)
 			.background(Color(0xF218181F))
 			.border(1.dp, Color(0x667C5DBA), shape)
 	) {
@@ -202,7 +204,7 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
                         TextButton(onClick = {
                             com.hdrdualcontroller.app.dualsense.ControllerAppearance.set(appearanceContext, state.edge, choice)
                             colorway = choice
-                        }) { Text(if(choice == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "White" else "Black") }
+                        }, modifier = Modifier.dpadTarget()) { Text(if(choice == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "White" else "Black") }
                     }
                 }
                 val hid = com.hdrdualcontroller.app.dualsense.liveHidResponseTiming.snapshot(android.os.SystemClock.elapsedRealtimeNanos())
@@ -234,7 +236,7 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
                     liveControllerTiming.reset()
                     com.hdrdualcontroller.app.dualsense.liveHidResponseTiming.reset()
                     timing = liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)
-                }) { Text("Reset measurements") }
+                }, modifier = Modifier.dpadTarget()) { Text("Reset measurements") }
     }
 }
 

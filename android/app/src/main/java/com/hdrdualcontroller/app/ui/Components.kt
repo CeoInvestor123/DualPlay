@@ -48,7 +48,7 @@ fun AppScaffold(
 				title = { Text(title) },
 				navigationIcon = {
 					if(onBack != null)
-						IconButton(onClick = onBack, modifier = Modifier.focusRequester(backFocus).dpadTarget()) {
+						IconButton(onClick = onBack, modifier = Modifier.focusRequester(backFocus).dpadTarget(androidx.compose.foundation.shape.CircleShape)) {
 							Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
 						}
 				},

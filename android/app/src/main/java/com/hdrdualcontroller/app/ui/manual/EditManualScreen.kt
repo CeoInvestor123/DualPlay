@@ -36,6 +36,7 @@ import com.hdrdualcontroller.app.common.ext.viewModelFactory
 import com.hdrdualcontroller.app.common.getDatabase
 import com.hdrdualcontroller.app.manualconsole.EditManualConsoleViewModel
 import com.hdrdualcontroller.app.ui.AppScaffold
+import com.hdrdualcontroller.app.ui.dpadTarget
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,7 +91,8 @@ fun EditManualScreen(manualHostId: Long?, onBack: () -> Unit)
 							onClick = {
 								viewModel.selectedRegisteredHost.value = registeredHost
 								expanded = false
-							})
+							},
+							modifier = Modifier.dpadTarget())
 					}
 				}
 			}
@@ -106,7 +108,7 @@ fun EditManualScreen(manualHostId: Long?, onBack: () -> Unit)
 							onBack()
 						}
 				},
-				modifier = Modifier.fillMaxWidth()
+				modifier = Modifier.fillMaxWidth().dpadTarget()
 			) { Text(stringResource(R.string.action_add_manual_save)) }
 		}
 	}

@@ -40,6 +40,7 @@ import com.hdrdualcontroller.app.common.getDatabase
 import com.hdrdualcontroller.app.regist.RegistExecuteViewModel
 import com.hdrdualcontroller.app.regist.RegistExecuteViewModel.State
 import com.hdrdualcontroller.app.ui.AppScaffold
+import com.hdrdualcontroller.app.ui.dpadTarget
 
 @Composable
 fun RegistExecuteScreen(flow: RegistFlowViewModel, onBack: () -> Unit, onFinished: () -> Unit)
@@ -99,11 +100,11 @@ fun RegistExecuteScreen(flow: RegistFlowViewModel, onBack: () -> Unit, onFinishe
 					}
 					context.startActivity(Intent.createChooser(send, context.getString(R.string.action_share_log)))
 				},
-				modifier = Modifier.fillMaxWidth()
+				modifier = Modifier.fillMaxWidth().dpadTarget()
 			) { Text(stringResource(R.string.action_share_log)) }
 
 			if(state == State.SUCCESSFUL)
-				Button(onClick = onFinished, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.action_done)) }
+				Button(onClick = onFinished, modifier = Modifier.fillMaxWidth().dpadTarget()) { Text(stringResource(R.string.action_done)) }
 		}
 	}
 
@@ -114,8 +115,8 @@ fun RegistExecuteScreen(flow: RegistFlowViewModel, onBack: () -> Unit, onFinishe
 			onDismissRequest = { duplicateDismissed = true },
 			text = { Text(stringResource(R.string.alert_regist_duplicate, mac)) },
 			confirmButton = {
-				TextButton(onClick = { duplicateDismissed = true; viewModel.saveHost() }) { Text(stringResource(R.string.action_regist_overwrite)) }
+				TextButton(onClick = { duplicateDismissed = true; viewModel.saveHost() }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_regist_overwrite)) }
 			},
-			dismissButton = { TextButton(onClick = { duplicateDismissed = true }) { Text(stringResource(R.string.action_regist_discard)) } })
+			dismissButton = { TextButton(onClick = { duplicateDismissed = true }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_regist_discard)) } })
 	}
 }

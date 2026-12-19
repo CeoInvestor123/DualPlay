@@ -49,6 +49,7 @@ import com.hdrdualcontroller.app.common.fileProviderAuthority
 import com.hdrdualcontroller.app.settings.SettingsLogsViewModel
 import com.hdrdualcontroller.app.ui.AppScaffold
 import com.hdrdualcontroller.app.ui.DrawableIcon
+import com.hdrdualcontroller.app.ui.dpadTarget
 import java.io.File
 import java.io.IOException
 import java.text.DateFormat
@@ -74,7 +75,7 @@ fun LogsScreen(onBack: () -> Unit)
 			CrashCard(report, onShare = { shareCrash(context, report) }, onClear = { CrashLogger.clearLast(context); crash = null })
 		}
 		if(logs.isNotEmpty()) {
-			TextButton(onClick = { shareSessionBundle(context, logs.first()) }, modifier = Modifier.fillMaxWidth()) {
+			TextButton(onClick = { shareSessionBundle(context, logs.first()) }, modifier = Modifier.fillMaxWidth().dpadTarget()) {
 				Text(stringResource(R.string.first_sin_share_latest))
 			}
 		}
@@ -93,15 +94,15 @@ fun LogsScreen(onBack: () -> Unit)
 							supportingContent = {
 								Column {
 									Text(logFile.filename)
-									TextButton(onClick = { sharePerformanceCsv(context, logFile) }) { Text("Share performance CSV") }
+									TextButton(onClick = { sharePerformanceCsv(context, logFile) }, modifier = Modifier.dpadTarget()) { Text("Share performance CSV") }
 								}
 							},
 							trailingContent = {
 								Row {
-									IconButton(onClick = { shareLogFile(context, logFile) }) {
+									IconButton(onClick = { shareLogFile(context, logFile) }, modifier = Modifier.dpadTarget()) {
 										DrawableIcon(R.drawable.ic_share, stringResource(R.string.action_share_log))
 									}
-									IconButton(onClick = { viewModel.deleteLog(logFile) }) {
+									IconButton(onClick = { viewModel.deleteLog(logFile) }, modifier = Modifier.dpadTarget()) {
 										DrawableIcon(R.drawable.ic_delete_row, stringResource(R.string.action_delete))
 									}
 								}
@@ -129,8 +130,8 @@ private fun CrashCard(report: CrashReport, onShare: () -> Unit, onClear: () -> U
 				modifier = Modifier.padding(top = 4.dp))
 			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End)
 			{
-				TextButton(onClick = onClear) { Text(stringResource(R.string.crash_clear)) }
-				TextButton(onClick = onShare) { Text(stringResource(R.string.crash_share)) }
+				TextButton(onClick = onClear, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.crash_clear)) }
+				TextButton(onClick = onShare, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.crash_share)) }
 			}
 		}
 	}

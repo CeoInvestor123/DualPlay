@@ -19,7 +19,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.hdrdualcontroller.app.psn.PsnRemote
+import com.hdrdualcontroller.app.psn.PsnHistory
+import com.hdrdualcontroller.app.psn.HistoryHttpException
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.psn.PsnAccountStore
 import org.json.JSONArray
@@ -44,22 +45,16 @@ private fun <T> getUrl(url: URL, token: String?, read: (java.io.InputStream) -> 
     } finally { conn.disconnect() }
 }
 
-private class HistoryHttpException(val code: Int) : Exception("HTTP " + code)
-
-private fun fetchRecent(context: Context, accountId: String): List<RecentGame> {
-    val bytes = android.util.Base64.decode(accountId, android.util.Base64.DEFAULT)
-    require(bytes.size == 8)
-    val account = java.lang.Long.toUnsignedString(java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).long)
-    val url = URL("https://m.np.playstation.net/api/gamelist/v2/users/$account/titles?categories=ps4_game,ps5_native_game&limit=24&offset=0")
-    val rows = getUrl(url, PsnRemote.validToken(context)) {
-        JSONObject(it.bufferedReader().readText()).getJSONArray("titles")
-    }
+private fun fetchRecent(context: Context): List<RecentGame> {
+    val json = PsnHistory.fetchTitlesJson(context)
+    val rows = json.optJSONArray("titles") ?: json.optJSONArray("games")
+        ?: throw org.json.JSONException("PSN history response had no titles")
     return (0 until rows.length()).mapNotNull { i ->
         val row = rows.optJSONObject(i) ?: return@mapNotNull null
         val platform = row.optString("category") + row.optString("platform") + row.optString("titleId")
-        val name = row.optString("name").ifBlank { row.optString("titleName") }.trim()
+        val name = row.optString("name").ifBlank { row.optString("titleName") }.ifBlank { row.optString("localizedName") }.trim()
         if (name.isBlank()) null else RecentGame(name,
-            row.optString("imageUrl").ifBlank { row.optString("titleImageUrl") },
+            row.optString("imageUrl").ifBlank { row.optString("titleImageUrl") }.ifBlank { row.optString("localizedImageUrl") },
             platform.contains("PS5", true) || platform.contains("PPSA"), row.optString("lastPlayedDateTime"), row.optString("titleId"))
     }.sortedByDescending { it.date }.distinctBy { it.key }.take(12)
 }
@@ -99,7 +94,7 @@ internal fun loadRecent(context: Context, accountId: String): HistoryResult {
     fun sameAccount() = PsnAccountStore(context).accountId == accountId
     return try {
         if (!sameAccount()) return HistoryResult(emptyList(), "PSN account changed")
-        val games = fetchRecent(context, accountId)
+        val games = fetchRecent(context)
         if (!sameAccount()) return HistoryResult(emptyList(), "PSN account changed")
         cache.edit().putString(key, encodeHistory(games)).apply()
         HistoryResult(games, if (games.isEmpty()) "PSN returned no recent games" else null)
@@ -109,7 +104,7 @@ internal fun loadRecent(context: Context, accountId: String): HistoryResult {
         if (!runCatching { sameAccount() }.getOrDefault(false))
             return HistoryResult(emptyList(), "PSN account changed")
         val saved = decodeHistory(cache.getString(key, null))
-        val reason = if (e is HistoryHttpException) "HTTP " + e.code else "connection or response unavailable"
+        val reason = PsnHistory.classify(e)
         HistoryResult(saved, if (saved.isEmpty()) "PSN history unavailable ($reason)"
             else "Saved PSN history · refresh unavailable ($reason)")
     }
@@ -146,7 +141,7 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
             }.getOrNull()
         }
     }
-    Column(modifier.padding(5.dp)) {
+    Column(modifier.padding(5.dp).dpadTarget(RoundedCornerShape(16.dp), includeChildren = true)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
             val cover = art
@@ -179,7 +174,7 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
             if (preferred != null) TextButton(onClick = {
                 preferred = null
                 prefs.edit().remove(game.nameKey).remove(game.key).remove(game.name).apply()
-            }) { Text("Auto · local first") }
+            }, modifier = Modifier.dpadTarget()) { Text("Auto · local first") }
         } else Text("No compatible console")
     }
 }

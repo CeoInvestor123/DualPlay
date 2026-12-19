@@ -87,6 +87,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var scaler: FsrOutput? = null
 	private var outputGeneration = 0L
     private var waitingForLargerOutput = false
+	/** After a runtime FSR fallback, stay on direct output for the rest of this session, including Home/resume. */
+	private var fsrDirectForSession = false
     private external fun setPacingMode(mode: Int)
 
 	private fun routeWindow(window: Surface, w: Int, h: Int, retry: Boolean = false) {
@@ -107,15 +109,16 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		}
 		val prefs = context.getSharedPreferences("fsr1", 0)
 		val profile = connectInfo.videoProfile
-		if (!prefs.getBoolean("enabled", false)) {
-			attach(window)
-			return
-		}
+		val hdr = profile.codec.toString().contains("HDR", true)
 		val x = profile.width.toInt()
 		val y = profile.height.toInt()
-		if (profile.codec.toString().contains("HDR", true) || x <= 0 || y <= 0 || w < x || h < y) {
-			waitingForLargerOutput = x > 0 && y > 0 && !profile.codec.toString().contains("HDR", true) && (w < x || h < y)
-            backgroundLog("FSR direct fallback: codec=${profile.codec} input=${x}x$y output=${w}x$h")
+		if (!FsrSessionPolicy.useFsr(prefs.getBoolean("enabled", false), fsrDirectForSession, hdr, x, y, w, h)) {
+			waitingForLargerOutput = !fsrDirectForSession && prefs.getBoolean("enabled", false) &&
+				x > 0 && y > 0 && !hdr && (w < x || h < y)
+			if (fsrDirectForSession)
+				backgroundLog("FSR staying on direct output for the rest of this session")
+			else if (prefs.getBoolean("enabled", false))
+				backgroundLog("FSR direct fallback: codec=${profile.codec} input=${x}x$y output=${w}x$h")
 			attach(window)
 			return
 		}
@@ -126,6 +129,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
                 if (retry && current()) requestKeyframes("FSR resize ready")
             }) { reason ->
 			if (token == outputGeneration) {
+				fsrDirectForSession = true
 				backgroundLog("FSR direct fallback: " + reason + "; decoder will be recreated and primed with the cached codec config")
 				if (decoderSurface != null) session?.setSurface(null)
 				decoderSurface = null
@@ -626,6 +630,13 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		runCatching { session?.checkAudioOutput(why) }
 	}
 
+	/** After Home/resume, drain a drifted audio queue toward the live target without cutting samples. */
+	fun syncAudioAfterResume(why: String)
+	{
+		runCatching { session?.checkAudioOutput(why) }
+		runCatching { session?.syncAudioAfterResume(why) }
+	}
+
 	/** Re-probe the existing output route independently of video/session reconnection. */
 	fun isolateControllerHaptics() {
 		synchronized(inputSubmitLock) { recoverySubmissionPending = true }
@@ -774,6 +785,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			backgroundLog("surface reattached (" + width + "x" + height + "), no-surface interval " + gap +
 				" ms; decoder restarted without reconnecting")
 			requestKeyframes("picture recovery after the surface came back")
+			syncAudioAfterResume("surface reattached")
 		}
 	}
 

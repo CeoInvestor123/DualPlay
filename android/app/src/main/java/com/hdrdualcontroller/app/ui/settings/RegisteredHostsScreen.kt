@@ -33,6 +33,7 @@ import com.hdrdualcontroller.app.common.ext.viewModelFactory
 import com.hdrdualcontroller.app.common.getDatabase
 import com.hdrdualcontroller.app.settings.SettingsRegisteredHostsViewModel
 import com.hdrdualcontroller.app.ui.AppScaffold
+import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.DrawableIcon
 
 @Composable
@@ -47,7 +48,7 @@ fun RegisteredHostsScreen(onBack: () -> Unit, onRegister: () -> Unit)
 		title = stringResource(R.string.preferences_registered_hosts_title),
 		onBack = onBack,
 		floatingActionButton = {
-			FloatingActionButton(onClick = onRegister) { DrawableIcon(R.drawable.ic_add, stringResource(R.string.action_register)) }
+			FloatingActionButton(onClick = onRegister, modifier = Modifier.dpadTarget()) { DrawableIcon(R.drawable.ic_add, stringResource(R.string.action_register)) }
 		}
 	) { padding ->
 		Box(Modifier.fillMaxSize().padding(padding))
@@ -65,7 +66,7 @@ fun RegisteredHostsScreen(onBack: () -> Unit, onRegister: () -> Unit)
 							supportingContent = { Text(host.serverMac.toString()) },
 							leadingContent = { DrawableIcon(R.drawable.ic_console_simple, null) },
 							trailingContent = {
-								IconButton(onClick = { hostToDelete = host }) {
+								IconButton(onClick = { hostToDelete = host }, modifier = Modifier.dpadTarget()) {
 									DrawableIcon(R.drawable.ic_delete_row, stringResource(R.string.action_delete))
 								}
 							})
@@ -79,8 +80,8 @@ fun RegisteredHostsScreen(onBack: () -> Unit, onRegister: () -> Unit)
 			onDismissRequest = { hostToDelete = null },
 			text = { Text(stringResource(R.string.alert_message_delete_registered_host, host.serverNickname ?: "", host.serverMac.toString())) },
 			confirmButton = {
-				TextButton(onClick = { hostToDelete = null; viewModel.deleteHost(host) }) { Text(stringResource(R.string.action_delete)) }
+				TextButton(onClick = { hostToDelete = null; viewModel.deleteHost(host) }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_delete)) }
 			},
-			dismissButton = { TextButton(onClick = { hostToDelete = null }) { Text(stringResource(R.string.action_keep)) } })
+			dismissButton = { TextButton(onClick = { hostToDelete = null }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_keep)) } })
 	}
 }

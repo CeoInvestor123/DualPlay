@@ -37,6 +37,23 @@ static inline bool audio_latency_can_catch_up(uint64_t since_underflow_us)
     return since_underflow_us >= 1000000;
 }
 
+// Home/resume can leave a drifted queue while the decoder is rebuilt. Allow
+// catch-up during that window even if a callback recently ran dry.
+static inline bool audio_latency_in_resume_window(uint64_t since_resume_us)
+{
+    return since_resume_us < 3000000;
+}
+
+static inline bool audio_latency_can_catch_up_now(uint64_t since_underflow_us, uint64_t since_resume_us)
+{
+    return audio_latency_in_resume_window(since_resume_us) || audio_latency_can_catch_up(since_underflow_us);
+}
+
+static inline bool audio_latency_should_raise_target_after_underflow(uint64_t since_resume_us)
+{
+    return !audio_latency_in_resume_window(since_resume_us) || since_resume_us >= 800000;
+}
+
 // After starvation, wait for five seconds of stable callbacks before reducing the queue target.
 static inline bool audio_latency_can_decay(double buffered, double target, uint64_t since_underflow_us, uint64_t since_decay_us)
 {

@@ -26,6 +26,13 @@ int main()
     assert(!audio_latency_can_catch_up(0));
     assert(!audio_latency_can_catch_up(999999));
     assert(audio_latency_can_catch_up(1000000));
+    assert(audio_latency_in_resume_window(0));
+    assert(audio_latency_in_resume_window(2999999));
+    assert(!audio_latency_in_resume_window(3000000));
+    assert(audio_latency_can_catch_up_now(0, 100000));
+    assert(!audio_latency_can_catch_up_now(0, 3000000));
+    assert(!audio_latency_should_raise_target_after_underflow(100000));
+    assert(audio_latency_should_raise_target_after_underflow(800000));
     assert(audio_latency_high_water(35) == 130);
     assert(audio_latency_high_water(80) == 150);
     assert(audio_latency_keep_after_trim(35) == 50);
