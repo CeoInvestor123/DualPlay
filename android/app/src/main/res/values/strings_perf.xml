@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="preferences_status_perf_key" translatable="false">status_overlay_performance</string>
+    <string name="preferences_overlay_mode_title">Performance Overlay</string>
+    <string name="preferences_overlay_mode_summary">Choose the in-stream readout for the next session. Mini shows FPS, bitrate, RTT, loss, controller battery and network. Full is the detailed Status overlay. The same choice stays in sync with Mini and Status in the stream Options bar.</string>
+    <string name="preferences_overlay_mode_off">Off</string>
+    <string name="preferences_overlay_mode_mini">Mini</string>
+    <string name="preferences_overlay_mode_full">Full</string>
     <string name="preferences_status_perf_title">Show performance stats in status overlay</string>
     <string name="preferences_status_perf_summary">Adds live streaming stats to the in-stream STATUS overlay, updated every second: resolution and fps (requested and actual), bitrate (measured and requested), RTT, packet loss with FEC recoveries, decode time, display refresh rate and audio buffer. Small shows one compact line; Medium and Large add detail.</string>
     <string name="stream_perf_auto">Auto</string>

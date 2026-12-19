@@ -21,4 +21,14 @@ class StreamOverlayModeTest {
 		assertEquals(StreamOverlayMode.FULL, StreamOverlayMode.from(true, false))
 		assertEquals(StreamOverlayMode.MINI, StreamOverlayMode.from(true, true))
 	}
+
+	@Test fun settingsRoundTripKeepsOffMiniAndFull() {
+		for(mode in StreamOverlayMode.values()) {
+			val (enabled, mini) = mode.storedFlags()
+			assertEquals(mode, StreamOverlayMode.from(enabled, mini))
+		}
+		assertEquals(false to false, StreamOverlayMode.OFF.storedFlags())
+		assertEquals(true to true, StreamOverlayMode.MINI.storedFlags())
+		assertEquals(true to false, StreamOverlayMode.FULL.storedFlags())
+	}
 }

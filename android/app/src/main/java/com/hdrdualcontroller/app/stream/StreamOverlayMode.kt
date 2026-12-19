@@ -3,7 +3,7 @@
 package com.hdrdualcontroller.app.stream
 
 /** Full status overlay, compact Mini readout, or hidden. */
-internal enum class StreamOverlayMode {
+enum class StreamOverlayMode {
 	OFF, FULL, MINI;
 
 	companion object {
@@ -16,6 +16,9 @@ internal enum class StreamOverlayMode {
 
 	fun overlayOn() = this != OFF
 	fun mini() = this == MINI
+
+	/** Inverse of [from]: Mini is stored only while the overlay is on. */
+	fun storedFlags(): Pair<Boolean, Boolean> = overlayOn() to mini()
 
 	/** Status chip: Off/Mini -> Full, Full -> Off. */
 	fun toggleStatus(): StreamOverlayMode = if(this == FULL) OFF else FULL

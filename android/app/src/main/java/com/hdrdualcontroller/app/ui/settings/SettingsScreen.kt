@@ -67,6 +67,7 @@ import com.hdrdualcontroller.app.settings.SettingsViewModel
 import com.hdrdualcontroller.app.ui.AppScaffold
 import com.hdrdualcontroller.app.ui.main.HomeMusicSettings
 import com.hdrdualcontroller.app.ui.DrawableIcon
+import com.hdrdualcontroller.app.stream.StreamOverlayMode
 import com.hdrdualcontroller.app.ui.dpadTarget
 
 private tailrec fun Context.findActivity(): Activity? = when(this)
@@ -147,6 +148,7 @@ fun SettingsScreen(
 	var pipMode by remember { mutableStateOf(prefs.pictureInPicture) }
 	var dimPhone by remember { mutableStateOf(prefs.dimPhoneScreen) }
 	var statusPerf by remember { mutableStateOf(prefs.statusPerformanceEnabled) } // NIXANI v36
+	var overlayMode by remember { mutableStateOf(StreamOverlayMode.from(prefs.statusOverlayEnabled, prefs.statusOverlayMini)) }
 	var autoRotate by remember { mutableStateOf(prefs.autoScreenRotation) }
 	var gameplayVolume by remember { mutableStateOf(prefs.gameplayVolumePercent) }
 	var autoPause by remember { mutableStateOf(prefs.autoPause) } // NIXANI v37
@@ -191,6 +193,7 @@ fun SettingsScreen(
 	LifecycleResumeEffect(Unit) {
 		psnAccountId = psnStore.accountId
 		psnOnlineId = psnStore.onlineId
+		overlayMode = StreamOverlayMode.from(prefs.statusOverlayEnabled, prefs.statusOverlayMini)
 		onPauseOrDispose { }
 	}
 
@@ -265,6 +268,12 @@ fun SettingsScreen(
                 }
 			ClickItem(R.drawable.ic_fps, R.string.performance_preset_title, stringResource(performancePreset)) {
 				showPerformancePreset = true
+			}
+			PerformanceOverlaySelector(overlayMode) { mode ->
+				overlayMode = mode
+				val (enabled, mini) = mode.storedFlags()
+				prefs.statusOverlayEnabled = enabled
+				prefs.statusOverlayMini = mini
 			}
 			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title)) { showResolution = true }
 			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title)) { showFps = true }
@@ -445,6 +454,12 @@ fun SettingsScreen(
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_pause_options_title, R.string.preferences_pause_options_summary, pauseOptions) {
 				pauseOptions = it; prefs.pauseWithOptions = it
 			}
+			PerformanceOverlaySelector(overlayMode) { mode ->
+				overlayMode = mode
+				val (enabled, mini) = mode.storedFlags()
+				prefs.statusOverlayEnabled = enabled
+				prefs.statusOverlayMini = mini
+			}
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_status_perf_title, R.string.preferences_status_perf_summary, statusPerf) {
 				statusPerf = it; prefs.statusPerformanceEnabled = it
 			}
@@ -589,6 +604,29 @@ private fun intensityLabel(level: Int): Int = when(level)
 	1 -> R.string.preferences_dualsense_intensity_medium
 	3 -> R.string.preferences_dualsense_intensity_max
 	else -> R.string.preferences_dualsense_intensity_high
+}
+
+@Composable
+private fun PerformanceOverlaySelector(mode: StreamOverlayMode, onSelect: (StreamOverlayMode) -> Unit)
+{
+	Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+		Text(stringResource(R.string.preferences_overlay_mode_title), style = MaterialTheme.typography.titleMedium)
+		Text(stringResource(R.string.preferences_overlay_mode_summary), style = MaterialTheme.typography.bodyMedium,
+			color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			listOf(
+				StreamOverlayMode.OFF to R.string.preferences_overlay_mode_off,
+				StreamOverlayMode.MINI to R.string.preferences_overlay_mode_mini,
+				StreamOverlayMode.FULL to R.string.preferences_overlay_mode_full
+			).forEach { (option, label) ->
+				FilterChip(
+					selected = mode == option,
+					onClick = { onSelect(option) },
+					label = { Text(stringResource(label)) },
+					modifier = Modifier.dpadTarget())
+			}
+		}
+	}
 }
 
 @Composable
