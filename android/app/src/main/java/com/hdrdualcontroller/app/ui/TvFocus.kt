@@ -4,9 +4,6 @@ package com.hdrdualcontroller.app.ui
 
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -67,21 +63,12 @@ fun Modifier.dpadTarget(
 	if(!rememberTelevision()) return this
 	val bring = remember { BringIntoViewRequester() }
 	var focused by remember { mutableStateOf(false) }
-	val border by animateDpAsState(if(focused) 3.dp else 0.dp, tween(120), label = "dpadBorder")
-	val scale by animateFloatAsState(if(focused) 1.05f else 1f, tween(120), label = "dpadScale")
-	val elevation by animateDpAsState(if(focused) 10.dp else 0.dp, tween(120), label = "dpadElevation")
 	LaunchedEffect(focused) { if(focused) runCatching { bring.bringIntoView() } }
+	// Pocket TV / Amlogic: skip scale, shadow and tween work so D-pad focus stays instant.
 	return this
 		.bringIntoViewRequester(bring)
 		.onFocusChanged { focused = it.isFocused || (includeChildren && it.hasFocus) }
 		.zIndex(if(focused) 1f else 0f)
-		.graphicsLayer {
-			scaleX = scale
-			scaleY = scale
-			shadowElevation = elevation.toPx()
-			this.shape = shape
-			clip = false
-		}
 		.background(if(focused) TvFocusFill else Color.Transparent, shape)
-		.border(border, if(focused) TvFocusRing else Color.Transparent, shape)
+		.border(if(focused) 3.dp else 0.dp, if(focused) TvFocusRing else Color.Transparent, shape)
 }

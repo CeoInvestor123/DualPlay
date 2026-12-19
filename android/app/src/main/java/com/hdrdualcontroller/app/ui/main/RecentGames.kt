@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -128,18 +129,10 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("gameRoutes", 0)
     var preferred by remember(game.nameKey, game.key) { mutableStateOf(prefs.getString(game.nameKey, prefs.getString(game.key, prefs.getString(game.name, null)))) }
     val selected = choices.find { it.id == preferred } ?: choices.firstOrNull()
+    val artContext = androidx.compose.ui.platform.LocalContext.current
     val art by produceState<android.graphics.Bitmap?>(null, game.image) {
         value = null
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val url = URL(game.image)
-                require(url.protocol == "https" && (url.host.endsWith(".playstation.com") ||
-                    url.host.endsWith(".playstation.net") || url.host.endsWith(".sonyentertainmentnetwork.com")))
-                getUrl(url, null) { stream ->
-                    BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 2 })
-                }
-            }.getOrNull()
-        }
+        value = withContext(Dispatchers.IO) { CoverArtCache.get(artContext, game.image) }
     }
     Column(modifier.padding(5.dp).dpadTarget(RoundedCornerShape(16.dp), includeChildren = true)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
@@ -153,22 +146,35 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
             }
         }
         Text(game.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-        if (game.locallyDetected) Text("Detected on local console", style = MaterialTheme.typography.labelSmall)
-    
         if (selected != null) {
-            routes.chunked(3).forEach { chunk ->
-                Row(Modifier.fillMaxWidth()) {
-                    chunk.forEach { route ->
-                        FilterChip(selected = selected.id == route.id, enabled = route in choices, onClick = {
-                            preferred = route.id
-                            prefs.edit().putString(game.nameKey, route.id).apply()
-                        }, label = { Text((routes.indexOf(route) + 1).toString()) }, modifier = Modifier.weight(1f).dpadTarget())
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(10.dp)),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                routes.forEachIndexed { index, route ->
+                    val enabled = route in choices
+                    val picked = selected.id == route.id
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 36.dp)
+                            .background(if(picked) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(10.dp))
+                            .clickable(enabled = enabled) {
+                                preferred = route.id
+                                prefs.edit().putString(game.nameKey, route.id).apply()
+                            }
+                            .dpadTarget(RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text((index + 1).toString(),
+                            color = if(picked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 4.dp)) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(if (selected.local) Color(0xFF54E76A) else Color(0xFF4FE3E9)))
-                Text(selected.name + if (selected.local) " · Local" else " · Remote", maxLines = 2)
+                Text(HomeConsolePolicy.routeCaption(selected.name, selected.local), maxLines = 2)
             }
             if (preferred != null && selected.id != preferred) Text("Preferred console unavailable", style = MaterialTheme.typography.labelSmall)
             if (preferred != null) TextButton(onClick = {

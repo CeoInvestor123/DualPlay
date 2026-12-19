@@ -278,6 +278,7 @@ fun SettingsScreen(
 				prefs.statusOverlayEnabled = overlayOn
 				prefs.statusOverlayMini = mini
 			}
+			StreamToolOrderSettings()
 			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title)) { showResolution = true }
 			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title)) { showFps = true }
 			ClickItem(
@@ -494,6 +495,7 @@ fun SettingsScreen(
 				prefs.statusOverlayEnabled = overlayOn
 				prefs.statusOverlayMini = mini
 			}
+			StreamToolOrderSettings()
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_status_perf_title, R.string.preferences_status_perf_summary, statusPerf) {
 				statusPerf = it; prefs.statusPerformanceEnabled = it
 			}
@@ -630,6 +632,35 @@ fun SettingsScreen(
 			homeUpload = prefs.homeUploadText
 			showHomeUpload = false
 		}
+}
+
+@Composable
+private fun StreamToolOrderSettings()
+{
+	val context = LocalContext.current
+	val prefs = remember { context.getSharedPreferences("streamTools", 0) }
+	var order by remember {
+		mutableStateOf(com.hdrdualcontroller.app.stream.StreamToolOrder.resolve(
+			prefs.getString("order", null)?.split(",")?.filter { it.isNotBlank() }))
+	}
+	Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+		Text("Overlay button order", style = MaterialTheme.typography.titleMedium)
+		Text("Move Stream options buttons with the TV remote.", style = MaterialTheme.typography.bodySmall,
+			color = MaterialTheme.colorScheme.onSurfaceVariant)
+		order.forEach { id ->
+			Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+				Text(id.uppercase(), modifier = Modifier.weight(1f))
+				TextButton(onClick = {
+					order = com.hdrdualcontroller.app.stream.StreamToolReorder.move(order, id, -1)
+					prefs.edit().putString("order", order.joinToString(",")).apply()
+				}, modifier = Modifier.dpadTarget()) { Text("Up") }
+				TextButton(onClick = {
+					order = com.hdrdualcontroller.app.stream.StreamToolReorder.move(order, id, 1)
+					prefs.edit().putString("order", order.joinToString(",")).apply()
+				}, modifier = Modifier.dpadTarget()) { Text("Down") }
+			}
+		}
+	}
 }
 
 private fun intensityLabel(level: Int): Int = when(level)
