@@ -181,8 +181,9 @@ object BitrateAuto
 		{
 			currentClassKey = null
 			currentAwayType = null
-			pendingLog = listOf("Bitrate: manual setting " + manual + " kbps (Auto is off); " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec)
-			return profile
+			pendingLog = listOf("Bitrate: manual setting " + manual + " kbps (Auto is off); " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
+				"; session will request " + profile.copy(bitrate = manual).bitrate + " kbps with no hidden Auto cap")
+			return profile.copy(bitrate = manual)
 		}
 		val link = currentLaunchLink ?: readLink(context)
 		val net = runCatching { NetworkProfile.current(context) }.getOrNull()

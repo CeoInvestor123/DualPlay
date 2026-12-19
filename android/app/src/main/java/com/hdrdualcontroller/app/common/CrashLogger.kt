@@ -42,7 +42,8 @@ object CrashLogger
 	private const val PREFS = "nixani_crash"
 	private const val KEY_LAST_EXIT_TS = "last_exit_ts"
 	const val HISTORY_MAX_BYTES = 200_000
-	private const val TRACE_EXCERPT_CHARS = 4000
+	const val TRACE_EXCERPT_CHARS = 4000
+	const val TRACE_READ_MAX_BYTES = 64_000
 
 	@Volatile private var installed = false
 	@Volatile private var inHandler = false
@@ -81,7 +82,10 @@ object CrashLogger
 			runCatching { importNativeNote(context) }.onFailure { Log.w(TAG, "native crash note import failed", it) }
 			runCatching { recordExitReasons(context) }.onFailure { Log.w(TAG, "exit reason import failed", it) }
 			runCatching { PsnHolepunch.setCrashNotePath(File(dir(context), NATIVE).absolutePath) }.onFailure { Log.w(TAG, "native crash handler not installed", it) }
-		}, "NixaniCrashStartup").start()
+		}, "NixaniCrashStartup").apply {
+			isDaemon = true
+			start()
+		}
 	}
 
 	// ---- recording ----
@@ -158,6 +162,32 @@ object CrashLogger
 	}
 
 	/** Runs of printable ASCII (like strings(1)) from a binary dump, at most [maxChars] in total. */
+	/** Reads at most [TRACE_READ_MAX_BYTES] from a previous-exit dump. Never loads an unbounded ANR trace. */
+	fun readTraceBytes(input: java.io.InputStream, maxBytes: Int = TRACE_READ_MAX_BYTES): ByteArray
+	{
+		val cap = maxBytes.coerceAtLeast(0)
+		val out = java.io.ByteArrayOutputStream(minOf(cap, 8192))
+		val buf = ByteArray(4096)
+		var remaining = cap
+		while(remaining > 0)
+		{
+			val n = input.read(buf, 0, minOf(buf.size, remaining))
+			if(n <= 0)
+				break
+			out.write(buf, 0, n)
+			remaining -= n
+		}
+		return out.toByteArray()
+	}
+
+	fun excerptTrace(trace: ByteArray, anr: Boolean): String
+	{
+		if(trace.isEmpty())
+			return ""
+		val raw = if(anr) String(trace, Charsets.UTF_8).take(TRACE_EXCERPT_CHARS) else printableStrings(trace)
+		return LogRedactor.redact(raw)
+	}
+
 	fun printableStrings(bytes: ByteArray, minLength: Int = 6, maxChars: Int = TRACE_EXCERPT_CHARS): String
 	{
 		val out = StringBuilder()
@@ -239,9 +269,9 @@ object CrashLogger
 			val alreadyHave = info.reason == ApplicationExitInfo.REASON_CRASH && javaCrashTimes != null && Math.abs(javaCrashTimes - info.timestamp) < 15_000
 			if(alreadyHave)
 				continue
-			val trace = runCatching { info.traceInputStream?.use { it.readBytes() } }.getOrNull()
+			val trace = runCatching { info.traceInputStream?.use { readTraceBytes(it) } }.getOrNull()
 			val excerpt = if(trace == null || trace.isEmpty()) "" else "\ntrace excerpt (printable text only):\n" +
-				(if(info.reason == ApplicationExitInfo.REASON_ANR) String(trace, Charsets.UTF_8).take(TRACE_EXCERPT_CHARS) else printableStrings(trace))
+				excerptTrace(trace, info.reason == ApplicationExitInfo.REASON_ANR)
 			record(context, exitReasonName(info.reason), line + "\napp: " + versionInfo(context) + excerpt, info.timestamp)
 		}
 		prefs.edit().putLong(KEY_LAST_EXIT_TS, infos.maxOf { it.timestamp }).apply()

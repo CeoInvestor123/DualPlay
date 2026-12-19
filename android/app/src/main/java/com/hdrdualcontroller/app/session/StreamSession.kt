@@ -490,7 +490,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				com.hdrdualcontroller.app.stream.Ps4Caps.pendingLog = emptyList()
 			}
 			session.log(0, "Connect: stream tuning: requested " + connectInfo.videoProfile.width + "x" + connectInfo.videoProfile.height + "@" + connectInfo.videoProfile.maxFPS +
-				" " + connectInfo.videoProfile.bitrate + " kbps " + connectInfo.videoProfile.codec + ", reported packet loss ceiling " + Math.round(lossMax * 100) + "%, " + wifiNote)
+				" " + connectInfo.videoProfile.bitrate + " kbps " + connectInfo.videoProfile.codec + ", negotiated launch bitrate " + connectInfo.videoProfile.bitrate +
+				" kbps, reported packet loss ceiling " + Math.round(lossMax * 100) + "%, " + wifiNote)
 			_state.value = StreamStateConnecting
 			// events of a session that was already shut down (e.g. its QUIT after reconnect) must not touch the new state
 			session.eventCallback = { if(this.session === session) eventCallback(session, it) }

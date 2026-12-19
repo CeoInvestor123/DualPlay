@@ -136,6 +136,10 @@ object BitrateAutoLogic
 			return false
 		if(h.durationSec < 45)
 			return true
+		// Pause / static HEVC VBR can deliver well under 1 Mbps on a clean link.
+		// That received peak is scene demand, never a measured path cap.
+		if(h.peakMeasuredKbps in 1..1500)
+			return true
 		return h.peakMeasuredKbps < h.level * 7 / 10
 	}
 
@@ -184,7 +188,7 @@ object BitrateAutoLogic
             i.homeUploadMbps != null && i.homeUploadMbps > 0 -> 100
             i.transport == AutoTransport.CELLULAR && i.radioFamily in setOf("mobile-nr","mobile-nsa") -> if(i.qualityPriority) 65 else 50
             i.transport == AutoTransport.CELLULAR -> if(i.qualityPriority) 55 else 40
-            else -> if(i.qualityPriority) 68 else 50
+            else -> if(i.qualityPriority) 68 else 60
         }
         val prior = i.history
         val cold = when {
@@ -196,7 +200,7 @@ object BitrateAutoLogic
 		val h = i.history
 		// A clean short or low-demand 2000 kbps history is not a WAN cap. Keep genuine congestion reductions.
 		if(learned != null && learned > 0 && learned < cold &&
-			(h == null && learned <= MIN_KBPS || h != null && uninformativeCleanHistory(h) && h.level <= learned + 500))
+			(h == null && learned <= MIN_KBPS || h != null && uninformativeCleanHistory(h)))
 		{
 			kbps = cold
 			why = "previous away history was too short or low-demand to judge (requested " +
@@ -437,15 +441,18 @@ class LivePathEstimate(private val launchKbps: Int) {
 		private set
 	private var clean = 0
 	private var quietClean = 0
+	private var lossyStreak = 0
 	private var baselineRttMs: Double? = null
 	private var inflatedRttSamples = 0
 	private var rttHoldIntervals = 0
 	private var missingAckIntervals = 0
-	private var pathLimit = launchKbps.coerceAtLeast(1000)
+	private var pathLimit = launchKbps.coerceAtLeast(BitrateAutoLogic.MIN_KBPS)
+	private val floorKbps get() = min(pathLimit, BitrateAutoLogic.MIN_KBPS)
 	fun reset(learnedKbps: Int? = null) {
-		estimateKbps = (learnedKbps ?: launchKbps).coerceIn(1000, pathLimit)
+		estimateKbps = (learnedKbps ?: launchKbps).coerceIn(floorKbps, pathLimit)
 		clean = 0
 		quietClean = 0
+		lossyStreak = 0
 		baselineRttMs = null
 		inflatedRttSamples = 0
 		rttHoldIntervals = 0
@@ -453,7 +460,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 	}
 	fun handover(learnedKbps: Int?, pathCap: Int? = null, identifiedPath: Boolean = false) {
 		// Unknown paths retain the conservative prior estimate; identified paths reuse their own history.
-		pathLimit = min(launchKbps.coerceAtLeast(1000), (pathCap ?: launchKbps).coerceAtLeast(1000))
+		pathLimit = min(launchKbps.coerceAtLeast(BitrateAutoLogic.MIN_KBPS), (pathCap ?: launchKbps).coerceAtLeast(BitrateAutoLogic.MIN_KBPS))
 		reset(learnedKbps ?: if(identifiedPath) launchKbps else estimateKbps)
 	}
 	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, liveRttMs: Double? = null, consoleTargetKbps: Long? = null): Int {
@@ -468,44 +475,51 @@ class LivePathEstimate(private val launchKbps: Int) {
 		} else if(baselineRttMs != null) {
 			missingAckIntervals++
 		} // A missing ACK is never an RTT measurement.
-		if(loss >= 1.0 || lostFps >= 1.0 || fecFailed) {
+		val congested = loss >= 1.0 || lostFps >= 1.0 || fecFailed
+		if(congested) {
 			clean = 0
 			quietClean = 0
-			val factor = if(loss >= 5.0 || lostFps >= 5.0) 0.65 else if(fecFailed && loss < 1.0 && lostFps < 1.0) 0.95 else 0.85
-			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(1000)
-		} else if(missingAckIntervals >= 3 && inflatedRttSamples == 0) {
-			// A previously observable control path went silent. Hold probes until a
-			// real sample returns, without treating missing RTT as packet loss.
-			clean = 0
-			quietClean = 0
-		} else if(rttHoldIntervals > 0) {
-			// Count only intervals with real clean payload, not stalled video.
-			// After the hold, permit slow advisory recovery without claiming a good RTT.
-			if(liveRttMs == null && loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps > 0)
+			lossyStreak++
+			// A single brief burst must not slash 35% and trap the session at 1 Mbps.
+			// Isolated FEC-only noise stays a 5% nudge. Sustained loss can step down faster.
+			val severe = loss >= 15.0 || lostFps >= 8.0
+			val factor = when {
+				fecFailed && loss < 1.0 && lostFps < 1.0 -> 0.95
+				lossyStreak == 1 && !severe -> 0.90
+				severe || lossyStreak >= 3 -> 0.80
+				else -> 0.85
+			}
+			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(floorKbps)
+		} else if(rttHoldIntervals > 0 && inflatedRttSamples > 0) {
+			// Fresh inflated RTT still gates fast recovery. Missing ACK is not loss.
+			if(liveRttMs == null && loss < 0.5 && lostFps < 0.5)
 				rttHoldIntervals--
 			clean = 0
 			quietClean = 0
-		} else if(loss < 0.5 && lostFps < 0.5 && receivedKbps != null && receivedKbps > 0) {
-			// Quiet video is not evidence of congestion. Recover cautiously after a longer clean
-			// period, still bounded by the launch request and never commanding the encoder.
+			lossyStreak = 0
+		} else if(loss < 0.5 && lostFps < 0.5) {
+			// Quiet / static HEVC VBR can legitimately deliver well under the request.
+			// Recover from a clean path even when received_kbps is low or ACK RTT is absent.
+			lossyStreak = 0
 			quietClean++
+			val payloadPresent = receivedKbps != null && receivedKbps > 0
 			val consoleLimited = consoleTargetKbps != null && consoleTargetKbps > 0 && consoleTargetKbps < estimateKbps * 0.85
-			clean = if(inflatedRttSamples == 0 && !consoleLimited && receivedKbps >= estimateKbps * 0.7) clean + 1 else 0
-			// Console-limited video is not capacity evidence; restore v55's bounded quiet probe.
-			// Faster conservative recovery when both the fresh RTT and console target
-            // corroborate a clean path. Missing RTT/target retains the slower fallback.
-            val quietThreshold = if(liveRttMs != null && baselineRttMs != null &&
-                liveRttMs <= max(baselineRttMs!! * 1.5, baselineRttMs!! + 5.0) &&
-                consoleTargetKbps != null && consoleTargetKbps >= estimateKbps && !consoleLimited) {
-                if(estimateKbps <= 2000 && consoleTargetKbps >= estimateKbps * 1.25) 5 else 7
-            } else 10
-			if(clean >= 5 || quietClean >= quietThreshold) {
-				val step = if(clean >= 5) max(500, estimateKbps / 10) else 500
+			clean = if(inflatedRttSamples == 0 && !consoleLimited && payloadPresent && receivedKbps!! >= estimateKbps * 0.7) clean + 1 else 0
+			val rttHealthy = liveRttMs != null && baselineRttMs != null &&
+				liveRttMs <= max(baselineRttMs!! * 1.5, baselineRttMs!! + 5.0)
+			val quietThreshold = when {
+				rttHealthy && consoleTargetKbps != null && consoleTargetKbps >= estimateKbps && !consoleLimited ->
+					if(estimateKbps <= 4000 && consoleTargetKbps >= estimateKbps * 1.25) 4 else 6
+				missingAckIntervals >= 3 -> 6
+				else -> 5
+			}
+			if(clean >= 4 || quietClean >= quietThreshold) {
+				val step = if(clean >= 4) max(500, estimateKbps / 8) else max(500, estimateKbps / 10)
 				estimateKbps = (estimateKbps + step).coerceAtMost(pathLimit)
 				clean = 0
 				quietClean = 0
 			}
-		} else { clean = 0; quietClean = 0 }
+		} else { clean = 0; quietClean = 0; lossyStreak = 0 }
 		return estimateKbps
 	}
 }

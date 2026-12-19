@@ -74,4 +74,14 @@ class LogRedactorTest
 		val once = LogRedactor.redact(text)
 		assertEquals(once, LogRedactor.redact(once))
 	}
+
+	@Test
+	fun hugeStartupDumpIsBounded()
+	{
+		val dump = "Authorization: Bearer secret-startup-token\n" + "n".repeat(250_000)
+		val result = LogRedactor.redact(dump)
+		assertTrue(result.length < dump.length)
+		assertFalse(result.contains("secret-startup-token"))
+		assertTrue(result.contains("[log excerpt truncated]"))
+	}
 }

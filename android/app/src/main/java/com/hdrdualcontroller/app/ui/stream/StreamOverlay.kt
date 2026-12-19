@@ -117,6 +117,7 @@ import com.hdrdualcontroller.app.stream.TransformMode
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
+import com.hdrdualcontroller.app.ui.tvConfirm
 
 /** Estado y acciones del panel de opciones del stream; la actividad lo posee y lo conecta con la sesión. */
 class StreamOptions(
@@ -132,6 +133,7 @@ class StreamOptions(
 	val onControlsOpacity: (Int) -> Unit,
 	val controllerRoute: String = "android",
 	val onRecoverController: (() -> Unit)? = null,
+	val controllerRecoverStatus: String? = null,
 	val gameplayVolumePercent: Int = 100,
 	val onGameplayVolume: (Int) -> Unit = {},
 	val pocketBlackoutAvailable: Boolean = false,
@@ -385,8 +387,16 @@ private fun PanelToggles(options: StreamOptions)
 		}
 		Text(stringResource(routeLabel), style = MaterialTheme.typography.bodySmall,
 			color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-		OutlinedButton(onClick = options.onRecoverController, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
+		OutlinedButton(
+			onClick = options.onRecoverController,
+			modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+				.tvConfirm(onClick = options.onRecoverController)
+				.dpadTarget()) {
 			Text(stringResource(R.string.stream_controller_recover))
+		}
+		options.controllerRecoverStatus?.let { status ->
+			Text(status, style = MaterialTheme.typography.bodySmall,
+				color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp).dpadTarget())
 		}
 	}
 }

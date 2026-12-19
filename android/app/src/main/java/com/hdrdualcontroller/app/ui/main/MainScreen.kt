@@ -105,6 +105,7 @@ import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.hdrdualcontroller.app.ui.settings.SettingsShortcutTile
 import com.hdrdualcontroller.app.ui.theme.DualPlayColors
 
@@ -145,12 +146,7 @@ fun MainScreen(
 	val context = LocalContext.current
 	val tv = rememberTelevision()
 	val homeFocus = remember { FocusRequester() }
-	LaunchedEffect(tv) {
-		if(!tv) return@LaunchedEffect
-		TvFocusRestore.consume()
-		kotlinx.coroutines.delay(50)
-		runCatching { homeFocus.requestFocus() }
-	}
+	var homeTabLaidOut by remember { mutableStateOf(false) }
 	val scope = rememberCoroutineScope()
 	val viewModel: MainViewModel = viewModel(factory = viewModelFactory { MainViewModel(getDatabase(context), Preferences(context)) })
 	// NIXANI: Fast connect: get PSN ready (CA file, token, STUN lists) while the console list is on screen.
@@ -207,36 +203,49 @@ fun MainScreen(
 	var psnError by remember { mutableStateOf<String?>(null) }
 	var psnConsoles by remember { mutableStateOf<List<PsnRemoteConsole>>(emptyList()) }
 
+	var hasRefreshToken by remember { mutableStateOf(false) }
+
 	fun refreshPsn()
 	{
-		if(psnLoading)
+		if(HomeLaunchPolicy.shouldSkipDuplicateRefresh(psnLoading))
 			return
 		psnLoading = true
 		psnError = null
 		scope.launch {
-			// NIXANI: diagnostic build: publish the log from earlier runs and run the network self test once per launch.
-			withContext(Dispatchers.IO) { PsnDiag.init(context); PsnDiag.publish(context) }
-			scope.launch(Dispatchers.IO) { PsnDiag.selfTest(context) }
-			val (signedIn, historyAccount) = withContext(Dispatchers.IO) {
-                val store = com.hdrdualcontroller.app.psn.PsnAccountStore(context)
-                (store.tokens != null) to store.accountId
-            }
-            psnHistoryAccount = historyAccount.takeIf { signedIn }
-            psnSignedIn = signedIn
-			if(signedIn)
-			{
-				val result = withContext(Dispatchers.IO) { runCatching { PsnRemote.listConsoles(context) } }
-				result.onSuccess { psnConsoles = it }
-					.onFailure {
-						if(it is PsnRemote.NotSignedInException) { psnSignedIn = false; psnHistoryAccount = null }
-						psnError = it.message ?: it.javaClass.simpleName
-					}
+			try {
+				// Crash-log publish, token reload and PSN I/O stay off the main thread.
+				withContext(Dispatchers.IO) {
+					runCatching { PsnDiag.init(context); PsnDiag.publish(context) }
+				}
+				scope.launch(Dispatchers.IO) { runCatching { PsnDiag.selfTest(context) } }
+				val snapshot = withContext(Dispatchers.IO) {
+					runCatching {
+						val store = com.hdrdualcontroller.app.psn.PsnAccountStore(context)
+						val tokens = store.tokens
+						Triple(tokens != null, store.accountId, tokens?.refreshToken?.isNotBlank() == true)
+					}.getOrElse { Triple(false, null, false) }
+				}
+				psnHistoryAccount = snapshot.second.takeIf { snapshot.first }
+				psnSignedIn = snapshot.first
+				hasRefreshToken = snapshot.third
+				if(snapshot.first)
+				{
+					val result = withContext(Dispatchers.IO) { runCatching { PsnRemote.listConsoles(context) } }
+					result.onSuccess { psnConsoles = it }
+						.onFailure {
+							if(it is PsnRemote.NotSignedInException) { psnSignedIn = false; psnHistoryAccount = null; hasRefreshToken = false }
+							psnError = HomeLaunchPolicy.refreshFailureMessage(it)
+						}
+				}
+			} catch(cancel: kotlinx.coroutines.CancellationException) {
+				throw cancel
+			} catch(error: Exception) {
+				psnError = HomeLaunchPolicy.refreshFailureMessage(error)
+			} finally {
+				psnLoading = false
 			}
-			psnLoading = false
 		}
 	}
-
-	LaunchedEffect(Unit) { refreshPsn() }
 
 	fun connectRemote(console: PsnRemoteConsole)
 	{
@@ -370,10 +379,17 @@ fun MainScreen(
         } else if (!psnLoading) {
             historyLoading = true
             try {
-                recent = withContext(Dispatchers.IO) { cachedRecent(context, historyAccount) }
-                val result = withContext(Dispatchers.IO) { loadRecent(context, historyAccount) }
+                recent = withContext(Dispatchers.IO) { runCatching { cachedRecent(context, historyAccount) }.getOrDefault(emptyList()) }
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { loadRecent(context, historyAccount) }
+                        .getOrElse { HistoryResult(recent, "PSN history unavailable (" + HomeLaunchPolicy.refreshFailureMessage(it) + ")") }
+                }
                 recent = result.games
                 historyMessage = result.message
+            } catch(cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch(error: Exception) {
+                historyMessage = "PSN history unavailable (" + HomeLaunchPolicy.refreshFailureMessage(error) + ")"
             } finally { historyLoading = false }
         }
     }
@@ -405,9 +421,13 @@ fun MainScreen(
     LaunchedEffect(activeTab, historyRefresh) {
         networkLabel = withContext(Dispatchers.IO) { HomeNetworkStatus.label(context) }
     }
-    val hasRefreshToken = remember(psnSignedIn, historyRefresh) {
-        com.hdrdualcontroller.app.psn.PsnAccountStore(context).tokens?.refreshToken?.isNotBlank() == true
-    }
+	LaunchedEffect(tv, homeTabLaidOut, activeTab) {
+		if(!HomeLaunchPolicy.canRequestTvFocus(tv, homeTabLaidOut, homeTabLaidOut) || activeTab != 0)
+			return@LaunchedEffect
+		TvFocusRestore.consume()
+		kotlinx.coroutines.delay(32)
+		runCatching { homeFocus.requestFocus() }
+	}
 
 	AppScaffold(
 		title = stringResource(R.string.first_sin_home_title),
@@ -621,7 +641,8 @@ fun MainScreen(
             onHome = { activeTab = 0 },
             onController = { activeTab = 1 },
             onPerformance = { activeTab = 2 },
-            onSettings = onOpenSettings)
+            onSettings = onOpenSettings,
+            onHomeLaidOut = { homeTabLaidOut = it })
 
 
         }
@@ -675,14 +696,13 @@ private fun HomeHeaderBar(
 )
 {
 	Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-		Icon(
-			painter = androidx.compose.ui.res.painterResource(R.drawable.ic_first_sin_flame),
+		Image(
+			painter = androidx.compose.ui.res.painterResource(R.drawable.first_sin_art),
 			contentDescription = null,
-			tint = MaterialTheme.colorScheme.primary,
-			modifier = Modifier.size(28.dp))
+			modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)))
 		Text(stringResource(R.string.first_sin_home_title), style = MaterialTheme.typography.titleLarge,
 			fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-			modifier = Modifier.padding(start = 8.dp).weight(1f))
+			modifier = Modifier.padding(start = 10.dp).weight(1f))
 		IconButton(onClick = onDiscover, modifier = Modifier.dpadTarget(CircleShape)) {
 			DrawableIcon(if(discoveryActive) R.drawable.ic_discover_on else R.drawable.ic_discover_off,
 				stringResource(R.string.action_discover))
@@ -754,13 +774,17 @@ private fun HomeBottomBar(
 	onHome: () -> Unit,
 	onController: () -> Unit,
 	onPerformance: () -> Unit,
-	onSettings: () -> Unit
+	onSettings: () -> Unit,
+	onHomeLaidOut: (Boolean) -> Unit
 )
 {
 	Column(Modifier.fillMaxWidth().background(DualPlayColors.Background)) {
 		Box(Modifier.fillMaxWidth().height(1.dp).background(DualPlayColors.Hairline))
 		Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-			HomeTab("Home", R.drawable.ic_console_simple, activeTab == 0, Modifier.focusRequester(homeFocus), onHome)
+			HomeTab("Home", R.drawable.ic_console_simple, activeTab == 0,
+				Modifier.focusRequester(homeFocus).onGloballyPositioned { coords ->
+					onHomeLaidOut(coords.isAttached && coords.size.width > 0 && coords.size.height > 0)
+				}, onHome)
 			HomeTab("Controller", R.drawable.ic_gamepad, activeTab == 1, Modifier, onController)
 			HomeTab(stringResource(R.string.first_sin_tab_performance), R.drawable.ic_resolution, activeTab == 2, Modifier, onPerformance)
 			HomeTab(stringResource(R.string.title_settings), R.drawable.ic_settings, false, Modifier, onSettings)

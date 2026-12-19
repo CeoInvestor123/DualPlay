@@ -23,9 +23,16 @@ internal fun isTvConfirmKey(keyCode: Int): Boolean =
  */
 fun Modifier.tvActivate(enabled: Boolean = true, onClick: () -> Unit): Modifier =
 	this
-		.onPreviewKeyEvent { event ->
-			if(!enabled || !isTvConfirmKey(event.key.nativeKeyCode)) return@onPreviewKeyEvent false
-			if(event.type == KeyEventType.KeyUp) onClick()
-			true
-		}
+		.tvConfirm(enabled, onClick)
 		.clickable(enabled = enabled, onClick = onClick)
+
+/**
+ * TV remote Center/OK without adding a second clickable. Use on Buttons that
+ * already handle touch, so Pocket TV Center actually runs the action.
+ */
+fun Modifier.tvConfirm(enabled: Boolean = true, onClick: () -> Unit): Modifier =
+	this.onPreviewKeyEvent { event ->
+		if(!enabled || !isTvConfirmKey(event.key.nativeKeyCode)) return@onPreviewKeyEvent false
+		if(event.type == KeyEventType.KeyUp) onClick()
+		true
+	}

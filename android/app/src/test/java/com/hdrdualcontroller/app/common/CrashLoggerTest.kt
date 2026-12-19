@@ -73,4 +73,15 @@ class CrashLoggerTest
 		assertFalse(CrashLogger.isCrashReason(ApplicationExitInfo.REASON_LOW_MEMORY))
 		assertTrue(CrashLogger.exitReasonName(ApplicationExitInfo.REASON_CRASH_NATIVE).startsWith("CRASH_NATIVE"))
 	}
+
+	@Test
+	fun previousExitTraceReadsAreBoundedAndRedacted()
+	{
+		val huge = ("ANR main tid=1\nheld by token=super-secret-token-value\n" + "x".repeat(80_000)).byteInputStream()
+		val bytes = CrashLogger.readTraceBytes(huge)
+		assertTrue(bytes.size <= CrashLogger.TRACE_READ_MAX_BYTES)
+		val excerpt = CrashLogger.excerptTrace(bytes, anr = true)
+		assertTrue(excerpt.length <= CrashLogger.TRACE_EXCERPT_CHARS + 64)
+		assertFalse(excerpt.contains("super-secret-token-value"))
+	}
 }
