@@ -32,37 +32,67 @@ class AspectRatioFrameLayout @JvmOverloads constructor(context: Context, attrs: 
 			}
 		}
 
+	/** 1.0 = full fitted size. XR Glasses Mode uses 0.90–1.00 so the picture sits in the optical sweet spot. */
+	var contentScale = 1f
+		set(value)
+		{
+			val next = value.coerceIn(0.90f, 1f)
+			if(field != next)
+			{
+				field = next
+				requestLayout()
+			}
+		}
+
+	var lastUnscaledWidth = 0
+		private set
+	var lastUnscaledHeight = 0
+		private set
+
 	override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int)
 	{
 		super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-		if(aspectRatio <= 0)
-		{
-			// Aspect ratio not set.
-			return
-		}
 		var width = measuredWidth
 		var height = measuredHeight
-		val viewAspectRatio = width.toFloat() / height
-		val aspectDeformation = aspectRatio / viewAspectRatio - 1
-		if(Math.abs(aspectDeformation) <= MAX_ASPECT_RATIO_DEFORMATION_FRACTION)
-			return
-		when(mode)
+		if(aspectRatio > 0 && height > 0)
 		{
-			TransformMode.ZOOM -> 
-				if(aspectDeformation > 0)
-					width = (height * aspectRatio).toInt()
-				else
-					height = (width / aspectRatio).toInt()
-			TransformMode.FIT ->
-				if(aspectDeformation > 0)
-					height = (width / aspectRatio).toInt()
-				else
-					width = (height * aspectRatio).toInt()
-			TransformMode.STRETCH -> {}
+			val viewAspectRatio = width.toFloat() / height
+			val aspectDeformation = aspectRatio / viewAspectRatio - 1
+			if(Math.abs(aspectDeformation) > MAX_ASPECT_RATIO_DEFORMATION_FRACTION)
+			{
+				when(mode)
+				{
+					TransformMode.ZOOM ->
+						if(aspectDeformation > 0)
+							width = (height * aspectRatio).toInt()
+						else
+							height = (width / aspectRatio).toInt()
+					TransformMode.FIT ->
+						if(aspectDeformation > 0)
+							height = (width / aspectRatio).toInt()
+						else
+							width = (height * aspectRatio).toInt()
+					TransformMode.STRETCH -> {}
+				}
+			}
 		}
-		super.onMeasure(
-			MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-			MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
-		)
+		lastUnscaledWidth = width
+		lastUnscaledHeight = height
+		if(contentScale < 0.999f)
+		{
+			width = (width * contentScale).toInt().coerceAtLeast(1)
+			height = (height * contentScale).toInt().coerceAtLeast(1)
+			super.onMeasure(
+				MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+				MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
+			)
+		}
+		else if(width != measuredWidth || height != measuredHeight)
+		{
+			super.onMeasure(
+				MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+				MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
+			)
+		}
 	}
 }

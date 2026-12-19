@@ -131,7 +131,19 @@ class StreamOptions(
 	val controllerRoute: String = "android",
 	val onRecoverController: (() -> Unit)? = null,
 	val gameplayVolumePercent: Int = 100,
-	val onGameplayVolume: (Int) -> Unit = {}
+	val onGameplayVolume: (Int) -> Unit = {},
+	val pocketBlackoutAvailable: Boolean = false,
+	val pocketBlackout: Boolean = false,
+	val onPocketBlackout: (Boolean) -> Unit = {}
+)
+
+class StreamXrInfo(
+	val enabled: Boolean,
+	val insetHorizontalDp: Int,
+	val insetVerticalDp: Int,
+	val lowGlare: Boolean,
+	val pocketVeil: Boolean,
+	val onPocketWake: () -> Unit
 )
 
 @Composable
@@ -150,6 +162,7 @@ fun StreamOverlay(
 	autoPause: StreamAutoPauseInfo? = null, // NIXANI v37: Paused screen
 	lightbar: StreamLightbarInfo? = null, // NIXANI lightbar
 	controllerStatus: DualSenseCardMonitor.State = DualSenseCardMonitor.State(),
+	xr: StreamXrInfo? = null,
 )
 {
 	Box(Modifier.fillMaxSize())
@@ -158,15 +171,19 @@ fun StreamOverlay(
 		// long-press = next corner); everything around it still reaches the on-screen controls.
 		if(status != null && status.visible && state is StreamStateConnected)
 		{
+			val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
+			val xrInsetV = (xr?.insetVerticalDp ?: 0).dp
 			val overlayMod = Modifier
 				.align(when(status.corner) { 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; 3 -> Alignment.BottomStart; else -> Alignment.TopStart })
 				.windowInsetsPadding(WindowInsets.safeDrawing)
+				.padding(horizontal = xrInsetH, vertical = xrInsetV)
 				.padding(if(status.mini || status.size == 0) 8.dp else 16.dp)
 			if(status.mini)
 				StreamMiniPanel(
 					lines = status.miniLines,
 					ratings = status.ratings,
 					onLongPress = status.onMoveCorner,
+					lowGlare = xr?.lowGlare == true,
 					modifier = overlayMod)
 			else
 				StreamStatusPanel(
@@ -176,6 +193,7 @@ fun StreamOverlay(
 					controllerStatus = controllerStatus,
 					onTap = status.onCycleSize,
 					onLongPress = status.onMoveCorner,
+					lowGlare = xr?.lowGlare == true,
 					modifier = overlayMod)
 		}
 
@@ -200,7 +218,7 @@ fun StreamOverlay(
 			ConnectingScreen(consoleName, onCancel = onQuit)
 
 		if(panelOpen)
-			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus)
+			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr)
 
 		// NIXANI v29: the button mapping opens over the stream (the stream keeps running underneath).
 		if(mapping != null && mapping.visible && state is StreamStateConnected)
@@ -234,6 +252,9 @@ fun StreamOverlay(
 			is StreamStateLoginPinRequest -> key(state) { PinDialog(state.pinIncorrect, onSubmitPin, onQuit) }
 			else -> {}
 		}
+
+		if(xr?.pocketVeil == true)
+			XrPocketVeil(onWake = xr.onPocketWake)
 	}
 }
 
@@ -269,7 +290,7 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit)
 }
 
 @Composable
-private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null, controllerStatus: DualSenseCardMonitor.State)
+private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null, controllerStatus: DualSenseCardMonitor.State, xr: StreamXrInfo? = null)
 {
 	// Toque fuera del panel = cerrar.
 	Box(
@@ -284,7 +305,9 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	LaunchedEffect(isTv) {
 		if(isTv) runCatching { doneFocus.requestFocus() }
 	}
-	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.BottomCenter)
+	val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
+	val xrInsetV = (xr?.insetVerticalDp ?: 0).dp
+	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH, vertical = xrInsetV), contentAlignment = Alignment.BottomCenter)
 	{
 		Surface(
 			modifier = Modifier
@@ -294,7 +317,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 				// El panel consume sus propios toques (no cierran).
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
-			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+			color = if(xr?.lowGlare == true) Color(0xE0000000) else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
 			contentColor = MaterialTheme.colorScheme.onSurface,
 			tonalElevation = 6.dp
 		) {
@@ -480,6 +503,10 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		valueRange = 0f..100f,
 		modifier = Modifier.dpadTarget())
 
+	if(options.pocketBlackoutAvailable) {
+		SwitchRow(stringResource(R.string.stream_xr_pocket_blackout), options.pocketBlackout, options.onPocketBlackout)
+	}
+
 	OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
 		Text(stringResource(R.string.stream_end_session))
 	}
@@ -646,7 +673,7 @@ class StreamStatusInfo(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<String, MetricHealth>, controllerStatus: DualSenseCardMonitor.State, onTap: () -> Unit, onLongPress: () -> Unit, modifier: Modifier = Modifier)
+private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<String, MetricHealth>, controllerStatus: DualSenseCardMonitor.State, onTap: () -> Unit, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
 {
 	val textSize = when(size) { 0 -> 11.sp; 2 -> 17.sp; else -> 13.sp }
 	val titleSize = when(size) { 2 -> 19.sp; else -> 14.sp }
@@ -658,8 +685,8 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
 	val heightLimit = (LocalConfiguration.current.screenHeightDp * when(size) { 0 -> 0.30f; 2 -> 0.75f; else -> 0.55f }).dp
 	Column(
 		modifier
-			.background(Color(0xB3000000), shape)
-			.border(1.dp, Color(0x55FFFFFF), shape)
+			.background(if(lowGlare) Color(0x66000000) else Color(0xB3000000), shape)
+			.border(1.dp, if(lowGlare) Color(0x33FFFFFF) else Color(0x55FFFFFF), shape)
 			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
                 onClick = onTap, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
@@ -724,13 +751,13 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
 /** Compact performance readout. It never takes D-pad or controller focus. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StreamMiniPanel(lines: List<String>, ratings: Map<String, MetricHealth>, onLongPress: () -> Unit, modifier: Modifier = Modifier)
+private fun StreamMiniPanel(lines: List<String>, ratings: Map<String, MetricHealth>, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
 {
 	val shape = RoundedCornerShape(8.dp)
 	Column(
 		modifier
-			.background(Color(0x99000000), shape)
-			.border(1.dp, Color(0x44FFFFFF), shape)
+			.background(if(lowGlare) Color(0x4D000000) else Color(0x99000000), shape)
+			.border(1.dp, if(lowGlare) Color(0x28FFFFFF) else Color(0x44FFFFFF), shape)
 			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
 				onClick = {}, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
@@ -741,6 +768,30 @@ private fun StreamMiniPanel(lines: List<String>, ratings: Map<String, MetricHeal
 			val rating = ratings[line]
 			Text(line, color = rating?.color() ?: Color.White, fontSize = 11.sp)
 		}
+	}
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun XrPocketVeil(onWake: () -> Unit)
+{
+	Box(
+		Modifier
+			.fillMaxSize()
+			.background(Color.Black)
+			.combinedClickable(
+				interactionSource = remember { MutableInteractionSource() },
+				indication = null,
+				onClick = {},
+				onDoubleClick = onWake)
+			.focusPropertiesOff(),
+		contentAlignment = Alignment.Center)
+	{
+		Text(
+			stringResource(R.string.stream_xr_pocket_wake),
+			color = Color.White.copy(alpha = 0.55f),
+			textAlign = TextAlign.Center,
+			modifier = Modifier.padding(32.dp))
 	}
 }
 

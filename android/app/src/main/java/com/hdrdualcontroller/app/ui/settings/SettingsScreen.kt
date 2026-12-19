@@ -149,6 +149,9 @@ fun SettingsScreen(
 	var dimPhone by remember { mutableStateOf(prefs.dimPhoneScreen) }
 	var statusPerf by remember { mutableStateOf(prefs.statusPerformanceEnabled) } // NIXANI v36
 	var overlayMode by remember { mutableStateOf(StreamOverlayMode.from(prefs.statusOverlayEnabled, prefs.statusOverlayMini)) }
+	var xrGlasses by remember { mutableStateOf(prefs.xrGlassesMode) }
+	var xrScale by remember { mutableStateOf(prefs.xrScreenScalePercent) }
+	var xrPocket by remember { mutableStateOf(prefs.xrPocketBlackout) }
 	var autoRotate by remember { mutableStateOf(prefs.autoScreenRotation) }
 	var gameplayVolume by remember { mutableStateOf(prefs.gameplayVolumePercent) }
 	var autoPause by remember { mutableStateOf(prefs.autoPause) } // NIXANI v37
@@ -294,6 +297,37 @@ fun SettingsScreen(
 					stringResource(R.string.preferences_home_upload_value, homeUpload, String.format(java.util.Locale.US, "%.1f", it * 0.7))
 				} ?: "Auto (learned streaming bandwidth)"
 			) { showHomeUpload = true }
+			SwitchItem(R.drawable.ic_resolution, R.string.preferences_xr_glasses_title, R.string.preferences_xr_glasses_summary, xrGlasses) {
+				xrGlasses = it
+				prefs.xrGlassesMode = it
+				if(it && prefs.xrScreenScalePercent == 100)
+				{
+					xrScale = 96
+					prefs.xrScreenScalePercent = 96
+				}
+			}
+			if(xrGlasses) {
+				Text(
+					stringResource(R.string.preferences_xr_scale_title) + " · " + stringResource(R.string.preferences_xr_scale_summary, xrScale),
+					Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+				androidx.compose.material3.Slider(
+					value = xrScale.toFloat(),
+					onValueChange = {
+						xrScale = it.toInt().coerceIn(90, 100)
+						prefs.xrScreenScalePercent = xrScale
+					},
+					valueRange = 90f..100f,
+					steps = 9,
+					modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
+			}
+			val phoneXr = !context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK) &&
+				(LocalConfiguration.current.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) != android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+			if(phoneXr) {
+				SwitchItem(R.drawable.ic_resolution, R.string.preferences_xr_pocket_title, R.string.preferences_xr_pocket_summary, xrPocket) {
+					xrPocket = it
+					prefs.xrPocketBlackout = it
+				}
+			}
 
             }
             if(category == SettingsCategory.CONTROLLER) {

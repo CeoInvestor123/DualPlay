@@ -73,6 +73,7 @@ import com.hdrdualcontroller.app.ui.stream.StreamOptions
 import com.hdrdualcontroller.app.ui.stream.StreamOverlay
 import com.hdrdualcontroller.app.ui.stream.StreamMappingInfo
 import com.hdrdualcontroller.app.ui.stream.StreamStatusInfo
+import com.hdrdualcontroller.app.ui.stream.StreamXrInfo
 import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
@@ -116,6 +117,12 @@ class StreamActivity : AppCompatActivity()
 	private var displayMode by mutableStateOf(TransformMode.FIT)
 	private var controlsOpacity by mutableIntStateOf(100)
 	private var systemBarsWereHidden = false
+	private var xrGlassesOn by mutableStateOf(false)
+	private var xrScalePercent by mutableIntStateOf(100)
+	private var xrPocketOption by mutableStateOf(false)
+	private var xrPocketVeil by mutableStateOf(false)
+	private var xrPocketWoken by mutableStateOf(false)
+	private var headsetPlugReceiver: BroadcastReceiver? = null
 
 	// NIXANI: status overlay ("Stream status" panel), remembered in preferences.
 	private var statusOverlayOn by mutableStateOf(false)
@@ -177,7 +184,10 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.endHandler = { reason -> runOnUiThread { endSession(reason) } }
 		setSessionActive(true, "stream screen opened")
 		LiveStream.retain(this)
-		binding.surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> if(!inPip) updatePipParams() }
+		binding.surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+			if(!inPip) updatePipParams()
+			applyXrSurfaceBuffer()
+		}
 		if(keepBackground() && Build.VERSION.SDK_INT >= 33 && !viewModel.preferences.notificationPermissionAsked &&
 			checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
 		{
@@ -210,8 +220,20 @@ class StreamActivity : AppCompatActivity()
 			insets
 		}
 
-		// NIXANI: Low latency mode: keep a high-refresh panel at the highest refresh rate that is a multiple of the stream fps
-		if(Preferences(this).lowLatency)
+		reloadXrPreferences()
+		applyXrPresentation("stream screen created")
+		// XR Glasses Mode prefers an exact 60/120 Hz lock. Otherwise Low latency mode keeps a high-refresh
+		// panel at the highest refresh rate that is a multiple of the stream fps.
+		val xrRefresh = if(xrGlassesOn) runCatching { LatencyDisplay.chooseXr(this, connectInfo.videoProfile.maxFPS) }.getOrNull() else null
+		if(xrRefresh != null)
+		{
+			viewModel.session.displayRefreshHint = xrRefresh.refresh
+			applyHighRefresh(xrRefresh)
+			logStatus(xrRefresh.description)
+			for(delay in listOf(5000L, 10000L, 20000L))
+				uiVisibilityHandler.postDelayed({ checkHighRefresh(xrRefresh, delay) }, delay)
+		}
+		else if(Preferences(this).lowLatency)
 		{
 			val choice = runCatching { LatencyDisplay.choose(this, connectInfo.videoProfile.maxFPS) }.getOrNull()
 			if(choice != null)
@@ -258,6 +280,7 @@ class StreamActivity : AppCompatActivity()
 			onSessionStateChanged(it)
 		})
 		applyDisplayMode(TransformMode.values().firstOrNull { it.name == streamPrefs.getString("picture", null) } ?: TransformMode.FIT)
+		applyXrPresentation("display mode applied")
 
 		statusOverlayOn = Preferences(this).statusOverlayEnabled
 		statusMini = Preferences(this).statusOverlayMini
@@ -308,7 +331,15 @@ class StreamActivity : AppCompatActivity()
 							PsnHolepunch.setAudioVolume(it)
 						},
 						controllerRoute = controllerRouteState,
-						onRecoverController = if(state is StreamStateConnected && autoPauseInfo == null) ::recoverControllerManually else null),
+						onRecoverController = if(state is StreamStateConnected && autoPauseInfo == null) ::recoverControllerManually else null,
+						pocketBlackoutAvailable = XrGlassesPolicy.pocketBlackoutAvailable(isTvDevice),
+						pocketBlackout = xrPocketOption,
+						onPocketBlackout = { enabled ->
+							xrPocketOption = enabled
+							viewModel.preferences.xrPocketBlackout = enabled
+							xrPocketWoken = false
+							applyXrPocketBlackout(if(enabled) "options toggle on" else "options toggle off")
+						}),
 					onReconnect = ::reconnect,
 					onQuit = { finish() },
 					onSubmitPin = { viewModel.session.setLoginPin(it) },
@@ -341,7 +372,14 @@ class StreamActivity : AppCompatActivity()
 						onOpen = { lightbarOpen = true; panelOpen = false },
 						onClose = { lightbarOpen = false },
 						onShown = ::onLightbarShown,
-						onHidden = ::onLightbarHidden))
+						onHidden = ::onLightbarHidden),
+					xr = StreamXrInfo(
+						enabled = xrGlassesOn,
+						insetHorizontalDp = XrGlassesPolicy.hudInsetsDp(xrGlassesOn).horizontalDp,
+						insetVerticalDp = XrGlassesPolicy.hudInsetsDp(xrGlassesOn).verticalDp,
+						lowGlare = XrGlassesPolicy.lowGlareOverlay(xrGlassesOn),
+						pocketVeil = xrPocketVeil,
+						onPocketWake = { wakeXrPocketBlackout("double-tap") }))
 			}
 		}
 
@@ -523,6 +561,7 @@ class StreamActivity : AppCompatActivity()
 			setOwnDim(false)
 			dimDecisionLog(false, "normal on-phone streaming (display " + did + ", no desktop mode)", false)
 		}
+		applyXrPocketBlackout("keep-awake updated")
 	}
 
 	private var lastDimDecision = ""
@@ -607,6 +646,7 @@ class StreamActivity : AppCompatActivity()
 		}
 		lastDisplayId = id
 		updateKeepAwake()
+		applyXrPresentation("configuration changed")
 	}
 
 	/** Ends the session for real: from End session (notification, PiP), swipe-away or a closed PiP window. */
@@ -621,6 +661,7 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.log("ending the session: " + reason)
 		runCatching { releaseAllControls("session ended: " + reason) }
 		runCatching { viewModel.session.shutdown() }
+		runCatching { restoreXrPocketBlackout("session ended") }
 		runCatching { stopKeepAwake("session ended") }
 		runCatching { StreamBackground.stop(this) }
 		serviceStarted = false
@@ -1207,7 +1248,10 @@ class StreamActivity : AppCompatActivity()
         }
         logStatus("Android Game Mode: " + gameModeLabel + " (platform-reported; Samsung Game Booster may differ)")
         viewModel.input.reloadProfile() // changes made in Settings apply at once
-		highRefreshChoice?.let { applyHighRefresh(it) } // NIXANI v33: the system may reset the refresh rate while paused
+		if(xrGlassesOn)
+			runCatching { LatencyDisplay.chooseXr(this, viewModel.session.connectInfo.videoProfile.maxFPS) }.getOrNull()?.let { applyHighRefresh(it) }
+		else
+			highRefreshChoice?.let { applyHighRefresh(it) } // NIXANI v33: the system may reset the refresh rate while paused
 		resumedNow = true
 		uiVisibilityHandler.removeCallbacks(pipDismissCheck)
 		callHold = false
@@ -1226,6 +1270,8 @@ class StreamActivity : AppCompatActivity()
 		uiVisibilityHandler.removeCallbacks(watchdogRunnable)
 		uiVisibilityHandler.postDelayed(watchdogRunnable, 500)
 		startAutoPauseSources()
+		reloadXrPreferences()
+		applyXrPresentation("stream screen resumed")
 		viewModel.session.syncAudioAfterResume("stream screen resumed")
 		runCatching {
 			val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -1329,6 +1375,7 @@ class StreamActivity : AppCompatActivity()
 			StreamBackground.log("focus: stream screen paused behind a call (" + audioModeName() + "): the stream keeps running; gameplay controller input stays neutral until this window regains focus")
 		}
 		runCatching { (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener) }
+		runCatching { restoreXrPocketBlackout("stream paused") }
 		runCatching { updatePointerCapture("paused") }
 		runCatching { viewModel.input.onHidTouchpad(null) }
 		runCatching { updateMonitor() }
@@ -1362,7 +1409,9 @@ class StreamActivity : AppCompatActivity()
 			runCatching { edgeMonitor.stop() }
 			runCatching { viewModel.input.setGameInputSuppressed(false, "stream closed") }
 			runCatching { StreamBackground.log("stream screen closed (finishing=" + isFinishing + "); stopping background service, keep-awake and dim") }
+			runCatching { restoreXrPocketBlackout("stream closed") }
 			runCatching { stopKeepAwake("stream closed") }
+			runCatching { unregisterHeadsetPlugWatch() }
 			runCatching { stopAutoPauseSources() }
 			runCatching { pipReceiver?.let { unregisterReceiver(it) } }
 			pipReceiver = null
@@ -1895,13 +1944,17 @@ class StreamActivity : AppCompatActivity()
 	private fun startAudioDeviceWatch()
 	{
 		if(audioDeviceCallback != null)
+		{
+			registerHeadsetPlugWatch()
 			return
+		}
 		val cb = object: AudioDeviceCallback() {
 			override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) { audioDevicesChanged("added " + addedDevices.size) }
 			override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) { audioDevicesChanged("removed " + removedDevices.size) }
 		}
 		audioDeviceCallback = cb
 		runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).registerAudioDeviceCallback(cb, uiVisibilityHandler) }
+		registerHeadsetPlugWatch()
 	}
 
 	private fun audioDevicesChanged(what: String)
@@ -1910,13 +1963,45 @@ class StreamActivity : AppCompatActivity()
 			return
 		StreamBackground.log("audio: audio devices changed (" + what + "): checking the audio output")
 		viewModel.session.checkAudioOutput("audio devices changed")
-		uiVisibilityHandler.postDelayed({ viewModel.session.checkAudioOutput("audio devices changed, 2 s later") }, 2000)
+		viewModel.session.syncAudioAfterResume("audio devices changed")
+		uiVisibilityHandler.postDelayed({
+			viewModel.session.checkAudioOutput("audio devices changed, 2 s later")
+			viewModel.session.syncAudioAfterResume("audio devices changed, 2 s later")
+		}, 2000)
+	}
+
+	private fun registerHeadsetPlugWatch()
+	{
+		if(headsetPlugReceiver != null)
+			return
+		val receiver = object: BroadcastReceiver() {
+			override fun onReceive(context: Context?, intent: Intent?)
+			{
+				if(intent?.action == Intent.ACTION_HEADSET_PLUG)
+					audioDevicesChanged("headset plug " + intent.getIntExtra("state", -1))
+			}
+		}
+		headsetPlugReceiver = receiver
+		runCatching {
+			val filter = IntentFilter(Intent.ACTION_HEADSET_PLUG)
+			if(Build.VERSION.SDK_INT >= 33)
+				registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+			else
+				registerReceiver(receiver, filter)
+		}
+	}
+
+	private fun unregisterHeadsetPlugWatch()
+	{
+		headsetPlugReceiver?.let { runCatching { unregisterReceiver(it) } }
+		headsetPlugReceiver = null
 	}
 
 	private fun stopAutoPauseSources()
 	{
 		audioDeviceCallback?.let { cb -> runCatching { (getSystemService(Context.AUDIO_SERVICE) as AudioManager).unregisterAudioDeviceCallback(cb) } }
 		audioDeviceCallback = null
+		unregisterHeadsetPlugWatch()
 		stopCallDetection()
 		callMode = ""
 		if(inputListenerOn)
@@ -2020,8 +2105,18 @@ class StreamActivity : AppCompatActivity()
 	}.getOrDefault("displays unknown")
 
 	private val displayListener = object: DisplayManager.DisplayListener {
-		override fun onDisplayAdded(displayId: Int) { StreamBackground.log("focus: display " + displayId + " added (" + displaysSummary() + ")"); runCatching { updateKeepAwake() } }
-		override fun onDisplayRemoved(displayId: Int) { StreamBackground.log("focus: display " + displayId + " removed (" + displaysSummary() + ")"); runCatching { updateKeepAwake() } }
+		override fun onDisplayAdded(displayId: Int) {
+			StreamBackground.log("focus: display " + displayId + " added (" + displaysSummary() + ")")
+			runCatching { updateKeepAwake() }
+			runCatching { applyXrPresentation("display added") }
+			runCatching { audioDevicesChanged("display added") }
+		}
+		override fun onDisplayRemoved(displayId: Int) {
+			StreamBackground.log("focus: display " + displayId + " removed (" + displaysSummary() + ")")
+			runCatching { updateKeepAwake() }
+			runCatching { applyXrPresentation("display removed") }
+			runCatching { audioDevicesChanged("display removed") }
+		}
 		override fun onDisplayChanged(displayId: Int)
 		{
 			val st = runCatching { (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(displayId)?.state }.getOrNull()
@@ -2105,13 +2200,113 @@ class StreamActivity : AppCompatActivity()
 		insetsController.hide(WindowInsetsCompat.Type.systemBars())
 	}
 
+	private fun reloadXrPreferences()
+	{
+		if(!::viewModel.isInitialized)
+			return
+		xrGlassesOn = viewModel.preferences.xrGlassesMode
+		xrScalePercent = XrGlassesPolicy.effectiveScalePercent(xrGlassesOn, viewModel.preferences.xrScreenScalePercent)
+		xrPocketOption = viewModel.preferences.xrPocketBlackout
+	}
+
+	private fun hasExternalDisplay(): Boolean = runCatching {
+		val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+		dm.displays.any { it.displayId != Display.DEFAULT_DISPLAY && it.state != Display.STATE_OFF }
+	}.getOrDefault(false)
+
+	private fun applyXrPresentation(why: String)
+	{
+		if(!::viewModel.isInitialized || !::binding.isInitialized)
+			return
+		reloadXrPreferences()
+		val scale = XrGlassesPolicy.scaleFraction(xrGlassesOn, viewModel.preferences.xrScreenScalePercent)
+		binding.aspectRatioLayout.contentScale = scale
+		if(XrGlassesPolicy.useTrueBlackBackground(xrGlassesOn))
+		{
+			binding.mainStreamLayout.setBackgroundColor(XrGlassesPolicy.TRUE_BLACK)
+			window.decorView.setBackgroundColor(XrGlassesPolicy.TRUE_BLACK)
+		}
+		applyDisplayMode(displayMode)
+		binding.aspectRatioLayout.post { applyXrSurfaceBuffer() }
+		applyXrPocketBlackout(why)
+		StreamBackground.log("XR glasses: " + (if(xrGlassesOn) "on" else "off") + ", scale " + xrScalePercent + "%, " + why)
+	}
+
+	private fun applyXrSurfaceBuffer()
+	{
+		if(!::binding.isInitialized)
+			return
+		val layout = binding.aspectRatioLayout
+		val holder = binding.surfaceView.holder
+		runCatching {
+			if(xrGlassesOn && layout.contentScale < 0.999f && layout.lastUnscaledWidth > 0 && layout.lastUnscaledHeight > 0)
+				holder.setFixedSize(layout.lastUnscaledWidth, layout.lastUnscaledHeight)
+			else
+				holder.setSizeFromLayout()
+		}
+	}
+
+	private fun pocketBlackoutWanted(): Boolean =
+		XrGlassesPolicy.pocketBlackoutActive(xrPocketOption, isTvDevice, xrGlassesOn, displayId() != Display.DEFAULT_DISPLAY || hasExternalDisplay())
+
+	private fun applyXrPocketBlackout(why: String)
+	{
+		if(!::viewModel.isInitialized || !::binding.isInitialized)
+			return
+		val wanted = pocketBlackoutWanted() && sessionActive && !isFinishing && !xrPocketWoken
+		val dimWindow = XrGlassesPolicy.dimHandheldWindow(wanted, displayId() != Display.DEFAULT_DISPLAY)
+		xrPocketVeil = dimWindow
+		if(dimWindow)
+		{
+			window.attributes = window.attributes.also { it.screenBrightness = XrGlassesPolicy.POCKET_BLACKOUT_BRIGHTNESS }
+			StreamBackground.log("XR pocket blackout: phone window dimmed (" + why + ")")
+		}
+		else if(wanted && displayId() != Display.DEFAULT_DISPLAY)
+		{
+			StreamDim.acquireWakeLock(this)
+			StreamBackground.log("XR pocket blackout: stream is on an external display; built-in panel stays dimmed by the wake lock (" + why + ")")
+		}
+		else if(!ownDimmed)
+		{
+			window.attributes = window.attributes.also { it.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+		}
+	}
+
+	private fun wakeXrPocketBlackout(why: String)
+	{
+		xrPocketWoken = true
+		restoreXrPocketBlackout(why)
+	}
+
+	private fun restoreXrPocketBlackout(why: String)
+	{
+		if(!XrGlassesPolicy.restorePocketBlackout(
+				exiting = why.contains("closed") || why.contains("ended") || why.contains("destroy"),
+				pausing = why.contains("paused"),
+				doubleTap = why.contains("double-tap")))
+		{
+			if(!pocketBlackoutWanted())
+			{
+				xrPocketVeil = false
+				if(!ownDimmed && ::binding.isInitialized)
+					window.attributes = window.attributes.also { it.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+			}
+			return
+		}
+		xrPocketVeil = false
+		if(::binding.isInitialized)
+			window.attributes = window.attributes.also { it.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+		StreamBackground.log("XR pocket blackout: brightness restored (" + why + ")")
+	}
+
 	private fun applyDisplayMode(mode: TransformMode)
 	{
 		displayMode = mode
         streamPrefs.edit().putString("picture", mode.name).apply()
 		val videoProfile = viewModel.session.connectInfo.videoProfile
 		binding.aspectRatioLayout.aspectRatio = videoProfile.width.toFloat() / videoProfile.height.toFloat()
-		binding.aspectRatioLayout.mode = mode
+		val native = XrGlassesPolicy.preferNative16x9(isTvDevice, xrGlassesOn, displayId() != Display.DEFAULT_DISPLAY || hasExternalDisplay())
+		binding.aspectRatioLayout.mode = if(native) TransformMode.FIT else mode
 	}
 
 	/** La opacidad se aplica a las vistas de los controles táctiles (View), sin tocar su lógica de toques. */
