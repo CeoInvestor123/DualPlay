@@ -38,4 +38,11 @@ internal object RecentHistoryPolicy {
         if(gameCount > 0 && !signedIn) return null
         return remoteMessage
     }
+
+    /** History failed because the PSN session is gone; TV users need a direct re-sign-in action. */
+    fun signInExpired(message: String?): Boolean {
+        if(message.isNullOrBlank()) return false
+        val text = message.lowercase()
+        return text.contains("psn sign-in expired") || text.contains("auth expired")
+    }
 }

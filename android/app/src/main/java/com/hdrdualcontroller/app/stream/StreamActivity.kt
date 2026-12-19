@@ -274,7 +274,11 @@ class StreamActivity : AppCompatActivity()
 					consoleName = consoleName,
 					state = state,
 					panelOpen = panelOpen,
-					onPanelOpenChange = { panelOpen = it; updatePointerCapture(if(it) "options panel opened" else "options panel closed") },
+					onPanelOpenChange = {
+						panelOpen = it
+						updatePointerCapture(if(it) "options panel opened" else "options panel closed")
+						if(it) focusOptionsPanelForTv("options panel opened")
+					},
 					options = StreamOptions(
 						onScreenControls = onScreenControls,
 						touchpadOnly = touchpadOnly,
@@ -2133,23 +2137,51 @@ class StreamActivity : AppCompatActivity()
 			return super.dispatchKeyEvent(event)
 		if(isTvRemoteNavigation(event))
 		{
-			// Menu still opens local options. Back closes an overlay, then asks for a second press
-			// before leaving the stream. PIN and pause dialogs keep their own handling.
+			// Menu still opens local options. Center/OK opens Options only while the
+			// panel is closed, then passes through so Compose can click Mini/Status.
+			// Back closes an overlay, then asks for a second press before leaving.
+			// PIN and pause dialogs keep their own handling. Gamepads never enter here.
 			val gameplay = viewModel.session.state.value === StreamStateConnected && autoPauseInfo == null
-			if(gameplay && event.keyCode == KeyEvent.KEYCODE_BACK)
+			val actionDown = event.action == KeyEvent.ACTION_DOWN
+			when(StreamTvRemotePolicy.onBack(true, gameplay, event.keyCode, actionDown, event.repeatCount))
 			{
-				if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+				StreamTvRemotePolicy.Decision.HANDLE_BACK ->
+				{
 					handleStreamBack()
-				return true
+					return true
+				}
+				StreamTvRemotePolicy.Decision.CONSUME -> return true
+				else -> Unit
 			}
-			if(gameplay && !mappingOpen && !lightbarOpen && event.keyCode == KeyEvent.KEYCODE_MENU)
+			when(StreamTvRemotePolicy.onMenu(true, gameplay, mappingOpen, lightbarOpen, event.keyCode, actionDown, event.repeatCount))
 			{
-				if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+				StreamTvRemotePolicy.Decision.TOGGLE_OPTIONS ->
 				{
 					panelOpen = !panelOpen
 					updatePointerCapture(if(panelOpen) "TV remote opened options" else "TV remote closed options")
+					if(panelOpen) focusOptionsPanelForTv("TV remote opened options")
+					return true
 				}
-				return true
+				StreamTvRemotePolicy.Decision.CONSUME -> return true
+				else -> Unit
+			}
+			when(StreamTvRemotePolicy.onConfirmKey(
+				true, gameplay, panelOpen, mappingOpen, lightbarOpen,
+				event.keyCode, actionDown, event.repeatCount, tvConfirmOpeningHeld))
+			{
+				StreamTvRemotePolicy.Decision.OPEN_OPTIONS ->
+				{
+					tvConfirmOpeningHeld = true
+					openOptionsFromTvRemote()
+					return true
+				}
+				StreamTvRemotePolicy.Decision.CONSUME ->
+				{
+					if(event.action == KeyEvent.ACTION_UP)
+						tvConfirmOpeningHeld = false
+					return true
+				}
+				else -> Unit
 			}
 			return super.dispatchKeyEvent(event)
 		}
@@ -2177,6 +2209,29 @@ class StreamActivity : AppCompatActivity()
 		(!isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyUp(keyCode, event)
 
 	private var lastControllerBackAt = 0L
+	/** True from the Center/OK DOWN that opened Options until the matching UP, so that UP cannot click Done. */
+	private var tvConfirmOpeningHeld = false
+
+	private fun focusOptionsPanelForTv(reason: String)
+	{
+		if(!isTvDevice || !::binding.isInitialized)
+			return
+		binding.composeOverlay.isFocusable = true
+		binding.composeOverlay.isFocusableInTouchMode = true
+		binding.composeOverlay.post {
+			if(!panelOpen || isFinishing || isDestroyed)
+				return@post
+			binding.composeOverlay.requestFocus()
+			viewModel.input.edgeLog("TV remote: options panel focused ($reason)")
+		}
+	}
+
+	private fun openOptionsFromTvRemote()
+	{
+		panelOpen = true
+		updatePointerCapture("TV remote opened options")
+		focusOptionsPanelForTv("TV remote opened options")
+	}
 
 	private fun handleStreamBack()
 	{

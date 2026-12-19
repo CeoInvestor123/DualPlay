@@ -59,6 +59,7 @@ import com.hdrdualcontroller.app.psn.PsnAccountStore
 import com.hdrdualcontroller.app.psn.PsnAuth
 import com.hdrdualcontroller.app.psn.PsnDiag
 import com.hdrdualcontroller.app.psn.PsnHttpException
+import com.hdrdualcontroller.app.psn.PsnLoginPaste
 import com.hdrdualcontroller.app.psn.PsnLoginRedirectPolicy
 import com.hdrdualcontroller.app.ui.AppScaffold
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +75,8 @@ private sealed interface LoginState
 	data class Failed(val message: String): LoginState
 	/** Plan B: abrir el navegador y pegar la URL de redirect (si Sony rechaza el WebView). */
 	data object PasteUrl: LoginState
+	/** Phone / QR paste login for Android TV when the embedded WebView is blocked. */
+	data object PhoneQr: LoginState
 }
 
 @Composable
@@ -93,6 +96,7 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
 	var attempt by remember { mutableStateOf(0) }
 	var pasted by remember { mutableStateOf("") }
 	var pasteError by remember { mutableStateOf(false) }
+	var phoneLoginUrl by remember { mutableStateOf("") }
     var browserError by remember { mutableStateOf(false) }
     val primaryFocus = remember { FocusRequester() }
     LaunchedEffect(state, isTv) {
@@ -132,9 +136,17 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
         }
     }
 
+    fun openPhoneQr() {
+        pasted = ""
+        pasteError = false
+        browserError = false
+        phoneLoginUrl = PsnAuth.loginUrl
+        state = LoginState.PhoneQr
+    }
+
 	fun exchange(code: String)
 	{
-		if (state != LoginState.WebLogin && state != LoginState.PasteUrl) return
+		if (state != LoginState.WebLogin && state != LoginState.PasteUrl && state != LoginState.PhoneQr) return
         state = LoginState.GettingAccount
         pasted = ""
         pasteError = false
@@ -153,6 +165,11 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
 		}
 	}
 
+    fun completePaste(raw: String) {
+        val code = PsnLoginPaste.codeFrom(raw)
+        if(code == null) pasteError = true else exchange(code)
+    }
+
 	AppScaffold(title = stringResource(R.string.psn_login_title), onBack = onBack) { padding ->
 		Box(Modifier.padding(padding).fillMaxSize())
 		{
@@ -162,18 +179,20 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
                 {
                     Column(Modifier.fillMaxSize()) {
                         // TV controls remain reachable without scrolling the Sony web page.
-                        if (isTv) Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(stringResource(R.string.psn_login_embedded), Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleMedium)
-                            OutlinedButton(onClick = { retryWebLogin() }, modifier = Modifier.dpadTarget()) {
-                                Text(stringResource(R.string.psn_login_retry))
-                            }
-                            OutlinedButton(onClick = { state = LoginState.PasteUrl }, modifier = Modifier.focusRequester(primaryFocus).dpadTarget()) {
-                                Text(stringResource(R.string.psn_login_use_browser))
+                        if (isTv) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.psn_login_embedded), style = MaterialTheme.typography.titleMedium)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(onClick = { retryWebLogin() }, modifier = Modifier.dpadTarget()) {
+                                    Text(stringResource(R.string.psn_login_retry))
+                                }
+                                OutlinedButton(onClick = { state = LoginState.PasteUrl }, modifier = Modifier.focusRequester(primaryFocus).dpadTarget()) {
+                                    Text(stringResource(R.string.psn_login_use_browser))
+                                }
+                                OutlinedButton(onClick = { openPhoneQr() }, modifier = Modifier.dpadTarget()) {
+                                    Text(stringResource(R.string.psn_login_phone_qr))
+                                }
                             }
                         }
                         // Compose key changes the instance; it does not just update a stale WebView.
@@ -195,11 +214,14 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
                         }
                         if (!isTv) Row(Modifier.fillMaxWidth().padding(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { retryWebLogin() }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { retryWebLogin() }, modifier = Modifier.weight(1f).dpadTarget()) {
                                 Text(stringResource(R.string.psn_login_retry))
                             }
-                            OutlinedButton(onClick = { state = LoginState.PasteUrl }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { state = LoginState.PasteUrl }, modifier = Modifier.weight(1f).dpadTarget()) {
                                 Text(stringResource(R.string.psn_login_use_browser))
+                            }
+                            OutlinedButton(onClick = { openPhoneQr() }, modifier = Modifier.weight(1f).dpadTarget()) {
+                                Text(stringResource(R.string.psn_login_phone_qr))
                             }
                         }
                     }
@@ -222,6 +244,9 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
                         OutlinedButton(onClick = { state = LoginState.PasteUrl }, modifier = Modifier.dpadTarget()) {
                             Text(stringResource(R.string.psn_login_use_browser))
                         }
+                        OutlinedButton(onClick = { openPhoneQr() }, modifier = Modifier.dpadTarget()) {
+                            Text(stringResource(R.string.psn_login_phone_qr))
+                        }
                     }
 
 				LoginState.GettingAccount ->
@@ -242,6 +267,7 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
 							color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
 						Button(onClick = { retryWebLogin() }, modifier = Modifier.focusRequester(primaryFocus).dpadTarget()) { Text(stringResource(R.string.psn_login_retry)) }
 						OutlinedButton(onClick = { state = LoginState.PasteUrl }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.psn_login_use_browser)) }
+						OutlinedButton(onClick = { openPhoneQr() }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.psn_login_phone_qr)) }
 					}
 
 				LoginState.PasteUrl ->
@@ -265,10 +291,7 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
 							supportingText = { if(pasteError) Text(stringResource(R.string.psn_login_paste_invalid)) },
 							modifier = Modifier.fillMaxWidth())
 						Button(
-							onClick = {
-								val code = if(PsnLoginRedirectPolicy.accepts(pasted.trim(), PsnAuth.REDIRECT_PAGE)) PsnAuth.extractCode(pasted.trim()) else null
-								if(code == null) pasteError = true else exchange(code)
-							},
+							onClick = { completePaste(pasted) },
 							modifier = Modifier.fillMaxWidth().dpadTarget()
 						) { Text(stringResource(R.string.psn_login_paste_submit)) }
 						OutlinedButton(
@@ -276,6 +299,16 @@ fun PsnLoginScreen(onBack: () -> Unit, onLoggedIn: () -> Unit)
 							modifier = Modifier.fillMaxWidth().dpadTarget()
 						) { Text(stringResource(R.string.psn_login_retry)) }
 					}
+
+				LoginState.PhoneQr ->
+					PsnPhoneQrPanel(
+						loginUrl = phoneLoginUrl,
+						pasted = pasted,
+						pasteError = pasteError,
+						primaryFocus = primaryFocus,
+						onPasteChange = { pasted = it; pasteError = false },
+						onComplete = { completePaste(it) },
+						onCancel = { retryWebLogin() })
 			}
 		}
 	}

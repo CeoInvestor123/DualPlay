@@ -10,4 +10,14 @@
     <string name="psn_login_web_renderer">The embedded browser stopped. Please try again.</string>
     <string name="psn_login_browser_unavailable">No compatible browser could be opened. Return to built-in sign-in.</string>
     <string name="psn_login_redirect_private">The redirect URL contains a private one-time sign-in code. Only paste it into this First Sin screen.</string>
+    <string name="psn_login_phone_qr">Sign in from phone (QR)</string>
+    <string name="psn_login_phone_title">Sign in from your phone</string>
+    <string name="psn_login_phone_help">Scan the first QR with your phone, sign in to PlayStation, then paste the redirect URL on this TV or send it from the second QR page. The QR codes are generated on this device.</string>
+    <string name="psn_login_phone_step1">Step 1: PlayStation sign-in</string>
+    <string name="psn_login_phone_step1_hint">Scan this code to open the PlayStation sign-in page for this attempt.</string>
+    <string name="psn_login_phone_step2">Step 2: Paste from phone</string>
+    <string name="psn_login_phone_step2_hint">On the same Wi-Fi, scan this code, paste the Sony redirect URL, and tap Send to TV.</string>
+    <string name="psn_login_phone_no_lan">No local Wi-Fi address is available, so the phone paste page is hidden. Paste the redirect URL or code below.</string>
+    <string name="psn_login_phone_paste_hint">Sony redirect URL or sign-in code</string>
+    <string name="psn_login_phone_complete">Complete sign-in</string>
 </resources>

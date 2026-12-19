@@ -114,6 +114,7 @@ import com.hdrdualcontroller.app.stream.StreamErrorKind
 import com.hdrdualcontroller.app.stream.StreamToolOrder
 import com.hdrdualcontroller.app.stream.TransformMode
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.rememberTelevision
 
 /** Estado y acciones del panel de opciones del stream; la actividad lo posee y lo conecta con la sesión. */
 class StreamOptions(
@@ -277,11 +278,11 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 			.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
 	val configuration = LocalConfiguration.current
 	val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-	val isTv = (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+	val isTv = rememberTelevision()
 	val doneFocus = remember { FocusRequester() }
 	var controllerDetails by remember { mutableStateOf(false) }
 	LaunchedEffect(isTv) {
-		if(isTv) doneFocus.requestFocus()
+		if(isTv) runCatching { doneFocus.requestFocus() }
 	}
 	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.BottomCenter)
 	{

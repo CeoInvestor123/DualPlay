@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="preferences_overlay_mode_title">Superposición de rendimiento</string>
+    <string name="preferences_overlay_mode_summary">Elige la lectura dentro del stream para la siguiente sesión. Mini muestra FPS, tasa de bits, RTT, pérdida, batería del mando y red. Completa es la superposición de Estado detallada. La misma opción se mantiene sincronizada con Mini y Estado en la barra de opciones del stream.</string>
+    <string name="preferences_overlay_mode_off">Desactivada</string>
+    <string name="preferences_overlay_mode_mini">Mini</string>
+    <string name="preferences_overlay_mode_full">Completa</string>
     <string name="preferences_status_perf_title">Mostrar estadísticas de rendimiento en la superposición de estado</string>
     <string name="preferences_status_perf_summary">Añade estadísticas del stream en directo a la superposición ESTADO dentro del stream, actualizadas cada segundo: resolución y fps (solicitados y reales), tasa de bits (medida y solicitada), RTT, pérdida de paquetes con recuperaciones FEC, tiempo de decodificación, frecuencia de la pantalla y búfer de audio. El tamaño pequeño muestra una línea compacta; mediano y grande añaden detalle.</string>
     <string name="stream_perf_auto">Auto</string>
