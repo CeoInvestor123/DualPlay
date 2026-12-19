@@ -725,6 +725,16 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetSurface)(JNIEnv *env, jobject obj, jlon
 	android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
 }
 
+JNIEXPORT jboolean JNICALL JNI_FCN(sessionHasVideoDecoder)(JNIEnv *env, jobject obj, jlong ptr)
+{
+	(void)env;
+	(void)obj;
+	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+	if(!session)
+		return JNI_FALSE;
+	return android_chiaki_video_decoder_has_codec(&session->video_decoder) ? JNI_TRUE : JNI_FALSE;
+}
+
 /** NIXANI v34: asks the console for a keyframe, so the picture recovers after the video decoder was restarted (app came back from the background). */
 JNIEXPORT void JNICALL JNI_FCN(sessionRequestIdr)(JNIEnv *env, jobject obj, jlong ptr)
 {

@@ -118,6 +118,7 @@ private class ChiakiNative
 		@JvmStatic external fun sessionStop(ptr: Long): Int
 		@JvmStatic external fun sessionJoin(ptr: Long): Int
 		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?)
+		@JvmStatic external fun sessionHasVideoDecoder(ptr: Long): Boolean
 		@JvmStatic external fun sessionRequestIdr(ptr: Long) // NIXANI v34
 		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
@@ -544,6 +545,9 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, h
 	{
 		handle.use(Unit) { ChiakiNative.sessionSetSurface(it, surface) }
 	}
+
+	fun hasVideoDecoder(): Boolean =
+		handle.use(false) { ChiakiNative.sessionHasVideoDecoder(it) }
 
 	/** NIXANI v34: asks the console for a keyframe (after the decoder restarted). */
 	/** NIXANI v38: reopens the audio output if a call or route change killed it. */

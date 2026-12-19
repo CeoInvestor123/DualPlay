@@ -220,6 +220,16 @@ void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder
 	chiaki_mutex_unlock(&decoder->lifecycle_mutex);
 }
 
+bool android_chiaki_video_decoder_has_codec(AndroidChiakiVideoDecoder *decoder)
+{
+	if(!decoder)
+		return false;
+	chiaki_mutex_lock(&decoder->codec_mutex);
+	bool present = decoder->codec != NULL;
+	chiaki_mutex_unlock(&decoder->codec_mutex);
+	return present;
+}
+
 static void set_surface_locked(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, jobject surface)
 {
 	chiaki_mutex_lock(&decoder->codec_mutex);
@@ -426,9 +436,11 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 	{
 		// NIXANI v34: the decoder is stopped while the app is in the background (no surface); the session keeps running, so this
 		// happens for every frame. Log the first one and then one per 600 frames (about 10 s).
+		// Return false so the receiver treats the frame as undecoded, waits for an IDR, and does not pretend the picture continued.
 		static unsigned int no_decoder_count = 0;
 		if(no_decoder_count++ % 600 == 0)
 			CHIAKI_LOGW(decoder->log, "Received video data, but there is no video decoder (no surface: app in the background); %u frames skipped so far", no_decoder_count - 1);
+		r = false;
 		goto beach;
 	}
 
