@@ -113,7 +113,7 @@ class StreamBackgroundService: Service()
 		val manager = getSystemService(NotificationManager::class.java)
 		manager.createNotificationChannel(NotificationChannel(StreamBackground.CHANNEL_ID, getString(R.string.bg_notification_channel), NotificationManager.IMPORTANCE_LOW))
 		val open = PendingIntent.getActivity(this, 0,
-			Intent(this, StreamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+			Intent(this, StreamActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
 			PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 		val end = PendingIntent.getService(this, 1,
 			Intent(this, StreamBackgroundService::class.java).setAction(StreamBackground.ACTION_END),

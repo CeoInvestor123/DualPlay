@@ -657,15 +657,24 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	 * Puts the existing session's decoder back on [surface] and asks for a keyframe.
 	 * The Remote Play connection is not restarted. Returns false while the surface is not ready.
 	 */
+	fun decoderAttached(): Boolean = decoderSurface != null && session?.hasVideoDecoder() == true
+
+	fun pictureLost(): Boolean
+	{
+		if(session == null) return false
+		return surfaceLost || decoderSurface == null || session?.hasVideoDecoder() != true
+	}
+
 	fun recoverPicture(surface: Surface?, width: Int, height: Int, reason: String): Boolean
 	{
 		val stateNow = _state.value
 		val sessionLive = session != null && stateNow !is StreamStateQuit && stateNow !is StreamStateCreateError &&
 			stateNow !is StreamStatePsnError && stateNow !== StreamStateIdle
 		val valid = surface?.takeIf { it.isValid }
+		val nativeAttached = decoderAttached()
 		when(com.hdrdualcontroller.app.stream.StreamResumePolicy.picture(
-			sessionLive, valid != null, width, height, surfaceLost, decoderSurface != null,
-			pictureRecoveryArmed, valid != null && this.surface === valid))
+			sessionLive, valid != null, width, height, surfaceLost || !nativeAttached, nativeAttached,
+			pictureRecoveryArmed, valid != null && this.surface === valid && nativeAttached))
 		{
 			com.hdrdualcontroller.app.stream.StreamResumePolicy.Picture.WAIT ->
 			{
@@ -681,7 +690,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				pictureRecoveryArmed = false
 				requestKeyframes(reason)
 				backgroundLog("picture recovery keyframe only (" + reason + ")")
-				return true
+				return nativeAttached
 			}
 			com.hdrdualcontroller.app.stream.StreamResumePolicy.Picture.REATTACH ->
 			{
@@ -693,7 +702,10 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				backgroundLog("picture recovery reattaching decoder (" + reason + ")")
 				val target = valid ?: return false
 				applyOutputSurface(target, width, height, surfaceAttachment)
-				return true
+				val attached = decoderAttached()
+				if(!attached)
+					backgroundLog("picture recovery did not attach the decoder (" + reason + ")")
+				return attached
 			}
 		}
 	}
@@ -721,7 +733,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		// During PIN entry, ignore repeated callbacks for the same live surface.
 		if(state.value is StreamStateLoginPinRequest && !surfaceLost && this.surface === surface && surface.isValid)
 			return
-		val sameSurface = this.surface === surface && !surfaceLost
+		val sameSurface = this.surface === surface && !surfaceLost && decoderSurface != null &&
+			session?.hasVideoDecoder() == true
 		if(!surface.isValid) {
 			backgroundLog("surface change ignored: output surface is invalid")
 			return
@@ -763,28 +776,42 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		}
 	}
 
+	private fun applyRecoveredSurface(holder: SurfaceHolder, width: Int, height: Int, attachment: Int)
+	{
+		if(pictureRecoveryArmed && holder.surface?.isValid == true)
+		{
+			// Home destroyed or froze the output. Rebuild even if Android reused the Surface object.
+			pictureRecoveryArmed = false
+			surfaceLost = true
+			if(this.surface === holder.surface) this.surface = null
+			if(decoderSurface != null || session?.hasVideoDecoder() == true)
+			{
+				session?.setSurface(null)
+				decoderSurface = null
+			}
+		}
+		applyOutputSurface(holder.surface, width, height, attachment)
+	}
+
 	fun attachToSurfaceView(surfaceView: SurfaceView)
 	{
 		val attachment = ++surfaceAttachment
 		surfaceView.holder.addCallback(object: SurfaceHolder.Callback {
-			override fun surfaceCreated(holder: SurfaceHolder) { }
+			override fun surfaceCreated(holder: SurfaceHolder)
+			{
+				if(attachment != surfaceAttachment) return
+				val surface = holder.surface ?: return
+				if(!surface.isValid) return
+				val width = surfaceWidth.takeIf { it > 0 } ?: 0
+				val height = surfaceHeight.takeIf { it > 0 } ?: 0
+				if(width <= 0 || height <= 0) return
+				applyRecoveredSurface(holder, width, height, attachment)
+			}
 
 			override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int)
 			{
 				if(attachment != surfaceAttachment) return
-				if(pictureRecoveryArmed && holder.surface?.isValid == true)
-				{
-					// Home destroyed or froze the output. Rebuild even if Android reused the Surface object.
-					pictureRecoveryArmed = false
-					surfaceLost = true
-					if(this@StreamSession.surface === holder.surface) this@StreamSession.surface = null
-					if(decoderSurface != null)
-					{
-						session?.setSurface(null)
-						decoderSurface = null
-					}
-				}
-				applyOutputSurface(holder.surface, width, height, attachment)
+				applyRecoveredSurface(holder, width, height, attachment)
 			}
 
 			override fun surfaceDestroyed(holder: SurfaceHolder)

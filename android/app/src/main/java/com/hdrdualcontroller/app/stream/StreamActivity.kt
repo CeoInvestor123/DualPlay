@@ -144,8 +144,10 @@ class StreamActivity : AppCompatActivity()
 		val connectInfo = IntentCompat.getParcelableExtra(intent, EXTRA_CONNECT_INFO, ConnectInfo::class.java)
 		if(connectInfo == null)
 		{
-			// A reorder with no connect info and no existing screen must not loop back to the launcher.
-			LiveStream.release()
+			// A resume Intent without ConnectInfo must not drop a live session that still belongs
+			// to the existing StreamActivity (singleTask + NEW_TASK can spawn an empty instance).
+			if(StreamResumePolicy.releaseRetainedSessionOnEmptyLaunch(LiveStream.shouldReturnToStream()))
+				LiveStream.release()
 			finish()
 			return
 		}
@@ -167,7 +169,7 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.logSink = { viewModel.session.backgroundLog(it) }
 		StreamBackground.endHandler = { reason -> runOnUiThread { endSession(reason) } }
 		setSessionActive(true, "stream screen opened")
-		LiveStream.retain()
+		LiveStream.retain(this)
 		binding.surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> if(!inPip) updatePipParams() }
 		if(keepBackground() && Build.VERSION.SDK_INT >= 33 && !viewModel.preferences.notificationPermissionAsked &&
 			checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -416,7 +418,7 @@ class StreamActivity : AppCompatActivity()
 		{
 			StreamStateConnecting, StreamStateConnected ->
 			{
-				LiveStream.retain()
+				LiveStream.retain(this)
 				setSessionActive(true, "session " + (if(state === StreamStateConnected) "connected" else "connecting"))
 				if(state === StreamStateConnected) {
 					updateMonitor()
@@ -888,7 +890,7 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.log("stopped (finishing=" + isFinishing + ", PiP=" + isInPictureInPictureMode + ", screen " + (if(isInteractive()) "on" else "off") + "); the stream " + (if(isFinishing) "ends" else "keeps running"))
 		// A real stop (Home on a TV that has no PiP window) drops the decoder surface. Remember that
 		// so resume can reattach it. PiP itself keeps the same surface.
-		if(!isFinishing && !isInPictureInPictureMode && !inPip && !pipEntryPending)
+		if(StreamResumePolicy.markPictureStaleOnStop(isFinishing, isInPictureInPictureMode || inPip))
 		{
 			pictureStale = true
 			viewModel.session.armPictureRecovery()
@@ -1229,41 +1231,75 @@ class StreamActivity : AppCompatActivity()
 		updatePipParams()
 		if(keepBackground() && !serviceStarted && sessionActive && viewModel.session.session != null)
 			serviceStarted = StreamBackground.start(this, consoleLabel())
-		if(pictureStale)
+		if(pictureStale || viewModel.session.pictureLost())
 			schedulePictureRecovery("resumed after leaving the stream")
+		startPictureWatchdog()
 		if(statusOverlayOn)
 			setStatusOverlay(true, log = true) // NIXANI: logs "Status overlay: on" once the stream screen is shown
+	}
+
+	private val pictureRecoveryHandler = Handler(Looper.getMainLooper())
+	private val pictureWatchdog = object: Runnable {
+		override fun run()
+		{
+			if(!::viewModel.isInitialized || !resumedNow || isFinishing || isDestroyed || inPip || isInPictureInPictureMode)
+				return
+			if(viewModel.session.session != null && viewModel.session.pictureLost())
+			{
+				pictureStale = true
+				schedulePictureRecovery("decoder missing while the stream is visible")
+			}
+			pictureRecoveryHandler.postDelayed(this, 400)
+		}
+	}
+
+	private fun startPictureWatchdog()
+	{
+		pictureRecoveryHandler.removeCallbacks(pictureWatchdog)
+		pictureRecoveryHandler.postDelayed(pictureWatchdog, 400)
 	}
 
 	/** Rebuild the decoder on the current surface and request an IDR. Does not open a second session. */
 	private fun schedulePictureRecovery(reason: String)
 	{
-		if(!::viewModel.isInitialized || !::binding.isInitialized || !pictureStale)
+		if(!::viewModel.isInitialized || !::binding.isInitialized)
 			return
-		val attempt = Runnable {
-			if(!pictureStale || !resumedNow || isFinishing || isDestroyed || inPip || isInPictureInPictureMode)
-				return@Runnable
-			val surface = binding.surfaceView.holder.surface
-			val recovered = viewModel.session.recoverPicture(surface, binding.surfaceView.width, binding.surfaceView.height, reason)
-			if(recovered)
+		if(!pictureStale && !viewModel.session.pictureLost())
+			return
+		pictureStale = true
+		val attempt = object: Runnable {
+			var tries = 0
+			override fun run()
 			{
-				pictureStale = false
-				StreamBackground.log("picture recovery accepted (" + reason + ")")
+				if(!resumedNow || isFinishing || isDestroyed || inPip || isInPictureInPictureMode)
+					return
+				val surface = binding.surfaceView.holder.surface
+				val recovered = viewModel.session.recoverPicture(surface, binding.surfaceView.width, binding.surfaceView.height, reason)
+				if(recovered && !viewModel.session.pictureLost())
+				{
+					pictureStale = false
+					StreamBackground.log("picture recovery accepted (" + reason + ")")
+					return
+				}
+				if(++tries < 20)
+					pictureRecoveryHandler.postDelayed(this, 250)
 			}
 		}
+		pictureRecoveryHandler.removeCallbacksAndMessages(null)
 		binding.surfaceView.post(attempt)
-		uiVisibilityHandler.postDelayed(attempt, 250)
-		uiVisibilityHandler.postDelayed(attempt, 800)
+		pictureRecoveryHandler.postDelayed(attempt, 250)
+		startPictureWatchdog()
 	}
 
 	override fun onPause()
 	{
 		// Revoke before Lifecycle observers run or the launcher receives input.
 		resumedNow = false
-		if(isFinishing) LiveStream.release()
+		if(isFinishing && ::viewModel.isInitialized) LiveStream.release()
 		if(::viewModel.isInitialized) syncGameplayInput("onPause")
 		super.onPause()
 		uiVisibilityHandler.removeCallbacksAndMessages(null)
+		pictureRecoveryHandler.removeCallbacksAndMessages(null)
 		if(!::viewModel.isInitialized)
 			return
 		// Do not cancel a pending PiP return just because the mode callback arrived before onResume.
@@ -1290,13 +1326,14 @@ class StreamActivity : AppCompatActivity()
 
 	override fun onDestroy()
 	{
-		if(!isChangingConfigurations) LiveStream.release()
+		if(!isChangingConfigurations && ::viewModel.isInitialized) LiveStream.release()
 		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		reminderHandler.removeCallbacks(reminderTick)
         super.onDestroy()
 		// NIXANI: no runnable may fire on a destroyed window; and viewModel is a lateinit that does not exist when onCreate
 		// finished the activity because the intent had no connect info (this used to throw UninitializedPropertyAccessException).
 		uiVisibilityHandler.removeCallbacksAndMessages(null)
+		pictureRecoveryHandler.removeCallbacksAndMessages(null)
 		if(::viewModel.isInitialized)
 		{
 			runCatching { flushStatusLog() }
@@ -1608,6 +1645,7 @@ class StreamActivity : AppCompatActivity()
 			{
 				schedulePictureRecovery("stream reopened")
 				recoverGameplayFocus("stream reopened")
+				startPictureWatchdog()
 			}
 			return
 		}
