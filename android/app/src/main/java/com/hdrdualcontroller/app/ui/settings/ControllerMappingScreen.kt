@@ -143,13 +143,14 @@ fun ControllerMappingContent(
 	var profile by remember(layout) { mutableStateOf(ControllerProfile.parse(prefs.controllerProfile(layout))) }
 
 	val snapshot = remember { mutableStateOf(LiveSnapshot.EMPTY) }
-	LaunchedEffect(Unit) {
+	val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
+	LaunchedEffect(tv) {
 		while(true)
 		{
 			val s = live()
 			if(s != snapshot.value)
 				snapshot.value = s
-			delay(50)
+			delay(if(tv) 180 else 50)
 		}
 	}
 

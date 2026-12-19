@@ -30,6 +30,7 @@ fun AppScaffold(
 	onBack: (() -> Unit)? = null,
 	actions: @Composable RowScope.() -> Unit = {},
 	floatingActionButton: @Composable () -> Unit = {},
+	showTopBar: Boolean = true,
 	content: @Composable (PaddingValues) -> Unit
 )
 {
@@ -44,7 +45,7 @@ fun AppScaffold(
 	}
 	Scaffold(
 		topBar = {
-			TopAppBar(
+			if(showTopBar) TopAppBar(
 				title = { Text(title) },
 				navigationIcon = {
 					if(onBack != null)

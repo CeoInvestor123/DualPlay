@@ -173,8 +173,9 @@ fun StreamOverlay(
 		{
 			val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
 			val xrInsetV = (xr?.insetVerticalDp ?: 0).dp
+			val overlayCorner = com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.displayCorner(status.corner, panelOpen)
 			val overlayMod = Modifier
-				.align(when(status.corner) { 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; 3 -> Alignment.BottomStart; else -> Alignment.TopStart })
+				.align(when(overlayCorner) { 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; 3 -> Alignment.BottomStart; else -> Alignment.TopStart })
 				.windowInsetsPadding(WindowInsets.safeDrawing)
 				.padding(horizontal = xrInsetH, vertical = xrInsetV)
 				.padding(if(status.mini || status.size == 0) 8.dp else 16.dp)
@@ -302,7 +303,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	val isTv = rememberTelevision()
 	val doneFocus = remember { FocusRequester() }
 	var controllerDetails by remember { mutableStateOf(false) }
-	LaunchedEffect(isTv) {
+	LaunchedEffect(isTv, controllerDetails) {
 		if(isTv) runCatching { doneFocus.requestFocus() }
 	}
 	val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
@@ -334,7 +335,9 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 
                 Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails) { rememberScrollState() })) {
 				if(controllerDetails) {
-					DualSenseDiagnosticsContent(controllerStatus)
+					Column(Modifier.fillMaxWidth()) {
+						DualSenseDiagnosticsContent(controllerStatus, requestInitialFocus = isTv)
+					}
 				} else if(landscape)
 					Row(horizontalArrangement = Arrangement.spacedBy(32.dp))
 					{
@@ -479,11 +482,53 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
             }
         } }
     }
+    var reorderTools by remember { mutableStateOf(false) }
+    FilterChip(selected = reorderTools, onClick = { reorderTools = !reorderTools },
+        label = { Text("REORDER") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+    if(reorderTools) {
+        Text("Move overlay buttons with Left / Right", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        order.forEach { id ->
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(id.uppercase(), modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    order = com.hdrdualcontroller.app.stream.StreamToolReorder.move(order, id, -1)
+                    prefs.edit().putString("order", order.joinToString(",")).apply()
+                }, modifier = Modifier.dpadTarget()) { Text("Left") }
+                TextButton(onClick = {
+                    order = com.hdrdualcontroller.app.stream.StreamToolReorder.move(order, id, 1)
+                    prefs.edit().putString("order", order.joinToString(",")).apply()
+                }, modifier = Modifier.dpadTarget()) { Text("Right") }
+            }
+        }
+    }
     if (order != defaults) {
         androidx.compose.material3.TextButton(onClick = {
             order = defaults
             prefs.edit().remove("order").apply()
         }, modifier = Modifier.dpadTarget()) { Text("Reset button order") }
+    }
+    if(status != null && status.visible) {
+        Text(if(status.mini) "Mini overlay position" else "Status overlay size and position",
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp))
+        if(!status.mini) {
+            FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0, 1, 2).forEach { size ->
+                    FilterChip(selected = status.size == size, onClick = { status.onSetSize(size) },
+                        label = { Text(com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.sizeLabel(size)) },
+                        modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+                }
+            }
+        }
+        FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(0, 1, 2, 3).forEach { corner ->
+                FilterChip(selected = status.corner == corner, onClick = { status.onSetCorner(corner) },
+                    label = { Text(com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.cornerLabel(corner)) },
+                    modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+            }
+        }
     }
     if (showBreak) SwitchRow("Hourly reminder · Take a 10-minute break", enabled) {
         enabled = it
@@ -664,6 +709,8 @@ class StreamStatusInfo(
 	val onCycleSize: () -> Unit,
 	val onMoveCorner: () -> Unit,
     val ratings: Map<String, MetricHealth> = emptyMap(),
+	val onSetSize: (Int) -> Unit = {},
+	val onSetCorner: (Int) -> Unit = {},
 )
 
 /**
@@ -761,12 +808,18 @@ private fun StreamMiniPanel(lines: List<String>, ratings: Map<String, MetricHeal
 			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
 				onClick = {}, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
-			.padding(horizontal = 8.dp, vertical = 6.dp)
-			.widthIn(max = 220.dp)
+			.padding(horizontal = 10.dp, vertical = 8.dp)
+			.widthIn(min = 176.dp, max = 280.dp)
 	) {
 		for(line in lines) {
 			val rating = ratings[line]
-			Text(line, color = rating?.color() ?: Color.White, fontSize = 11.sp)
+			Text(
+				line,
+				color = rating?.color() ?: Color.White,
+				fontSize = 12.sp,
+				maxLines = 2,
+				softWrap = true,
+				overflow = androidx.compose.ui.text.style.TextOverflow.Visible)
 		}
 	}
 }
@@ -797,6 +850,17 @@ private fun XrPocketVeil(onWake: () -> Unit)
 
 private fun Modifier.focusPropertiesOff(): Modifier =
 	this.focusProperties { canFocus = false }
+
+private fun Modifier.tvNudge(onLeft: () -> Unit, onRight: () -> Unit): Modifier =
+	this.onPreviewKeyEvent { event ->
+		val key = event.nativeKeyEvent
+		if(key.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+		when(key.keyCode) {
+			KeyEvent.KEYCODE_DPAD_LEFT -> { onLeft(); true }
+			KeyEvent.KEYCODE_DPAD_RIGHT -> { onRight(); true }
+			else -> false
+		}
+	}
 
 /** NIXANI v34: picture-in-picture button of the options panel. */
 class StreamPipInfo(val onEnter: () -> Unit)
@@ -851,6 +915,13 @@ private fun MappingSheet(mapping: StreamMappingInfo)
 	val context = LocalContext.current
 	val prefs = remember { Preferences(context) }
 	val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+	val isTv = rememberTelevision()
+	val sheetFocus = remember { FocusRequester() }
+	LaunchedEffect(isTv) {
+		if(!isTv) return@LaunchedEffect
+		kotlinx.coroutines.delay(50)
+		runCatching { sheetFocus.requestFocus() }
+	}
 	Box(
 		Modifier
 			.fillMaxSize()
@@ -875,7 +946,7 @@ private fun MappingSheet(mapping: StreamMappingInfo)
 				Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically)
 				{
 					Text(stringResource(R.string.stream_mapping_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = mapping.onClose, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_done)) }
+					TextButton(onClick = mapping.onClose, modifier = Modifier.heightIn(min = 48.dp).focusRequester(sheetFocus).dpadTarget()) { Text(stringResource(R.string.action_done)) }
 				}
 				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()))
 				{
@@ -920,6 +991,13 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 	var hue by remember { mutableStateOf(startHsv.first) }
 	var brightness by remember { mutableStateOf(if(startHsv.third < 0.05f) 1f else startHsv.third) }
 	var saturation by remember { mutableStateOf(if(startHsv.second < 0.05f) 1f else startHsv.second) }
+	val isTv = rememberTelevision()
+	val sheetFocus = remember { FocusRequester() }
+	LaunchedEffect(isTv) {
+		if(!isTv) return@LaunchedEffect
+		kotlinx.coroutines.delay(50)
+		runCatching { sheetFocus.requestFocus() }
+	}
 	Box(
 		Modifier
 			.fillMaxSize()
@@ -944,7 +1022,7 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 				Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically)
 				{
 					Text(stringResource(R.string.stream_lightbar_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = info.onClose, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_done)) }
+					TextButton(onClick = info.onClose, modifier = Modifier.heightIn(min = 48.dp).focusRequester(sheetFocus).dpadTarget()) { Text(stringResource(R.string.action_done)) }
 				}
 				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp))
 				{
@@ -995,7 +1073,9 @@ private fun LightbarSheet(info: StreamLightbarInfo)
                         }
                         Text(stringResource(R.string.stream_lightbar_brightness) + ": " + (state.randomBrightness * 100).toInt() + "%")
                         Slider(value = state.randomBrightness, onValueChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness(it) },
-                            modifier = Modifier.dpadTarget())
+                            modifier = Modifier.dpadTarget().tvNudge(
+								onLeft = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness((state.randomBrightness - 0.05f).coerceIn(0.05f, 1f)) },
+								onRight = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness((state.randomBrightness + 0.05f).coerceIn(0.05f, 1f)) }))
                         Text(stringResource(R.string.first_sin_rgb_hint), style = MaterialTheme.typography.bodySmall)
                     }
 					Text(stringResource(R.string.stream_lightbar_presets), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
@@ -1008,6 +1088,7 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 									.background(Color(0xFF000000.toInt() or p), RoundedCornerShape(10.dp))
 									.border(if(!state.randomEnabled && state.override == p) 3.dp else 1.dp, if(!state.randomEnabled && state.override == p) MaterialTheme.colorScheme.primary else Color.Gray, RoundedCornerShape(10.dp))
 									.dpadTarget(RoundedCornerShape(10.dp))
+									.focusable()
 									.clickable {
 										val h = com.hdrdualcontroller.app.dualsense.LightbarLogic.rgbToHsv(p)
 										hue = h.first; saturation = if(h.second < 0.05f) 1f else h.second; brightness = h.third
@@ -1018,12 +1099,36 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 					Slider(value = hue, enabled = !state.randomEnabled, onValueChange = {
 						hue = it
 						com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
-					}, valueRange = 0f..360f, modifier = Modifier.dpadTarget())
+					}, valueRange = 0f..360f, modifier = Modifier.dpadTarget().tvNudge(
+						onLeft = {
+							if(!state.randomEnabled) {
+								hue = (hue - 8f).coerceIn(0f, 360f)
+								com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
+							}
+						},
+						onRight = {
+							if(!state.randomEnabled) {
+								hue = (hue + 8f).coerceIn(0f, 360f)
+								com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
+							}
+						}))
 					Text(stringResource(R.string.stream_lightbar_brightness) + ": " + (brightness * 100).toInt() + "%", style = MaterialTheme.typography.labelLarge)
 					Slider(value = brightness, enabled = !state.randomEnabled, onValueChange = {
 						brightness = it
 						com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
-					}, valueRange = 0.05f..1f, modifier = Modifier.dpadTarget())
+					}, valueRange = 0.05f..1f, modifier = Modifier.dpadTarget().tvNudge(
+						onLeft = {
+							if(!state.randomEnabled) {
+								brightness = (brightness - 0.05f).coerceIn(0.05f, 1f)
+								com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
+							}
+						},
+						onRight = {
+							if(!state.randomEnabled) {
+								brightness = (brightness + 0.05f).coerceIn(0.05f, 1f)
+								com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(com.hdrdualcontroller.app.dualsense.LightbarLogic.hsvToRgb(hue, saturation, brightness))
+							}
+						}))
 					Spacer(Modifier.height(12.dp))
 				}
 			}

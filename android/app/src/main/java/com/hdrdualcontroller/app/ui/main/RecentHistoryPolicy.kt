@@ -45,4 +45,10 @@ internal object RecentHistoryPolicy {
         val text = message.lowercase()
         return text.contains("psn sign-in expired") || text.contains("auth expired")
     }
+
+    /** Refresh without a usable refresh token must open sign-in instead of failing silently. */
+    fun refreshNeedsSignIn(signedIn: Boolean, hasRefreshToken: Boolean, message: String?): Boolean {
+        if(!signedIn || !hasRefreshToken) return true
+        return signInExpired(message)
+    }
 }

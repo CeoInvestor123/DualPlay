@@ -388,14 +388,26 @@ fun MainScreen(
         if (!host.isRegistered || host.status() != ConsoleStatus.READY) null else
             GameRoute("lan:" + host.registeredHost?.serverMac, host.name.orEmpty(), true, host.isPS5) { connect(host) }
     }
-    val gameRoutes = (localGames + visibleRemote.mapIndexedNotNull { index, console ->
+    var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
+    val unsortedRoutes = (localGames + visibleRemote.mapIndexedNotNull { index, console ->
         if (!console.remotePlayEnabled || console.synthetic || routeMatches.any { (h,r) ->
                 r == index && orderedHosts[h].isRegistered && orderedHosts[h].status() == ConsoleStatus.READY
             }) null else GameRoute("psn:" + console.duid, console.name, false, console.isPS5) { connectRemote(console) }
     }).distinctBy { it.id }
+    val gameRoutes = HomeConsolePolicy.sort(
+        unsortedRoutes.map { HomeConsolePolicy.Entry(it.id, it.name, it.local, it.ps5) }, localFirst
+    ).mapNotNull { entry -> unsortedRoutes.find { it.id == entry.id } }
+    var networkLabel by remember { mutableStateOf("Checking network") }
+    LaunchedEffect(activeTab, historyRefresh) {
+        networkLabel = withContext(Dispatchers.IO) { HomeNetworkStatus.label(context) }
+    }
+    val hasRefreshToken = remember(psnSignedIn, historyRefresh) {
+        com.hdrdualcontroller.app.psn.PsnAccountStore(context).tokens?.refreshToken?.isNotBlank() == true
+    }
 
 	AppScaffold(
 		title = stringResource(R.string.first_sin_home_title),
+		showTopBar = activeTab != 0,
 		actions = {
 			IconButton(onClick = { viewModel.discoveryManager.active = !discoveryActive },
 				modifier = Modifier.dpadTarget(CircleShape)) {
@@ -443,70 +455,69 @@ fun MainScreen(
         {
 			// Battery is visible in the toolbar; full diagnostics remain available below the consoles.
 			val dashboardWidth = if(maxWidth >= 900.dp) maxWidth else 760.dp
-			val gameColumns = when {
-				maxWidth >= 1200.dp -> 4
-				maxWidth >= 800.dp -> 3
-				else -> 2
-			}
+			val gameColumns = HomeConsolePolicy.columns(maxWidth.value.toInt())
 			LazyColumn(
 				modifier = Modifier.align(Alignment.TopCenter).widthIn(max = dashboardWidth).fillMaxSize(),
 				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
 				verticalArrangement = Arrangement.spacedBy(12.dp)
 			) {
 				item {
-					Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-						Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-							Box(Modifier.size(56.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(18.dp)),
-								contentAlignment = Alignment.Center) {
-								Image(androidx.compose.ui.res.painterResource(R.drawable.first_sin_art),
-                                    contentDescription = null, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
+					HomeHeaderBar(
+						controller = dualSenseCard,
+						musicEnabled = homeMusicEnabled,
+						onToggleMusic = {
+							if(!homeMusicEnabled && HomeMusicSettings.uri(context) == null) {
+								homeMusicPicker.launch(arrayOf("audio/*"))
+							} else {
+								HomeMusicSettings.setEnabled(context, !homeMusicEnabled)
+								if(homeMusicEnabled) homeMusic.stop()
+								homeMusicEnabled = HomeMusicSettings.enabled(context)
 							}
-							Column(Modifier.weight(1f)) {
-								Text(stringResource(R.string.first_sin_consoles), style = MaterialTheme.typography.headlineSmall)
-								Text(stringResource(if(discoveryActive) R.string.main_empty_searching else R.string.main_empty_discovery_off),
-									style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-							}
-						}
-						AddConsoleMenu(expanded = fabExpanded, onToggle = { fabExpanded = !fabExpanded },
-							onAddManual = { fabExpanded = false; onAddManual() },
-							onRegister = { fabExpanded = false; onRegister() })
-					}
+						},
+						onDiscover = { viewModel.discoveryManager.active = !discoveryActive },
+						discoveryActive = discoveryActive)
+				}
+				item {
+					HomeNetworkSortBar(
+						networkLabel = networkLabel,
+						localFirst = localFirst,
+						onToggleLocalFirst = {
+							localFirst = !localFirst
+							context.getSharedPreferences("homeUi", 0).edit().putBoolean("localFirst", localFirst).apply()
+						})
+				}
+				item {
+					AddConsoleMenu(expanded = fabExpanded, onToggle = { fabExpanded = !fabExpanded },
+						onAddManual = { fabExpanded = false; onAddManual() },
+						onRegister = { fabExpanded = false; onRegister() })
 				}
 
                 if (gameRoutes.isNotEmpty()) item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(if (gameRoutes.any { it.local }) "Local available · Local first" else "Remote available · Local first",
-                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        gameRoutes.chunked(3).forEachIndexed { rowIndex, chunk ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                chunk.forEachIndexed { index, route ->
-                                    Card(Modifier.weight(1f)) {
-                                        Text("${rowIndex * 3 + index + 1}  " + route.name,
-                                            Modifier.padding(10.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    HomeConsoleLegend(gameRoutes)
                 }
                 item {
                     Column(Modifier.padding(vertical = 4.dp)) {
                         val historyRefreshing = historyLoading || psnLoading
-                        val historyExpired = RecentHistoryPolicy.signInExpired(historyMessage)
+                        val needsSignIn = RecentHistoryPolicy.refreshNeedsSignIn(psnSignedIn, hasRefreshToken, historyMessage)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("Recently Played", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                            if (historyExpired && !historyRefreshing) {
-                                TextButton(onClick = onPsnLogin, modifier = Modifier.dpadTarget()) {
+                            if (needsSignIn && !historyRefreshing) {
+                                Button(onClick = onPsnLogin, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) {
                                     Text(if (psnSignedIn) "Re-sign in" else "Sign in")
                                 }
                             }
                             TextButton(onClick = {
                                 if (!historyRefreshing) {
-                                    if (!psnSignedIn) refreshPsn() else historyRefresh++
+                                    if (needsSignIn) onPsnLogin()
+                                    else if (!psnSignedIn) refreshPsn() else historyRefresh++
                                 }
                             }, modifier = Modifier.alpha(if (historyRefreshing) 0.55f else 1f).dpadTarget()) {
                                 Text(if (historyRefreshing) "Refreshing…" else "Refresh")
                             }
+                        }
+                        if (needsSignIn && !historyRefreshing) {
+                            Text("PSN sign-in expired. Re-sign in to refresh Recently Played.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
                         if (historyLoading || psnLoading) Text("Refreshing PSN history…", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary)
@@ -589,10 +600,10 @@ fun MainScreen(
         NavigationBar {
             NavigationBarItem(selected = activeTab == 0, onClick = { activeTab = 0 },
                 modifier = Modifier.focusRequester(homeFocus).dpadTarget(),
-                icon = { Icon(Icons.Filled.PlayArrow, null) }, label = { Text(stringResource(R.string.first_sin_tab_home)) })
+                icon = { DrawableIcon(R.drawable.ic_console_simple, null) }, label = { Text(stringResource(R.string.first_sin_tab_home)) })
             NavigationBarItem(selected = activeTab == 1, onClick = { activeTab = 1 },
                 modifier = Modifier.dpadTarget(),
-                icon = { DrawableIcon(R.drawable.ic_gamepad, null) }, label = { Text(stringResource(R.string.first_sin_tab_controllers), maxLines = 1) })
+                icon = { DrawableIcon(R.drawable.ic_gamepad, null) }, label = { Text("Controller", maxLines = 1) })
             NavigationBarItem(selected = activeTab == 2, onClick = { activeTab = 2 },
                 modifier = Modifier.dpadTarget(),
                 icon = { DrawableIcon(R.drawable.ic_resolution, null) }, label = { Text(stringResource(R.string.first_sin_tab_performance), maxLines = 1) })
@@ -639,6 +650,75 @@ fun MainScreen(
 			dismissButton = {
 				TextButton(onClick = { hostToDelete = null }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_keep)) }
 			})
+	}
+}
+
+@Composable
+private fun HomeHeaderBar(
+	controller: com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor.State,
+	musicEnabled: Boolean,
+	onToggleMusic: () -> Unit,
+	onDiscover: () -> Unit,
+	discoveryActive: Boolean
+)
+{
+	Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+		Image(androidx.compose.ui.res.painterResource(R.drawable.first_sin_art),
+			contentDescription = null, modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)))
+		Text(stringResource(R.string.first_sin_home_title), style = MaterialTheme.typography.titleLarge,
+			modifier = Modifier.padding(start = 10.dp).weight(1f))
+		IconButton(onClick = onDiscover, modifier = Modifier.dpadTarget(CircleShape)) {
+			DrawableIcon(if(discoveryActive) R.drawable.ic_discover_on else R.drawable.ic_discover_off,
+				stringResource(R.string.action_discover))
+		}
+		IconToggleButton(checked = musicEnabled, onCheckedChange = { onToggleMusic() },
+			modifier = Modifier.dpadTarget(CircleShape)) {
+			Icon(
+				painter = androidx.compose.ui.res.painterResource(
+					if(musicEnabled) R.drawable.ic_home_music_on else R.drawable.ic_home_music_off),
+				contentDescription = stringResource(
+					if(musicEnabled) R.string.first_sin_music_turn_off else R.string.first_sin_music_turn_on),
+				tint = if(musicEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+		}
+		Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, end = 4.dp)) {
+			DrawableIcon(R.drawable.ic_gamepad, "Controller battery")
+			Text(if(controller.connected) controller.batteryPercent?.let { "$it%" } ?: "—" else "—",
+				style = MaterialTheme.typography.labelLarge)
+		}
+	}
+}
+
+@Composable
+private fun HomeNetworkSortBar(networkLabel: String, localFirst: Boolean, onToggleLocalFirst: () -> Unit)
+{
+	Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+		Box(Modifier.size(8.dp).background(if(HomeNetworkStatus.online(networkLabel)) DualPlayColors.Ready else DualPlayColors.Off, CircleShape))
+		Text(networkLabel, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp).weight(1f))
+		TextButton(onClick = onToggleLocalFirst, modifier = Modifier.dpadTarget()) {
+			Text(if(localFirst) "Local first" else "Remote first")
+		}
+	}
+}
+
+@Composable
+private fun HomeConsoleLegend(routes: List<GameRoute>)
+{
+	Row(
+		Modifier.fillMaxWidth()
+			.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(50))
+			.padding(horizontal = 8.dp, vertical = 6.dp),
+		horizontalArrangement = Arrangement.spacedBy(8.dp),
+		verticalAlignment = Alignment.CenterVertically
+	) {
+		routes.forEachIndexed { index, route ->
+			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+				modifier = Modifier.weight(1f, fill = false)) {
+				Box(Modifier.size(22.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
+					Text("${index + 1}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium)
+				}
+				Text(route.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+			}
+		}
 	}
 }
 

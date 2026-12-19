@@ -38,4 +38,10 @@ class RecentHistoryPolicyTest {
         assertFalse(RecentHistoryPolicy.signInExpired("Sign in to PSN to load account history"))
         assertFalse(RecentHistoryPolicy.signInExpired(null))
     }
+    @Test fun refreshWithoutAValidTokenGuidesResignIn() {
+        assertTrue(RecentHistoryPolicy.refreshNeedsSignIn(false, false, null))
+        assertTrue(RecentHistoryPolicy.refreshNeedsSignIn(true, false, null))
+        assertTrue(RecentHistoryPolicy.refreshNeedsSignIn(true, true, "PSN history unavailable (PSN sign-in expired)"))
+        assertFalse(RecentHistoryPolicy.refreshNeedsSignIn(true, true, "PSN history host unreachable"))
+    }
 }

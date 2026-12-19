@@ -37,6 +37,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -87,6 +89,7 @@ fun rememberDualSenseCardState(): DualSenseCardMonitor.State
 fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier, onOpenDiagnostics: (() -> Unit)? = null)
 {
 	val appearanceContext = LocalContext.current
+	val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
     var colorway by remember(appearanceContext, state.edge) {
         mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerAppearance.get(appearanceContext, state.edge))
     }
@@ -95,7 +98,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
         AlertDialog(onDismissRequest = { diagnosticsOpen = false; colorway = com.hdrdualcontroller.app.dualsense.ControllerAppearance.get(appearanceContext, state.edge) },
             title = { Text(stringResource(R.string.first_sin_controller_details)) },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                DualSenseDiagnosticsContent(state)
+                DualSenseDiagnosticsContent(state, requestInitialFocus = com.hdrdualcontroller.app.ui.rememberTelevision())
             } },
             confirmButton = { TextButton(onClick = {
                 diagnosticsOpen = false
@@ -120,21 +123,23 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 			.background(Color(0xF218181F))
 			.border(1.dp, Color(0x667C5DBA), shape)
 	) {
-		Canvas(Modifier.matchParentSize()) {
-			drawRect(
-				Brush.radialGradient(
-					colors = listOf(
-						Color.White.copy(alpha = if(state.connected) 0.16f else 0.06f),
-						Color.White.copy(alpha = if(state.connected) 0.05f else 0.02f),
-						Color.Transparent),
-					center = Offset(size.width * 0.16f, size.height * 0.54f),
-					radius = size.width * 0.38f))
+		if(!tv) {
+			Canvas(Modifier.matchParentSize()) {
+				drawRect(
+					Brush.radialGradient(
+						colors = listOf(
+							Color.White.copy(alpha = if(state.connected) 0.16f else 0.06f),
+							Color.White.copy(alpha = if(state.connected) 0.05f else 0.02f),
+							Color.Transparent),
+						center = Offset(size.width * 0.16f, size.height * 0.54f),
+						radius = size.width * 0.38f))
+			}
+			Image(
+				painter = painterResource(R.drawable.controller_status_pattern_symbols),
+				contentDescription = null,
+				contentScale = ContentScale.Crop,
+				modifier = Modifier.matchParentSize().alpha(0.42f))
 		}
-		Image(
-			painter = painterResource(R.drawable.controller_status_pattern_symbols),
-			contentDescription = null,
-			contentScale = ContentScale.Crop,
-			modifier = Modifier.matchParentSize().alpha(0.42f))
 		Row(
 			modifier = Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp),
 			verticalAlignment = Alignment.CenterVertically,
@@ -163,7 +168,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 
 /** Shared controller details; in-game callers keep the existing activity window and scroll parent. */
 @Composable
-fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
+fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitialFocus: Boolean = false) {
     val appearanceContext = LocalContext.current
     var colorway by remember(appearanceContext, state.edge) {
         mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerAppearance.get(appearanceContext, state.edge))
@@ -185,26 +190,44 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
     val jitterRating = MetricHealth.jitter(timing.jitterMs, timing.rateHz, count)
     val dispatchRating = MetricHealth.lower(dispatchLatency?.takeIf { state.connected }, 2.0, 5.0)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-				Text("Device: " + (if(!state.connected) "Not connected" else if(state.edge) "DualSense Edge" else state.name ?: "DualSense"))
-				Text("Connection: " + (if(state.connected) state.transport else "Not connected"))
+				Text("Device: " + (if(!state.connected) "Not connected" else if(state.edge) "DualSense Edge" else state.name ?: "DualSense"),
+					modifier = Modifier.dpadTarget().focusable())
+				Text("Connection: " + (if(state.connected) state.transport else "Not connected"),
+					modifier = Modifier.dpadTarget().focusable())
 				val batteryHealth = MetricHealth.battery(state.batteryPercent.takeIf { state.connected })
 				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable") +
 					(if(state.connected && state.charging) " · Charging" else "") +
-					" · " + batteryHealth.label(), color = batteryHealth.color())
+					" · " + batteryHealth.label(), color = batteryHealth.color(),
+					modifier = Modifier.dpadTarget().focusable())
 				val headsetHealth = when {
 					!state.connected || state.headphonesPlugged == null -> MetricHealth.UNKNOWN
 					state.headphonesPlugged == true -> MetricHealth.GOOD
 					else -> MetricHealth.FAIR
 				}
 				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown") +
-					" · " + headsetHealth.label(), color = headsetHealth.color())
-				Text("Controller appearance: " + if(colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "Original White" else "Midnight Black")
-                Row {
-                    com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.values().forEach { choice ->
-                        TextButton(onClick = {
-                            com.hdrdualcontroller.app.dualsense.ControllerAppearance.set(appearanceContext, state.edge, choice)
-                            colorway = choice
-                        }, modifier = Modifier.dpadTarget()) { Text(if(choice == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "White" else "Black") }
+					" · " + headsetHealth.label(), color = headsetHealth.color(),
+					modifier = Modifier.dpadTarget().focusable())
+				Text("Controller appearance: " + if(colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "Original White" else "Midnight Black",
+					modifier = Modifier.dpadTarget().focusable())
+                val appearanceFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+                LaunchedEffect(requestInitialFocus) {
+                    if(requestInitialFocus) {
+                        kotlinx.coroutines.delay(40)
+                        runCatching { appearanceFocus.requestFocus() }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.values().forEachIndexed { index, choice ->
+                        androidx.compose.material3.FilterChip(
+                            selected = colorway == choice,
+                            onClick = {
+                                com.hdrdualcontroller.app.dualsense.ControllerAppearance.set(appearanceContext, state.edge, choice)
+                                colorway = choice
+                            },
+                            label = { Text(if(choice == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "White" else "Black") },
+                            modifier = Modifier
+                                .then(if(index == 0) Modifier.focusRequester(appearanceFocus) else Modifier)
+                                .dpadTarget())
                     }
                 }
                 val hid = com.hdrdualcontroller.app.dualsense.liveHidResponseTiming.snapshot(android.os.SystemClock.elapsedRealtimeNanos())
@@ -230,8 +253,10 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State) {
                             else -> "Consistent"
                         }
                     }
-                Text("Sample timing health: " + health, color = when(health) { "Consistent" -> MetricHealth.GOOD; "Variable" -> MetricHealth.FAIR; "Irregular" -> MetricHealth.POOR; else -> MetricHealth.UNKNOWN }.color())
-                Text("Move the sticks continuously to assess timing. Android events are not raw HID reports.", fontSize = 11.sp)
+                Text("Sample timing health: " + health, color = when(health) { "Consistent" -> MetricHealth.GOOD; "Variable" -> MetricHealth.FAIR; "Irregular" -> MetricHealth.POOR; else -> MetricHealth.UNKNOWN }.color(),
+					modifier = Modifier.dpadTarget().focusable())
+                Text("Move the sticks continuously to assess timing. Android events are not raw HID reports.", fontSize = 11.sp,
+					modifier = Modifier.dpadTarget().focusable())
                 TextButton(onClick = {
                     liveControllerTiming.reset()
                     com.hdrdualcontroller.app.dualsense.liveHidResponseTiming.reset()

@@ -355,11 +355,13 @@ class StreamActivity : AppCompatActivity()
 						onToggle = { applyOverlayMode(overlayMode().toggleStatus()) },
 						onMini = { applyOverlayMode(overlayMode().toggleMini()) },
 						onCycleSize = ::cycleStatusSize,
-						onMoveCorner = ::moveStatusCorner),
+						onMoveCorner = ::moveStatusCorner,
+						onSetSize = ::applyStatusSize,
+						onSetCorner = ::applyStatusCorner),
 					mapping = StreamMappingInfo(
 						visible = mappingOpen,
-						onOpen = { mappingOpen = true; panelOpen = false },
-						onClose = { mappingOpen = false },
+						onOpen = { reopenPanelAfterSheet = panelOpen; mappingOpen = true; panelOpen = false; focusStreamSheetForTv("mapping opened") },
+						onClose = { mappingOpen = false; restorePanelAfterSheet("mapping closed") },
 						onShown = ::onMappingShown,
 						onHidden = ::onMappingHidden,
 						live = { viewModel.input.liveSnapshot() },
@@ -369,8 +371,8 @@ class StreamActivity : AppCompatActivity()
 					controllerStatus = controllerCardState,
 					lightbar = StreamLightbarInfo(
 						visible = lightbarOpen,
-						onOpen = { lightbarOpen = true; panelOpen = false },
-						onClose = { lightbarOpen = false },
+						onOpen = { reopenPanelAfterSheet = panelOpen; lightbarOpen = true; panelOpen = false; focusStreamSheetForTv("lightbar opened") },
+						onClose = { lightbarOpen = false; restorePanelAfterSheet("lightbar closed") },
 						onShown = ::onLightbarShown,
 						onHidden = ::onLightbarHidden),
 					xr = StreamXrInfo(
@@ -405,6 +407,11 @@ class StreamActivity : AppCompatActivity()
 	private val touchLayers = HashMap<String, TouchControlsFragment>()
 	private var mappingOpen by mutableStateOf(false) // NIXANI v29: button mapping sheet over the stream
 	private var lightbarOpen by mutableStateOf(false) // NIXANI lightbar sheet
+	private var reopenPanelAfterSheet = false
+	private var lastBatteryPercent: Int? = null
+	private var lastNetworkLabel: String? = null
+	private var lastResumeAtMs = 0L
+	private var backgroundAudioMuted = false
 
 	// ---- NIXANI v34: keep streaming in the background, picture-in-picture, keep awake (DeX), dim ----
 	private val pipHomeToken = Any()
@@ -672,7 +679,8 @@ class StreamActivity : AppCompatActivity()
 	private fun updateMonitor()
 	{
 		// NIXANI v37: also always while the stream is on screen (or in PiP): the DualSense touchpad is read from the HID report
-		val want = resumedNow || pipHid || pipFocusRecoveryPending || callHold
+		val want = com.hdrdualcontroller.app.session.ControllerResumePolicy.keepMonitor(
+			resumedNow, pipHid, pipFocusRecoveryPending, callHold, keepBackground(), isFinishing)
 		if(want) edgeMonitor.start() else {
 			edgeMonitor.stop()
 			controllerCardState = DualSenseCardMonitor.State()
@@ -977,10 +985,16 @@ class StreamActivity : AppCompatActivity()
 			physicalMicPressed = pressed
 		}
 	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || pipFocusRecoveryPending || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
-		{ status -> runOnUiThread { if(resumedNow || pipHid || pipFocusRecoveryPending || callHold) {
+		{ status -> runOnUiThread { if(resumedNow || pipHid || pipFocusRecoveryPending || callHold || (keepBackground() && !isFinishing)) {
                 val feedbackTransport = if(::viewModel.isInitialized) viewModel.session.controllerFeedbackTransport else null
-                controllerCardState = if(status.connected && status.transport == "Unknown" && feedbackTransport != null)
+                val incoming = if(status.connected && status.transport == "Unknown" && feedbackTransport != null)
                     status.copy(transport = feedbackTransport) else status
+                val hold = com.hdrdualcontroller.app.session.ControllerResumePolicy.retainConnectedState(
+                    controllerCardState.connected, incoming.connected, android.os.SystemClock.elapsedRealtime() - lastResumeAtMs)
+                if(!hold) {
+                    if(incoming.connected && incoming.batteryPercent != null) lastBatteryPercent = incoming.batteryPercent
+                    controllerCardState = incoming
+                }
             } } },
 		{ viewModel.input.windowInputActive }, { viewModel.input.recoveryConservative || viewModel.input.inputRoute() == "bridge" },
 		{ !viewModel.input.isolatingController() }) }
@@ -1253,6 +1267,7 @@ class StreamActivity : AppCompatActivity()
 		else
 			highRefreshChoice?.let { applyHighRefresh(it) } // NIXANI v33: the system may reset the refresh rate while paused
 		resumedNow = true
+		lastResumeAtMs = android.os.SystemClock.elapsedRealtime()
 		uiVisibilityHandler.removeCallbacks(pipDismissCheck)
 		callHold = false
 		inPip = isInPictureInPictureMode
@@ -1273,6 +1288,12 @@ class StreamActivity : AppCompatActivity()
 		reloadXrPreferences()
 		applyXrPresentation("stream screen resumed")
 		viewModel.session.syncAudioAfterResume("stream screen resumed")
+		if(backgroundAudioMuted && com.hdrdualcontroller.app.stream.StreamBackgroundAudioPolicy.shouldUnmuteOnResume(autoPauseLogic.paused))
+		{
+			runCatching { com.hdrdualcontroller.app.lib.PsnHolepunch.setAudioMuted(false) }
+			backgroundAudioMuted = false
+			StreamBackground.log("background audio unmuted after resume")
+		}
 		runCatching {
 			val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 			dm.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
@@ -1381,7 +1402,16 @@ class StreamActivity : AppCompatActivity()
 		runCatching { updateMonitor() }
 		runCatching { releaseAllControls("stream paused") } // nothing stays held and a neutral state goes to the console
 		if(keepBackground() && !isFinishing)
+		{
 			StreamBackground.log("paused (PiP=" + isInPictureInPictureMode + ", " + displayDescription() + "): the stream keeps running in the background")
+			if(com.hdrdualcontroller.app.stream.StreamBackgroundAudioPolicy.shouldMuteOutput(
+					keepBackground(), isFinishing, isInPictureInPictureMode || inPip, isTvDevice, autoPauseLogic.paused))
+			{
+				runCatching { com.hdrdualcontroller.app.lib.PsnHolepunch.setAudioMuted(true) }
+				backgroundAudioMuted = true
+				StreamBackground.log("background audio muted while the TV launcher is in front")
+			}
+		}
 		else
 		{
 			StreamBackground.log("paused: the stream is stopped (" + (if(isFinishing) "closing" else "Keep streaming in background is off") + ")")
@@ -1467,18 +1497,22 @@ class StreamActivity : AppCompatActivity()
 	}
 
 	/** Small -> Medium -> Large -> Small. */
-	private fun cycleStatusSize()
+	private fun cycleStatusSize() = applyStatusSize((statusSize + 1) % 3)
+
+	private fun applyStatusSize(size: Int)
 	{
-		statusSize = (statusSize + 1) % 3
+		statusSize = size.coerceIn(0, 2)
 		Preferences(this).statusOverlaySize = statusSize
 		logStatus("Status overlay: size=" + arrayOf("small", "medium", "large")[statusSize])
 		if(statusOverlayOn)
 			updateStatusLines()
 	}
 
-	private fun moveStatusCorner()
+	private fun moveStatusCorner() = applyStatusCorner((statusCorner + 1) % 4)
+
+	private fun applyStatusCorner(corner: Int)
 	{
-		statusCorner = (statusCorner + 1) % 4
+		statusCorner = corner.coerceIn(0, 3)
 		Preferences(this).statusOverlayCorner = statusCorner
 		logStatus("Status overlay: corner=" + arrayOf("top-left", "top-right", "bottom-right", "bottom-left")[statusCorner])
 	}
@@ -1683,19 +1717,20 @@ class StreamActivity : AppCompatActivity()
 					"); RTT live control ACK (unavailable after 3 s without sample); startup probe separate; packet loss + FEC recovered/failed + lost frames; decode time avg/p95 (last 5 s window); display Hz; audio buffer ms")
 			}
 		}
-		val batteryText = when {
-			controllerCardState.connected && controllerCardState.batteryPercent != null -> controllerCardState.batteryPercent.toString() + "%"
-			else -> unknown
-		}
-		val networkText = if(connected) runCatching { BitrateAuto.readLink(this).label }.getOrNull() ?: unknown else unknown
+		if(controllerCardState.connected && controllerCardState.batteryPercent != null)
+			lastBatteryPercent = controllerCardState.batteryPercent
+		val batteryText = MiniOverlayFormat.batteryValue(controllerCardState.connected, controllerCardState.batteryPercent, lastBatteryPercent)
+		val liveNetwork = if(connected) runCatching { BitrateAuto.readLink(this).label }.getOrNull() else null
+		if(!liveNetwork.isNullOrBlank() && liveNetwork != "Unknown") lastNetworkLabel = liveNetwork
+		val networkText = MiniOverlayFormat.networkValue(liveNetwork, lastNetworkLabel)
 		val rttText = rates?.rttMs?.let { if(it < 10) String.format(java.util.Locale.US, "%.1f", it) else Math.round(it).toString() } ?: unknown
-		statusMiniLines = listOf(
-			getString(R.string.stream_mini_fps, f1(rates?.decodedFps)),
-			getString(R.string.stream_mini_bitrate, f2(rates?.bitrateKbps?.let { it / 1000.0 })),
-			getString(R.string.stream_mini_rtt, rttText),
-			getString(R.string.stream_mini_loss, f1(if(connected && statusLossMeasured) rates?.lossPercent else null)),
-			getString(R.string.stream_mini_battery, batteryText),
-			getString(R.string.stream_mini_network, networkText))
+		statusMiniLines = MiniOverlayFormat.lines(
+			f1(rates?.decodedFps),
+			f2(rates?.bitrateKbps?.let { it / 1000.0 }),
+			rttText,
+			f1(if(connected && statusLossMeasured) rates?.lossPercent else null),
+			batteryText,
+			networkText)
 		rateLine(statusMiniLines[0], "mini-fps", fpsHealth)
 		rateLine(statusMiniLines[1], "mini-bitrate", bitrateHealth)
 		rateLine(statusMiniLines[2], "mini-rtt", rttHealth)
@@ -2407,17 +2442,32 @@ class StreamActivity : AppCompatActivity()
 	/** True from the Center/OK DOWN that opened Options until the matching UP, so that UP cannot click Done. */
 	private var tvConfirmOpeningHeld = false
 
-	private fun focusOptionsPanelForTv(reason: String)
+	private fun focusOptionsPanelForTv(reason: String) = focusComposeOverlayForTv(reason) { panelOpen }
+
+	private fun focusStreamSheetForTv(reason: String) = focusComposeOverlayForTv(reason) { mappingOpen || lightbarOpen }
+
+	private fun restorePanelAfterSheet(reason: String)
+	{
+		if(reopenPanelAfterSheet)
+		{
+			reopenPanelAfterSheet = false
+			panelOpen = true
+			updatePointerCapture(reason)
+			focusOptionsPanelForTv(reason)
+		}
+	}
+
+	private fun focusComposeOverlayForTv(reason: String, stillOpen: () -> Boolean)
 	{
 		if(!isTvDevice || !::binding.isInitialized)
 			return
 		binding.composeOverlay.isFocusable = true
 		binding.composeOverlay.isFocusableInTouchMode = true
 		binding.composeOverlay.post {
-			if(!panelOpen || isFinishing || isDestroyed)
+			if(!stillOpen() || isFinishing || isDestroyed)
 				return@post
 			binding.composeOverlay.requestFocus()
-			viewModel.input.edgeLog("TV remote: options panel focused ($reason)")
+			viewModel.input.edgeLog("TV remote: overlay focused ($reason)")
 		}
 	}
 
@@ -2441,8 +2491,8 @@ class StreamActivity : AppCompatActivity()
 				tvBackArmedAt = 0L
 				when
 				{
-					mappingOpen -> mappingOpen = false
-					lightbarOpen -> lightbarOpen = false
+					mappingOpen -> { mappingOpen = false; restorePanelAfterSheet("TV remote closed mapping") }
+					lightbarOpen -> { lightbarOpen = false; restorePanelAfterSheet("TV remote closed lightbar") }
 					panelOpen ->
 					{
 						panelOpen = false
