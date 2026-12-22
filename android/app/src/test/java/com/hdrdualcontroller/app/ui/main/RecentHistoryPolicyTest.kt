@@ -22,6 +22,21 @@ class RecentHistoryPolicyTest {
         assertTrue(games[0].locallyDetected)
         assertEquals("Bat-Cave", games[0].lastConsole)
     }
+    @Test fun identicalTitleIdMergesDifferentDisplayNames() {
+        val remote = RecentGame("Nightreign", "cover", true, "2026-12-17T12:00:00Z", "PPSA12345")
+        val local = RecentGame("ELDEN RING NIGHTREIGN", "", true, "2026-12-17T14:00:00Z", "ppsa12345", true, "Bat-Cave")
+        val merged = RecentHistoryPolicy.merge(listOf(remote), listOf(local)).single()
+        assertEquals(remote.name, merged.name)
+        assertEquals("cover", merged.image)
+        assertEquals("Bat-Cave", merged.lastConsole)
+        assertEquals(local.date, merged.date)
+    }
+    @Test fun distinctVerifiedEditionsAreNotMergedByName() {
+        val first = RecentGame("Game", "", true, "2026-12-17T12:00:00Z", "PPSA11111")
+        val second = first.copy(titleId = "PPSA22222")
+        assertEquals(2, RecentHistoryPolicy.merge(listOf(first, second), emptyList()).size)
+        assertEquals(3, RecentHistoryPolicy.merge(listOf(first, second), listOf(first.copy(titleId = "", locallyDetected = true))).size)
+    }
     @Test fun keepPlatformVariantsAndBoundHistory() {
         val games = (1..20).map { RecentGame("Game $it", "", false, "2026-12-17T12:${it}:00Z") }
         assertEquals(12, RecentHistoryPolicy.merge(games, emptyList()).size)

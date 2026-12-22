@@ -131,7 +131,7 @@ internal fun rememberLocalGames(context: Context, observed: List<RecentGame>): L
 internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Modifier) {
     val playRoutes = routes.map { RecentPlayRoute(it.id, it.name, it.local, it.ps5) }
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("gameRoutes", 0)
-    var preferred by remember(game.nameKey, game.key) { mutableStateOf(prefs.getString(game.nameKey, prefs.getString(game.key, prefs.getString(game.name, null)))) }
+    var preferred by remember(game.nameKey, game.key) { mutableStateOf(prefs.getString(game.key, prefs.getString(game.nameKey, prefs.getString(game.name, null)))) }
     val resolved = RecentPlayPolicy.resolve(game.ps5, game.lastConsole, preferred, playRoutes)
     val selected = resolved?.let { pick -> routes.find { it.id == pick.id } }
     val artContext = androidx.compose.ui.platform.LocalContext.current
@@ -171,7 +171,7 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
                             .background(if(picked) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(10.dp))
                             .tvActivate(enabled = enabled) {
                                 preferred = route.id
-                                prefs.edit().putString(game.nameKey, route.id).apply()
+                                prefs.edit().putString(game.key, route.id).apply()
                             }
                             .dpadTarget(RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center

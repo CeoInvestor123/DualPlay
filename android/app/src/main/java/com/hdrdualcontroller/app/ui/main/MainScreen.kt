@@ -93,6 +93,8 @@ import com.hdrdualcontroller.app.psn.PsnAutoRegister
 import com.hdrdualcontroller.app.stream.LiveStream
 import com.hdrdualcontroller.app.stream.Ps4Caps
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.hdrdualcontroller.app.stream.HdrSupport
@@ -252,8 +254,11 @@ fun MainScreen(
 		}
 	}
 
+	var pendingWake by remember { mutableStateOf<Job?>(null) }
+
 	fun connectRemote(console: PsnRemoteConsole)
 	{
+		pendingWake?.cancel()
 		if(LiveStream.shouldReturnToStream())
 		{
 			Toast.makeText(context, R.string.stream_resume_existing, Toast.LENGTH_SHORT).show()
@@ -309,6 +314,32 @@ fun MainScreen(
 		val registeredHost = host.registeredHost ?: return
 		viewModel.discoveryManager.sendWakeup(host.host, registeredHost.rpRegistKey, registeredHost.target.isPS5)
 		Toast.makeText(context, R.string.main_wake_sent, Toast.LENGTH_SHORT).show()
+	}
+
+	// Wake a registered sleeping console, then connect only after discovery confirms its identity and readiness.
+	fun connectLocal(host: DisplayHost)
+	{
+		if(LiveStream.shouldReturnToStream() || host.status() != ConsoleStatus.STANDBY || !discoveryActive) {
+			pendingWake?.cancel()
+			connect(host)
+			return
+		}
+		val mac = host.registeredHost?.serverMac ?: return
+		if(pendingWake?.isActive == true) return
+		pendingWake = scope.launch {
+			wakeup(host)
+			repeat(60) {
+				delay(500)
+				val ready = viewModel.displayHosts.value.orEmpty().firstOrNull {
+					it.registeredHost?.serverMac == mac && it.status() == ConsoleStatus.READY
+				}
+				if(ready != null) {
+					connect(ready)
+					return@launch
+				}
+			}
+			Toast.makeText(context, "Console did not respond. Check Remote Play settings and try Local again.", Toast.LENGTH_LONG).show()
+		}
 	}
 
 	fun register(host: DisplayHost)
@@ -370,7 +401,7 @@ fun MainScreen(
     LifecycleResumeEffect(Unit) {
         historyRefresh++
         refreshPsn()
-        onPauseOrDispose { }
+        onPauseOrDispose { pendingWake?.cancel() }
     }
     var recent by remember(psnHistoryAccount) { mutableStateOf<List<RecentGame>>(emptyList()) }
     var historyMessage by remember(psnHistoryAccount) { mutableStateOf<String?>(null) }
@@ -404,22 +435,23 @@ fun MainScreen(
     val observedGames = orderedHosts.mapNotNull { host ->
         if (!host.isRegistered || host.status() != ConsoleStatus.READY) null else
             (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName?.trim()?.takeIf { it.isNotBlank() }?.let {
-                RecentGame(it, "", host.isPS5, "", locallyDetected = true, lastConsole = host.name.orEmpty())
+                RecentGame(it, "", host.isPS5, "", titleId = (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppTitleid.orEmpty(),
+                     locallyDetected = true, lastConsole = host.name.orEmpty())
             }
-    }.distinctBy { it.nameKey }
+    }.distinctBy { it.key }
     var localHistory by remember { mutableStateOf<List<RecentGame>>(emptyList()) }
     LaunchedEffect(observedGames) {
         localHistory = withContext(Dispatchers.IO) { rememberLocalGames(context, observedGames) }
     }
     val games = RecentHistoryPolicy.merge(recent, localHistory)
     val localGames = orderedHosts.mapNotNull { host ->
-        if (!host.isRegistered || host.status() != ConsoleStatus.READY) null else
-            GameRoute("lan:" + host.registeredHost?.serverMac, host.name.orEmpty(), true, host.isPS5) { connect(host) }
+        if (!host.isRegistered || host.status() !in setOf(ConsoleStatus.READY, ConsoleStatus.STANDBY)) null else
+            GameRoute("lan:" + host.registeredHost?.serverMac, host.name.orEmpty(), true, host.isPS5) { connectLocal(host) }
     }
     var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
     val unsortedRoutes = (localGames + visibleRemote.mapIndexedNotNull { index, console ->
         if (!console.remotePlayEnabled || console.synthetic || routeMatches.any { (h,r) ->
-                r == index && orderedHosts[h].isRegistered && orderedHosts[h].status() == ConsoleStatus.READY
+                r == index && orderedHosts[h].isRegistered && orderedHosts[h].status() in setOf(ConsoleStatus.READY, ConsoleStatus.STANDBY)
             }) null else GameRoute("psn:" + console.duid, console.name, false, console.isPS5) { connectRemote(console) }
     }).distinctBy { it.id }
     val gameRoutes = HomeConsolePolicy.sort(
@@ -523,6 +555,44 @@ fun MainScreen(
                         gameRoutes.find { it.id == route.id }?.connect?.invoke()
                     })
                 }
+
+				item {
+					AddConsoleMenu(expanded = fabExpanded, onToggle = { fabExpanded = !fabExpanded },
+						onAddManual = { fabExpanded = false; onAddManual() },
+						onRegister = { fabExpanded = false; onRegister() })
+				}
+				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
+					PsnMessage(stringResource(R.string.main_empty_body))
+				}
+				items(orderedHosts.size) { index ->
+					val host = orderedHosts[index]
+					val autoTarget = autoRegisterTarget(host)
+					val remote = routeMatches[index]?.let { visibleRemote[it] }
+					HostCard(
+						host = host,
+						onPlay = { connectLocal(host) },
+						onWakeup = { wakeup(host) },
+						onRegister = { register(host) },
+						onAutoRegister = autoTarget?.let { t -> { autoRegister(host as DiscoveredDisplayHost, t) } },
+						onEdit = { (host as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
+						onDelete = { hostToDelete = host as? ManualDisplayHost },
+						onAway = remote?.let { console -> { connectRemote(console) } })
+				}
+				item {
+					PsnSectionHeader(loading = psnLoading, onRefresh = { refreshPsn() })
+				}
+				when {
+					!psnSignedIn && !psnLoading -> item { PsnSignInCard(psnError, onPsnLogin) }
+					psnError != null && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_error, psnError ?: "")) }
+					visibleRemote.isEmpty() && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_no_consoles)) }
+					else -> items(visibleRemote.filterIndexed { index, _ -> index !in pairedRemote }) { console ->
+						PsnConsoleCard(console, onPlay = { connectRemote(console) })
+					}
+				}
+				if(visibleRemote.isNotEmpty() && pairedRemote.size == visibleRemote.size) item {
+					PsnMessage(stringResource(R.string.first_sin_psn_combined))
+				}
+
                 item {
                     Column(Modifier.padding(vertical = 4.dp)) {
                         val historyRefreshing = historyLoading || psnLoading
@@ -585,42 +655,6 @@ fun MainScreen(
                     }
                 }
 
-				item {
-					AddConsoleMenu(expanded = fabExpanded, onToggle = { fabExpanded = !fabExpanded },
-						onAddManual = { fabExpanded = false; onAddManual() },
-						onRegister = { fabExpanded = false; onRegister() })
-				}
-				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
-					PsnMessage(stringResource(R.string.main_empty_body))
-				}
-				items(orderedHosts.size) { index ->
-					val host = orderedHosts[index]
-					val autoTarget = autoRegisterTarget(host)
-					val remote = routeMatches[index]?.let { visibleRemote[it] }
-					HostCard(
-						host = host,
-						onPlay = { connect(host) },
-						onWakeup = { wakeup(host) },
-						onRegister = { register(host) },
-						onAutoRegister = autoTarget?.let { t -> { autoRegister(host as DiscoveredDisplayHost, t) } },
-						onEdit = { (host as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
-						onDelete = { hostToDelete = host as? ManualDisplayHost },
-						onAway = remote?.let { console -> { connectRemote(console) } })
-				}
-				item {
-					PsnSectionHeader(loading = psnLoading, onRefresh = { refreshPsn() })
-				}
-				when {
-					!psnSignedIn && !psnLoading -> item { PsnSignInCard(psnError, onPsnLogin) }
-					psnError != null && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_error, psnError ?: "")) }
-					visibleRemote.isEmpty() && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_no_consoles)) }
-					else -> items(visibleRemote.filterIndexed { index, _ -> index !in pairedRemote }) { console ->
-						PsnConsoleCard(console, onPlay = { connectRemote(console) })
-					}
-				}
-				if(visibleRemote.isNotEmpty() && pairedRemote.size == visibleRemote.size) item {
-					PsnMessage(stringResource(R.string.first_sin_psn_combined))
-				}
                 item {
 					DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
 				}
@@ -1009,10 +1043,6 @@ private fun HostCard(
 			if(registered && onAway != null) Text(stringResource(R.string.first_sin_name_match),
 				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
 				modifier = Modifier.padding(top = 6.dp, end = 12.dp))
-			if(registered && status == ConsoleStatus.STANDBY)
-				FilledTonalButton(onClick = onWakeup, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, end = 12.dp).heightIn(min = 48.dp).dpadTarget()) {
-					Text(stringResource(R.string.action_wakeup))
-				}
 		}
 	}
 }

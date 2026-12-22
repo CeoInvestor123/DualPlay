@@ -10,7 +10,8 @@ internal data class RecentGame(
     val lastConsole: String = ""
 ) {
     val nameKey: String get() = name.trim().lowercase(Locale.ROOT) + if (ps5) ":ps5" else ":ps4"
-    val key: String get() = titleId.ifBlank { nameKey }
+    val normalizedId: String get() = titleId.trim().uppercase(Locale.ROOT)
+    val key: String get() = normalizedId.ifBlank { nameKey }
 }
 
 internal object RecentHistoryPolicy {
@@ -19,18 +20,26 @@ internal object RecentHistoryPolicy {
 
     /** Prefer real PSN metadata when the same title was observed locally. */
     fun merge(remote: List<RecentGame>, local: List<RecentGame>): List<RecentGame> {
+        val all = (remote + local).filter { it.name.isNotBlank() }
+        // A discovery title ID is authoritative. Use name/platform only when no ID was
+        // advertised, and only if that name identifies at most one known edition.
+        val idsByName = all.filter { it.normalizedId.isNotBlank() }
+            .groupBy { it.nameKey }.mapValues { (_, games) -> games.map { it.normalizedId }.distinct() }
         val titles = linkedMapOf<String, RecentGame>()
-        (remote + local).filter { it.name.isNotBlank() }.forEach { game ->
-            val previous = titles[game.nameKey]
-            if (previous == null) titles[game.nameKey] = game
+        all.forEach { game ->
+            val key = game.normalizedId.ifBlank {
+                idsByName[game.nameKey]?.singleOrNull() ?: game.nameKey
+            }
+            val previous = titles[key]
+            if (previous == null) titles[key] = game
             else {
                 val newest = if (stamp(game) > stamp(previous)) game else previous
                 val metadata = if (previous.locallyDetected && !game.locallyDetected) game else previous
-                titles[game.nameKey] = metadata.copy(
-                    image = metadata.image.ifBlank { game.image },
-                    titleId = metadata.titleId.ifBlank { game.titleId },
+                titles[key] = metadata.copy(
+                    image = metadata.image.ifBlank { previous.image }.ifBlank { game.image },
+                    titleId = metadata.titleId.ifBlank { previous.titleId }.ifBlank { game.titleId },
                     date = newest.date, locallyDetected = newest.locallyDetected,
-                    lastConsole = newest.lastConsole.ifBlank { metadata.lastConsole }.ifBlank { game.lastConsole })
+                    lastConsole = newest.lastConsole.ifBlank { previous.lastConsole }.ifBlank { game.lastConsole })
             }
         }
         return titles.values.sortedByDescending(::stamp).take(12)
