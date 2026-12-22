@@ -5,7 +5,16 @@ import kotlin.math.sqrt
 
 /** Feed only genuine input samples from one controller and one input source. */
 internal class ControllerTimingWindow {
-    data class Snapshot(val samples: Int, val rateHz: Double?, val maxIntervalMs: Double?, val jitterMs: Double?)
+    data class Snapshot(
+        val samples: Int,
+        val rateHz: Double?,
+        val maxIntervalMs: Double?,
+        val jitterMs: Double?,
+        val idleGaps: Int = 0,
+        val activeRateHz: Double? = null,
+        val activeMaxIntervalMs: Double? = null,
+        val activeJitterMs: Double? = null
+    )
     private val times = java.util.ArrayDeque<Long>()
     private val windowNs = 5_000_000_000L
 
@@ -29,7 +38,28 @@ internal class ControllerTimingWindow {
         val gaps = times.toList().zipWithNext { a, b -> (b - a) / 1_000_000.0 }
         val mean = gaps.average()
         val jitter = sqrt(gaps.map { (it - mean) * (it - mean) }.average())
-        return Snapshot(times.size, 1000.0 / mean, gaps.maxOrNull(), jitter)
+        // Idle gaps are real Android silence while sticks are still. Keep them in the
+        // window metrics, and also report active-motion figures that skip those gaps.
+        val active = gaps.filter { it <= IDLE_GAP_MS }
+        val idleGaps = gaps.size - active.size
+        val activeMean = active.takeIf { it.isNotEmpty() }?.average()
+        val activeJitter = activeMean?.let { meanActive ->
+            sqrt(active.map { (it - meanActive) * (it - meanActive) }.average())
+        }
+        return Snapshot(
+            samples = times.size,
+            rateHz = 1000.0 / mean,
+            maxIntervalMs = gaps.maxOrNull(),
+            jitterMs = jitter,
+            idleGaps = idleGaps,
+            activeRateHz = activeMean?.let { 1000.0 / it },
+            activeMaxIntervalMs = active.maxOrNull(),
+            activeJitterMs = activeJitter
+        )
+    }
+
+    companion object {
+        const val IDLE_GAP_MS = 250.0
     }
 }
 

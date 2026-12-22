@@ -93,6 +93,15 @@ class RecentHistoryPolicyTest {
         assertFalse(RecentHistoryPolicy.statusLine(true, true, false, "PSN history unavailable (PSN sign-in expired)", 1)!!
             .contains("expired", ignoreCase = true))
     }
+    @Test fun consecutiveDuplicateTitlesCollapseToOneHomeEntry() {
+        val first = RecentGame("Metal: Hellsinger", "cover", true, "2026-12-17T14:00:00Z", "PPSA11111")
+        val duplicate = first.copy(date = "2026-12-17T13:00:00Z", titleId = "PPSA11111")
+        val other = RecentGame("Returnal", "", true, "2026-12-17T12:00:00Z", "PPSA22222")
+        val collapsed = RecentHistoryPolicy.collapseConsecutiveDuplicates(listOf(first, duplicate, other, other.copy(name = "RETURNAL")))
+        assertEquals(listOf("Metal: Hellsinger", "Returnal"), collapsed.map { it.name })
+        val displayed = RecentHistoryPolicy.displayGames(listOf(first, duplicate.copy(titleId = ""), other))
+        assertEquals(1, displayed.count { it.name.equals("Metal: Hellsinger", true) })
+    }
     @Test fun relativeLastPlayedUsesCompactCaptions() {
         val now = Instant.parse("2026-12-19T12:00:00Z")
         assertEquals("9m ago", RecentHistoryPolicy.relativePlayed("2026-12-19T11:51:00Z", now))

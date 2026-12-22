@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_section_console_setup">Console setup</string>
+    <string name="settings_section_universal_sync">Universal Sync</string>
+    <string name="preferences_break_reminder_title">Break reminder</string>
+    <string name="preferences_break_reminder_summary">Optional reminder every 60 minutes. Suggests a 10-minute break and never ends the stream.</string>
+</resources>

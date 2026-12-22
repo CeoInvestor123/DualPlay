@@ -446,15 +446,16 @@ fun MainScreen(
         localHistory = withContext(Dispatchers.IO) { rememberLocalGames(context, observedGames) }
     }
     val games = RecentHistoryPolicy.displayGames(RecentHistoryPolicy.merge(recent, localHistory))
+    val consoleLooks = remember { com.hdrdualcontroller.app.common.ConsoleAppearanceStore(context) }
     val localGames = orderedHosts.mapNotNull { host ->
         if (!host.isRegistered || host.status() !in setOf(ConsoleStatus.READY, ConsoleStatus.STANDBY)) null else
-            GameRoute("lan:" + host.registeredHost?.serverMac, host.name.orEmpty(), true, host.isPS5) { connectLocal(host) }
+            GameRoute("lan:" + host.registeredHost?.serverMac, consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host), host.name.orEmpty()), true, host.isPS5) { connectLocal(host) }
     }
     var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
     val unsortedRoutes = (localGames + visibleRemote.mapIndexedNotNull { index, console ->
         if (!console.remotePlayEnabled || routeMatches.any { (h,r) ->
                 r == index && orderedHosts[h].isRegistered && orderedHosts[h].status() in setOf(ConsoleStatus.READY, ConsoleStatus.STANDBY)
-            }) null else GameRoute("psn:" + console.duid, console.name, false, console.isPS5) { connectRemote(console) }
+            }) null else GameRoute("psn:" + console.duid, consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.psnKey(console.duid), console.name), false, console.isPS5) { connectRemote(console) }
     }).distinctBy { it.id }
     val gameRoutes = HomeConsolePolicy.sort(
         unsortedRoutes.map { HomeConsolePolicy.Entry(it.id, it.name, it.local, it.ps5) }, localFirst
@@ -515,7 +516,7 @@ fun MainScreen(
 			}
 		}
 	) { padding ->
-		Column(Modifier.fillMaxSize().background(DualPlayColors.Background).padding(padding)) {
+		Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(padding)) {
         if(activeTab == 0) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())
         {
@@ -771,14 +772,14 @@ private fun HomeHeaderBar(
 					if(musicEnabled) R.string.first_sin_music_turn_off else R.string.first_sin_music_turn_on),
 				tint = if(musicEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
 		}
-		Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 18.dp).background(DualPlayColors.Hairline))
+		Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 18.dp).background(MaterialTheme.colorScheme.outlineVariant))
 		Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, end = 4.dp)) {
 			DrawableIcon(R.drawable.ic_gamepad, "Controller battery")
 			Text(if(controller.connected) controller.batteryPercent?.let { "$it%" } ?: "—" else "—",
 				style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 4.dp))
 		}
 	}
-	Box(Modifier.fillMaxWidth().height(1.dp).background(DualPlayColors.Hairline))
+	Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
 }
 
 @Composable
@@ -804,7 +805,7 @@ private fun HomeConsoleLegend(routes: List<GameRoute>, onSelect: (GameRoute) -> 
 {
 	FlowRow(
 		Modifier.fillMaxWidth()
-			.border(1.dp, DualPlayColors.Hairline, RoundedCornerShape(50))
+			.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50))
 			.padding(horizontal = 10.dp, vertical = 8.dp),
 		horizontalArrangement = Arrangement.spacedBy(8.dp),
 		verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -832,8 +833,8 @@ private fun HomeBottomBar(
 	onHomeLaidOut: (Boolean) -> Unit
 )
 {
-	Column(Modifier.fillMaxWidth().background(DualPlayColors.Background)) {
-		Box(Modifier.fillMaxWidth().height(1.dp).background(DualPlayColors.Hairline))
+	Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+		Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
 		Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
 			HomeTab("Home", R.drawable.ic_console_simple, activeTab == 0,
 				Modifier.focusRequester(homeFocus).onGloballyPositioned { coords ->
@@ -948,7 +949,10 @@ private fun HostCard(
 	val status = host.status()
 	var menuOpen by remember(host) { mutableStateOf(false) }
 
-	val title = host.name ?: host.host
+	val look = com.hdrdualcontroller.app.common.ConsoleAppearanceStore(androidx.compose.ui.platform.LocalContext.current)
+		.get(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host))
+	val title = look.displayName ?: host.name ?: host.host
+	val accent = look.accentArgb?.let { androidx.compose.ui.graphics.Color(it) } ?: MaterialTheme.colorScheme.primary
 	val appName = (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName
 
 	Card(
@@ -966,7 +970,7 @@ private fun HostCard(
 				) {
 					Icon(
 						androidx.compose.ui.res.painterResource(R.drawable.ic_gamepad), contentDescription = null,
-						tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+						tint = accent, modifier = Modifier.size(26.dp))
 				}
 				Column(Modifier.weight(1f).padding(start = 16.dp))
 				{
@@ -1129,6 +1133,10 @@ private fun PsnSignInCard(error: String?, onPsnLogin: () -> Unit)
 @Composable
 private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 {
+	val look = com.hdrdualcontroller.app.common.ConsoleAppearanceStore(androidx.compose.ui.platform.LocalContext.current)
+		.get(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.psnKey(console.duid))
+	val title = look.displayName ?: console.name
+	val accent = look.accentArgb?.let { androidx.compose.ui.graphics.Color(it) } ?: MaterialTheme.colorScheme.primary
 	Card(
 		Modifier.fillMaxWidth().dpadTarget(RoundedCornerShape(24.dp), includeChildren = true),
 		shape = RoundedCornerShape(24.dp),
@@ -1144,11 +1152,11 @@ private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 				) {
 					Icon(
 						androidx.compose.ui.res.painterResource(R.drawable.ic_gamepad), contentDescription = null,
-						tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+						tint = accent, modifier = Modifier.size(26.dp))
 				}
 				Column(Modifier.weight(1f).padding(start = 16.dp))
 				{
-					Text(console.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+					Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
 					Text(
 						stringResource(R.string.nixani_psn_console_subtitle, stringResource(if(console.isPS5) R.string.console_ps5 else R.string.console_ps4)),
 						style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

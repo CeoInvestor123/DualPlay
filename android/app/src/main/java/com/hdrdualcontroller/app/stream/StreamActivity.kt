@@ -438,10 +438,10 @@ class StreamActivity : AppCompatActivity()
     private val reminderTick = object : Runnable {
         override fun run() {
             if (!sessionActive || endingSession || isDestroyed) return
-            if (!streamPrefs.getBoolean("breaks", false)) activeMinutes = 0
-            else if (++activeMinutes >= 60) {
+            if (!streamPrefs.getBoolean(BreakReminderPolicy.PREF_ENABLED, false)) activeMinutes = 0
+            else if (BreakReminderPolicy.shouldRemind(true, ++activeMinutes, streamPrefs.getInt(BreakReminderPolicy.PREF_INTERVAL, BreakReminderPolicy.DEFAULT_INTERVAL_MINUTES))) {
                 activeMinutes = 0
-                android.widget.Toast.makeText(applicationContext, "Time for a 10-minute break.", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(applicationContext, BreakReminderPolicy.message(), android.widget.Toast.LENGTH_LONG).show()
             }
             reminderHandler.postDelayed(this, 60000L)
         }
@@ -2586,11 +2586,17 @@ class StreamActivity : AppCompatActivity()
 		val want = ownsGameplayWindow() && viewModel.session.state.value === StreamStateConnected &&
 			!panelOpen && !mappingOpen && !lightbarOpen && autoPauseInfo == null &&
 			!viewModel.input.gameInputSuppressed && !viewModel.input.autoPaused &&
-			(requested == 0 || requested >= 500) && viewModel.input.fasterDeliveryAllowed
+			viewModel.input.fasterDeliveryAllowed
 		if(want == unbufferedJoystick) return
-		binding.surfaceView.requestUnbufferedDispatch(if(want) InputDevice.SOURCE_CLASS_JOYSTICK else InputDevice.SOURCE_CLASS_NONE)
+		if(want) {
+			com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.request(binding.surfaceView)
+			com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.request(window.decorView)
+		} else {
+			binding.surfaceView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_NONE)
+		}
 		unbufferedJoystick = want
-		viewModel.input.edgeLog("Controller: unbuffered Android joystick dispatch requested=" + want + "; not hardware polling")
+		viewModel.input.edgeLog("Controller: unbuffered Android joystick dispatch requested=" + want +
+			" processingCeilingHz=" + requested + "; not hardware polling")
 	}
 	private val controllerTiming = com.hdrdualcontroller.app.dualsense.liveControllerTiming
 	private var timingDeviceId: Int? = null
@@ -2611,9 +2617,7 @@ class StreamActivity : AppCompatActivity()
 				controllerTiming.reset()
 				timingDeviceId = device.id
 			}
-			for(i in 0 until event.historySize)
-				controllerTiming.record(event.getHistoricalEventTime(i) * 1_000_000L)
-			controllerTiming.record(event.eventTime * 1_000_000L)
+			com.hdrdualcontroller.app.dualsense.ControllerMotionTiming.record(controllerTiming, event)
 		}
 		if(event.isFromSource(InputDevice.SOURCE_JOYSTICK) && ownsGameplayWindow() &&
 			viewModel.session.state.value === StreamStateConnected && !panelOpen && !mappingOpen && !lightbarOpen && autoPauseInfo == null) {

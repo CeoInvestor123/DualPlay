@@ -2,15 +2,23 @@
 
 package com.hdrdualcontroller.app.ui.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+
+fun Int.toComposeColor(): Color = Color(this)
 
 // First Sin OLED palette. Retain existing identifiers for source compatibility.
 object DualPlayColors
@@ -34,35 +42,6 @@ object DualPlayColors
 	val Off = Color(0xFF8A97AB)
 }
 
-private val DarkColors = darkColorScheme(
-	primary = DualPlayColors.Blue,
-	onPrimary = Color(0xFF190B36),
-	primaryContainer = DualPlayColors.BlueContainer,
-	onPrimaryContainer = Color(0xFFEDE9FE),
-	secondary = Color(0xFFC4B5FD),
-	onSecondary = Color(0xFF20113D),
-	secondaryContainer = DualPlayColors.SurfaceHighest,
-	onSecondaryContainer = DualPlayColors.OnSurface,
-	tertiary = Color(0xFFDDD6FE),
-	onTertiary = Color(0xFF241444),
-	background = DualPlayColors.Background,
-	onBackground = DualPlayColors.OnSurface,
-	surface = DualPlayColors.Background,
-	onSurface = DualPlayColors.OnSurface,
-	surfaceVariant = DualPlayColors.SurfaceHighest,
-	onSurfaceVariant = DualPlayColors.OnSurfaceVariant,
-	surfaceContainerLowest = Color(0xFF050507),
-	surfaceContainerLow = DualPlayColors.SurfaceLow,
-	surfaceContainer = DualPlayColors.Surface,
-	surfaceContainerHigh = DualPlayColors.SurfaceHigh,
-	surfaceContainerHighest = DualPlayColors.SurfaceHighest,
-	outline = DualPlayColors.Outline,
-	outlineVariant = DualPlayColors.OutlineVariant,
-	error = DualPlayColors.Error,
-	onError = Color(0xFF3D0000),
-)
-
-/** Jerarquía tipográfica: fuente del sistema (sin descargas ni licencias extra), con pesos y tamaños ajustados. */
 private val DualPlayTypography = Typography().let { base ->
 	base.copy(
 		headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -81,13 +60,88 @@ data class StatusColors(val ready: Color, val standby: Color, val off: Color)
 
 val LocalStatusColors = staticCompositionLocalOf { StatusColors(DualPlayColors.Ready, DualPlayColors.Standby, DualPlayColors.Off) }
 
-@Composable
-fun DualPlayTheme(content: @Composable () -> Unit)
-{
-	// Siempre oscuro: los drawables vectoriales heredados resuelven ?attr/colorOnSurface contra el tema XML oscuro.
-	MaterialTheme(
-		colorScheme = DarkColors,
-		typography = DualPlayTypography,
-		content = content
+val LocalAppearancePalette = staticCompositionLocalOf {
+	AppearanceResolver.resolve(AppearanceSettings.DEFAULT, systemDark = true)
+}
+
+fun AppearancePalette.toColorScheme() = if(lightSurfaces)
+	lightColorScheme(
+		primary = primaryAccent.toComposeColor(),
+		onPrimary = onButton.toComposeColor(),
+		primaryContainer = selected.toComposeColor(),
+		onPrimaryContainer = onSelected.toComposeColor(),
+		secondary = secondaryAccent.toComposeColor(),
+		onSecondary = AppearanceContrast.onColor(secondaryAccent).toComposeColor(),
+		secondaryContainer = card.toComposeColor(),
+		onSecondaryContainer = text.toComposeColor(),
+		tertiary = secondaryAccent.toComposeColor(),
+		onTertiary = AppearanceContrast.onColor(secondaryAccent).toComposeColor(),
+		background = background.toComposeColor(),
+		onBackground = text.toComposeColor(),
+		surface = background.toComposeColor(),
+		onSurface = text.toComposeColor(),
+		surfaceVariant = card.toComposeColor(),
+		onSurfaceVariant = textMuted.toComposeColor(),
+		surfaceContainerLowest = background.toComposeColor(),
+		surfaceContainerLow = secondaryBackground.toComposeColor(),
+		surfaceContainer = card.toComposeColor(),
+		surfaceContainerHigh = secondaryBackground.toComposeColor(),
+		surfaceContainerHighest = card.toComposeColor(),
+		outline = outline.toComposeColor(),
+		outlineVariant = hairline.toComposeColor(),
+		error = error.toComposeColor(),
+		onError = Color.White,
 	)
+else
+	darkColorScheme(
+		primary = primaryAccent.toComposeColor(),
+		onPrimary = onButton.toComposeColor(),
+		primaryContainer = selected.toComposeColor(),
+		onPrimaryContainer = onSelected.toComposeColor(),
+		secondary = secondaryAccent.toComposeColor(),
+		onSecondary = AppearanceContrast.onColor(secondaryAccent).toComposeColor(),
+		secondaryContainer = card.toComposeColor(),
+		onSecondaryContainer = text.toComposeColor(),
+		tertiary = secondaryAccent.toComposeColor(),
+		onTertiary = AppearanceContrast.onColor(secondaryAccent).toComposeColor(),
+		background = background.toComposeColor(),
+		onBackground = text.toComposeColor(),
+		surface = background.toComposeColor(),
+		onSurface = text.toComposeColor(),
+		surfaceVariant = card.toComposeColor(),
+		onSurfaceVariant = textMuted.toComposeColor(),
+		surfaceContainerLowest = background.toComposeColor(),
+		surfaceContainerLow = secondaryBackground.toComposeColor(),
+		surfaceContainer = card.toComposeColor(),
+		surfaceContainerHigh = secondaryBackground.toComposeColor(),
+		surfaceContainerHighest = card.toComposeColor(),
+		outline = outline.toComposeColor(),
+		outlineVariant = hairline.toComposeColor(),
+		error = error.toComposeColor(),
+		onError = Color(0xFF3D0000),
+	)
+
+@Composable
+fun DualPlayTheme(
+	preview: AppearanceSettings? = null,
+	content: @Composable () -> Unit
+)
+{
+	val context = LocalContext.current
+	val store = AppearanceStore.get(context)
+	val stored by store.state.collectAsState()
+	val settings = preview ?: stored
+	val systemDark = isSystemInDarkTheme()
+	val palette = AppearanceResolver.resolve(settings, systemDark)
+	CompositionLocalProvider(
+		LocalAppearancePalette provides palette,
+		LocalStatusColors provides StatusColors(
+			palette.ready.toComposeColor(), palette.standby.toComposeColor(), palette.off.toComposeColor())
+	) {
+		MaterialTheme(
+			colorScheme = palette.toColorScheme(),
+			typography = DualPlayTypography,
+			content = content
+		)
+	}
 }

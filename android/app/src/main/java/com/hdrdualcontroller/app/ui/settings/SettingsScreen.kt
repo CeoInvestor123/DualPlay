@@ -24,8 +24,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -69,6 +72,8 @@ import com.hdrdualcontroller.app.ui.main.HomeMusicSettings
 import com.hdrdualcontroller.app.ui.DrawableIcon
 import com.hdrdualcontroller.app.stream.StreamOverlayMode
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.rememberTelevision
+import com.hdrdualcontroller.app.stream.BreakReminderPolicy
 
 private tailrec fun Context.findActivity(): Activity? = when(this)
 {
@@ -83,6 +88,9 @@ enum class SettingsCategory(@StringRes val title: Int, @DrawableRes val icon: In
     AUDIO(R.string.settings_section_audio, R.drawable.ic_headphones),
     CONNECTION(R.string.settings_section_connection, R.drawable.ic_discover_on),
     ACCOUNT(R.string.psn_account_title, R.drawable.ic_psn_id),
+    APPEARANCE(R.string.settings_section_appearance, R.drawable.ic_settings),
+    CONSOLE(R.string.settings_section_console_setup, R.drawable.ic_gamepad),
+    SYNC(R.string.settings_section_universal_sync, R.drawable.ic_discover_on),
     ADVANCED(R.string.settings_section_advanced, R.drawable.ic_settings),
     DEVELOPER(R.string.developer_category_title, R.drawable.ic_motion)
 }
@@ -223,17 +231,20 @@ fun SettingsScreen(
 	}
 
     var categoryName by rememberSaveable { mutableStateOf(initialCategory?.name) }
+    val tv = rememberTelevision()
     val category = categoryName?.let { name -> SettingsCategory.values().firstOrNull { it.name == name } }
+    val shownCategory = if(tv) (category ?: SettingsCategory.VIDEO) else category
     val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     fun navigateBack() {
-        if(category != null && initialCategory == null) categoryName = null else onBack()
+        if(!tv && category != null && initialCategory == null) categoryName = null else onBack()
     }
-    BackHandler(enabled = category != null && initialCategory == null) { navigateBack() }
-    AppScaffold(title = stringResource(category?.title ?: R.string.title_settings), onBack = { navigateBack() }) { padding ->
-		Column(Modifier.padding(padding).verticalScroll(androidx.compose.runtime.key(categoryName) { rememberScrollState() }))
+    BackHandler(enabled = !tv && category != null && initialCategory == null) { navigateBack() }
+    AppScaffold(title = stringResource(shownCategory?.title ?: R.string.title_settings), onBack = { navigateBack() }) { padding ->
+        val categories = SettingsCategory.values().filter { it != SettingsCategory.DEVELOPER || debug }
+        val settingsBody: @Composable () -> Unit = {
+		Column(Modifier.padding(if(tv) androidx.compose.foundation.layout.PaddingValues(0.dp) else padding).verticalScroll(androidx.compose.runtime.key(shownCategory?.name) { rememberScrollState() }))
 		{
-            if(category == null) {
-                val categories = SettingsCategory.values().filter { it != SettingsCategory.DEVELOPER || debug }
+            if(!tv && category == null) {
                 val columns = if(LocalConfiguration.current.screenWidthDp >= 680) 3 else 2
                 val tiles: List<Pair<SettingsCategory?, Int>> = listOf(null to R.string.preferences_logs_title) + categories.map { it to it.title }
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -249,7 +260,10 @@ fun SettingsScreen(
                     }
                 }
             }
-            if(category == SettingsCategory.VIDEO) {
+            if(shownCategory == SettingsCategory.APPEARANCE) AppearanceSettingsPane()
+            if(shownCategory == SettingsCategory.CONSOLE) ConsoleAppearanceSettingsPane()
+            if(shownCategory == SettingsCategory.SYNC) UniversalSyncSettingsPane()
+            if(shownCategory == SettingsCategory.VIDEO) {
                 val fsr = remember { context.getSharedPreferences("fsr1", 0) }
                 var enabled by remember { mutableStateOf(fsr.getBoolean("enabled", false)) }
                 var sharp by remember { mutableStateOf(fsr.getInt("sharp", 40)) }
@@ -331,7 +345,7 @@ fun SettingsScreen(
 			}
 
             }
-            if(category == SettingsCategory.CONTROLLER) {
+            if(shownCategory == SettingsCategory.CONTROLLER) {
                 Text("Controller input processing", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 TextButton(onClick = { showInputRate = true }, modifier = Modifier.padding(horizontal = 8.dp).dpadTarget()) {
                     Text(if(inputRate == 0) "Automatic" else "$inputRate Hz" + if(inputRate == 1000) " (experimental)" else "")
@@ -410,7 +424,7 @@ fun SettingsScreen(
 			}
 
             }
-            if(category == SettingsCategory.AUDIO) {
+            if(shownCategory == SettingsCategory.AUDIO) {
                 SwitchItem(R.drawable.ic_headphones, R.string.first_sin_music_title, R.string.first_sin_music_summary, homeMusicEnabled) { enabled ->
                     if(enabled && !homeMusicSelected) {
                         enableMusicAfterPick = true
@@ -446,7 +460,7 @@ fun SettingsScreen(
                 )
 
             }
-            if(category == SettingsCategory.CONNECTION) {
+            if(shownCategory == SettingsCategory.CONNECTION) {
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_fast_connect_title, R.string.preferences_fast_connect_summary, fastConnect) {
 				fastConnect = it; prefs.fastConnect = it
 			}
@@ -507,9 +521,16 @@ fun SettingsScreen(
 							else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
 				}
 			}
+			val breakPrefs = remember { context.getSharedPreferences("streamTools", 0) }
+			var breakReminder by remember { mutableStateOf(breakPrefs.getBoolean(BreakReminderPolicy.PREF_ENABLED, false)) }
+			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_break_reminder_title, R.string.preferences_break_reminder_summary, breakReminder) {
+				breakReminder = it
+				breakPrefs.edit().putBoolean(BreakReminderPolicy.PREF_ENABLED, it)
+					.putInt(BreakReminderPolicy.PREF_INTERVAL, BreakReminderPolicy.DEFAULT_INTERVAL_MINUTES).apply()
+			}
 
             }
-            if(category == SettingsCategory.ACCOUNT) {
+            if(shownCategory == SettingsCategory.ACCOUNT) {
 			if(psnAccountId == null)
 				ClickItem(
 					R.drawable.ic_psn_id, R.string.psn_sign_in,
@@ -535,7 +556,7 @@ fun SettingsScreen(
 				stringResource(R.string.preferences_registered_hosts_summary, registeredCount), onOpenRegisteredHosts)
 
             }
-            if(category == SettingsCategory.ADVANCED) {
+            if(shownCategory == SettingsCategory.ADVANCED) {
 			ClickItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_gain_title, stringResource(R.string.preferences_hd_haptics_gain_value, hdGain)) { showHdGain = true }
 			ClickItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_buffer_title, stringResource(R.string.preferences_hd_haptics_buffer_value, hdBuffer)) { showHdBuffer = true }
 			SwitchItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_single_title, R.string.preferences_hd_haptics_single_summary, hdSingle) {
@@ -555,12 +576,32 @@ fun SettingsScreen(
 
             }
             // Debug-only diagnostics remain available on their own tile.
-            if(category == SettingsCategory.DEVELOPER && debug) {
+            if(shownCategory == SettingsCategory.DEVELOPER && debug) {
 				ClickItem(R.drawable.ic_gamepad, R.string.developer_dualsense_spike_title, stringResource(R.string.developer_dualsense_spike_summary), onOpenDualSenseSpike)
 				ClickItem(R.drawable.ic_gamepad, R.string.developer_bluetooth_spike_title, stringResource(R.string.developer_bluetooth_spike_summary), onOpenBluetoothSpike)
 				ClickItem(R.drawable.ic_motion, R.string.developer_motion_spike_title, stringResource(R.string.developer_motion_spike_summary), onOpenMotionSpike)
 			}
 		}
+        }
+        if(tv) {
+            Row(Modifier.padding(padding).fillMaxSize()) {
+                Column(Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
+                    categories.forEach { item ->
+                        FilterChip(
+                            selected = shownCategory == item,
+                            onClick = { categoryName = item.name },
+                            label = { Text(stringResource(item.title)) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
+                        )
+                    }
+                    FilterChip(selected = false, onClick = onOpenLogs, label = { Text(stringResource(R.string.preferences_logs_title)) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
+                }
+                Column(Modifier.weight(1f).fillMaxHeight()) { settingsBody() }
+            }
+        } else settingsBody()
 	}
 
 	if(showResetBandwidth)

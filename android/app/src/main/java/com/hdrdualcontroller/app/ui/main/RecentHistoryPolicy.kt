@@ -51,11 +51,25 @@ internal object RecentHistoryPolicy {
      * A recorded PS4 variant enables PS4-compatible routes.
      */
     fun displayGames(games: List<RecentGame>): List<RecentGame> =
-        games.groupBy { it.name.trim().lowercase(Locale.ROOT) }.values.map { editions ->
-            val newest = editions.maxByOrNull(::stamp)!!
-            newest.copy(ps5 = editions.all { it.ps5 },
-                image = newest.image.ifBlank { editions.firstOrNull { it.image.isNotBlank() }?.image.orEmpty() })
-        }.sortedByDescending(::stamp)
+        collapseConsecutiveDuplicates(
+            games.groupBy { it.name.trim().lowercase(Locale.ROOT) }.values.map { editions ->
+                val newest = editions.maxByOrNull(::stamp)!!
+                newest.copy(ps5 = editions.all { it.ps5 },
+                    image = newest.image.ifBlank { editions.firstOrNull { it.image.isNotBlank() }?.image.orEmpty() })
+            }.sortedByDescending(::stamp)
+        )
+
+    /** Drop a second identical title that landed next to the first after merge or cache reload. */
+    fun collapseConsecutiveDuplicates(games: List<RecentGame>): List<RecentGame> {
+        val out = ArrayList<RecentGame>(games.size)
+        for(game in games) {
+            val previous = out.lastOrNull()
+            if(previous != null && previous.name.trim().equals(game.name.trim(), ignoreCase = true))
+                continue
+            out += game
+        }
+        return out
+    }
 
     // Stable across whichever PS4/PS5 edition was played most recently.
     fun displayPreferenceKey(game: RecentGame): String =

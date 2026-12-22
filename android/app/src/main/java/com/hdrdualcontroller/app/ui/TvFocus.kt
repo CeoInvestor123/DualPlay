@@ -46,9 +46,20 @@ internal fun rememberTelevision(): Boolean {
 	}
 }
 
-/** Bright cyan ring that stays visible on dark TV surfaces and purple filled buttons. */
+/** Bright ring that stays visible on dark TV surfaces; tint follows the active appearance accent. */
 internal val TvFocusRing = Color(0xFF5CFFFF)
 internal val TvFocusFill = Color(0x665CFFFF)
+
+@Composable
+internal fun tvFocusRing(): Color {
+	val accent = androidx.compose.material3.MaterialTheme.colorScheme.primary
+	return Color(
+		red = (accent.red * 0.35f + 0.65f).coerceAtMost(1f),
+		green = (accent.green * 0.35f + 0.65f).coerceAtMost(1f),
+		blue = (accent.blue * 0.35f + 0.65f).coerceAtMost(1f),
+		alpha = 1f
+	)
+}
 
 /**
  * Visible D-pad highlight on television. Phones keep the existing touch appearance.
@@ -65,10 +76,12 @@ fun Modifier.dpadTarget(
 	var focused by remember { mutableStateOf(false) }
 	LaunchedEffect(focused) { if(focused) runCatching { bring.bringIntoView() } }
 	// Pocket TV / Amlogic: skip scale, shadow and tween work so D-pad focus stays instant.
+	val ring = tvFocusRing()
+	val fill = ring.copy(alpha = 0.40f)
 	return this
 		.bringIntoViewRequester(bring)
 		.onFocusChanged { focused = it.isFocused || (includeChildren && it.hasFocus) }
 		.zIndex(if(focused) 1f else 0f)
-		.background(if(focused) TvFocusFill else Color.Transparent, shape)
-		.border(if(focused) 3.dp else 0.dp, if(focused) TvFocusRing else Color.Transparent, shape)
+		.background(if(focused) fill else Color.Transparent, shape)
+		.border(if(focused) 3.dp else 0.dp, if(focused) ring else Color.Transparent, shape)
 }

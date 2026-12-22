@@ -9,6 +9,8 @@ import android.media.AudioManager
 import com.hdrdualcontroller.app.input.SystemInput
 import android.view.KeyEvent
 import android.view.MotionEvent
+import com.hdrdualcontroller.app.dualsense.ControllerMotionTiming
+import com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch
 import com.hdrdualcontroller.app.stream.LiveStream
 import com.hdrdualcontroller.app.stream.StreamBackground
 import com.hdrdualcontroller.app.input.LivePhysicalInput
@@ -56,26 +58,29 @@ class MainActivity: ComponentActivity()
 		super.onResume()
 		volumeControlStream = AudioManager.STREAM_MUSIC
 		applyAutoRotation()
+		UnbufferedJoystickDispatch.request(window.decorView)
 		// The TV launcher brings this root activity forward. A stream that survived Home
 		// lives in StreamActivity and has to be moved back on top.
 		if(LiveStream.shouldReturnToStream()) LiveStream.bringToFront(this)
 	}
+
+	override fun onWindowFocusChanged(hasFocus: Boolean) {
+		super.onWindowFocusChanged(hasFocus)
+		if(hasFocus) UnbufferedJoystickDispatch.request(window.decorView)
+	}
+
 	private var timingDeviceId: Int? = null
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         val device = event.device
         if(StreamBackground.pipHomeInput.active && (SystemInput.gameController(event.source) ||
             SystemInput.gameController(device?.sources ?: 0))) return true
-        if(device != null && device.vendorId == 0x054c &&
-            (device.productId == 0x0ce6 || device.productId == 0x0df2) &&
-            event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK) && event.actionMasked == MotionEvent.ACTION_MOVE) {
+        if(ControllerMotionTiming.isDualSenseMotion(event) && device != null) {
             val timing = com.hdrdualcontroller.app.dualsense.liveControllerTiming
             if(timingDeviceId != device.id) {
                 timing.reset()
                 timingDeviceId = device.id
             }
-            for(i in 0 until event.historySize)
-                timing.record(event.getHistoricalEventTime(i) * 1_000_000L)
-            timing.record(event.eventTime * 1_000_000L)
+            ControllerMotionTiming.record(timing, event)
         }
         return LivePhysicalInput.onMotion(event) || super.dispatchGenericMotionEvent(event)
     }
@@ -88,8 +93,14 @@ class MainActivity: ComponentActivity()
 		if(LiveStream.shouldReturnToStream()) LiveStream.bringToFront(this)
 		setContent {
 			DualPlayTheme {
+				val background = MaterialTheme.colorScheme.background
+				androidx.compose.runtime.SideEffect {
+					window.decorView.setBackgroundColor(android.graphics.Color.argb(
+						(background.alpha * 255).toInt(), (background.red * 255).toInt(),
+						(background.green * 255).toInt(), (background.blue * 255).toInt()))
+				}
 				// Surface fija el color de texto y el fondo para todas las pantallas (también la guía de primer arranque).
-				Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+				Surface(Modifier.fillMaxSize(), color = background) {
 					AppNavHost()
 				}
 			}

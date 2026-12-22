@@ -21,6 +21,19 @@ class ControllerTimingWindowTest {
         assertEquals(6.0, s.maxIntervalMs!!, 0.001)
         assertEquals(2.0, s.jitterMs!!, 0.001)
     }
+    @Test fun idleGapInflatesWindowMetricsButActiveMotionStaysHonest() {
+        val w = ControllerTimingWindow()
+        repeat(21) { w.record(it * 8_000_000L) }
+        w.record(160_000_000L + 800_000_000L)
+        repeat(20) { w.record(960_000_000L + it * 8_000_000L) }
+        val s = w.snapshot(1_120_000_000L)
+        assertTrue(s.rateHz!! < 50.0)
+        assertEquals(800.0, s.maxIntervalMs!!, 0.001)
+        assertEquals(1, s.idleGaps)
+        assertEquals(125.0, s.activeRateHz!!, 0.5)
+        assertEquals(8.0, s.activeMaxIntervalMs!!, 0.001)
+        assertTrue(s.activeJitterMs!! < 0.1)
+    }
     @Test fun duplicateExpiryAndReset() {
         val w = ControllerTimingWindow()
         w.record(1L)
