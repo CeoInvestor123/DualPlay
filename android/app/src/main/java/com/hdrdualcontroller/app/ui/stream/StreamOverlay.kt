@@ -115,6 +115,8 @@ import com.hdrdualcontroller.app.stream.StreamErrorKind
 import com.hdrdualcontroller.app.stream.StreamToolOrder
 import com.hdrdualcontroller.app.stream.TransformMode
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.theme.LocalAppearancePalette
+import com.hdrdualcontroller.app.ui.theme.toComposeColor
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
 import com.hdrdualcontroller.app.ui.tvConfirm
@@ -333,7 +335,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 				// El panel consume sus propios toques (no cierran).
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
-			color = if(xr?.lowGlare == true) Color(0xE0000000) else MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+			color = if(xr?.lowGlare == true) Color(0xE0000000) else com.hdrdualcontroller.app.ui.theme.LocalAppearancePalette.current.overlay.toComposeColor().copy(alpha = 0.96f),
 			contentColor = MaterialTheme.colorScheme.onSurface,
 			tonalElevation = 6.dp
 		) {
@@ -787,8 +789,8 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
 	val heightLimit = (LocalConfiguration.current.screenHeightDp * when(size) { 0 -> 0.30f; 2 -> 0.75f; else -> 0.55f }).dp
 	Column(
 		modifier
-			.background(if(lowGlare) Color(0x66000000) else Color(0xB3000000), shape)
-			.border(1.dp, if(lowGlare) Color(0x33FFFFFF) else Color(0x55FFFFFF), shape)
+			.background(if(lowGlare) Color(0x66000000) else com.hdrdualcontroller.app.ui.theme.LocalAppearancePalette.current.overlay.toComposeColor(), shape)
+			.border(1.dp, if(lowGlare) Color(0x33FFFFFF) else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), shape)
 			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
                 onClick = onTap, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
@@ -800,13 +802,13 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
 	) {
 		if(size != 0)
 		{
-			Text(stringResource(R.string.stream_status_title), color = Color.White, fontWeight = FontWeight.Bold, fontSize = titleSize)
+			Text(stringResource(R.string.stream_status_title), color = LocalAppearancePalette.current.onOverlay.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = titleSize)
 			Text(hint, color = Color.LightGray, fontSize = 10.sp)
 			Spacer(Modifier.height(if(size == 2) 12.dp else 8.dp))
 		}
 		for(line in lines) {
             val rating = ratings[line]
-            Text(if(rating == null) line else line + " · " + rating.label(), color = rating?.color() ?: Color.White, fontSize = textSize)
+            Text(if(rating == null) line else line + " · " + rating.label(), color = rating?.color() ?: LocalAppearancePalette.current.onOverlay.toComposeColor(), fontSize = textSize)
         }
         if(size != 0) {
         var timing by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
@@ -861,8 +863,8 @@ private fun StreamMiniBar(text: String, onTap: () -> Unit, onLongPress: () -> Un
 	val scroll = androidx.compose.foundation.rememberScrollState()
 	Row(
 		modifier
-			.background(if(lowGlare) Color(0x4D000000) else Color(0xB3000000), shape)
-			.border(1.dp, if(lowGlare) Color(0x28FFFFFF) else Color(0x44FFFFFF), shape)
+			.background(if(lowGlare) Color(0x4D000000) else com.hdrdualcontroller.app.ui.theme.LocalAppearancePalette.current.overlay.toComposeColor(), shape)
+			.border(1.dp, if(lowGlare) Color(0x28FFFFFF) else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), shape)
 			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
 				onClick = onTap, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
@@ -872,7 +874,7 @@ private fun StreamMiniBar(text: String, onTap: () -> Unit, onLongPress: () -> Un
 	) {
 		Text(
 			text.ifBlank { "Waiting for live stream stats" },
-			color = if(lowGlare) Color(0xCCFFFFFF) else Color.White,
+			color = if(lowGlare) Color(0xCCFFFFFF) else com.hdrdualcontroller.app.ui.theme.LocalAppearancePalette.current.onOverlay.toComposeColor(),
 			fontSize = if(rememberTelevision()) 13.sp else 10.sp,
 			fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
 			maxLines = 1,

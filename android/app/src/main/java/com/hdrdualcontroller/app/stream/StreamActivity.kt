@@ -438,10 +438,10 @@ class StreamActivity : AppCompatActivity()
     private val reminderTick = object : Runnable {
         override fun run() {
             if (!sessionActive || endingSession || isDestroyed) return
-            if (!streamPrefs.getBoolean("breaks", false)) activeMinutes = 0
-            else if (++activeMinutes >= 60) {
+            if (!streamPrefs.getBoolean(BreakReminderPolicy.PREF_ENABLED, false)) activeMinutes = 0
+            else if (BreakReminderPolicy.shouldRemind(true, ++activeMinutes, streamPrefs.getInt(BreakReminderPolicy.PREF_INTERVAL, BreakReminderPolicy.DEFAULT_INTERVAL_MINUTES))) {
                 activeMinutes = 0
-                android.widget.Toast.makeText(applicationContext, "Time for a 10-minute break.", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(applicationContext, BreakReminderPolicy.message(), android.widget.Toast.LENGTH_LONG).show()
             }
             reminderHandler.postDelayed(this, 60000L)
         }

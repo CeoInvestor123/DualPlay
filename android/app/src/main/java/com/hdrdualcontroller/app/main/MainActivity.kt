@@ -88,8 +88,14 @@ class MainActivity: ComponentActivity()
 		if(LiveStream.shouldReturnToStream()) LiveStream.bringToFront(this)
 		setContent {
 			DualPlayTheme {
+				val background = MaterialTheme.colorScheme.background
+				androidx.compose.runtime.SideEffect {
+					window.decorView.setBackgroundColor(android.graphics.Color.argb(
+						(background.alpha * 255).toInt(), (background.red * 255).toInt(),
+						(background.green * 255).toInt(), (background.blue * 255).toInt()))
+				}
 				// Surface fija el color de texto y el fondo para todas las pantallas (también la guía de primer arranque).
-				Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+				Surface(Modifier.fillMaxSize(), color = background) {
 					AppNavHost()
 				}
 			}
