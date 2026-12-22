@@ -6,6 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MiniOverlayFormatTest {
+	@Test fun compactBarKeepsOnlyActualMeasurements() {
+		assertEquals("RTT 2.0 ms · BT 6.2 Mbps · Pad 70%", MiniOverlayFormat.compactBar("RTT 2.0 ms | BT 6.2 Mbps | Battery 70% | Network --"))
+	}
 	@Test fun labelsStayComplete() {
 		val lines = MiniOverlayFormat.lines("59.8", "18.40", "32", "0.0", "70%", "Wi-Fi")
 		assertEquals(listOf(

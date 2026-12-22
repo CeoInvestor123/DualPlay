@@ -37,6 +37,16 @@ class RecentHistoryPolicyTest {
         assertEquals(2, RecentHistoryPolicy.merge(listOf(first, second), emptyList()).size)
         assertEquals(3, RecentHistoryPolicy.merge(listOf(first, second), listOf(first.copy(titleId = "", locallyDetected = true))).size)
     }
+    @Test fun displayGroupsCrossGenerationButPreservesUnderlyingHistory() {
+        val a = RecentGame("Nightreign", "cover", true, "2026-12-17T12:00:00Z", "PPSA12345")
+        val b = a.copy(ps5 = false, titleId = "CUSA56789", date = "2026-12-17T14:00:00Z")
+        val history = RecentHistoryPolicy.merge(listOf(a, b), emptyList())
+        assertEquals(2, history.size)
+        val display = RecentHistoryPolicy.displayGames(history).single()
+        assertFalse(display.ps5)
+        assertEquals(b.date, display.date)
+        assertEquals("cover", display.image)
+    }
     @Test fun keepPlatformVariantsAndBoundHistory() {
         val games = (1..20).map { RecentGame("Game $it", "", false, "2026-12-17T12:${it}:00Z") }
         assertEquals(12, RecentHistoryPolicy.merge(games, emptyList()).size)

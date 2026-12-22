@@ -443,14 +443,14 @@ fun MainScreen(
     LaunchedEffect(observedGames) {
         localHistory = withContext(Dispatchers.IO) { rememberLocalGames(context, observedGames) }
     }
-    val games = RecentHistoryPolicy.merge(recent, localHistory)
+    val games = RecentHistoryPolicy.displayGames(RecentHistoryPolicy.merge(recent, localHistory))
     val localGames = orderedHosts.mapNotNull { host ->
         if (!host.isRegistered || host.status() !in setOf(ConsoleStatus.READY, ConsoleStatus.STANDBY)) null else
             GameRoute("lan:" + host.registeredHost?.serverMac, host.name.orEmpty(), true, host.isPS5) { connectLocal(host) }
     }
     var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
     val unsortedRoutes = (localGames + visibleRemote.mapIndexedNotNull { index, console ->
-        if (!console.remotePlayEnabled || console.synthetic || routeMatches.any { (h,r) ->
+        if (!console.remotePlayEnabled || routeMatches.any { (h,r) ->
                 r == index && orderedHosts[h].isRegistered && orderedHosts[h].status() in setOf(ConsoleStatus.READY, ConsoleStatus.STANDBY)
             }) null else GameRoute("psn:" + console.duid, console.name, false, console.isPS5) { connectRemote(console) }
     }).distinctBy { it.id }
@@ -518,11 +518,13 @@ fun MainScreen(
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())
         {
 			// Battery is visible in the toolbar; full diagnostics remain available below the consoles.
-			val dashboardWidth = if(maxWidth >= 900.dp) maxWidth else 760.dp
-			val gameColumns = HomeConsolePolicy.columns(maxWidth.value.toInt())
+			val dashboardWidth = if(tv) maxWidth else minOf(maxWidth, 1000.dp)
+			val consoleColumns = HomeConsolePolicy.consoleColumns(dashboardWidth.value.toInt(), tv)
+			val edgePadding = HomeConsolePolicy.contentPadding(tv).dp
+			val gameColumns = HomeConsolePolicy.columns(dashboardWidth.value.toInt())
 			LazyColumn(
 				modifier = Modifier.align(Alignment.TopCenter).widthIn(max = dashboardWidth).fillMaxSize(),
-				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+				contentPadding = PaddingValues(start = edgePadding, end = edgePadding, top = if(tv) 16.dp else 8.dp, bottom = 16.dp),
 				verticalArrangement = Arrangement.spacedBy(10.dp)
 			) {
 				item {
@@ -564,7 +566,10 @@ fun MainScreen(
 				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
 					PsnMessage(stringResource(R.string.main_empty_body))
 				}
-				items(orderedHosts.size) { index ->
+				items(orderedHosts.indices.toList().chunked(consoleColumns)) { indices ->
+					Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+						indices.forEach { index ->
+							Box(Modifier.weight(1f)) {
 					val host = orderedHosts[index]
 					val autoTarget = autoRegisterTarget(host)
 					val remote = routeMatches[index]?.let { visibleRemote[it] }
@@ -577,6 +582,10 @@ fun MainScreen(
 						onEdit = { (host as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
 						onDelete = { hostToDelete = host as? ManualDisplayHost },
 						onAway = remote?.let { console -> { connectRemote(console) } })
+							}
+						}
+						repeat(consoleColumns - indices.size) { Box(Modifier.weight(1f)) }
+					}
 				}
 				item {
 					PsnSectionHeader(loading = psnLoading, onRefresh = { refreshPsn() })
@@ -585,8 +594,11 @@ fun MainScreen(
 					!psnSignedIn && !psnLoading -> item { PsnSignInCard(psnError, onPsnLogin) }
 					psnError != null && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_error, psnError ?: "")) }
 					visibleRemote.isEmpty() && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_no_consoles)) }
-					else -> items(visibleRemote.filterIndexed { index, _ -> index !in pairedRemote }) { console ->
-						PsnConsoleCard(console, onPlay = { connectRemote(console) })
+					else -> items(visibleRemote.filterIndexed { index, _ -> index !in pairedRemote }.chunked(consoleColumns)) { consoles ->
+						Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+							consoles.forEach { console -> Box(Modifier.weight(1f)) { PsnConsoleCard(console, onPlay = { connectRemote(console) }) } }
+							repeat(consoleColumns - consoles.size) { Box(Modifier.weight(1f)) }
+						}
 					}
 				}
 				if(visibleRemote.isNotEmpty() && pairedRemote.size == visibleRemote.size) item {

@@ -22,6 +22,12 @@ class HomeConsolePolicyTest {
 		assertEquals("Bat-Cave", remoteFirst.last().name)
 	}
 
+	@Test fun consoleGridAdaptsToDeviceAndWidth() {
+		assertEquals(1, HomeConsolePolicy.consoleColumns(411, false))
+		assertEquals(2, HomeConsolePolicy.consoleColumns(960, true))
+		assertEquals(3, HomeConsolePolicy.consoleColumns(1280, true))
+		assertEquals(32, HomeConsolePolicy.contentPadding(true))
+	}
 	@Test fun recentlyPlayedColumnsAdaptToWidth() {
 		assertEquals(2, HomeConsolePolicy.columns(720))
 		assertEquals(3, HomeConsolePolicy.columns(900))

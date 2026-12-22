@@ -19,6 +19,15 @@ internal object HomeConsolePolicy {
 		return entries.sortedWith(compareByDescending<Entry> { it.local }.thenBy { it.name.lowercase() })
 	}
 
+	// A TV is a ten-foot interface even when its logical width resembles a tablet.
+	fun consoleColumns(widthDp: Int, television: Boolean): Int = when {
+		television && widthDp >= 1200 -> 3
+		television && widthDp >= 720 -> 2
+		widthDp >= 1000 -> 2
+		else -> 1
+	}
+	fun contentPadding(television: Boolean): Int = if(television) 32 else 16
+
 	fun columns(widthDp: Int): Int = when {
 		widthDp >= 1200 -> 4
 		widthDp >= 800 -> 3

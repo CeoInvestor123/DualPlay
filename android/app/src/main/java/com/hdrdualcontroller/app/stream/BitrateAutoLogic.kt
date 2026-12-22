@@ -362,6 +362,17 @@ object BitrateAutoLogic
 				" s, requested " + h.level + " kbps, received peak " + h.peakMeasuredKbps +
 				" kbps, avg loss " + fmt1(h.avgLossPercent) + "%): using the current-link start " + first
 		}
+		// A previous sustained, high-demand LAN session with high measured RTT can
+		// indicate queue buildup even with little loss. Leave bounded headroom on
+		// the next automatic launch; unknown RTT or quiet video is not evidence.
+		if(!i.qualityPriority && h != null && h.durationSec >= 60 && h.rttMs >= 40 &&
+			h.peakMeasuredKbps >= h.level * 7 / 10 && h.avgLossPercent < 2.0 && h.lostFramesPerMin < 30.0) {
+			val latencyBudget = round500(h.level * 85 / 100)
+			if(kbps > latencyBudget) {
+				kbps = latencyBudget
+				why += "; bounded LAN latency headroom after measured " + h.rttMs + " ms RTT"
+			}
+		}
 		val unclamped = kbps
 		kbps = min(max(kbps, floor), maxAllowed)
 		if(kbps != unclamped)

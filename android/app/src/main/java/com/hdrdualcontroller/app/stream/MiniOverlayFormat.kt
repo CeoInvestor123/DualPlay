@@ -74,6 +74,16 @@ internal object MiniOverlayFormat {
 		return parts.joinToString(SEPARATOR)
 	}
 
+	/** Shorter labels without changing values or creating new telemetry. */
+	fun compactBar(bar: String): String = bar.split(SEPARATOR).map { field ->
+		when {
+			field.startsWith("Battery ") -> field.replaceFirst("Battery ", "Pad ")
+			field.startsWith("Network ") -> field.removePrefix("Network ")
+			field.startsWith("Received ") -> field.replaceFirst("Received ", "BT ")
+			else -> field
+		}
+	}.filter { it.isNotBlank() && !it.contains(UNKNOWN) }.joinToString(" · ")
+
 	fun lines(
 		fps: String,
 		bitrate: String,

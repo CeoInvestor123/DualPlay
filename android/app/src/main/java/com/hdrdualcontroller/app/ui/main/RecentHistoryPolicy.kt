@@ -45,6 +45,18 @@ internal object RecentHistoryPolicy {
         return titles.values.sortedByDescending(::stamp).take(12)
     }
 
+    /**
+     * One Home tile per exact title name, including PS4/PS5 editions. Underlying
+     * history remains keyed by verified IDs; a display tile is not a title-ID claim.
+     * A recorded PS4 variant enables PS4-compatible routes.
+     */
+    fun displayGames(games: List<RecentGame>): List<RecentGame> =
+        games.groupBy { it.name.trim().lowercase(Locale.ROOT) }.values.map { editions ->
+            val newest = editions.maxByOrNull(::stamp)!!
+            newest.copy(ps5 = editions.all { it.ps5 },
+                image = newest.image.ifBlank { editions.firstOrNull { it.image.isNotBlank() }?.image.orEmpty() })
+        }.sortedByDescending(::stamp)
+
     /** A sign-in hint must not hide titles already observed on a registered console. */
     fun caption(signedIn: Boolean, remoteMessage: String?, gameCount: Int): String? {
         if(gameCount > 0 && !signedIn) return null

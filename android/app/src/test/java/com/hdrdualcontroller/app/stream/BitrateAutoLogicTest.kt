@@ -14,6 +14,12 @@ class BitrateAutoLogicTest
 	private fun hist(level: Int, dur: Int = 300, loss: Double = 0.0, lost: Double = 0.0, peak: Int = level, rtt: Int = 10) =
 		AutoHistory(level, dur, loss, lost, peak, rtt)
 
+	@Test fun highMeasuredLanRttLeavesStartupHeadroom() {
+		val h = hist(20000, rtt = 55)
+		assertEquals(17000, BitrateAutoLogic.decide(inputs(history = h)).kbps)
+		assertEquals(20000, BitrateAutoLogic.decide(inputs(history = h).copy(qualityPriority = true)).kbps)
+		assertTrue(BitrateAutoLogic.decide(inputs(history = h.copy(rttMs = 0))).kbps >= 20000)
+	}
 	@Test fun ceilings()
 	{
 		assertEquals(30000, BitrateAutoLogic.ceilingKbps(1920, 1080, 60))

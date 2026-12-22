@@ -5,7 +5,8 @@ import org.junit.Test
 
 class ControllerProcessingPolicyTest {
     @Test fun fastTargetAndFallback() {
-        assertEquals(500, ControllerProcessingPolicy.ceiling(0, 0, 0.1, false))
+        assertEquals(1000, ControllerProcessingPolicy.ceiling(0, 0, 0.1, false))
+        assertEquals(500, ControllerProcessingPolicy.ceiling(0, 0, 0.5, false))
         assertEquals(1000, ControllerProcessingPolicy.ceiling(1000, 0, 0.1, false))
         assertEquals(250, ControllerProcessingPolicy.ceiling(1000, 2, 0.1, false))
         assertEquals(250, ControllerProcessingPolicy.ceiling(1000, 0, 0.1, true))

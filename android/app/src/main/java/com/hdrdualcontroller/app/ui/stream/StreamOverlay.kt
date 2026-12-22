@@ -182,15 +182,15 @@ fun StreamOverlay(
 			{
 				val miniTop = com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.miniAtTop(overlayCorner)
 				StreamMiniBar(
-					text = status.miniBar.ifBlank { status.miniLines.joinToString(" | ") },
+					text = com.hdrdualcontroller.app.stream.MiniOverlayFormat.compactBar(status.miniBar.ifBlank { status.miniLines.joinToString(" | ") }),
+					onTap = status.onToggle,
 					onLongPress = status.onMoveCorner,
 					lowGlare = xr?.lowGlare == true,
 					modifier = Modifier
 						.align(if(miniTop) Alignment.TopCenter else Alignment.BottomCenter)
 						.windowInsetsPadding(WindowInsets.safeDrawing)
 						.padding(horizontal = xrInsetH, vertical = xrInsetV)
-						.padding(horizontal = 8.dp, vertical = 6.dp)
-						.fillMaxWidth())
+						.padding(horizontal = 8.dp, vertical = 4.dp))
 			}
 			else
 			{
@@ -200,7 +200,7 @@ fun StreamOverlay(
 					.padding(horizontal = xrInsetH, vertical = xrInsetV)
 					.padding(if(status.size == 0) 8.dp else 16.dp)
 				StreamStatusPanel(
-					lines = if(status.size == 0) (status.compactLines + status.lines).distinct() else status.lines,
+					lines = if(status.size == 0) status.compactLines else status.lines,
 					size = status.size,
 					ratings = status.ratings,
 					controllerStatus = controllerStatus,
@@ -220,11 +220,11 @@ fun StreamOverlay(
 					.windowInsetsPadding(WindowInsets.displayCutout)
 					.padding(top = if(status?.visible == true && status.mini && com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.miniAtTop(status.corner)) 36.dp else 2.dp)
 					.size(48.dp)
-					.alpha(0.4f)
+					.alpha(0.85f)
 					.dpadTarget(androidx.compose.foundation.shape.CircleShape)
 			) {
 				Icon(
-					painterResource(R.drawable.ic_gamepad), stringResource(R.string.stream_overlay_open),
+					painterResource(R.drawable.ic_settings), stringResource(R.string.stream_overlay_open),
 					tint = Color.White)
 			}
 
@@ -303,6 +303,7 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit)
 	}
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null, controllerStatus: DualSenseCardMonitor.State, xr: StreamXrInfo? = null)
 {
@@ -316,7 +317,8 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	val isTv = rememberTelevision()
 	val doneFocus = remember { FocusRequester() }
 	var controllerDetails by remember { mutableStateOf(false) }
-	LaunchedEffect(isTv, controllerDetails) {
+	var advanced by remember { mutableStateOf(false) }
+	LaunchedEffect(isTv, controllerDetails, advanced) {
 		if(isTv) runCatching { doneFocus.requestFocus() }
 	}
 	val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
@@ -325,7 +327,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	{
 		Surface(
 			modifier = Modifier
-				.widthIn(max = if(landscape) 880.dp else 640.dp)
+				.widthIn(max = if(isTv) 960.dp else if(landscape) 880.dp else 640.dp)
 				.fillMaxWidth()
 				.padding(8.dp)
 				// El panel consume sus propios toques (no cierran).
@@ -341,17 +343,36 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 				Row(verticalAlignment = Alignment.CenterVertically)
 				{
 					Text(
-						if(controllerDetails) stringResource(R.string.first_sin_controller_details) else stringResource(R.string.stream_options_title),
+						if(controllerDetails) stringResource(R.string.first_sin_controller_details) else if(advanced) stringResource(R.string.title_settings) else stringResource(R.string.stream_options_title),
 						style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = { if(controllerDetails) controllerDetails = false else onClose() }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget().then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(controllerDetails) R.string.action_back else R.string.action_done)) }
+					TextButton(onClick = { if(controllerDetails) controllerDetails = false else if(advanced) advanced = false else onClose() }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget().then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(controllerDetails || advanced) R.string.action_back else R.string.action_done)) }
 				}
 
-                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails) { rememberScrollState() })) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, advanced) { rememberScrollState() })) {
 				if(controllerDetails) {
 					Column(Modifier.fillMaxWidth()) {
 						DualSenseDiagnosticsContent(controllerStatus, requestInitialFocus = isTv)
 					}
-				} else if(landscape)
+				} else if(!advanced) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if(status != null) {
+                            FilterChip(selected = status.visible, onClick = { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() },
+                                label = { Text("Status") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+                            FilterChip(selected = status.visible && !status.mini, onClick = status.onToggle,
+                                label = { Text("Full") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+                        }
+                        FilterChip(selected = false, onClick = { controllerDetails = true }, label = { Text("Controller") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+                        if(lightbar != null) FilterChip(selected = lightbar.visible, onClick = lightbar.onOpen,
+                            label = { Text("Light bar") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+                        IconButton(onClick = { advanced = true }, modifier = Modifier.size(48.dp).dpadTarget()) {
+                            Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.title_settings))
+                        }
+                    }
+                    DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight), onOpenDiagnostics = { controllerDetails = true })
+                    OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
+                        Text(stringResource(R.string.stream_end_session))
+                    }
+                } else if(landscape || isTv)
 					Row(horizontalArrangement = Arrangement.spacedBy(32.dp))
 					{
 						Column(Modifier.weight(1f)) {
@@ -830,7 +851,7 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
 /** PXPlay-style single-row MINI telemetry strip. Never collapses into a vertical box. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StreamMiniBar(text: String, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
+private fun StreamMiniBar(text: String, onTap: () -> Unit, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
 {
 	val shape = RoundedCornerShape(50)
 	val scroll = androidx.compose.foundation.rememberScrollState()
@@ -839,16 +860,16 @@ private fun StreamMiniBar(text: String, onLongPress: () -> Unit, lowGlare: Boole
 			.background(if(lowGlare) Color(0x4D000000) else Color(0xB3000000), shape)
 			.border(1.dp, if(lowGlare) Color(0x28FFFFFF) else Color(0x44FFFFFF), shape)
 			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
-				onClick = {}, onLongClick = onLongPress)
+				onClick = onTap, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
-			.padding(horizontal = 12.dp, vertical = 6.dp)
+			.padding(horizontal = 8.dp, vertical = 3.dp)
 			.horizontalScroll(scroll),
 		verticalAlignment = Alignment.CenterVertically
 	) {
 		Text(
 			text.ifBlank { "Waiting for live stream stats" },
 			color = if(lowGlare) Color(0xCCFFFFFF) else Color.White,
-			fontSize = 11.sp,
+			fontSize = if(rememberTelevision()) 13.sp else 10.sp,
 			fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
 			maxLines = 1,
 			softWrap = false,

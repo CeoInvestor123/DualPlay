@@ -105,7 +105,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
         if (delay == 0L && allowInline) {
             val start = android.os.SystemClock.elapsedRealtimeNanos()
             lastAnalogAt = now
-            controllerStateUpdated()
+            com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observeFrom(start) { controllerStateUpdated() }
             processingCostMs = processingCostMs * 0.85 + (android.os.SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0 * 0.15
             analogRuns.record(start)
             return
