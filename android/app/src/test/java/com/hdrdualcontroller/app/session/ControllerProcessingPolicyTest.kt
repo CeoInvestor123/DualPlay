@@ -28,9 +28,11 @@ class ControllerProcessingPolicyTest {
     }
     @Test fun historyIsBoundedAndFresh() {
         assertEquals(0, ControllerProcessingPolicy.historyStart(3))
-        assertEquals(12, ControllerProcessingPolicy.historyStart(20))
+        assertEquals(0, ControllerProcessingPolicy.historyStart(20))
+        assertEquals(8, ControllerProcessingPolicy.historyStart(40))
         assertTrue(ControllerProcessingPolicy.recentHistory(90, 100, 110))
-        assertFalse(ControllerProcessingPolicy.recentHistory(80, 100, 110))
+        assertTrue(ControllerProcessingPolicy.recentHistory(70, 100, 110))
+        assertFalse(ControllerProcessingPolicy.recentHistory(60, 100, 110))
         assertFalse(ControllerProcessingPolicy.recentHistory(100, 100, 110))
         assertFalse(ControllerProcessingPolicy.recentHistory(90, 100, 89))
     }
