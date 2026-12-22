@@ -37,6 +37,12 @@ class RecentHistoryPolicyTest {
         assertEquals(2, RecentHistoryPolicy.merge(listOf(first, second), emptyList()).size)
         assertEquals(3, RecentHistoryPolicy.merge(listOf(first, second), listOf(first.copy(titleId = "", locallyDetected = true))).size)
     }
+    @Test fun displayPreferenceStaysStableAcrossEditionChanges() {
+        val ps5 = RecentGame("Nightreign", "", true, "", "PPSA12345")
+        val ps4 = ps5.copy(name = "NIGHTREIGN", ps5 = false, titleId = "CUSA12345")
+        assertEquals(RecentHistoryPolicy.displayPreferenceKey(ps5), RecentHistoryPolicy.displayPreferenceKey(ps4))
+        assertFalse(RecentHistoryPolicy.displayPreferenceKey(ps5) == RecentHistoryPolicy.displayPreferenceKey(ps4.copy(name = "Other")))
+    }
     @Test fun displayGroupsCrossGenerationButPreservesUnderlyingHistory() {
         val a = RecentGame("Nightreign", "cover", true, "2026-12-17T12:00:00Z", "PPSA12345")
         val b = a.copy(ps5 = false, titleId = "CUSA56789", date = "2026-12-17T14:00:00Z")

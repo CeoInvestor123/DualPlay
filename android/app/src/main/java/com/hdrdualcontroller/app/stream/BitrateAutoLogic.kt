@@ -399,6 +399,7 @@ class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
 	private var lostFramesFirst = -1L
 	private var lostFramesLast = 0L
 	var rttMs = 0
+	private val recentRtt = java.util.ArrayDeque<Double>()
 
 	private val goodKbps = ArrayList<Double>()
 	private var prevLostTotal = -1L
@@ -434,7 +435,13 @@ class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
 		}
 		if(lostFramesFirst < 0) lostFramesFirst = framesLostTotal
 		lostFramesLast = framesLostTotal
-		if(rtt != null) rttMs = rtt.toInt()
+		// Bounded median of genuine recent ACKs for next-session learning.
+		if(rtt != null && rtt.isFinite() && rtt > 0) {
+			recentRtt.addLast(rtt)
+			if(recentRtt.size > 12) recentRtt.removeFirst()
+			val sorted = recentRtt.sorted()
+			rttMs = ((sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0).toInt().coerceAtLeast(1)
+		}
 	}
 
 	val durationSec get() = ((lastMs - startMs) / 1000).toInt()

@@ -28,7 +28,10 @@ internal object HomeConsolePolicy {
 	}
 	fun contentPadding(television: Boolean): Int = if(television) 32 else 16
 
-	fun columns(widthDp: Int): Int = when {
+	fun columns(widthDp: Int, television: Boolean = false): Int = when {
+		television && widthDp >= 1400 -> 5
+		television && widthDp >= 950 -> 4
+		television && widthDp >= 720 -> 3
 		widthDp >= 1200 -> 4
 		widthDp >= 800 -> 3
 		else -> 2

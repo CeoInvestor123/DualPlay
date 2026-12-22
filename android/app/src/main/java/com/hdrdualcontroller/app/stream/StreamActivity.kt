@@ -1477,16 +1477,19 @@ class StreamActivity : AppCompatActivity()
 
 	private fun applyOverlayMode(mode: StreamOverlayMode)
 	{
+		val wasVisible = statusOverlayOn
 		statusOverlayOn = mode.overlayOn()
 		statusMini = mode.mini()
 		Preferences(this).statusOverlayEnabled = statusOverlayOn
 		viewModel.preferences.statusOverlayMini = statusMini
+		// Presentation changes do not restart a live telemetry sample window.
 		uiVisibilityHandler.removeCallbacks(statusRefreshRunnable)
-		statusPrevSample = null
-		statusRates = null
-		if(statusOverlayOn)
-		{
-			updateStatusLines()
+		if(wasVisible != statusOverlayOn) {
+			statusPrevSample = null
+			statusRates = null
+		}
+		if(statusOverlayOn) {
+			if(statusPrevSample == null) updateStatusLines()
 			uiVisibilityHandler.postDelayed(statusRefreshRunnable, STATUS_REFRESH_MS)
 		}
 		logStatus("Status overlay: " + mode.name.lowercase() + ", size=" + arrayOf("small", "medium", "large")[statusSize])

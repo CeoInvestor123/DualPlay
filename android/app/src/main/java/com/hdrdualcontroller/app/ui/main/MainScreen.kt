@@ -14,6 +14,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -521,7 +523,7 @@ fun MainScreen(
 			val dashboardWidth = if(tv) maxWidth else minOf(maxWidth, 1000.dp)
 			val consoleColumns = HomeConsolePolicy.consoleColumns(dashboardWidth.value.toInt(), tv)
 			val edgePadding = HomeConsolePolicy.contentPadding(tv).dp
-			val gameColumns = HomeConsolePolicy.columns(dashboardWidth.value.toInt())
+			val gameColumns = HomeConsolePolicy.columns(dashboardWidth.value.toInt(), tv)
 			LazyColumn(
 				modifier = Modifier.align(Alignment.TopCenter).widthIn(max = dashboardWidth).fillMaxSize(),
 				contentPadding = PaddingValues(start = edgePadding, end = edgePadding, top = if(tv) 16.dp else 8.dp, bottom = 16.dp),
@@ -796,21 +798,20 @@ private fun HomeNetworkSortBar(networkLabel: String, localFirst: Boolean, onTogg
 	}
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeConsoleLegend(routes: List<GameRoute>, onSelect: (GameRoute) -> Unit)
 {
-	Row(
+	FlowRow(
 		Modifier.fillMaxWidth()
 			.border(1.dp, DualPlayColors.Hairline, RoundedCornerShape(50))
 			.padding(horizontal = 10.dp, vertical = 8.dp),
 		horizontalArrangement = Arrangement.spacedBy(8.dp),
-		verticalAlignment = Alignment.CenterVertically
+		verticalArrangement = Arrangement.spacedBy(6.dp)
 	) {
 		routes.forEachIndexed { index, route ->
-			if(index > 0)
-				Text("|", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-				modifier = Modifier.weight(1f, fill = false).tvActivate { onSelect(route) }.dpadTarget(RoundedCornerShape(50))) {
+				modifier = Modifier.heightIn(min = 40.dp).dpadTarget(RoundedCornerShape(50)).tvActivate { onSelect(route) }.padding(horizontal = 4.dp)) {
 				Box(Modifier.size(22.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) {
 					Text("${index + 1}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium)
 				}

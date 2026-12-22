@@ -16,6 +16,9 @@ internal object ControllerProcessingPolicy {
     fun workerLate(waitNs: Long, scheduledMs: Long): Boolean =
         waitNs - scheduledMs * 1_000_000L > 8_000_000L
 
+    fun pendingDue(nowNs: Long, scheduledNs: Long, delayMs: Long): Boolean =
+        nowNs >= scheduledNs && nowNs - scheduledNs >= delayMs * 1_000_000L
+
     fun historyStart(size: Int): Int = (size - 8).coerceAtLeast(0)
     fun recentHistory(sampleMs: Long, eventMs: Long, nowMs: Long): Boolean =
         sampleMs < eventMs && nowMs - sampleMs in 0L..24L

@@ -241,6 +241,13 @@ class BitrateAutoLogicTest
 		assertEquals(2000, BitrateAutoLogic.learnCellularSegment(2000, 2000, hist(2000, dur = 65, peak = 0), 0, 0))
 	}
 
+	@Test fun endOfSessionAckSpikeCannotPoisonHistory() {
+		val a = SessionQualityAccumulator(20000, 0)
+		repeat(10) { a.add((it + 1) * 5000L, 0.0, 18000.0, 0, 3.0) }
+		a.add(55000L, 0.0, 18000.0, 0, 80.0)
+		a.add(60000L, 0.0, 18000.0, 0, null)
+		assertEquals(3, a.toHistory().rttMs)
+	}
 	@Test fun accumulatorSummarises()
 	{
 		val a = SessionQualityAccumulator(10000, 0)

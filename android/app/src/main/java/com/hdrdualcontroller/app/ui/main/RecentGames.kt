@@ -25,6 +25,10 @@ import com.hdrdualcontroller.app.psn.PsnHistory
 import com.hdrdualcontroller.app.psn.HistoryHttpException
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.tvActivate
+import com.hdrdualcontroller.app.ui.rememberTelevision
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import com.hdrdualcontroller.app.psn.PsnAccountStore
 import org.json.JSONArray
 import java.security.MessageDigest
@@ -131,7 +135,10 @@ internal fun rememberLocalGames(context: Context, observed: List<RecentGame>): L
 internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Modifier) {
     val playRoutes = routes.map { RecentPlayRoute(it.id, it.name, it.local, it.ps5) }
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("gameRoutes", 0)
-    var preferred by remember(game.nameKey, game.key) { mutableStateOf(prefs.getString(game.key, prefs.getString(game.nameKey, prefs.getString(game.name, null)))) }
+    val tv = rememberTelevision()
+    val preferenceKey = RecentHistoryPolicy.displayPreferenceKey(game)
+    var preferred by remember(preferenceKey) { mutableStateOf(prefs.getString(preferenceKey,
+        prefs.getString(game.key, prefs.getString(game.nameKey, prefs.getString(game.name, null))))) }
     val resolved = RecentPlayPolicy.resolve(game.ps5, game.lastConsole, preferred, playRoutes)
     val selected = resolved?.let { pick -> routes.find { it.id == pick.id } }
     val artContext = androidx.compose.ui.platform.LocalContext.current
@@ -140,19 +147,21 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
         value = withContext(Dispatchers.IO) { CoverArtCache.get(artContext, game.image) }
     }
     val played = RecentHistoryPolicy.relativePlayed(game.date)
-    Column(
-        modifier.padding(5.dp)
+    Column(modifier.padding(if(tv) 8.dp else 5.dp)) {
+        // Cover and numbered routes are separate focus targets. Never intercept a child's OK.
+        Box(Modifier.fillMaxWidth()
+            .then(if(tv) Modifier.heightIn(max = 190.dp).aspectRatio(1.45f) else Modifier.aspectRatio(1f))
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .dpadTarget(RoundedCornerShape(16.dp))
             .tvActivate(enabled = selected != null) { selected?.connect?.invoke() }
-            .dpadTarget(RoundedCornerShape(16.dp), includeChildren = true)
-    ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            .semantics { contentDescription = selected?.let { "Play " + game.name + " on " + it.name } ?: game.name },
+            contentAlignment = Alignment.Center) {
             val cover = art
-            if (cover != null) Image(cover.asImageBitmap(), game.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (cover != null) Image(cover.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = if(tv) ContentScale.Fit else ContentScale.Crop)
             else Text(game.name, Modifier.padding(12.dp), style = MaterialTheme.typography.titleLarge)
-            if (selected != null) IconButton(onClick = selected.connect,
-                modifier = Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).dpadTarget(CircleShape)) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = "Connect to " + selected.name, tint = Color.White)
+            if (selected != null) Box(Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White)
             }
         }
         Text(game.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
@@ -167,17 +176,18 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
                     val enabled = !game.ps5 || route.ps5
                     val picked = selected.id == route.id
                     Box(
-                        Modifier.weight(1f).heightIn(min = 36.dp)
+                        Modifier.weight(1f).heightIn(min = if(tv) 48.dp else 36.dp)
                             .background(if(picked) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(10.dp))
+                            .dpadTarget(RoundedCornerShape(10.dp))
                             .tvActivate(enabled = enabled) {
                                 preferred = route.id
-                                prefs.edit().putString(game.key, route.id).apply()
+                                prefs.edit().putString(preferenceKey, route.id).putString(game.key, route.id).apply()
                             }
-                            .dpadTarget(RoundedCornerShape(10.dp)),
+                            .semantics { this.selected = picked; contentDescription = "Console " + (index + 1) + ": " + route.name },
                         contentAlignment = Alignment.Center
                     ) {
                         Text((index + 1).toString(),
-                            color = if(picked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            color = if(picked) MaterialTheme.colorScheme.onPrimary else if(enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                             style = MaterialTheme.typography.labelLarge)
                     }
                 }

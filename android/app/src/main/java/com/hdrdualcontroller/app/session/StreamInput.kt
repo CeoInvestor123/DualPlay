@@ -88,6 +88,12 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(analogPending) {
 			// The pending task consumes the newest stick state. Measure from that event.
 			analogQueuedNs = android.os.SystemClock.elapsedRealtimeNanos()
+			// A fresh real sample can dispatch a due worker job inline; never bypass pacing.
+			val task = analogTask
+			if(allowInline && task != null && ControllerProcessingPolicy.pendingDue(analogQueuedNs, scheduledAtNs, analogDelayMs)) {
+				analogHandler?.removeCallbacks(task)
+				runAnalog(task)
+			}
 			return
 		}
 		val now = android.os.SystemClock.uptimeMillis()

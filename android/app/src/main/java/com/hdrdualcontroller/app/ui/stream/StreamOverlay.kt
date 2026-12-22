@@ -357,14 +357,12 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if(status != null) {
                             FilterChip(selected = status.visible, onClick = { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() },
-                                label = { Text("Status") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
-                            FilterChip(selected = status.visible && !status.mini, onClick = status.onToggle,
-                                label = { Text("Full") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+                                label = { Text(if(!status.visible) "Status" else if(status.mini) "Status · Mini" else "Status · Full") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
                         }
                         FilterChip(selected = false, onClick = { controllerDetails = true }, label = { Text("Controller") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
                         if(lightbar != null) FilterChip(selected = lightbar.visible, onClick = lightbar.onOpen,
                             label = { Text("Light bar") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
-                        IconButton(onClick = { advanced = true }, modifier = Modifier.size(48.dp).dpadTarget()) {
+                        IconButton(onClick = { advanced = true }, modifier = Modifier.size(48.dp).dpadTarget().tvConfirm { advanced = true }) {
                             Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.title_settings))
                         }
                     }
@@ -396,9 +394,9 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 @Composable
 private fun PanelToggles(options: StreamOptions)
 {
-	SwitchRow(stringResource(R.string.stream_on_screen_controls), options.onScreenControls, options.onOnScreenControls)
-	SwitchRow(stringResource(R.string.stream_touchpad_only), options.touchpadOnly, options.onTouchpadOnly)
-	SwitchRow(stringResource(R.string.stream_microphone), options.microphone, options.onMicrophone)
+	SwitchRow(stringResource(R.string.stream_on_screen_controls), options.onScreenControls, onChange = options.onOnScreenControls)
+	SwitchRow(stringResource(R.string.stream_touchpad_only), options.touchpadOnly, onChange = options.onTouchpadOnly)
+	SwitchRow(stringResource(R.string.stream_microphone), options.microphone, onChange = options.onMicrophone)
 	if(options.onRecoverController != null) {
 		val routeLabel = when(options.controllerRoute) {
 			"game" -> R.string.stream_controller_route_game
@@ -591,17 +589,21 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		value = options.controlsOpacityPercent.toFloat(),
 		onValueChange = { options.onControlsOpacity(it.toInt()) },
 		valueRange = 20f..100f,
-		modifier = Modifier.dpadTarget())
+		modifier = Modifier.dpadTarget().tvNudge(
+			onLeft = { options.onControlsOpacity((options.controlsOpacityPercent - 5).coerceAtLeast(20)) },
+			onRight = { options.onControlsOpacity((options.controlsOpacityPercent + 5).coerceAtMost(100)) }))
 	Text(stringResource(R.string.first_sin_gameplay_volume) + " ${options.gameplayVolumePercent}%",
 		style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	Slider(
 		value = options.gameplayVolumePercent.toFloat(),
 		onValueChange = { options.onGameplayVolume(it.toInt()) },
 		valueRange = 0f..100f,
-		modifier = Modifier.dpadTarget())
+		modifier = Modifier.dpadTarget().tvNudge(
+			onLeft = { options.onGameplayVolume((options.gameplayVolumePercent - 5).coerceAtLeast(0)) },
+			onRight = { options.onGameplayVolume((options.gameplayVolumePercent + 5).coerceAtMost(100)) }))
 
 	if(options.pocketBlackoutAvailable) {
-		SwitchRow(stringResource(R.string.stream_xr_pocket_blackout), options.pocketBlackout, options.onPocketBlackout)
+		SwitchRow(stringResource(R.string.stream_xr_pocket_blackout), options.pocketBlackout, onChange = options.onPocketBlackout)
 	}
 
 	OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
@@ -610,18 +612,18 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
+private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit)
 {
 	Row(
 		Modifier
 			.fillMaxWidth()
 			.heightIn(min = 48.dp)
-			.tvActivate { onChange(!checked) }
-			.dpadTarget(),
+			.dpadTarget()
+			.tvActivate(enabled = enabled) { onChange(!checked) }.alpha(if(enabled) 1f else 0.5f),
 		verticalAlignment = Alignment.CenterVertically
 	) {
 		Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-		Switch(checked = checked, onCheckedChange = null)
+		Switch(checked = checked, onCheckedChange = null, enabled = enabled)
 	}
 }
 
@@ -806,6 +808,7 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
             val rating = ratings[line]
             Text(if(rating == null) line else line + " · " + rating.label(), color = rating?.color() ?: Color.White, fontSize = textSize)
         }
+        if(size != 0) {
         var timing by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
         var submissionRate by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())) }
         var dispatchLatency by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs()) }
@@ -844,6 +847,7 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
             Text("Pad samples / jitter: Unavailable", color = MetricHealth.UNKNOWN.color(), fontSize = textSize)
         }
         Text("Pad samples in window: " + timing.samples, color = Color.White, fontSize = textSize)
+        }
         if(size == 0) Text(hint, color = Color.LightGray, fontSize = 10.sp)
 	}
 }
@@ -1113,19 +1117,12 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 					Text(
 						stringResource(R.string.stream_lightbar_controller, if(state.controller == "edge") "DualSense Edge" else "DualSense"),
 						style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-					Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically)
-					{
-						Text(stringResource(R.string.stream_lightbar_use_game), modifier = Modifier.weight(1f))
-						Switch(checked = state.override == null && !state.randomEnabled, onCheckedChange = { on ->
-							if(on) com.hdrdualcontroller.app.dualsense.LightbarController.useGameColor()
-							else com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(state.shown)
-						}, modifier = Modifier.dpadTarget(androidx.compose.foundation.shape.CircleShape))
-					}
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.first_sin_rgb_random), modifier = Modifier.weight(1f))
-                        Switch(checked = state.randomEnabled, enabled = state.sessionActive,
-                            onCheckedChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomEnabled(it) },
-                            modifier = Modifier.dpadTarget(androidx.compose.foundation.shape.CircleShape))
+                    SwitchRow(stringResource(R.string.stream_lightbar_use_game), state.override == null && !state.randomEnabled) { on ->
+                        if(on) com.hdrdualcontroller.app.dualsense.LightbarController.useGameColor()
+                        else com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(state.shown)
+                    }
+                    SwitchRow(stringResource(R.string.first_sin_rgb_random), state.randomEnabled, enabled = state.sessionActive) {
+                        com.hdrdualcontroller.app.dualsense.LightbarController.setRandomEnabled(it)
                     }
                     if(state.randomEnabled) {
                         Text(stringResource(R.string.first_sin_rgb_interval), style = MaterialTheme.typography.labelLarge)
@@ -1137,10 +1134,8 @@ private fun LightbarSheet(info: StreamLightbarInfo)
                                     modifier = Modifier.dpadTarget())
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.first_sin_rgb_smooth), modifier = Modifier.weight(1f))
-                            Switch(checked = state.randomSmooth, onCheckedChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomSmooth(it) },
-                                modifier = Modifier.dpadTarget(androidx.compose.foundation.shape.CircleShape))
+                        SwitchRow(stringResource(R.string.first_sin_rgb_smooth), state.randomSmooth) {
+                            com.hdrdualcontroller.app.dualsense.LightbarController.setRandomSmooth(it)
                         }
                         Text(stringResource(R.string.stream_lightbar_brightness) + ": " + (state.randomBrightness * 100).toInt() + "%")
                         Slider(value = state.randomBrightness, onValueChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness(it) },

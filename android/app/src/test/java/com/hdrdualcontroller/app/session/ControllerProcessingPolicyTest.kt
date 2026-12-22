@@ -20,6 +20,12 @@ class ControllerProcessingPolicyTest {
         assertEquals(500, ControllerProcessingPolicy.ceiling(1000, 0, 0.75, false))
         assertEquals(500, ControllerProcessingPolicy.ceiling(1000, 1, 0.1, false))
     }
+    @Test fun pendingInputCanOnlyBeSentAtOrAfterItsDeadline() {
+        assertFalse(ControllerProcessingPolicy.pendingDue(1_999_999L, 1_000_000L, 1L))
+        assertTrue(ControllerProcessingPolicy.pendingDue(2_000_000L, 1_000_000L, 1L))
+        assertTrue(ControllerProcessingPolicy.pendingDue(3_000_000L, 1_000_000L, 1L))
+        assertFalse(ControllerProcessingPolicy.pendingDue(0L, 1_000_000L, 0L))
+    }
     @Test fun historyIsBoundedAndFresh() {
         assertEquals(0, ControllerProcessingPolicy.historyStart(3))
         assertEquals(12, ControllerProcessingPolicy.historyStart(20))

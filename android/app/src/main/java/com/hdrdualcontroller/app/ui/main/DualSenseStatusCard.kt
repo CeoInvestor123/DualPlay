@@ -4,6 +4,7 @@ package com.hdrdualcontroller.app.ui.main
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import com.hdrdualcontroller.app.ui.tvActivate
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -118,8 +119,8 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 	Box(
 		modifier = modifier
 			.clip(shape)
-			.clickable { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
 			.dpadTarget(shape)
+			.tvActivate { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
 			.background(Color(0xF218181F))
 			.border(1.dp, Color(0x667C5DBA), shape)
 	) {
@@ -154,7 +155,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
                 }),
 				contentDescription = stringResource(R.string.dualsense_card_icon_description),
 				contentScale = ContentScale.Fit,
-				modifier = Modifier.width(68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
+				modifier = Modifier.width(if(tv) 96.dp else 68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
 			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
 			Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
 				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)

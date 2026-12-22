@@ -57,6 +57,10 @@ internal object RecentHistoryPolicy {
                 image = newest.image.ifBlank { editions.firstOrNull { it.image.isNotBlank() }?.image.orEmpty() })
         }.sortedByDescending(::stamp)
 
+    // Stable across whichever PS4/PS5 edition was played most recently.
+    fun displayPreferenceKey(game: RecentGame): String =
+        "display:" + game.name.trim().lowercase(Locale.ROOT)
+
     /** A sign-in hint must not hide titles already observed on a registered console. */
     fun caption(signedIn: Boolean, remoteMessage: String?, gameCount: Int): String? {
         if(gameCount > 0 && !signedIn) return null

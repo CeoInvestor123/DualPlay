@@ -28,6 +28,11 @@ class HomeConsolePolicyTest {
 		assertEquals(3, HomeConsolePolicy.consoleColumns(1280, true))
 		assertEquals(32, HomeConsolePolicy.contentPadding(true))
 	}
+	@Test fun televisionFitsMoreSmallerGameTiles() {
+		assertEquals(4, HomeConsolePolicy.columns(960, true))
+		assertEquals(5, HomeConsolePolicy.columns(1440, true))
+		assertEquals(2, HomeConsolePolicy.columns(411, false))
+	}
 	@Test fun recentlyPlayedColumnsAdaptToWidth() {
 		assertEquals(2, HomeConsolePolicy.columns(720))
 		assertEquals(3, HomeConsolePolicy.columns(900))
