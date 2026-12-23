@@ -56,4 +56,30 @@ class HomeConsoleMergeTest
 		assertFalse(HomeConsoleMerge.matches(ps4, catAway))
 		assertTrue(HomeConsoleMerge.matches(catLan, catAway))
 	}
+	@Test fun duplicateLocalAliasesShareOneCard()
+	{
+		val cards = HomeConsoleMerge.merge(listOf(blueLan, blueLan.copy(registered = true, discovered = false)), listOf(blueAway))
+		assertEquals(1, cards.size)
+		assertTrue(cards.single().localRegistered)
+		assertTrue(cards.single().localDiscovered)
+		assertTrue(cards.single().awayAvailable)
+	}
+
+	@Test fun primaryPs4RouteGroupedOnlyForSingleRegisteredPs4()
+	{
+		val primary = mainPs4.copy(synthetic = true)
+		val registered = blueLan.copy(registered = true)
+		val cards = HomeConsoleMerge.merge(listOf(registered), listOf(primary))
+		assertEquals(1, cards.size)
+		assertTrue(cards.single().awayPrimaryPs4)
+		assertEquals(primary.duid, cards.single().remoteDuid)
+		val second = registered.copy(id = "lan:second", name = "Second PS4")
+		assertEquals(3, HomeConsoleMerge.merge(listOf(registered, second), listOf(primary)).size)
+	}
+
+	@Test fun ambiguousNamesAreNotPaired()
+	{
+		val second = catLan.copy(id = "lan:second", hostId = "112233")
+		assertEquals(3, HomeConsoleMerge.merge(listOf(catLan, second), listOf(catAway)).size)
+	}
 }
