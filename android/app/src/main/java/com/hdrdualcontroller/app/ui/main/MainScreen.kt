@@ -465,7 +465,7 @@ fun MainScreen(
         )
     }
     val mergeRemotes = visibleRemote.map { console ->
-        HomeConsoleMerge.Remote(console.duid, consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.psnKey(console.duid), console.name), console.isPS5, console.remotePlayEnabled)
+        HomeConsoleMerge.Remote(console.duid, consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.psnKey(console.duid), console.name), console.isPS5, console.remotePlayEnabled, console.synthetic)
     }
     val mergedCards = HomeConsoleMerge.merge(mergeLocals, mergeRemotes)
     var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
@@ -602,7 +602,8 @@ fun MainScreen(
                             accent = (look.accentArgb ?: 0xFFFFC857.toInt()).toComposeColor(),
                             status = card?.localStatusLine() ?: if(route.local) "Local console" else "PSN · Away",
                             notRegistered = card?.notRegistered == true,
-                            localHint = card?.localDisabledReason()
+                            localHint = card?.localDisabledReason(),
+                            awayPrimaryPs4 = card?.awayPrimaryPs4 == true
                         )
                     }
                     ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv)
@@ -697,7 +698,7 @@ fun MainScreen(
                 }
 
                 item {
-					DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
+					DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight), onOpenDiagnostics = onOpenMapping)
 				}
 			}
         }
