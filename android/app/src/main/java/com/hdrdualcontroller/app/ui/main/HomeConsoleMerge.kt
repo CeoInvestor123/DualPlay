@@ -27,7 +27,8 @@ internal object HomeConsoleMerge
 		val duid: String,
 		val name: String,
 		val ps5: Boolean,
-		val remotePlayEnabled: Boolean
+		val remotePlayEnabled: Boolean,
+		val synthetic: Boolean = false
 	)
 
 	data class Card(
@@ -41,7 +42,8 @@ internal object HomeConsoleMerge
 		val localStandby: Boolean,
 		val awayAvailable: Boolean,
 		val remoteDuid: String?,
-		val localHostId: String?
+		val localHostId: String?,
+		val awayPrimaryPs4: Boolean = false
 	)
 	{
 		val localEnabled: Boolean get() = localRegistered || localDiscovered
@@ -67,13 +69,33 @@ internal object HomeConsoleMerge
 
 	fun merge(locals: List<Local>, remotes: List<Remote>): List<Card>
 	{
-		val usedRemote = BooleanArray(remotes.size)
+		// Registered and discovered aliases with the same stable UI identity must not
+		// produce duplicate Compose keys or consume a remote route twice.
+		val uniqueLocals = locals.groupBy { it.ps5 to it.id }.values.map { aliases ->
+			val preferred = aliases.firstOrNull { it.ready } ?: aliases.firstOrNull { it.standby } ?: aliases.first()
+			preferred.copy(registered = aliases.any { it.registered }, discovered = aliases.any { it.discovered })
+		}
+		val uniqueRemotes = remotes.distinctBy { it.ps5 to it.duid.trim().lowercase(Locale.ROOT) }
+		val usedRemote = BooleanArray(uniqueRemotes.size)
 		val cards = ArrayList<Card>()
-		locals.forEach { local ->
-			val remoteIndex = remotes.indices.firstOrNull { index ->
-				!usedRemote[index] && matches(local, remotes[index])
+		uniqueLocals.forEach { local ->
+			val eligible = uniqueRemotes.indices.filter { index ->
+				!usedRemote[index] && uniqueRemotes[index].remotePlayEnabled
 			}
-			val remote = remoteIndex?.let { usedRemote[it] = true; remotes[it] }
+			val exact = eligible.filter { index ->
+				val remote = uniqueRemotes[index]
+				!remote.synthetic && matches(local, remote) && uniqueLocals.count { matches(it, remote) } == 1
+			}
+			// PSN's synthetic PS4 route targets the account's primary PS4, not a
+			// particular MAC. Group it with the only known registered PS4 for presentation
+			// while explicitly labelling Away as Primary PS4. Keep it separate if ambiguous.
+			val primary = eligible.filter { index ->
+				val remote = uniqueRemotes[index]
+				remote.synthetic && !remote.ps5 && !local.ps5 && local.registered &&
+					uniqueLocals.count { !it.ps5 } == 1
+			}
+			val remoteIndex = exact.singleOrNull() ?: primary.singleOrNull()
+			val remote = remoteIndex?.let { usedRemote[it] = true; uniqueRemotes[it] }
 			cards += Card(
 				id = local.id,
 				name = local.name.ifBlank { remote?.name ?: "Console" },
@@ -85,10 +107,11 @@ internal object HomeConsoleMerge
 				localStandby = local.standby,
 				awayAvailable = remote?.remotePlayEnabled == true,
 				remoteDuid = remote?.duid,
-				localHostId = local.hostId
+				localHostId = local.hostId,
+				awayPrimaryPs4 = remote?.let { it.synthetic && !it.ps5 } == true
 			)
 		}
-		remotes.forEachIndexed { index, remote ->
+		uniqueRemotes.forEachIndexed { index, remote ->
 			if(usedRemote[index] || !remote.remotePlayEnabled) return@forEachIndexed
 			cards += Card(
 				id = "psn:" + remote.duid,
@@ -101,7 +124,8 @@ internal object HomeConsoleMerge
 				localStandby = false,
 				awayAvailable = true,
 				remoteDuid = remote.duid,
-				localHostId = null
+				localHostId = null,
+				awayPrimaryPs4 = remote.synthetic && !remote.ps5
 			)
 		}
 		return cards
@@ -112,7 +136,7 @@ internal object HomeConsoleMerge
 		if(local.ps5 != remote.ps5) return false
 		val localId = local.hostId?.trim()?.lowercase(Locale.ROOT).orEmpty()
 		val remoteId = remote.duid.trim().lowercase(Locale.ROOT)
-		if(localId.isNotEmpty() && remoteId.isNotEmpty() && (localId == remoteId || remoteId.contains(localId) || localId.contains(remoteId)))
+		if(localId.isNotEmpty() && remoteId.isNotEmpty() && localId == remoteId)
 			return true
 		val localName = local.name.trim().lowercase(Locale.ROOT)
 		val remoteName = remote.name.trim().lowercase(Locale.ROOT)
