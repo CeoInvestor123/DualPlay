@@ -49,7 +49,8 @@ internal data class HomeCarouselItem(
 	val accent: Color,
 	val status: String,
 	val notRegistered: Boolean = false,
-	val localHint: String? = null
+	val localHint: String? = null,
+	val awayPrimaryPs4: Boolean = false
 )
 
 @Composable
@@ -180,12 +181,12 @@ internal fun ConsoleConnectBar(
 				onClick = onAway,
 				enabled = item.awayAvailable,
 				modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget()
-			) { Text("Away (PSN)") }
+			) { Text(if(item.awayPrimaryPs4) "Away (Primary PS4)" else "Away (PSN)") }
 		}
 		if(!item.localAvailable)
 			Text(item.localHint ?: "Local is unavailable until this console is registered or discovered on the current Wi-Fi.",
 				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 		if(item.awayAvailable)
-			Text("Away (PSN) available", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+			Text(if(item.awayPrimaryPs4) "Away connects to your account’s primary PS4" else "Away (PSN) available", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
 	}
 }
