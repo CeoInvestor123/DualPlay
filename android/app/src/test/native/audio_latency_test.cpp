@@ -45,4 +45,7 @@ int main()
     assert(target == 80);
     for (int i = 0; i < 20; ++i) target = audio_latency_target_after_stability(target);
     assert(target == 35);
+    assert(audio_latency_target_for_rtt_ms(2.0) == 35.0);
+    assert(audio_latency_target_for_rtt_ms(15.0) == 50.0);
+    assert(audio_latency_target_for_rtt_ms(24.3) == 65.0);
 }

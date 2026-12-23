@@ -48,8 +48,29 @@
 #define TAKION_INBOUND_STREAMS 0x64
 
 #define TAKION_REORDER_QUEUE_SIZE_EXP 4 // => 16 entries
-#define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 7 // 128 packets, bounded by the adaptive 16–40 ms deadline
+#define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 7 // 128 packets, bounded by the adaptive reorder deadline
+#define TAKION_AV_AUDIO_REORDER_QUEUE_SIZE_EXP 6 // 64 packets; audio is reordered with the same path deadline
 #define TAKION_SEND_BUFFER_SIZE 16
+
+#ifdef __ANDROID__
+#include <sys/resource.h>
+// DSCP EF (46) so Wi-Fi WMM can place Remote Play UDP in the voice/video queue.
+#define TAKION_ANDROID_DSCP_EF 0xB8
+#define TAKION_ANDROID_SOCKBUF 262144
+static void takion_tune_android_socket(ChiakiTakion *takion)
+{
+	const int buf = TAKION_ANDROID_SOCKBUF;
+	if(setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&buf, sizeof(buf)) < 0)
+		CHIAKI_LOGW(takion->log, "Takion SO_RCVBUF tune failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
+	if(setsockopt(takion->sock, SOL_SOCKET, SO_SNDBUF, (const CHIAKI_SOCKET_BUF_TYPE)&buf, sizeof(buf)) < 0)
+		CHIAKI_LOGW(takion->log, "Takion SO_SNDBUF tune failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
+	const int tos = TAKION_ANDROID_DSCP_EF;
+	if(setsockopt(takion->sock, IPPROTO_IP, IP_TOS, (const CHIAKI_SOCKET_BUF_TYPE)&tos, sizeof(tos)) < 0)
+		CHIAKI_LOGW(takion->log, "Takion IP_TOS DSCP EF failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
+	else
+		CHIAKI_LOGI(takion->log, "Takion socket QoS: DSCP EF, SO_RCVBUF/SO_SNDBUF %d", buf);
+}
+#endif
 
 #define TAKION_POSTPONE_PACKETS_SIZE 32
 
@@ -245,6 +266,10 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	takion->postponed_packets_size = 0;
 	takion->postponed_packets_count = 0;
 	takion->enable_dualsense = info->enable_dualsense;
+	takion->path_rtt_us = info->path_rtt_us;
+	takion->audio_queue_initialized = false;
+	takion->audio_queue_head_wait_start_us = 0;
+	takion->audio_queue_head_wait_seq_num = 0;
 
 	CHIAKI_LOGI(takion->log, "Takion connecting (version %u)", (unsigned int)info->protocol_version);
 	bool mac_dontfrag = true;
@@ -266,10 +291,10 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 			goto error_sock;
 		}
 		#ifdef __ANDROID__
-		const int rcvbuf_val = 262144; // absorb short UDP bursts
+		takion_tune_android_socket(takion);
+		int r = 0;
 #else
 		const int rcvbuf_val = takion->a_rwnd;
-#endif
 		int r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
 		if(r < 0)
 		{
@@ -277,6 +302,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 			ret = CHIAKI_ERR_NETWORK;
 			goto error_sock;
 		}
+#endif
 
 #if defined(__APPLE__) && TARGET_OS_OSX
 		SInt32 majorVersion;
@@ -358,10 +384,10 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 			goto error_pipe;
 		}
 		#ifdef __ANDROID__
-		const int rcvbuf_val = 262144; // absorb short UDP bursts
+		takion_tune_android_socket(takion);
+		int r = 0;
 #else
 		const int rcvbuf_val = takion->a_rwnd;
-#endif
 		int r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
 		if(r < 0)
 		{
@@ -369,6 +395,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 			ret = CHIAKI_ERR_NETWORK;
 			goto error_sock;
 		}
+#endif
 		if(info->ip_dontfrag)
 		{
 #if defined(__APPLE__) && TARGET_OS_OSX
@@ -988,7 +1015,7 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 				if(elapsed >= 0)
 				{
 					uint32_t prev = takion->video_reorder_timeout_us;
-					takion->video_reorder_timeout_us = chiaki_video_reorder_deadline(prev, (uint64_t)elapsed);
+					takion->video_reorder_timeout_us = chiaki_video_reorder_deadline_for_path(prev, (uint64_t)elapsed, takion->path_rtt_us);
 					if(takion->video_reorder_timeout_us > prev + 2000)
 						CHIAKI_LOGD(takion->log, "Video reorder deadline increased: %u -> %u us (gap recovered)", prev, takion->video_reorder_timeout_us);
 				}
@@ -1037,7 +1064,7 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 			break;
 		}
 
-		if(now - *head_wait_start_us < chiaki_video_reorder_budget(takion->video_reorder_timeout_us, queue->count))
+		if(now - *head_wait_start_us < chiaki_video_reorder_budget_for_path(takion->video_reorder_timeout_us, queue->count, takion->path_rtt_us))
 			break;
 
 		// Timeout exceeded: skip directly to the first buffered packet so startup
@@ -1071,32 +1098,32 @@ static void takion_av_queues_flush_with_timeout(ChiakiTakion *takion)
 		takion_av_queue_flush_with_timeout(takion, &takion->video_queue,
 			&takion->video_queue_head_wait_start_us, &takion->video_queue_head_wait_seq_num);
 	}
+	if(takion->audio_queue_initialized)
+	{
+		takion_av_queue_flush_with_timeout(takion, &takion->audio_queue,
+			&takion->audio_queue_head_wait_start_us, &takion->audio_queue_head_wait_seq_num);
+	}
+}
+
+static uint64_t takion_av_queue_next_timeout_ms(ChiakiTakion *takion, int64_t head_wait_start_us, uint64_t queued, int64_t now, uint64_t timeout_ms)
+{
+	if(head_wait_start_us == 0)
+		return timeout_ms;
+	int64_t remaining_us = (int64_t)chiaki_video_reorder_budget_for_path(takion->video_reorder_timeout_us, queued, takion->path_rtt_us) - (now - head_wait_start_us);
+	if(remaining_us <= 0)
+		return 0;
+	uint64_t candidate_timeout_ms = (uint64_t)((remaining_us + 999) / 1000);
+	return candidate_timeout_ms < timeout_ms ? candidate_timeout_ms : timeout_ms;
 }
 
 static uint64_t takion_av_queues_next_timeout_ms(ChiakiTakion *takion)
 {
 	int64_t now = chiaki_time_now_monotonic_us();
 	uint64_t timeout_ms = UINT64_MAX;
-	int64_t *head_waits[] = {
-		&takion->video_queue_head_wait_start_us,
-	};
-
-	for(size_t i=0; i<sizeof(head_waits) / sizeof(head_waits[0]); i++)
-	{
-		int64_t head_wait_start_us = *head_waits[i];
-		if(head_wait_start_us == 0)
-			continue;
-
-		int64_t remaining_us = (int64_t)chiaki_video_reorder_budget(takion->video_reorder_timeout_us, takion->video_queue.count) - (now - head_wait_start_us);
-		if(remaining_us <= 0)
-			return 0;
-
-		uint64_t candidate_timeout_ms = (uint64_t)((remaining_us + 999) / 1000);
-		if(candidate_timeout_ms < timeout_ms)
-			timeout_ms = candidate_timeout_ms;
-	}
-
-	return timeout_ms;
+	timeout_ms = takion_av_queue_next_timeout_ms(takion, takion->video_queue_head_wait_start_us, takion->video_queue.count, now, timeout_ms);
+	if(timeout_ms == 0)
+		return 0;
+	return takion_av_queue_next_timeout_ms(takion, takion->audio_queue_head_wait_start_us, takion->audio_queue.count, now, timeout_ms);
 }
 
 static void *takion_thread_func(void *user)
@@ -1104,14 +1131,20 @@ static void *takion_thread_func(void *user)
 	ChiakiTakion *takion = user;
 	chiaki_thread_set_affinity(CHIAKI_THREAD_NAME_TAKION);
 #ifdef __ANDROID__
-	if(setpriority(PRIO_PROCESS, 0, -4) != 0)
+	if(setpriority(PRIO_PROCESS, 0, -8) != 0)
 		CHIAKI_LOGD(takion->log, "Takion: elevated receive priority unavailable");
 #endif
 
 	takion->video_queue_initialized = false;
 	takion->video_queue_head_wait_start_us = 0;
 	takion->video_queue_head_wait_seq_num = 0;
-	takion->video_reorder_timeout_us = CHIAKI_VIDEO_REORDER_INITIAL_US;
+	takion->audio_queue_initialized = false;
+	takion->audio_queue_head_wait_start_us = 0;
+	takion->audio_queue_head_wait_seq_num = 0;
+	takion->video_reorder_timeout_us = chiaki_video_reorder_seed_us(takion->path_rtt_us);
+	if(takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US)
+		CHIAKI_LOGI(takion->log, "Takion AV reorder seed %u us from path RTT %.2f ms",
+			takion->video_reorder_timeout_us, takion->path_rtt_us / 1000.0);
 
 	uint32_t seq_num_remote_initial;
 	if(takion_handshake(takion, &seq_num_remote_initial) != CHIAKI_ERR_SUCCESS)
@@ -1209,6 +1242,11 @@ static void *takion_thread_func(void *user)
 	{
 		chiaki_reorder_queue_fini(&takion->video_queue);
 		takion->video_queue_initialized = false;
+	}
+	if(takion->audio_queue_initialized)
+	{
+		chiaki_reorder_queue_fini(&takion->audio_queue);
+		takion->audio_queue_initialized = false;
 	}
 
 error_reoder_queue:
@@ -1698,7 +1736,7 @@ static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uin
 	}
 
 	bool is_video = (base_type == TAKION_PACKET_TYPE_VIDEO);
-	if(!is_video)
+	if(!is_video && packet.is_haptics)
 	{
 		if(takion->cb)
 		{
@@ -1710,11 +1748,11 @@ static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uin
 		free(buf);
 		return;
 	}
-	ChiakiReorderQueue *queue = &takion->video_queue;
-	bool *initialized = &takion->video_queue_initialized;
-	int64_t *head_wait = &takion->video_queue_head_wait_start_us;
-	uint64_t *head_wait_seq_num = &takion->video_queue_head_wait_seq_num;
-	size_t size_exp = TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP;
+	ChiakiReorderQueue *queue = is_video ? &takion->video_queue : &takion->audio_queue;
+	bool *initialized = is_video ? &takion->video_queue_initialized : &takion->audio_queue_initialized;
+	int64_t *head_wait = is_video ? &takion->video_queue_head_wait_start_us : &takion->audio_queue_head_wait_start_us;
+	uint64_t *head_wait_seq_num = is_video ? &takion->video_queue_head_wait_seq_num : &takion->audio_queue_head_wait_seq_num;
+	size_t size_exp = is_video ? TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP : TAKION_AV_AUDIO_REORDER_QUEUE_SIZE_EXP;
 
 	if(!*initialized)
 	{

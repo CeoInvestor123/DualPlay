@@ -9,6 +9,9 @@
 
 #include <string.h>
 #include <assert.h>
+#ifdef __ANDROID__
+#include <sys/resource.h>
+#endif
 
 #define TAKION_DATA_RESEND_TIMEOUT_MS 200
 #define TAKION_DATA_RESEND_WAKEUP_TIMEOUT_MS (TAKION_DATA_RESEND_TIMEOUT_MS/2)
@@ -231,6 +234,9 @@ static void *takion_send_buffer_thread_func(void *user)
 {
 	ChiakiTakionSendBuffer *send_buffer = user;
 	chiaki_thread_set_affinity(CHIAKI_THREAD_NAME_TAKION_SEND);
+#ifdef __ANDROID__
+	setpriority(PRIO_PROCESS, 0, -8);
+#endif
 
 	ChiakiErrorCode err = chiaki_mutex_lock(&send_buffer->mutex);
 	if(err != CHIAKI_ERR_SUCCESS)

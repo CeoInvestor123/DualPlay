@@ -236,6 +236,10 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			lock.setReferenceCounted(false)
 			lock.acquire()
 			wifiLock = lock
+			runCatching {
+				val cm = context.applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+				cm.bindProcessToNetwork(cm.activeNetwork)
+			}
 			"Wi-Fi low-latency lock held"
 		}
 		catch(e: Exception)
@@ -247,6 +251,9 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private fun releaseWifiLock()
 	{
 		runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+		runCatching {
+			context.applicationContext.getSystemService(android.net.ConnectivityManager::class.java).bindProcessToNetwork(null)
+		}
 		wifiLock = null
 	}
 
@@ -477,7 +484,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			PsnHolepunch.setIdrOnLoss(keyframeOnLoss)
 			val wifi = runCatching { BitrateAuto.readLink(context) }.getOrNull()?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
 			val localAutoWifi = connectInfo.psnDuid == null && autoClassKey != null && autoLaunchLink?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
-			val wifiNote = if(tuning || localAutoWifi || (wifi && Preferences(context).lowLatency)) acquireWifiLock() else "Wi-Fi low-latency lock off"
+			val wifiNote = if(wifi || tuning || localAutoWifi || Preferences(context).lowLatency) acquireWifiLock() else "Wi-Fi low-latency lock off"
 			val session = Session(connectInfo, (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
 			for(line in BitrateAuto.pendingLog)

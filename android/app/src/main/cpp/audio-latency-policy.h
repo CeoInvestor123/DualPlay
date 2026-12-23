@@ -5,6 +5,13 @@ static inline double audio_latency_target_after_underflow(double target)
 {
     return target < 65.0 ? target + 15.0 : 80.0;
 }
+// WAN jitter needs more than the 35 ms LAN start queue. 24 ms RTT starts at 65 ms.
+static inline double audio_latency_target_for_rtt_ms(double rtt_ms)
+{
+    if(rtt_ms >= 20.0) return 65.0;
+    if(rtt_ms >= 12.0) return 50.0;
+    return 35.0;
+}
 static inline double audio_latency_target_after_stability(double target)
 {
     return target >= 60.0 ? target - 10.0 : (target > 40.0 ? target - 5.0 : 35.0);

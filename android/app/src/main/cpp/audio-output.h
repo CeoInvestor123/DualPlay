@@ -14,6 +14,7 @@ extern "C" {
 void *android_chiaki_audio_output_new(ChiakiLog *log);
 void android_chiaki_audio_output_free(void *audio_output);
 void android_chiaki_audio_output_settings(uint32_t channels, uint32_t rate, void *audio_output);
+void android_chiaki_audio_output_set_path_rtt_ms(void *audio_output, uint32_t rtt_ms);
 void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_count, void *audio_output);
 /** NIXANI v36: audio waiting to be played, in tenths of a millisecond (0 if unknown). */
 uint32_t android_chiaki_audio_output_buffered_tenths_ms(void *audio_output);

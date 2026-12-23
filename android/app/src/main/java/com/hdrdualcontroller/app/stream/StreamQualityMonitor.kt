@@ -81,11 +81,11 @@ class StreamQualityMonitor(
 		renderDropped = raw.getOrNull(22) ?: 0L
 		val networkLost = (raw[3] - recoverySkipped).coerceAtLeast(0)
 		val ackAt = raw.getOrNull(24) ?: 0L
-		// A fresh-but-repeated ACK may be displayed, but must not be counted as new evidence.
-		val newAck = ackAt > 0L && ackAt != previousAckAt
+		// JNI already gates raw[0] to a fresh genuine ACK. Display that sample even if
+		// the same ACK is still the newest one; hiding it made every CSV RTT blank.
 		previousAckAt = ackAt
 		val now = StreamStatsSample(
-			timeMs = SystemClock.elapsedRealtime(), rttUs = if(newAck) raw[0] else 0L, videoBytes = raw[1], framesAssembled = raw[2], framesLost = networkLost,
+			timeMs = SystemClock.elapsedRealtime(), rttUs = if(raw[0] > 0L) raw[0] else 0L, videoBytes = raw[1], framesAssembled = raw[2], framesLost = networkLost,
 			framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6],
 				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19),
 				decoderRejectsTotal = raw.getOrNull(21), lateRenderDropsTotal = raw.getOrNull(22), releaseFailuresTotal = raw.getOrNull(32))

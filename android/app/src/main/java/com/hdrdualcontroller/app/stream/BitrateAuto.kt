@@ -160,7 +160,9 @@ object BitrateAuto
 			{
 				val info = caps.transportInfo as? WifiInfo
 				val rx = info?.rxLinkSpeedMbps?.takeIf { it > 0 } ?: info?.linkSpeed?.takeIf { it > 0 }
-				Link(AutoTransport.WIFI, rx, info?.rssi?.takeIf { it > -127 }, info?.frequency?.takeIf { it > 0 }, networkHandle = net.networkHandle)
+				val capsMbps = caps.linkDownstreamBandwidthKbps.takeIf { it > 0 }?.let { (it / 1000).coerceAtLeast(1) }
+				val reported = listOfNotNull(rx, capsMbps).maxOrNull()
+				Link(AutoTransport.WIFI, reported, info?.rssi?.takeIf { it > -127 }, info?.frequency?.takeIf { it > 0 }, networkHandle = net.networkHandle)
 			}
 			caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Link(AutoTransport.ETHERNET, null, null, null, networkHandle = net.networkHandle)
 			caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {

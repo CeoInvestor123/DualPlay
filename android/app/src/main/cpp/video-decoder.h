@@ -64,6 +64,12 @@ typedef struct android_chiaki_video_decoder_t
 	// Set when this AMediaCodec instance has not yet seen the cached parameter sets in a picture.
 	// Home resume and FSR direct fallback both recreate the codec through set_surface.
 	bool codec_config_pending;
+	// Frames accepted from the Takion thread while MediaCodec had no input buffer.
+	// Drained on the decoder output thread so recv/ACK processing is never stalled.
+	uint8_t *pending_input[3];
+	size_t pending_input_size[3];
+	uint64_t pending_input_arrival_us[3];
+	unsigned pending_input_count;
 } AndroidChiakiVideoDecoder;
 
 /** NIXANI: "Low latency mode" (Settings): vendor decoder keys, late-frame dropping, audio buffer trimming. Default on. */

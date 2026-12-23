@@ -70,6 +70,29 @@ object BitrateAutoLogic
 
 	fun floorKbps(width: Int, height: Int, fps: Int) = max(MIN_KBPS, round500(ceilingKbps(width, height, fps) / 5))
 
+	/**
+	 * Android TV boxes sometimes report a 6 Mbps Wi-Fi PHY beside a strong RSSI.
+	 * That number is not capacity. Discard a PHY that cannot occur at the measured signal.
+	 */
+	fun credibleWifiLinkMbps(linkMbps: Int?, rssi: Int?, freqMhz: Int?): Int?
+	{
+		val link = linkMbps?.takeIf { it > 0 } ?: return null
+		val signal = rssi ?: return link
+		val floor = when
+		{
+			signal >= -50 -> 72
+			signal >= -60 -> 48
+			signal >= -67 -> 24
+			else -> 0
+		}
+		if(floor > 0 && link < floor)
+			return null
+		// 5/6 GHz at a usable signal also cannot sit at the 802.11b 6 Mbps floor.
+		if((freqMhz ?: 5000) >= 3000 && signal >= -70 && link < 12)
+			return null
+		return link
+	}
+
 	/** What the link alone can carry, as a share of the ceiling. */
 	fun linkCapKbps(i: AutoInputs, ceiling: Int): Pair<Int, String>
 	{
@@ -92,7 +115,8 @@ object BitrateAutoLogic
 			AutoTransport.UNKNOWN -> Pair(round500(ceiling / 2), "unknown link")
 			AutoTransport.WIFI ->
 			{
-				val link = i.linkMbps ?: 0
+				val reported = i.linkMbps ?: 0
+				val link = credibleWifiLinkMbps(i.linkMbps, i.rssi, i.freqMhz) ?: 0
 				val rssi = i.rssi ?: -70
 				val ghz24 = (i.freqMhz ?: 5000) < 3000
 				var cap = when
@@ -101,14 +125,18 @@ object BitrateAutoLogic
 					link >= 300 && rssi >= -67 -> ceiling * 7 / 10
 					link >= 150 && rssi >= -72 -> ceiling / 2
 					link > 0 -> ceiling / 3
-					else -> ceiling / 2
+					rssi >= -60 -> ceiling
+					rssi >= -67 -> ceiling * 7 / 10
+					rssi >= -72 -> ceiling / 2
+					else -> ceiling / 3
 				}
-				// never ask for more than a quarter of the radio rate
+				// never ask for more than a quarter of a credible radio rate
 				if(link > 0)
 					cap = min(cap, link * 1000 / 4)
 				if(ghz24)
 					cap = min(cap, 12000)
-				Pair(max(MIN_KBPS, round500(cap)), (if(ghz24) "2.4 GHz Wi-Fi" else "5/6 GHz Wi-Fi") + " " + link + " Mbps " + rssi + " dBm")
+				val phy = if(reported > 0 && link == 0) "reported " + reported + " Mbps ignored as implausible; RSSI-only" else link.toString() + " Mbps"
+				Pair(max(MIN_KBPS, round500(cap)), (if(ghz24) "2.4 GHz Wi-Fi" else "5/6 GHz Wi-Fi") + " " + phy + " " + rssi + " dBm")
 			}
 		}
 	}
@@ -191,13 +219,22 @@ object BitrateAutoLogic
             else -> if(i.qualityPriority) 68 else 60
         }
         val prior = i.history
+        val collapsedFloor = prior != null && prior.level <= MIN_KBPS
         val cold = when {
+            collapsedFloor -> max(MIN_KBPS, budget * share / 100)
             prior != null && (prior.avgLossPercent >= 1.0 || prior.lostFramesPerMin >= 10) -> min(budget, prior.level * 4 / 5)
             else -> max(MIN_KBPS, budget * share / 100)
         }
-        var kbps = learned?.takeIf { it > 0 } ?: cold
+		var kbps = learned?.takeIf { it > 0 } ?: cold
 		var why = if(learned != null && learned > 0) "learned from previous away session: $learned kbps" else "first away session: $cold kbps"
 		val h = i.history
+		// A previous 2000 kbps floor launch is not a measured WAN cap. Loss on that
+		// collapsed request must not pin the next Auto start to 2000 kbps.
+		if(cold >= AWAY_START_KBPS && (learned == null || learned <= MIN_KBPS) && (h == null || h.level <= MIN_KBPS))
+		{
+			kbps = cold
+			why = "previous " + (h?.level ?: learned ?: MIN_KBPS) + " kbps launch was the Auto floor, not a measured path cap: using current-path start " + cold + " kbps"
+		}
 		// A clean short or low-demand 2000 kbps history is not a WAN cap. Keep genuine congestion reductions.
 		if(learned != null && learned > 0 && learned < cold &&
 			(h == null && learned <= MIN_KBPS || h != null && uninformativeCleanHistory(h)))
