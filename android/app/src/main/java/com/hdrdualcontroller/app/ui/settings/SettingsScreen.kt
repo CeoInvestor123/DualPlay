@@ -159,6 +159,8 @@ fun SettingsScreen(
 	var overlayMode by remember { mutableStateOf(StreamOverlayMode.from(prefs.statusOverlayEnabled, prefs.statusOverlayMini)) }
 	var xrGlasses by remember { mutableStateOf(prefs.xrGlassesMode) }
 	var xrScale by remember { mutableStateOf(prefs.xrScreenScalePercent) }
+    var xrAuto by remember { mutableStateOf(prefs.xrAutoDetect) }
+    var xrRefresh by remember { mutableStateOf(prefs.xrRefreshPreference) }
 	var xrPocket by remember { mutableStateOf(prefs.xrPocketBlackout) }
 	var autoRotate by remember { mutableStateOf(prefs.autoScreenRotation) }
 	var gameplayVolume by remember { mutableStateOf(prefs.gameplayVolumePercent) }
@@ -321,7 +323,24 @@ fun SettingsScreen(
 					prefs.xrScreenScalePercent = 96
 				}
 			}
-			if(xrGlasses) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Detect named XR displays")
+                    Text("If Pocket TV reports a generic display, enable XR Glasses Mode manually.", style = MaterialTheme.typography.bodySmall)
+                }
+                androidx.compose.material3.Switch(checked = xrAuto, onCheckedChange = { xrAuto = it; prefs.xrAutoDetect = it }, modifier = Modifier.dpadTarget())
+            }
+            if(xrGlasses || xrAuto) {
+                Text("XR output refresh preference", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0, 60, 120).forEach { rate ->
+                        FilterChip(selected = xrRefresh == rate, onClick = { xrRefresh = rate; prefs.xrRefreshPreference = rate },
+                            label = { Text(if(rate == 0) "Auto" else "$rate Hz", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
+                    }
+                }
+                Text("Auto keeps a compatible current Pocket TV output. 60/120 Hz is only requested if Android reports a compatible mode; stream stays at its selected FPS.",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+
 				Text(
 					stringResource(R.string.preferences_xr_scale_title) + " · " + stringResource(R.string.preferences_xr_scale_summary, xrScale),
 					Modifier.padding(horizontal = 16.dp, vertical = 8.dp))

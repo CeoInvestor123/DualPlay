@@ -141,7 +141,10 @@ class StreamOptions(
 	val onGameplayVolume: (Int) -> Unit = {},
 	val pocketBlackoutAvailable: Boolean = false,
 	val pocketBlackout: Boolean = false,
-	val onPocketBlackout: (Boolean) -> Unit = {}
+	val onPocketBlackout: (Boolean) -> Unit = {},
+	val xrEnabled: Boolean = false,
+	val xrOutputStatus: String = "",
+	val onXrMode: (Boolean) -> Unit = {}
 )
 
 class StreamXrInfo(
@@ -227,24 +230,26 @@ fun StreamOverlay(
 				val buttonPx = with(density) { 48.dp.toPx() }
 				val widthPx = with(density) { maxWidth.toPx() }
 				val heightPx = with(density) { maxHeight.toPx() }
-				val inset = with(density) { 8.dp.toPx() }
+				val insetH = with(density) { (8 + (xr?.insetHorizontalDp ?: 0)).dp.toPx() }
+				val insetV = with(density) { (8 + (xr?.insetVerticalDp ?: 0)).dp.toPx() }
 				val resolved = com.hdrdualcontroller.app.stream.GearButtonPosition.resolve(
 					com.hdrdualcontroller.app.stream.GearButtonPosition.Saved(gearCorner, gearX, gearY),
-					widthPx, heightPx, buttonPx, inset, inset, inset, inset)
+					widthPx, heightPx, buttonPx, insetH, insetV, insetH, insetV)
 				IconButton(
 					onClick = { onPanelOpenChange(true) },
 					modifier = Modifier
 						.offset { androidx.compose.ui.unit.IntOffset(resolved.x.toInt(), resolved.y.toInt()) }
 						.size(48.dp)
 						.alpha(0.85f)
-						.pointerInput(widthPx, heightPx) {
+						.pointerInput(widthPx, heightPx, insetH, insetV) {
 							detectDragGesturesAfterLongPress(
 								onDrag = { change, drag ->
 									change.consume()
-									val baseX = if(gearX.isNaN()) resolved.x else gearX
-									val baseY = if(gearY.isNaN()) resolved.y else gearY
+									val base = com.hdrdualcontroller.app.stream.GearButtonPosition.resolve(
+										com.hdrdualcontroller.app.stream.GearButtonPosition.Saved(gearCorner, gearX, gearY),
+										widthPx, heightPx, buttonPx, insetH, insetV, insetH, insetV)
 									val next = com.hdrdualcontroller.app.stream.GearButtonPosition.clamp(
-										baseX + drag.x, baseY + drag.y, widthPx, heightPx, buttonPx, inset, inset, inset, inset)
+										base.x + drag.x, base.y + drag.y, widthPx, heightPx, buttonPx, insetH, insetV, insetH, insetV)
 									gearX = next.x
 									gearY = next.y
 									gearCorner = com.hdrdualcontroller.app.stream.GearButtonPosition.snapCorner(next.x, next.y, widthPx, heightPx)
@@ -394,6 +399,8 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                     Text("Quick settings", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                     if(status != null) QuickRow("Performance overlay") { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() }
                     QuickRow("Picture size") { advanced = true }
+                    QuickRow(if(options.xrEnabled) "XR glasses: On" else "XR glasses: Off") { options.onXrMode(!options.xrEnabled) }
+                    if(options.xrEnabled) Text(options.xrOutputStatus, style = MaterialTheme.typography.bodySmall)
                     QuickRow("Audio") { advanced = true }
                     if(mapping != null) QuickRow("Controller mapping", mapping.onOpen)
                     if(lightbar != null) QuickRow("Lightbar", lightbar.onOpen)
@@ -507,6 +514,8 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		DisplayModeChip(TransformMode.ZOOM, R.string.stream_display_zoom, options)
 		DisplayModeChip(TransformMode.STRETCH, R.string.stream_display_stretch, options)
 	}
+	SwitchRow("XR glasses mode", options.xrEnabled, onChange = options.onXrMode)
+	if(options.xrEnabled) Text(options.xrOutputStatus + " · Fit presentation", style = MaterialTheme.typography.bodySmall)
 
 	Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically)
 	{

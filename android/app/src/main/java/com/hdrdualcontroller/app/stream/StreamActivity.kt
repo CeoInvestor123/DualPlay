@@ -119,6 +119,9 @@ class StreamActivity : AppCompatActivity()
 	private var controlsOpacity by mutableIntStateOf(100)
 	private var systemBarsWereHidden = false
 	private var xrGlassesOn by mutableStateOf(false)
+	private var xrRefreshApplied = false
+	private var lastXrDisplaySignature: String? = null
+	private var xrOutputStatus by mutableStateOf("Output refresh: unknown")
 	private var xrScalePercent by mutableIntStateOf(100)
 	private var xrPocketOption by mutableStateOf(false)
 	private var xrPocketVeil by mutableStateOf(false)
@@ -224,18 +227,7 @@ class StreamActivity : AppCompatActivity()
 
 		reloadXrPreferences()
 		applyXrPresentation("stream screen created")
-		// XR Glasses Mode prefers an exact 60/120 Hz lock. Otherwise Low latency mode keeps a high-refresh
-		// panel at the highest refresh rate that is a multiple of the stream fps.
-		val xrRefresh = if(xrGlassesOn) runCatching { LatencyDisplay.chooseXr(this, connectInfo.videoProfile.maxFPS) }.getOrNull() else null
-		if(xrRefresh != null)
-		{
-			viewModel.session.displayRefreshHint = xrRefresh.refresh
-			applyHighRefresh(xrRefresh)
-			logStatus(xrRefresh.description)
-			for(delay in listOf(5000L, 10000L, 20000L))
-				uiVisibilityHandler.postDelayed({ checkHighRefresh(xrRefresh, delay) }, delay)
-		}
-		else if(Preferences(this).lowLatency)
+		if(!xrGlassesOn && Preferences(this).lowLatency)
 		{
 			val choice = runCatching { LatencyDisplay.choose(this, connectInfo.videoProfile.maxFPS) }.getOrNull()
 			if(choice != null)
@@ -250,7 +242,7 @@ class StreamActivity : AppCompatActivity()
 			else
 				logStatus("Latency: display refresh unchanged (no mode with an exact multiple of " + connectInfo.videoProfile.maxFPS + " fps at the current size)")
 		}
-		else
+		else if(!xrGlassesOn)
 			logStatus("Latency: Low latency mode is off")
 		viewModel.session.attachToSurfaceView(binding.surfaceView)
 
@@ -335,6 +327,9 @@ class StreamActivity : AppCompatActivity()
 						controllerRoute = controllerRouteState,
 						onRecoverController = if(state is StreamStateConnected && autoPauseInfo == null) ::recoverControllerManually else null,
 						controllerRecoverStatus = controllerRecoverStatus,
+						xrEnabled = xrGlassesOn,
+						xrOutputStatus = xrOutputStatus,
+						onXrMode = ::setXrMode,
 						pocketBlackoutAvailable = XrGlassesPolicy.pocketBlackoutAvailable(isTvDevice),
 						pocketBlackout = xrPocketOption,
 						onPocketBlackout = { enabled ->
@@ -1275,9 +1270,8 @@ class StreamActivity : AppCompatActivity()
         }
         logStatus("Android Game Mode: " + gameModeLabel + " (platform-reported; Samsung Game Booster may differ)")
         viewModel.input.reloadProfile() // changes made in Settings apply at once
-		if(xrGlassesOn)
-			runCatching { LatencyDisplay.chooseXr(this, viewModel.session.connectInfo.videoProfile.maxFPS) }.getOrNull()?.let { applyHighRefresh(it) }
-		else
+		reloadXrPreferences()
+		if(!xrGlassesOn && !xrRefreshApplied)
 			highRefreshChoice?.let { applyHighRefresh(it) } // NIXANI v33: the system may reset the refresh rate while paused
 		resumedNow = true
 		lastResumeAtMs = android.os.SystemClock.elapsedRealtime()
@@ -1557,6 +1551,7 @@ class StreamActivity : AppCompatActivity()
 	@Suppress("DEPRECATION")
 	private fun checkHighRefresh(choice: LatencyDisplay.Choice, delayMs: Long)
 	{
+		if(xrGlassesOn || isFinishing || highRefreshChoice !== choice) return
 		val d = display ?: return
 		val mode = d.mode
 		val power = runCatching { (getSystemService(POWER_SERVICE) as PowerManager) }.getOrNull()
@@ -2200,6 +2195,14 @@ class StreamActivity : AppCompatActivity()
 				lastDisplayStates[displayId] = st
 				StreamBackground.log("focus: display " + displayId + " state changed to " + (if(st == Display.STATE_ON) "ON" else "state " + st) + " (" + displaysSummary() + ")")
 			}
+			runCatching {
+				if(!::viewModel.isInitialized || !::binding.isInitialized || isFinishing) return@runCatching
+				val wasEnabled = xrGlassesOn
+				reloadXrPreferences()
+				if(wasEnabled != xrGlassesOn || (xrGlassesOn && xrDisplaySignature() != lastXrDisplaySignature))
+					applyXrPresentation("display mode changed")
+				else if(xrGlassesOn) updateXrOutputStatus()
+			}
 		}
 	}
 	private val lastDisplayStates = HashMap<Int, Int?>()
@@ -2279,7 +2282,13 @@ class StreamActivity : AppCompatActivity()
 	{
 		if(!::viewModel.isInitialized)
 			return
-		xrGlassesOn = viewModel.preferences.xrGlassesMode
+		val prefs = viewModel.preferences
+		val names = runCatching {
+			(getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).displays
+				.filter { it.state != Display.STATE_OFF }.map { it.name }
+		}.getOrDefault(emptyList())
+		xrGlassesOn = XrGlassesPolicy.enabled(prefs.xrGlassesMode, prefs.xrAutoDetect,
+			runCatching { display?.name }.getOrNull(), isTvDevice, names)
 		xrScalePercent = XrGlassesPolicy.effectiveScalePercent(xrGlassesOn, viewModel.preferences.xrScreenScalePercent)
 		xrPocketOption = viewModel.preferences.xrPocketBlackout
 	}
@@ -2289,11 +2298,69 @@ class StreamActivity : AppCompatActivity()
 		dm.displays.any { it.displayId != Display.DEFAULT_DISPLAY && it.state != Display.STATE_OFF }
 	}.getOrDefault(false)
 
+	private fun setXrMode(enabled: Boolean) {
+		val prefs = viewModel.preferences
+		prefs.xrGlassesMode = enabled
+		if(!enabled) prefs.xrAutoDetect = false
+		applyXrPresentation("XR quick settings")
+	}
+
+	private fun xrDisplaySignature(): String = runCatching {
+		val d = display ?: return@runCatching "none"
+		val m = d.mode
+		"${d.displayId}:${m.physicalWidth}x${m.physicalHeight}:" +
+			d.supportedModes.sortedBy { it.modeId }.joinToString(",") { "${it.modeId}:${it.refreshRate}" } +
+			":${viewModel.preferences.xrRefreshPreference}"
+	}.getOrDefault("unknown")
+
+	private fun updateXrOutputStatus() {
+		val actual = runCatching { display?.refreshRate }.getOrNull()
+		xrOutputStatus = if(actual != null && actual > 0f) "Android output: ${Math.round(actual)} Hz" else "Android output: unknown"
+	}
+
+	private fun applyXrRefreshPolicy(force: Boolean) {
+		val fps = viewModel.session.connectInfo.videoProfile.maxFPS
+		if(xrGlassesOn) {
+			val signature = xrDisplaySignature()
+			updateXrOutputStatus()
+			if(!force && xrRefreshApplied && signature == lastXrDisplaySignature) return
+			xrRefreshApplied = true
+			lastXrDisplaySignature = signature
+			highRefreshChoice = null
+			// The stream surface votes for its actual content cadence, not the panel refresh.
+			viewModel.session.displayRefreshHint = null
+			val choice = runCatching { LatencyDisplay.chooseXr(this, fps, isTvDevice, viewModel.preferences.xrRefreshPreference) }.getOrNull()
+			runCatching {
+				window.attributes = window.attributes.also {
+					it.preferredDisplayModeId = choice?.modeId ?: 0
+					it.preferredRefreshRate = choice?.refresh ?: 0f
+				}
+			}
+			runCatching {
+				binding.surfaceView.holder.surface?.takeIf { it.isValid }?.setFrameRate(
+					fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+			}
+			logStatus("XR output: " + (choice?.description ?: "no compatible mode; Android default") + "; " + xrOutputStatus)
+		} else if(xrRefreshApplied) {
+			xrRefreshApplied = false
+			lastXrDisplaySignature = null
+			xrOutputStatus = "Output refresh: unknown"
+			val choice = if(viewModel.preferences.lowLatency) runCatching { LatencyDisplay.choose(this, fps) }.getOrNull() else null
+			viewModel.session.displayRefreshHint = choice?.refresh
+			if(choice != null) applyHighRefresh(choice) else runCatching {
+				window.attributes = window.attributes.also { it.preferredDisplayModeId = 0; it.preferredRefreshRate = 0f }
+				binding.surfaceView.holder.surface?.takeIf { it.isValid }?.setFrameRate(
+					fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+			}
+		}
+	}
+
 	private fun applyXrPresentation(why: String)
 	{
 		if(!::viewModel.isInitialized || !::binding.isInitialized)
 			return
 		reloadXrPreferences()
+		applyXrRefreshPolicy(why == "stream screen resumed" || why == "XR quick settings")
 		val scale = XrGlassesPolicy.scaleFraction(xrGlassesOn, viewModel.preferences.xrScreenScalePercent)
 		binding.aspectRatioLayout.contentScale = scale
 		if(XrGlassesPolicy.useTrueBlackBackground(xrGlassesOn))

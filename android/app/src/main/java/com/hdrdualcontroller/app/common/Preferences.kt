@@ -218,6 +218,14 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean("xr_glasses_mode", false)
 		set(value) { sharedPreferences.edit().putBoolean("xr_glasses_mode", value).apply() }
 
+    var xrAutoDetect
+        get() = sharedPreferences.getBoolean("xr_auto_detect_named_display", true)
+        set(value) { sharedPreferences.edit().putBoolean("xr_auto_detect_named_display", value).apply() }
+
+    var xrRefreshPreference
+        get() = sharedPreferences.getInt("xr_refresh_preference", 0).let { if(it == 60 || it == 120) it else 0 }
+        set(value) { sharedPreferences.edit().putInt("xr_refresh_preference", if(value == 60 || value == 120) value else 0).apply() }
+
 	var xrScreenScalePercent
 		get() = sharedPreferences.getInt("xr_screen_scale_percent", 96).coerceIn(90, 100)
 		set(value) { sharedPreferences.edit().putInt("xr_screen_scale_percent", value.coerceIn(90, 100)).apply() }

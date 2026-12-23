@@ -66,6 +66,24 @@ class XrGlassesPolicyTest {
 		assertNull(XrGlassesPolicy.chooseRefreshHz(listOf(60f, 120f), 0))
 	}
 
+    @Test fun pocketTvKeepsCompatibleCurrentOutputAndHonorsSupportedChoice() {
+        assertEquals(60f, XrGlassesPolicy.chooseRefreshHz(listOf(60f, 120f), 60, true, 60f))
+        assertEquals(120f, XrGlassesPolicy.chooseRefreshHz(listOf(60f, 120f), 60, true, 120f))
+        assertEquals(120f, XrGlassesPolicy.chooseRefreshHz(listOf(60f, 120f), 60, true, 60f, 120))
+        assertEquals(60f, XrGlassesPolicy.chooseRefreshHz(listOf(60f), 60, true, 60f, 120))
+        assertNull(XrGlassesPolicy.chooseRefreshHz(listOf(60f), 120))
+        assertEquals(120f, XrGlassesPolicy.chooseRefreshHz(listOf(60f, 120f), 120))
+        assertEquals(60f, XrGlassesPolicy.chooseRefreshHz(listOf(90f, 60f, 120f), 60, true, 90f))
+    }
+    @Test fun autoOnlyActivatesForNamedGlassesOrManualOptIn() {
+        assertTrue(XrGlassesPolicy.enabled(false, true, "VITURE Pro XR", true, emptyList()))
+        assertTrue(XrGlassesPolicy.enabled(false, true, "Built-in", true, listOf("VITURE")))
+        assertFalse(XrGlassesPolicy.enabled(false, true, "RayNeo Pocket TV Pro", true, emptyList()))
+        assertFalse(XrGlassesPolicy.enabled(false, true, "Generic television", true, listOf("HDMI")))
+        assertFalse(XrGlassesPolicy.enabled(false, true, "Phone", false, listOf("VITURE")))
+        assertFalse(XrGlassesPolicy.enabled(false, false, "VITURE", true, emptyList()))
+        assertTrue(XrGlassesPolicy.enabled(true, false, "Unknown", true, emptyList()))
+    }
 	@Test fun pocketBlackoutRestoresOnExitPauseOrDoubleTap() {
 		assertTrue(XrGlassesPolicy.restorePocketBlackout(exiting = true, pausing = false, doubleTap = false))
 		assertTrue(XrGlassesPolicy.restorePocketBlackout(exiting = false, pausing = true, doubleTap = false))

@@ -3,6 +3,8 @@
 package com.hdrdualcontroller.app.stream
 
 import kotlin.math.roundToInt
+import kotlin.math.abs
+import java.util.Locale
 
 /**
  * Pure XR Glasses Mode math: optical safe-area, stream scale, Pocket Screen Blackout
@@ -62,19 +64,37 @@ internal object XrGlassesPolicy {
 	fun restorePocketBlackout(exiting: Boolean, pausing: Boolean, doubleTap: Boolean): Boolean =
 		exiting || pausing || doubleTap
 
+    /** Only a positive display-name identification is automatic; generic TV/USB-C displays
+     * require the manual XR toggle so a normal television never changes presentation. */
+    fun namedXrDisplay(name: String?): Boolean {
+        val normalized = name.orEmpty().lowercase(Locale.ROOT)
+        if(normalized.contains("pocket tv")) return false
+        return listOf("viture", "rayneo", "xreal", "rokid", "nreal").any { normalized.contains(it) }
+    }
+
+    fun enabled(manual: Boolean, auto: Boolean, currentName: String?, isTv: Boolean, connectedNames: List<String>): Boolean =
+        manual || (auto && (namedXrDisplay(currentName) || (isTv && connectedNames.any(::namedXrDisplay))))
+
+    /** Safe output preference; never invent a mode that Android did not report. */
+    fun normalizeRefreshPreference(hz: Int): Int = if(hz == 60 || hz == 120) hz else 0
+
 	/**
 	 * Prefer an exact 60 Hz or 120 Hz mode so a 60 fps stream lands on a matching cadence.
 	 * 120 Hz wins when both exist. Other rates (90, 144, …) are ignored.
 	 */
-	fun chooseRefreshHz(availableHz: List<Float>, streamFps: Int): Float? {
-		if(availableHz.isEmpty() || streamFps <= 0)
-			return null
-		val rounded = availableHz.map { it.roundToInt() }.toSet()
-		return when {
-			streamFps == 60 && 120 in rounded -> 120f
-			60 in rounded -> 60f
-			streamFps == 120 && 120 in rounded -> 120f
-			else -> null
-		}
-	}
+    fun chooseRefreshHz(availableHz: List<Float>, streamFps: Int, preferStable: Boolean = false,
+        currentHz: Float? = null, requestedHz: Int = 0): Float? {
+        if(streamFps <= 0) return null
+        val candidates = availableHz.filter { it.isFinite() && it > 0f }
+            .map { it.roundToInt() }.filter { it == 60 || it == 120 }.distinct().filter {
+                val ratio = it.toFloat() / streamFps
+                ratio >= 0.97f && abs(ratio - ratio.roundToInt()) < 0.03f
+            }
+        if(candidates.isEmpty()) return null
+        val requested = normalizeRefreshPreference(requestedHz)
+        if(requested in candidates) return requested.toFloat()
+        val current = currentHz?.takeIf { it.isFinite() }?.roundToInt()
+        if(preferStable && current != null && current in candidates) return current.toFloat()
+        return (if(preferStable || streamFps <= 30) candidates.minOrNull() else candidates.maxOrNull())?.toFloat()
+    }
 }
