@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,7 +32,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -101,9 +108,11 @@ internal fun ConsoleCarousel(
 )
 {
 	val listState = rememberLazyListState()
+	val prefs = LocalContext.current.getSharedPreferences("homeUi", 0)
+	var grid by remember { mutableStateOf(prefs.getBoolean("tvConsoleGrid", false)) }
 	val selectedIndex = items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
-	LaunchedEffect(selectedIndex, items.size) {
-		if(items.isNotEmpty()) listState.animateScrollToItem(selectedIndex)
+	LaunchedEffect(selectedIndex, items.size, grid, television) {
+		if(items.isNotEmpty() && (!television || !grid)) listState.animateScrollToItem(selectedIndex)
 	}
 	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 		Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -123,36 +132,60 @@ internal fun ConsoleCarousel(
 				}
 			}
 		}
-		LazyRow(
-			state = listState,
-			contentPadding = PaddingValues(vertical = 4.dp),
-			horizontalArrangement = Arrangement.spacedBy(12.dp)
-		) {
-			itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-				val selected = item.id == selectedId
-				Column(
-					Modifier.width(if(television) 220.dp else 188.dp)
-						.height(if(television) 220.dp else 204.dp)
-						.clip(RoundedCornerShape(18.dp))
-						.background(MaterialTheme.colorScheme.surface)
-						.border(if(selected) 3.dp else 1.dp, if(selected) item.accent else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
-						.tvActivate { onSelect(item) }
-						.dpadTarget(RoundedCornerShape(18.dp))
-						.padding(12.dp),
-					verticalArrangement = Arrangement.SpaceBetween
-				) {
-					Box(Modifier.size(28.dp).background(item.accent, CircleShape), contentAlignment = Alignment.Center) {
-						Text("${index + 1}", color = Color.Black, fontWeight = FontWeight.Bold)
-					}
-					Column {
-						Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-						Text(if(item.ps5) "PS5" else "PS4", color = item.accent, style = MaterialTheme.typography.labelLarge)
-						Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-						if(item.notRegistered)
-							Text("Not registered", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+		if(television) {
+			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				FilterChip(selected = !grid, onClick = { grid = false; prefs.edit().putBoolean("tvConsoleGrid", false).apply() },
+					label = { Text("Carousel") }, modifier = Modifier.dpadTarget())
+				FilterChip(selected = grid, onClick = { grid = true; prefs.edit().putBoolean("tvConsoleGrid", true).apply() },
+					label = { Text("Grid") }, modifier = Modifier.dpadTarget())
+			}
+		}
+		if(television && grid) {
+			BoxWithConstraints(Modifier.fillMaxWidth()) {
+				val columns = HomeConsolePolicy.consoleColumns(maxWidth.value.toInt(), true)
+				Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+					items.chunked(columns).forEachIndexed { rowIndex, row ->
+						Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+							row.forEachIndexed { colIndex, item ->
+								androidx.compose.runtime.key(item.id) {
+									ConsoleTile(item, rowIndex * columns + colIndex, item.id == selectedId,
+										Modifier.weight(1f).height(152.dp)) { onSelect(item) }
+								}
+							}
+							repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+						}
 					}
 				}
 			}
+		} else {
+			LazyRow(state = listState, contentPadding = PaddingValues(vertical = 4.dp),
+				horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+				itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+					ConsoleTile(item, index, item.id == selectedId,
+						Modifier.width(if(television) 220.dp else 188.dp).height(if(television) 220.dp else 204.dp)) { onSelect(item) }
+				}
+			}
+		}
+	}
+}
+
+@Composable
+private fun ConsoleTile(item: HomeCarouselItem, index: Int, selected: Boolean, modifier: Modifier, onSelect: () -> Unit)
+{
+	val shape = RoundedCornerShape(18.dp)
+	Column(modifier.clip(shape).background(MaterialTheme.colorScheme.surface)
+		.border(if(selected) 3.dp else 1.dp, if(selected) item.accent else MaterialTheme.colorScheme.outlineVariant, shape)
+		.tvActivate(onClick = onSelect).dpadTarget(shape).padding(12.dp),
+		verticalArrangement = Arrangement.SpaceBetween) {
+		Box(Modifier.size(28.dp).background(item.accent, CircleShape), contentAlignment = Alignment.Center) {
+			Text("${index + 1}", color = Color.Black, fontWeight = FontWeight.Bold)
+		}
+		Column {
+			Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+			Text(if(item.ps5) "PS5" else "PS4", color = item.accent, style = MaterialTheme.typography.labelLarge)
+			Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+			if(item.notRegistered)
+				Text("Not registered", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
 		}
 	}
 }
