@@ -97,7 +97,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
         mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerAppearance.get(appearanceContext, state.edge))
     }
     val liveDevice = remember(state.connected, state.edge, state.name) {
-        android.view.InputDevice.getDeviceIds().mapNotNull { android.view.InputDevice.getDevice(it) }.firstOrNull {
+        android.view.InputDevice.getDeviceIds().toList().mapNotNull { android.view.InputDevice.getDevice(it) }.firstOrNull {
             it.vendorId == 0x054c && it.productId == (if(state.edge) 0x0df2 else 0x0ce6)
         }
     }
