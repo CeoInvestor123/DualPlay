@@ -11,9 +11,9 @@ unzip -tq "$apk"
 badging=$("$tools/aapt" dump badging "$apk")
 printf '%s\n' "$badging"
 grep -F "package: name='com.hdrdualcontroller.app.v48test'" <<< "$badging"
-grep -F "versionCode='633'" <<< "$badging"
-grep -F "versionName='59-Beta43'" <<< "$badging"
-grep -F "application-label:'First Sin v59 Beta 43'" <<< "$badging"
+grep -F "versionCode='634'" <<< "$badging"
+grep -F "versionName='59-Beta44'" <<< "$badging"
+grep -F "application-label:'First Sin v59 Beta 44'" <<< "$badging"
 manifest=$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)
 grep -F 'android.intent.category.LEANBACK_LAUNCHER' <<< "$manifest"
 if grep -E 'android:testOnly.*(0xffffffff|true)' <<< "$manifest"; then

@@ -194,6 +194,12 @@ fun ControllerMappingContent(
 		val change = { source: MapSource, target: PsButton? ->
 			update(profile.withTarget(source, target), source.name + " -> " + (target?.name ?: "Nothing"))
 		}
+		DualSenseLivePad(
+			layout = layout,
+			profile = profile,
+			live = snapshot,
+			edge = connected?.name?.contains("Edge", ignoreCase = true) == true || layout == ControllerLayout.PLAYSTATION,
+			onChange = change)
 		Group(R.string.map_group_face, FACE, layout, profile, snapshot, change)
 		Group(R.string.map_group_shoulders, SHOULDERS, layout, profile, snapshot, change)
 		Group(R.string.map_group_sticks, STICKS, layout, profile, snapshot, change)

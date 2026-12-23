@@ -112,6 +112,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.hdrdualcontroller.app.ui.settings.SettingsShortcutTile
 import com.hdrdualcontroller.app.ui.theme.DualPlayColors
+import com.hdrdualcontroller.app.ui.theme.toComposeColor
 
 /** Estado visible de una consola en la tarjeta. */
 private enum class ConsoleStatus(val label: Int, val color: Color)
@@ -145,7 +146,8 @@ fun MainScreen(
 	onSyncPsnHistory: () -> Unit = {},
 	onOpenVideoSettings: () -> Unit = onOpenSettings,
 	onOpenControllerSettings: () -> Unit = onOpenSettings,
-    onOpenLogs: () -> Unit = onOpenSettings
+    onOpenLogs: () -> Unit = onOpenSettings,
+	onOpenMapping: () -> Unit = onOpenControllerSettings
 )
 {
 	val context = LocalContext.current
@@ -452,6 +454,7 @@ fun MainScreen(
             GameRoute("lan:" + host.registeredHost?.serverMac, consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host), host.name.orEmpty()), true, host.isPS5) { connectLocal(host) }
     }
     var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
+    var selectedConsoleId by rememberSaveable { mutableStateOf<String?>(null) }
     val unsortedRoutes = (localGames + visibleRemote.mapIndexedNotNull { index, console ->
         if (!console.remotePlayEnabled || routeMatches.any { (h,r) ->
                 r == index && orderedHosts[h].isRegistered && orderedHosts[h].status() in setOf(ConsoleStatus.READY, ConsoleStatus.STANDBY)
@@ -516,7 +519,14 @@ fun MainScreen(
 			}
 		}
 	) { padding ->
-		Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(padding)) {
+		androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(padding)) {
+		if(tv) TvNavRail(
+			active = when(activeTab) { 1 -> "controllers"; 2 -> "performance"; else -> "home" },
+			onHome = { activeTab = 0 },
+			onControllers = { activeTab = 1 },
+			onPerformance = { activeTab = 2 },
+			onSettings = onOpenSettings)
+		Column(Modifier.weight(1f).fillMaxSize()) {
         if(activeTab == 0) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())
         {
@@ -556,8 +566,43 @@ fun MainScreen(
 						})
 				}
                 if (gameRoutes.isNotEmpty()) item {
-                    HomeConsoleLegend(gameRoutes, onSelect = { route ->
-                        gameRoutes.find { it.id == route.id }?.connect?.invoke()
+                    val selectedRoute = gameRoutes.find { it.id == selectedConsoleId } ?: gameRoutes.first()
+                    val carousel = gameRoutes.mapIndexed { _, route ->
+                        val lookKey = if(route.id.startsWith("psn:")) route.id else route.id.replace("lan:", "local:")
+                        val look = consoleLooks.get(lookKey)
+                        HomeCarouselItem(
+                            id = route.id,
+                            name = route.name,
+                            ps5 = route.ps5,
+                            localAvailable = route.local || routeMatches.any { (h, r) ->
+                                visibleRemote.getOrNull(r)?.duid?.let { "psn:$it" } == route.id && orderedHosts.getOrNull(h)?.isRegistered == true
+                            },
+                            awayAvailable = !route.local || routeMatches.any { (h, r) ->
+                                orderedHosts.getOrNull(h)?.registeredHost?.serverMac?.toString()?.let { "lan:$it" } == route.id && visibleRemote.getOrNull(r)?.remotePlayEnabled == true
+                            } || psnSignedIn,
+                            accent = (look.accentArgb ?: 0xFFFFC857.toInt()).toComposeColor(),
+                            status = when {
+                                route.local && orderedHosts.any { it.registeredHost?.serverMac?.toString()?.let { mac -> "lan:$mac" } == route.id && it.status() == ConsoleStatus.READY } -> "Home network"
+                                route.local -> "Local console"
+                                else -> "PSN · status unverified"
+                            }
+                        )
+                    }
+                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv)
+                    val selectedItem = carousel.find { it.id == selectedRoute.id }
+                    ConsoleConnectBar(selectedItem, onLocal = {
+                        if(selectedRoute.local) selectedRoute.connect()
+                        else {
+                            val match = routeMatches.entries.firstOrNull { visibleRemote.getOrNull(it.value)?.duid?.let { d -> "psn:$d" } == selectedRoute.id }
+                            match?.let { orderedHosts.getOrNull(it.key) }?.let { connectLocal(it) }
+                        }
+                    }, onAway = {
+                        if(!selectedRoute.local) selectedRoute.connect()
+                        else {
+                            val hostIndex = orderedHosts.indexOfFirst { it.registeredHost?.serverMac?.toString()?.let { mac -> "lan:$mac" } == selectedRoute.id }
+                            val remote = routeMatches[hostIndex]?.let { visibleRemote.getOrNull(it) }
+                            if(remote != null) connectRemote(remote) else selectedRoute.connect()
+                        }
                     })
                 }
 
@@ -569,7 +614,7 @@ fun MainScreen(
 				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
 					PsnMessage(stringResource(R.string.main_empty_body))
 				}
-				items(orderedHosts.indices.toList().chunked(consoleColumns)) { indices ->
+				items(orderedHosts.indices.filter { !orderedHosts[it].isRegistered || gameRoutes.isEmpty() }.chunked(consoleColumns)) { indices ->
 					Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
 						indices.forEach { index ->
 							Box(Modifier.weight(1f)) {
@@ -682,6 +727,7 @@ fun MainScreen(
                     Text(stringResource(R.string.first_sin_controller_details), style = MaterialTheme.typography.headlineSmall)
                     DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
                     DualSenseDiagnosticsContent(dualSenseCard)
+                    Button(onClick = onOpenMapping, modifier = Modifier.dpadTarget()) { Text("DualSense Live remapping") }
                     Button(onClick = onOpenControllerSettings, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.settings_section_controller)) }
                 } else {
                     Text(stringResource(R.string.first_sin_tab_performance), style = MaterialTheme.typography.headlineSmall)
@@ -691,7 +737,7 @@ fun MainScreen(
                 }
             }
         }
-        HomeBottomBar(
+        if(!tv) HomeBottomBar(
             activeTab = activeTab,
             homeFocus = homeFocus,
             onHome = { activeTab = 0 },
@@ -699,9 +745,11 @@ fun MainScreen(
             onPerformance = { activeTab = 2 },
             onSettings = onOpenSettings,
             onHomeLaidOut = { homeTabLaidOut = it })
+        else LaunchedEffect(Unit) { homeTabLaidOut = true }
 
 
         }
+		}
 	}
 
 	autoRegistName?.let { name ->
@@ -840,8 +888,8 @@ private fun HomeBottomBar(
 				Modifier.focusRequester(homeFocus).onGloballyPositioned { coords ->
 					onHomeLaidOut(coords.isAttached && coords.size.width > 0 && coords.size.height > 0)
 				}, onHome)
-			HomeTab("Controller", R.drawable.ic_gamepad, activeTab == 1, Modifier, onController)
-			HomeTab(stringResource(R.string.first_sin_tab_performance), R.drawable.ic_resolution, activeTab == 2, Modifier, onPerformance)
+			HomeTab("Pad", R.drawable.ic_gamepad, activeTab == 1, Modifier, onController)
+			HomeTab("Stats", R.drawable.ic_resolution, activeTab == 2, Modifier, onPerformance)
 			HomeTab(stringResource(R.string.title_settings), R.drawable.ic_settings, false, Modifier, onSettings)
 		}
 	}

@@ -218,7 +218,7 @@ fun StreamOverlay(
 			IconButton(
 				onClick = { onPanelOpenChange(true) },
 				modifier = Modifier
-					.align(Alignment.TopCenter)
+					.align(Alignment.TopStart)
 					.windowInsetsPadding(WindowInsets.displayCutout)
 					.padding(top = if(status?.visible == true && status.mini && com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.miniAtTop(status.corner)) 36.dp else 2.dp)
 					.size(48.dp)
@@ -325,7 +325,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	}
 	val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
 	val xrInsetV = (xr?.insetVerticalDp ?: 0).dp
-	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH, vertical = xrInsetV), contentAlignment = Alignment.BottomCenter)
+	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH, vertical = xrInsetV), contentAlignment = if(isTv) Alignment.CenterEnd else Alignment.BottomCenter)
 	{
 		Surface(
 			modifier = Modifier
@@ -356,22 +356,15 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 						DualSenseDiagnosticsContent(controllerStatus, requestInitialFocus = isTv)
 					}
 				} else if(!advanced) {
-                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if(status != null) {
-                            FilterChip(selected = status.visible, onClick = { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() },
-                                label = { Text(if(!status.visible) "Status" else if(status.mini) "Status · Mini" else "Status · Full") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
-                        }
-                        FilterChip(selected = false, onClick = { controllerDetails = true }, label = { Text("Controller") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
-                        if(lightbar != null) FilterChip(selected = lightbar.visible, onClick = lightbar.onOpen,
-                            label = { Text("Light bar") }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
-                        IconButton(onClick = { advanced = true }, modifier = Modifier.size(48.dp).dpadTarget().tvConfirm { advanced = true }) {
-                            Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.title_settings))
-                        }
-                    }
-                    DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight), onOpenDiagnostics = { controllerDetails = true })
-                    OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
-                        Text(stringResource(R.string.stream_end_session))
-                    }
+                    Text("Quick settings", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    if(status != null) QuickRow("Performance overlay") { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() }
+                    QuickRow("Picture size") { advanced = true }
+                    QuickRow("Audio") { advanced = true }
+                    if(mapping != null) QuickRow("Controller mapping", mapping.onOpen)
+                    if(lightbar != null) QuickRow("Lightbar", lightbar.onOpen)
+                    QuickRow("Resume game", onClose)
+                    TextButton(onClick = { advanced = true }, modifier = Modifier.dpadTarget()) { Text("More stream options") }
+                    TextButton(onClick = { controllerDetails = true }, modifier = Modifier.dpadTarget()) { Text("Controller diagnostics") }
                 } else if(landscape || isTv)
 					Row(horizontalArrangement = Arrangement.spacedBy(32.dp))
 					{
@@ -390,6 +383,14 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                 }
 			}
 		}
+	}
+}
+
+@Composable
+private fun QuickRow(label: String, onClick: () -> Unit)
+{
+	TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget()) {
+		Text(label, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium)
 	}
 }
 
@@ -1004,7 +1005,7 @@ private fun MappingSheet(mapping: StreamMappingInfo)
 			{
 				Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically)
 				{
-					Text(stringResource(R.string.stream_mapping_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+					Text("Controller mapping", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
 					TextButton(onClick = mapping.onClose, modifier = Modifier.heightIn(min = 48.dp).focusRequester(sheetFocus).dpadTarget()) { Text(stringResource(R.string.action_done)) }
 				}
 				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()))
@@ -1080,8 +1081,8 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 			{
 				Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically)
 				{
-					Text(stringResource(R.string.stream_lightbar_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = info.onClose, modifier = Modifier.heightIn(min = 48.dp).focusRequester(sheetFocus).dpadTarget()) { Text(stringResource(R.string.action_done)) }
+					Text("Lightbar", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+					TextButton(onClick = info.onClose, modifier = Modifier.heightIn(min = 48.dp).focusRequester(sheetFocus).dpadTarget()) { Text("Done") }
 				}
 				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp))
 				{

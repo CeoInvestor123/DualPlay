@@ -119,7 +119,7 @@
     <string name="main_empty_discovery_off">Automatic discovery is off. Turn it on with the top-right button to find consoles on your network.</string>
 
     <!-- Settings sections -->
-    <string name="settings_section_video">Video / Display</string>
+    <string name="settings_section_video">Streaming</string>
     <string name="settings_section_controller">Controller</string>
     <string name="settings_section_audio">Audio and microphone</string>
     <string name="settings_section_advanced">Advanced</string>
