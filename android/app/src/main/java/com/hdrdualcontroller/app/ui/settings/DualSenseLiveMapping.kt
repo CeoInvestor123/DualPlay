@@ -127,6 +127,7 @@ fun DualSenseLivePad(
 	var rear by remember { mutableStateOf(false) }
 	var selected by remember { mutableStateOf(if(edge) MapSource.EDGE_LEFT_BACK else MapSource.CROSS) }
 	var pick by remember { mutableStateOf(false) }
+	var previousPressed by remember { mutableStateOf<Set<MapSource>>(emptySet()) }
 	val snap = live.value
 	val playstation = layout == ControllerLayout.PLAYSTATION
 	val shellKey = ControllerShellStore.key(descriptor, controllerName, productId)
@@ -134,7 +135,12 @@ fun DualSenseLivePad(
 		mutableStateOf(ControllerShellStore.get(context, shellKey, productId, edge || productId == DualSenseEdge.PRODUCT_EDGE))
 	}
 	LaunchedEffect(snap.pressed) {
-		snap.pressed.firstOrNull()?.let { selected = it }
+		val newlyPressed = MapSource.entries.firstOrNull { it in snap.pressed && it !in previousPressed }
+		previousPressed = snap.pressed
+		if(newlyPressed != null && !pick) {
+			selected = newlyPressed
+			if(!tv) rear = newlyPressed == MapSource.EDGE_LEFT_BACK || newlyPressed == MapSource.EDGE_RIGHT_BACK
+		}
 	}
 
 	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
