@@ -42,6 +42,11 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$SRC" "$HERE/video_pacing_test.c" -o "$OUT
 gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/recovery_policy_test.c" -o "$OUT/recovery_policy_test"
 "$OUT/recovery_policy_test"
 
+gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \
+  -I"$LIB/include" "$HERE/hevc_irap_recovery_test.c" "$LIB/src/bitstream.c" "$LIB/src/log.c" \
+  -o "$OUT/hevc_irap_recovery_test"
+"$OUT/hevc_irap_recovery_test"
+
 gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/takion_ack_test.c" -o "$OUT/takion_ack_test"
 "$OUT/takion_ack_test"
 

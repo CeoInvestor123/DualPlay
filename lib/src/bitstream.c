@@ -224,10 +224,55 @@ static bool slice_h264(ChiakiBitstream *bitstream, uint8_t *data, unsigned size,
 	return true;
 }
 
+/** DUALPLAY: IRAP pictures (BLA/IDR/CRA) resume decode after a recovery wait. */
+static bool h265_nal_is_irap(unsigned nal_unit_type)
+{
+	return nal_unit_type >= 16 && nal_unit_type <= 21;
+}
+
+/** DUALPLAY: skip VPS/SPS/PPS/AUD so the slice parser sees the first VCL NAL. */
+static bool h265_seek_first_vcl(uint8_t *data, unsigned size, uint8_t **vcl, unsigned *vcl_size)
+{
+	unsigned i = 0;
+	while(i + 3 < size)
+	{
+		unsigned start = 0;
+		if(data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1)
+			start = 3;
+		else if(i + 4 <= size && data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 0 && data[i + 3] == 1)
+			start = 4;
+		if(!start)
+		{
+			i++;
+			continue;
+		}
+		if(i + start >= size)
+			return false;
+		unsigned nal_unit_type = (data[i + start] >> 1) & 0x3f;
+		if(nal_unit_type <= 31)
+		{
+			*vcl = data + i;
+			*vcl_size = size - i;
+			return true;
+		}
+		i += start + 1;
+	}
+	return false;
+}
+
 static bool slice_h265(ChiakiBitstream *bitstream, uint8_t *data, unsigned size, ChiakiBitstreamSlice *slice)
 {
+	uint8_t *vcl = data;
+	unsigned vcl_size = size;
+	// DUALPLAY: recovery AUs may begin with parameter sets; parse the first VCL NAL.
+	if(!h265_seek_first_vcl(data, size, &vcl, &vcl_size))
+	{
+		vcl = data;
+		vcl_size = size;
+	}
+
 	struct vl_vlc vlc = {0};
-	vl_vlc_init(&vlc, data, size);
+	vl_vlc_init(&vlc, vcl, vcl_size);
 
 	if(!skip_startcode(&vlc))
 	{
@@ -240,17 +285,25 @@ static bool slice_h265(ChiakiBitstream *bitstream, uint8_t *data, unsigned size,
 	vl_vlc_eatbits(&vlc, 6); // nuh_layer_id
 	vl_vlc_eatbits(&vlc, 3); // nuh_temporal_id_plus1
 
-	if(nal_unit_type != 1 && nal_unit_type != 20)
+	bool irap = h265_nal_is_irap(nal_unit_type);
+	if(nal_unit_type != 1 && !irap)
 	{
 		CHIAKI_LOGW(bitstream->log, "parse_slice_h265: Unexpected NAL unit type %u", nal_unit_type);
 		return false;
+	}
+	if(irap)
+	{
+		// DUALPLAY: resume waiting_for_idr from the NAL type alone. Recovery AUs can be
+		// short or start with VPS/SPS/PPS; waiting for a full slice header froze Beta 43.
+		slice->slice_type = CHIAKI_BITSTREAM_SLICE_I;
+		return true;
 	}
 
 	struct vl_rbsp rbsp;
 	vl_rbsp_init(&rbsp, &vlc, ~0);
 	unsigned first_slice_segment_in_pic_flag = vl_rbsp_u(&rbsp, 1);
-	if(nal_unit_type == 20)
-		vl_rbsp_u(&rbsp, 1); // no_output_of_prior_pics_flag
+	if(nal_unit_type >= 16 && nal_unit_type <= 20)
+		vl_rbsp_u(&rbsp, 1); // no_output_of_prior_pics_flag (BLA/IDR; CRA type 21 omits it)
 
 	vl_rbsp_ue(&rbsp); // slice_pic_parameter_set_id
 	if(!first_slice_segment_in_pic_flag)
@@ -259,13 +312,16 @@ static bool slice_h265(ChiakiBitstream *bitstream, uint8_t *data, unsigned size,
 	switch(vl_rbsp_ue(&rbsp))
 	{
 		case 1:
-			slice->slice_type = CHIAKI_BITSTREAM_SLICE_P;
+			if(!irap)
+				slice->slice_type = CHIAKI_BITSTREAM_SLICE_P;
 			break;
 		case 2:
 			slice->slice_type = CHIAKI_BITSTREAM_SLICE_I;
 			break;
 		default:
-			slice->slice_type = CHIAKI_BITSTREAM_SLICE_UNKNOWN;
+			// DUALPLAY: keep IRAP classified as I even if the slice type field is truncated.
+			if(!irap)
+				slice->slice_type = CHIAKI_BITSTREAM_SLICE_UNKNOWN;
 			break;
 	}
 

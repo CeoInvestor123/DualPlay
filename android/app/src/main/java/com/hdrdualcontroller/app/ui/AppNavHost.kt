@@ -82,6 +82,7 @@ fun AppNavHost()
                 onOpenVideoSettings = { navController.navigate("settings?category=VIDEO") },
                 onOpenControllerSettings = { navController.navigate("settings?category=CONTROLLER") },
                 onOpenLogs = { navController.navigate(Routes.LOGS) },
+				onOpenMapping = { navController.navigate(Routes.BUTTON_MAPPING) },
 				onAddManual = { navController.navigate("manual?id=-1") },
 				onRegister = { openRegist(null, null) },
 				onRegisterHost = { host, manualId -> openRegist(host, manualId) },

@@ -26,6 +26,7 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- DUALPLAY SPIKE D: listar y hablar con el DualSense emparejado por Bluetooth. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- NIXANI v34: the stream keeps running in the background behind an ongoing notification (media playback foreground service) -->

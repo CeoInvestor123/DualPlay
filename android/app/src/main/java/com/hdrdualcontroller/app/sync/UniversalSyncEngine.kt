@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+
+package com.hdrdualcontroller.app.sync
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.util.Log
+import com.hdrdualcontroller.app.common.ConsoleAppearanceStore
+import com.hdrdualcontroller.app.common.Preferences
+import com.hdrdualcontroller.app.input.ControllerLayout
+import com.hdrdualcontroller.app.ui.theme.AppearancePersistence
+import com.hdrdualcontroller.app.ui.theme.AppearanceStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.PrintWriter
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.UUID
+import kotlin.concurrent.thread
+
+internal class UniversalSyncEngine(private val context: Context)
+{
+	data class Peer(val name: String, val host: String, val port: Int)
+
+	data class State(
+		val running: Boolean = false,
+		val advertising: Boolean = false,
+		val peers: List<Peer> = emptyList(),
+		val pairingCode: String = "",
+		val pairedName: String? = null,
+		val pairedHost: String? = null,
+		val status: String = "Not paired",
+		val lastError: String? = null
+	)
+
+	private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+	private val _state = MutableStateFlow(load())
+	val state: StateFlow<State> = _state
+	private var nsd: NsdManager? = null
+	private var server: ServerSocket? = null
+	private var multicast: WifiManager.MulticastLock? = null
+	private val deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also {
+		prefs.edit().putString("device_id", it).apply()
+	}
+
+	fun start()
+	{
+		if(_state.value.running) return
+		val code = UniversalSyncProtocol.pairingCode(deviceId + Build.MODEL)
+		_state.value = _state.value.copy(running = true, pairingCode = code, status = honestStatus())
+		acquireMulticast()
+		startServer()
+		startNsd()
+		startUdpListen()
+	}
+
+	fun stop()
+	{
+		_state.value = _state.value.copy(running = false, advertising = false)
+		runCatching { server?.close() }
+		server = null
+		runCatching { nsd?.unregisterService(registration) }
+		runCatching { nsd?.stopServiceDiscovery(discovery) }
+		multicast?.release()
+		multicast = null
+	}
+
+	fun pair(peer: Peer, code: String): Boolean
+	{
+		return try
+		{
+			Socket().use { socket ->
+				socket.connect(InetSocketAddress(peer.host, peer.port), 2500)
+				val writer = PrintWriter(socket.getOutputStream(), true)
+				val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+				writer.println("PAIR $code ${Build.MODEL}")
+				val reply = reader.readLine() ?: return false
+				if(!reply.startsWith("OK "))
+				{
+					_state.value = _state.value.copy(lastError = "Pairing rejected", status = "Not paired")
+					return false
+				}
+				val secret = reply.removePrefix("OK ").trim()
+				prefs.edit()
+					.putString("paired_name", peer.name)
+					.putString("paired_host", peer.host)
+					.putInt("paired_port", peer.port)
+					.putString("paired_secret", secret)
+					.apply()
+				_state.value = _state.value.copy(pairedName = peer.name, pairedHost = peer.host, status = "Paired · ${peer.name}", lastError = null)
+				true
+			}
+		}
+		catch(t: Throwable)
+		{
+			_state.value = _state.value.copy(lastError = t.message ?: "Pair failed", status = honestStatus())
+			false
+		}
+	}
+
+	fun pairManual(host: String, code: String): Boolean =
+		pair(Peer(host, host, UniversalSyncProtocol.PORT), code)
+
+	fun syncNow(toggles: UniversalSyncProtocol.Toggles): Boolean
+	{
+		val host = prefs.getString("paired_host", null) ?: run {
+			_state.value = _state.value.copy(status = "Not paired", lastError = "No paired device")
+			return false
+		}
+		val port = prefs.getInt("paired_port", UniversalSyncProtocol.PORT)
+		val secret = prefs.getString("paired_secret", null) ?: return false
+		return try
+		{
+			val payload = UniversalSyncProtocol.applyToggles(collectLocal(), toggles)
+			val body = UniversalSyncProtocol.serialize(payload)
+			if(UniversalSyncProtocol.containsSecret(body))
+				throw IllegalStateException("Refusing to sync secret fields")
+			Socket().use { socket ->
+				socket.connect(InetSocketAddress(host, port), 2500)
+				val writer = PrintWriter(socket.getOutputStream(), true)
+				val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+				val mac = UniversalSyncProtocol.hmac(secret, body)
+				writer.println("SYNC $mac")
+				body.lineSequence().forEach { writer.println(it) }
+				writer.println("END")
+				val reply = reader.readLine()
+				if(reply != "OK")
+				{
+					_state.value = _state.value.copy(lastError = "Sync rejected", status = honestStatus())
+					return false
+				}
+			}
+			_state.value = _state.value.copy(status = "Paired · ${prefs.getString("paired_name", host)} · last sync ok", lastError = null)
+			true
+		}
+		catch(t: Throwable)
+		{
+			_state.value = _state.value.copy(lastError = t.message ?: "Sync failed", status = honestStatus())
+			false
+		}
+	}
+
+	fun unpair()
+	{
+		prefs.edit().remove("paired_name").remove("paired_host").remove("paired_port").remove("paired_secret").apply()
+		_state.value = _state.value.copy(pairedName = null, pairedHost = null, status = "Not paired")
+	}
+
+	private fun honestStatus(): String
+	{
+		val name = prefs.getString("paired_name", null)
+		return if(name.isNullOrBlank()) "Not paired" else "Paired · $name"
+	}
+
+	private fun load(): State
+	{
+		val name = prefs.getString("paired_name", null)
+		return State(pairedName = name, pairedHost = prefs.getString("paired_host", null), status = if(name.isNullOrBlank()) "Not paired" else "Paired · $name")
+	}
+
+	private fun collectLocal(): UniversalSyncProtocol.Payload
+	{
+		val appearance = AppearancePersistence.encode(AppearanceStore.get(context).current())
+		val consolePrefs = context.getSharedPreferences(ConsoleAppearanceStore.PREFS, Context.MODE_PRIVATE)
+		val consoles = consolePrefs.all.mapNotNull { (k, v) -> v?.toString()?.let { k to it } }.toMap()
+		val preferences = Preferences(context)
+		val controller = ControllerLayout.entries.associate { layout ->
+			"profile_${layout.name.lowercase()}" to preferences.controllerProfile(layout)
+		} + mapOf("layout" to preferences.controllerLayout, "processing_hz" to preferences.controllerProcessingHz.toString())
+		val streaming = mapOf(
+			"resolution" to preferences.resolution.value,
+			"fps" to preferences.fps.value,
+			"codec" to preferences.codec.value,
+			"bitrate" to (preferences.bitrate ?: 0).toString()
+		)
+		return UniversalSyncProtocol.Payload(appearance, consoles, controller, streaming)
+	}
+
+	private fun applyRemote(payload: UniversalSyncProtocol.Payload)
+	{
+		if(payload.appearance.isNotEmpty())
+			AppearanceStore.get(context).apply(AppearancePersistence.decode(payload.appearance))
+		if(payload.consoles.isNotEmpty())
+		{
+			val editor = context.getSharedPreferences(ConsoleAppearanceStore.PREFS, Context.MODE_PRIVATE).edit()
+			payload.consoles.forEach { (k, v) ->
+				if(UniversalSyncProtocol.isSecretKey(k)) return@forEach
+				v.toIntOrNull()?.let { editor.putInt(k, it) } ?: editor.putString(k, v)
+			}
+			editor.apply()
+		}
+		if(payload.controller.isNotEmpty())
+		{
+			val preferences = Preferences(context)
+			payload.controller["layout"]?.let { preferences.controllerLayout = it }
+			payload.controller["processing_hz"]?.toIntOrNull()?.let { preferences.controllerProcessingHz = it }
+			ControllerLayout.entries.forEach { layout ->
+				payload.controller["profile_${layout.name.lowercase()}"]?.let { preferences.setControllerProfile(layout, it) }
+			}
+		}
+		if(payload.streaming.isNotEmpty())
+		{
+			val preferences = Preferences(context)
+			payload.streaming["resolution"]?.let { value -> Preferences.Resolution.values().firstOrNull { it.value == value }?.let { preferences.resolution = it } }
+			payload.streaming["fps"]?.let { value -> Preferences.FPS.values().firstOrNull { it.value == value }?.let { preferences.fps = it } }
+			payload.streaming["codec"]?.let { value -> Preferences.Codec.values().firstOrNull { it.value == value }?.let { preferences.codec = it } }
+			payload.streaming["bitrate"]?.toIntOrNull()?.let { preferences.bitrate = if(it == 0) null else it }
+		}
+	}
+
+	private fun startServer()
+	{
+		thread(name = "firstsin-sync-tcp", isDaemon = true) {
+			try
+			{
+				val ss = ServerSocket()
+				ss.reuseAddress = true
+				ss.bind(InetSocketAddress(UniversalSyncProtocol.PORT))
+				server = ss
+				_state.value = _state.value.copy(advertising = true)
+				while(_state.value.running)
+				{
+					val socket = try { ss.accept() } catch(_: Throwable) { break }
+					thread(isDaemon = true) { handleClient(socket) }
+				}
+			}
+			catch(t: Throwable)
+			{
+				Log.w("DualPlay", "Universal Sync server: ${t.message}")
+				_state.value = _state.value.copy(lastError = t.message, advertising = false)
+			}
+		}
+	}
+
+	private fun handleClient(socket: Socket)
+	{
+		socket.use {
+			val reader = BufferedReader(InputStreamReader(it.getInputStream()))
+			val writer = PrintWriter(it.getOutputStream(), true)
+			val line = reader.readLine() ?: return
+			when
+			{
+				line.startsWith("PAIR ") ->
+				{
+					val parts = line.split(' ')
+					val code = parts.getOrNull(1).orEmpty()
+					if(code != _state.value.pairingCode)
+					{
+						writer.println("NO")
+						return
+					}
+					val secret = UniversalSyncProtocol.hmac(deviceId, code + System.currentTimeMillis())
+					val peerName = parts.drop(2).joinToString(" ").ifBlank { it.inetAddress.hostAddress ?: "peer" }
+					prefs.edit().putString("paired_name", peerName).putString("paired_host", it.inetAddress.hostAddress)
+						.putInt("paired_port", UniversalSyncProtocol.PORT).putString("paired_secret", secret).apply()
+					_state.value = _state.value.copy(pairedName = peerName, pairedHost = it.inetAddress.hostAddress, status = "Paired · $peerName")
+					writer.println("OK $secret")
+				}
+				line.startsWith("SYNC ") ->
+				{
+					val mac = line.removePrefix("SYNC ").trim()
+					val lines = ArrayList<String>()
+					while(true)
+					{
+						val next = reader.readLine() ?: break
+						if(next == "END") break
+						lines += next
+					}
+					val body = lines.joinToString("\n")
+					val secret = prefs.getString("paired_secret", null)
+					if(secret == null || UniversalSyncProtocol.hmac(secret, body) != mac || UniversalSyncProtocol.containsSecret(body))
+					{
+						writer.println("NO")
+						return
+					}
+					applyRemote(UniversalSyncProtocol.parse(body))
+					writer.println("OK")
+					_state.value = _state.value.copy(status = honestStatus() + " · received sync")
+				}
+			}
+		}
+	}
+
+	private val registration = object: NsdManager.RegistrationListener
+	{
+		override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {}
+		override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+		override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {}
+		override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+	}
+
+	private val discovery = object: NsdManager.DiscoveryListener
+	{
+		override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
+		override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+		override fun onDiscoveryStarted(serviceType: String) {}
+		override fun onDiscoveryStopped(serviceType: String) {}
+		override fun onServiceFound(serviceInfo: NsdServiceInfo)
+		{
+			nsd?.resolveService(serviceInfo, object: NsdManager.ResolveListener
+			{
+				override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+				override fun onServiceResolved(info: NsdServiceInfo)
+				{
+					val host = info.host?.hostAddress ?: return
+					if(host == localAddress()) return
+					val peer = Peer(info.serviceName ?: host, host, info.port)
+					val peers = (_state.value.peers.filterNot { it.host == peer.host } + peer)
+					_state.value = _state.value.copy(peers = peers)
+				}
+			})
+		}
+		override fun onServiceLost(serviceInfo: NsdServiceInfo)
+		{
+			_state.value = _state.value.copy(peers = _state.value.peers.filterNot { it.name == serviceInfo.serviceName })
+		}
+	}
+
+	private fun startNsd()
+	{
+		try
+		{
+			val manager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+			nsd = manager
+			val info = NsdServiceInfo().apply {
+				serviceName = "FirstSin-${Build.MODEL}".take(40)
+				serviceType = UniversalSyncProtocol.SERVICE_TYPE
+				port = UniversalSyncProtocol.PORT
+			}
+			manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, registration)
+			manager.discoverServices(UniversalSyncProtocol.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)
+		}
+		catch(t: Throwable)
+		{
+			Log.w("DualPlay", "Universal Sync NSD: ${t.message}")
+		}
+	}
+
+	private fun startUdpListen()
+	{
+		thread(name = "firstsin-sync-udp", isDaemon = true) {
+			try
+			{
+				DatagramSocket(null).use { socket ->
+					socket.reuseAddress = true
+					socket.broadcast = true
+					socket.soTimeout = 1500
+					socket.bind(InetSocketAddress(UniversalSyncProtocol.UDP_PORT))
+					val buf = ByteArray(256)
+					var lastBeacon = 0L
+					while(_state.value.running)
+					{
+						val now = System.currentTimeMillis()
+						if(now - lastBeacon > 2000)
+						{
+							lastBeacon = now
+							val msg = "FS44 ${Build.MODEL} ${UniversalSyncProtocol.PORT}".toByteArray()
+							runCatching {
+								socket.send(DatagramPacket(msg, msg.size, InetAddress.getByName("255.255.255.255"), UniversalSyncProtocol.UDP_PORT))
+							}
+						}
+						try
+						{
+							val packet = DatagramPacket(buf, buf.size)
+							socket.receive(packet)
+							val text = String(packet.data, 0, packet.length)
+							if(!text.startsWith("FS44 ")) continue
+							val host = packet.address.hostAddress ?: continue
+							if(host == localAddress()) continue
+							val name = text.removePrefix("FS44 ").substringBeforeLast(' ')
+							val peer = Peer(name.ifBlank { host }, host, UniversalSyncProtocol.PORT)
+							_state.value = _state.value.copy(peers = _state.value.peers.filterNot { it.host == host } + peer)
+						}
+						catch(_: Throwable) { }
+					}
+				}
+			}
+			catch(t: Throwable)
+			{
+				Log.w("DualPlay", "Universal Sync UDP: ${t.message}")
+			}
+		}
+	}
+
+	private fun acquireMulticast()
+	{
+		try
+		{
+			val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+			multicast = wifi.createMulticastLock("firstsin-sync").also { it.setReferenceCounted(false); it.acquire() }
+		}
+		catch(_: Throwable) { }
+	}
+
+	private fun localAddress(): String? = try
+	{
+		val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+		val ip = wifi.connectionInfo.ipAddress
+		if(ip == 0) null else InetAddress.getByAddress(
+			byteArrayOf(ip.toByte(), (ip shr 8).toByte(), (ip shr 16).toByte(), (ip shr 24).toByte())
+		).hostAddress
+	} catch(_: Throwable) { null }
+
+	companion object
+	{
+		const val PREFS = "firstSinUniversalSync"
+	}
+}

@@ -8,46 +8,62 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.hdrdualcontroller.app.common.ConsoleAppearance
 import com.hdrdualcontroller.app.common.ConsoleAppearanceStore
 import com.hdrdualcontroller.app.common.getDatabase
+import com.hdrdualcontroller.app.psn.PsnRemote
+import com.hdrdualcontroller.app.sync.UniversalSyncEngine
+import com.hdrdualcontroller.app.sync.UniversalSyncProtocol
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.theme.toComposeColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val ConsoleSwatches = listOf(
-	0xFFE8C547.toInt(), 0xFFA78BFA.toInt(), 0xFF1D4ED8.toInt(),
-	0xFFE11D2E.toInt(), 0xFF4ADE80.toInt(), 0xFF4FE3E9.toInt()
+	0xFFFFC857.toInt(), 0xFFA78BFA.toInt(), 0xFF60A5FA.toInt(),
+	0xFFFB7185.toInt(), 0xFF4ADE80.toInt(), 0xFF4FE3E9.toInt()
 )
 
-private data class ConsoleChoice(val key: String, val label: String)
+private data class ConsoleChoice(val key: String, val label: String, val ps5: Boolean)
 
 @Composable
 fun ConsoleAppearanceSettingsPane()
 {
 	val context = LocalContext.current
 	val store = remember { ConsoleAppearanceStore(context) }
+	val tv = rememberTelevision()
 	var choices by remember { mutableStateOf(emptyList<ConsoleChoice>()) }
 	var selected by remember { mutableStateOf<ConsoleChoice?>(null) }
 	var name by remember { mutableStateOf("") }
@@ -55,95 +71,184 @@ fun ConsoleAppearanceSettingsPane()
 	var artwork by remember { mutableStateOf(ConsoleAppearance.ARTWORK_AUTO) }
 	var saved by remember { mutableStateOf(false) }
 
+	fun loadChoice(choice: ConsoleChoice)
+	{
+		selected = choice
+		val look = store.get(choice.key)
+		name = look.displayName ?: choice.label
+		accent = look.accentArgb
+		artwork = look.artwork
+		saved = false
+	}
+
 	LaunchedEffect(Unit) {
 		choices = withContext(Dispatchers.IO) {
-			getDatabase(context).registeredHostDao().getAll().first().map { host ->
-				ConsoleChoice("local:" + host.serverMac, host.serverNickname?.ifBlank { null } ?: ("Console " + host.serverMac))
+			val local = getDatabase(context).registeredHostDao().getAll().first().map { host ->
+				ConsoleChoice("local:" + host.serverMac, host.serverNickname?.ifBlank { null } ?: ("Console " + host.serverMac), host.target.isPS5)
 			}
+			val remote = runCatching { PsnRemote.listConsoles(context) }.getOrDefault(emptyList()).map { console ->
+				ConsoleChoice(ConsoleAppearanceStore.psnKey(console.duid), console.name, console.isPS5)
+			}
+			(local + remote).distinctBy { it.key }
 		}
-		if(selected == null) selected = choices.firstOrNull()
-		selected?.let { choice ->
-			val look = store.get(choice.key)
-			name = look.displayName ?: choice.label
-			accent = look.accentArgb
-			artwork = look.artwork
+		if(selected == null) choices.firstOrNull()?.let { loadChoice(it) }
+	}
+
+	val editor: @Composable () -> Unit = {
+		Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+			Text("Edit console", style = MaterialTheme.typography.headlineSmall)
+			Text("Rename a console on this device and pick an accent. Registration keys, PINs, and PSN credentials stay unchanged.",
+				style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+			OutlinedTextField(
+				value = name,
+				onValueChange = { name = it; saved = false },
+				label = { Text("Display name") },
+				singleLine = true,
+				modifier = Modifier.fillMaxWidth().dpadTarget()
+			)
+			Text("Console color", style = MaterialTheme.typography.titleMedium)
+			Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+				ConsoleSwatches.forEach { swatch ->
+					Box(
+						Modifier.size(40.dp)
+							.background(swatch.toComposeColor(), CircleShape)
+							.border(3.dp, if(accent == swatch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
+							.dpadTarget(CircleShape)
+					) {
+						androidx.compose.material3.TextButton(onClick = { accent = swatch; saved = false },
+							modifier = Modifier.size(40.dp).dpadTarget(CircleShape)) { Text("") }
+					}
+				}
+			}
+			Text("Hardware artwork", style = MaterialTheme.typography.titleMedium)
+			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				listOf(ConsoleAppearance.ARTWORK_PS5 to "PS5", ConsoleAppearance.ARTWORK_PS4 to "PS4")
+					.forEach { (id, label) ->
+						FilterChip(selected = artwork == id || (artwork == ConsoleAppearance.ARTWORK_AUTO && ((id == ConsoleAppearance.ARTWORK_PS5) == (selected?.ps5 == true))),
+							onClick = { artwork = id; saved = false },
+							label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+					}
+			}
+			Button(
+				onClick = {
+					val choice = selected ?: return@Button
+					store.put(choice.key, ConsoleAppearance(ConsoleAppearanceStore.sanitizeName(name).ifBlank { null }, accent, artwork))
+					saved = true
+				},
+				enabled = selected != null,
+				modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
+			) { Text("Save changes") }
+			if(saved) Text("Saved on this device.", color = MaterialTheme.colorScheme.primary)
 		}
 	}
 
-	Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-		Text("Console setup", style = MaterialTheme.typography.headlineSmall)
-		Text("Rename a console on this device and pick an accent. Registration keys, PINs, and PSN credentials stay unchanged.",
-			style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-		if(choices.isEmpty())
-			Text("Register a console first. PSN-only names can be saved with key psn:<duid> after the console appears on Home.",
-				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-		choices.forEach { choice ->
-			FilterChip(
-				selected = selected?.key == choice.key,
-				onClick = {
-					selected = choice
-					val look = store.get(choice.key)
-					name = look.displayName ?: choice.label
-					accent = look.accentArgb
-					artwork = look.artwork
-					saved = false
-				},
-				label = { Text(store.displayName(choice.key, choice.label)) },
-				modifier = Modifier.heightIn(min = 48.dp).dpadTarget()
-			)
-		}
-		OutlinedTextField(
-			value = name,
-			onValueChange = { name = it; saved = false },
-			label = { Text("Display name") },
-			singleLine = true,
-			modifier = Modifier.fillMaxWidth().dpadTarget()
-		)
-		Text("Console color", style = MaterialTheme.typography.titleMedium)
-		Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-			ConsoleSwatches.forEach { swatch ->
-				Box(
-					Modifier.size(40.dp)
-						.background(swatch.toComposeColor(), CircleShape)
-						.border(3.dp, if(accent == swatch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
-						.dpadTarget(CircleShape)
-				) {
-					androidx.compose.material3.TextButton(onClick = { accent = swatch; saved = false },
-						modifier = Modifier.size(40.dp).dpadTarget(CircleShape)) { Text("") }
+	if(tv)
+	{
+		Row(Modifier.fillMaxWidth().fillMaxHeight()) {
+			Column(Modifier.weight(0.42f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+				Text("Console appearance", style = MaterialTheme.typography.headlineSmall)
+				if(choices.isEmpty())
+					Text("Register a console or sign in to PSN to rename it here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+				choices.forEach { choice ->
+					FilterChip(
+						selected = selected?.key == choice.key,
+						onClick = { loadChoice(choice) },
+						label = { Text(store.displayName(choice.key, choice.label)) },
+						modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
+					)
 				}
 			}
+			Column(Modifier.weight(0.58f).verticalScroll(rememberScrollState())) { editor() }
 		}
-		Text("Hardware artwork", style = MaterialTheme.typography.titleMedium)
-		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			listOf(ConsoleAppearance.ARTWORK_AUTO to "Auto", ConsoleAppearance.ARTWORK_PS5 to "PS5", ConsoleAppearance.ARTWORK_PS4 to "PS4")
-				.forEach { (id, label) ->
-					FilterChip(selected = artwork == id, onClick = { artwork = id; saved = false },
-						label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
-				}
+	}
+	else
+	{
+		Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+			Text("Console setup", style = MaterialTheme.typography.headlineSmall)
+			choices.forEach { choice ->
+				FilterChip(
+					selected = selected?.key == choice.key,
+					onClick = { loadChoice(choice) },
+					label = { Text(store.displayName(choice.key, choice.label)) },
+					modifier = Modifier.heightIn(min = 48.dp).dpadTarget()
+				)
+			}
+			editor()
 		}
-		Button(
-			onClick = {
-				val choice = selected ?: return@Button
-				store.put(choice.key, ConsoleAppearance(ConsoleAppearanceStore.sanitizeName(name).ifBlank { null }, accent, artwork))
-				saved = true
-			},
-			enabled = selected != null,
-			modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
-		) { Text("Save changes") }
-		if(saved) Text("Saved on this device.", color = MaterialTheme.colorScheme.primary)
 	}
 }
 
 @Composable
 fun UniversalSyncSettingsPane()
 {
-	Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+	val context = LocalContext.current
+	val engine = remember { UniversalSyncEngine(context) }
+	val state by engine.state.collectAsState()
+	val scope = rememberCoroutineScope()
+	var appearance by remember { mutableStateOf(true) }
+	var consoles by remember { mutableStateOf(true) }
+	var controller by remember { mutableStateOf(true) }
+	var streaming by remember { mutableStateOf(true) }
+	var manualHost by remember { mutableStateOf("") }
+	var pairCode by remember { mutableStateOf("") }
+	DisposableEffect(Unit) {
+		engine.start()
+		onDispose { engine.stop() }
+	}
+	Column(Modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 		Text("Universal Sync", style = MaterialTheme.typography.headlineSmall)
-		Text("Roadmap only. First Sin does not pair devices or copy settings over Wi-Fi in this build.",
-			style = MaterialTheme.typography.bodyMedium)
-		Text("Appearance, console names, controller mapping, and streaming preferences stay on this device until a real local pairing flow ships.",
+		Text("Optional local Wi-Fi sync. Devices pair with a 6-digit code. PSN tokens, registration keys, and account credentials never leave this device.",
 			style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-		Text("No paired device. No sync status is reported.",
+		Column(
+			Modifier.fillMaxWidth()
+				.border(2.dp, if(state.pairedName != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+				.padding(14.dp)
+		) {
+			Text(state.pairedName ?: "No paired device", style = MaterialTheme.typography.titleMedium)
+			Text(state.status, color = if(state.pairedName != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+			if(state.pairingCode.isNotBlank())
+				Text("This device pairing code: ${state.pairingCode}", style = MaterialTheme.typography.bodyLarge)
+			state.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+		}
+		if(state.peers.isEmpty())
+			Text("No peers discovered yet. Stay on the same Wi-Fi, or enter the other device IP.",
+				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+		state.peers.forEach { peer ->
+			TextButton(onClick = { if(pairCode.length == 6) scope.launch(Dispatchers.IO) { engine.pair(peer, pairCode) } },
+				modifier = Modifier.dpadTarget()) { Text("Pair ${peer.name} (${peer.host})") }
+		}
+		OutlinedTextField(value = pairCode, onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
+			label = { Text("Peer pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
+		OutlinedTextField(value = manualHost, onValueChange = { manualHost = it },
+			label = { Text("Manual host IP") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
+		Button(onClick = { scope.launch(Dispatchers.IO) { engine.pairManual(manualHost.trim(), pairCode) } },
+			enabled = manualHost.isNotBlank() && pairCode.length == 6,
+			modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Pair manually") }
+		SyncToggle("Appearance & themes", appearance) { appearance = it }
+		SyncToggle("Console names & colors", consoles) { consoles = it }
+		SyncToggle("Controller mapping & sensitivity", controller) { controller = it }
+		SyncToggle("Shared streaming preferences", streaming) { streaming = it }
+		Button(
+			onClick = {
+				scope.launch(Dispatchers.IO) {
+					engine.syncNow(UniversalSyncProtocol.Toggles(appearance, consoles, controller, streaming))
+				}
+			},
+			enabled = state.pairedName != null,
+			modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
+		) { Text("Sync now") }
+		if(state.pairedName != null)
+			TextButton(onClick = { engine.unpair() }, modifier = Modifier.dpadTarget()) { Text("Unpair") }
+		Text("Authentication stays local; hardware-specific overrides are preserved.",
 			style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+	}
+}
+
+@Composable
+private fun SyncToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
+{
+	Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+		Text(label, Modifier.weight(1f))
+		Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.dpadTarget(CircleShape))
 	}
 }
