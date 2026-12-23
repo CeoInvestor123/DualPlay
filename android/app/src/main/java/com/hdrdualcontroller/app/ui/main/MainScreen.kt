@@ -449,17 +449,39 @@ fun MainScreen(
     }
     val games = RecentHistoryPolicy.displayGames(RecentHistoryPolicy.merge(recent, localHistory))
     val consoleLooks = remember { com.hdrdualcontroller.app.common.ConsoleAppearanceStore(context) }
-    val localGames = orderedHosts.mapNotNull { host ->
-        if (!host.isRegistered || host.status() !in setOf(ConsoleStatus.READY, ConsoleStatus.STANDBY)) null else
-            GameRoute("lan:" + host.registeredHost?.serverMac, consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host), host.name.orEmpty()), true, host.isPS5) { connectLocal(host) }
+    var pendingLocalRegister by remember { mutableStateOf<DisplayHost?>(null) }
+    val mergeLocals = orderedHosts.map { host ->
+        val lookName = consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host), host.name.orEmpty())
+        HomeConsoleMerge.Local(
+            id = host.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (host.id ?: host.host)),
+            hostId = host.id,
+            name = lookName.ifBlank { host.name ?: host.host },
+            ps5 = host.isPS5,
+            registered = host.isRegistered,
+            discovered = host is DiscoveredDisplayHost,
+            address = host.host.takeIf { it.isNotBlank() },
+            ready = host.status() == ConsoleStatus.READY,
+            standby = host.status() == ConsoleStatus.STANDBY
+        )
     }
+    val mergeRemotes = visibleRemote.map { console ->
+        HomeConsoleMerge.Remote(console.duid, consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.psnKey(console.duid), console.name), console.isPS5, console.remotePlayEnabled)
+    }
+    val mergedCards = HomeConsoleMerge.merge(mergeLocals, mergeRemotes)
     var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
     var selectedConsoleId by rememberSaveable { mutableStateOf<String?>(null) }
-    val unsortedRoutes = (localGames + visibleRemote.mapIndexedNotNull { index, console ->
-        if (!console.remotePlayEnabled || routeMatches.any { (h,r) ->
-                r == index && orderedHosts[h].isRegistered && orderedHosts[h].status() in setOf(ConsoleStatus.READY, ConsoleStatus.STANDBY)
-            }) null else GameRoute("psn:" + console.duid, consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.psnKey(console.duid), console.name), false, console.isPS5) { connectRemote(console) }
-    }).distinctBy { it.id }
+    val unsortedRoutes = mergedCards.map { card ->
+        GameRoute(card.id, card.name, card.localEnabled, card.ps5) {
+            val host = orderedHosts.firstOrNull { h ->
+                (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == card.id
+            }
+            when {
+                host != null && host.isRegistered -> connectLocal(host)
+                host != null -> pendingLocalRegister = host
+                card.remoteDuid != null -> visibleRemote.firstOrNull { it.duid == card.remoteDuid }?.let { connectRemote(it) }
+            }
+        }
+    }
     val gameRoutes = HomeConsolePolicy.sort(
         unsortedRoutes.map { HomeConsolePolicy.Entry(it.id, it.name, it.local, it.ps5) }, localFirst
     ).mapNotNull { entry -> unsortedRoutes.find { it.id == entry.id } }
@@ -567,91 +589,50 @@ fun MainScreen(
 				}
                 if (gameRoutes.isNotEmpty()) item {
                     val selectedRoute = gameRoutes.find { it.id == selectedConsoleId } ?: gameRoutes.first()
-                    val carousel = gameRoutes.mapIndexed { _, route ->
+                    val carousel = gameRoutes.map { route ->
+                        val card = mergedCards.find { it.id == route.id }
                         val lookKey = if(route.id.startsWith("psn:")) route.id else route.id.replace("lan:", "local:")
                         val look = consoleLooks.get(lookKey)
                         HomeCarouselItem(
                             id = route.id,
                             name = route.name,
                             ps5 = route.ps5,
-                            localAvailable = route.local || routeMatches.any { (h, r) ->
-                                visibleRemote.getOrNull(r)?.duid?.let { "psn:$it" } == route.id && orderedHosts.getOrNull(h)?.isRegistered == true
-                            },
-                            awayAvailable = !route.local || routeMatches.any { (h, r) ->
-                                orderedHosts.getOrNull(h)?.registeredHost?.serverMac?.toString()?.let { "lan:$it" } == route.id && visibleRemote.getOrNull(r)?.remotePlayEnabled == true
-                            } || psnSignedIn,
+                            localAvailable = card?.localEnabled == true,
+                            awayAvailable = card?.awayAvailable == true,
                             accent = (look.accentArgb ?: 0xFFFFC857.toInt()).toComposeColor(),
-                            status = when {
-                                route.local && orderedHosts.any { it.registeredHost?.serverMac?.toString()?.let { mac -> "lan:$mac" } == route.id && it.status() == ConsoleStatus.READY } -> "Home network"
-                                route.local -> "Local console"
-                                else -> "PSN · status unverified"
-                            }
+                            status = card?.localStatusLine() ?: if(route.local) "Local console" else "PSN · Away",
+                            notRegistered = card?.notRegistered == true,
+                            localHint = card?.localDisabledReason()
                         )
                     }
                     ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv)
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
+                    val selectedCard = mergedCards.find { it.id == selectedRoute.id }
                     ConsoleConnectBar(selectedItem, onLocal = {
-                        if(selectedRoute.local) selectedRoute.connect()
-                        else {
-                            val match = routeMatches.entries.firstOrNull { visibleRemote.getOrNull(it.value)?.duid?.let { d -> "psn:$d" } == selectedRoute.id }
-                            match?.let { orderedHosts.getOrNull(it.key) }?.let { connectLocal(it) }
+                        val host = orderedHosts.firstOrNull { h ->
+                            (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == selectedRoute.id
+                        }
+                        when {
+                            host != null && host.isRegistered -> connectLocal(host)
+                            host != null -> pendingLocalRegister = host
+                            else -> selectedRoute.connect()
                         }
                     }, onAway = {
-                        if(!selectedRoute.local) selectedRoute.connect()
-                        else {
-                            val hostIndex = orderedHosts.indexOfFirst { it.registeredHost?.serverMac?.toString()?.let { mac -> "lan:$mac" } == selectedRoute.id }
-                            val remote = routeMatches[hostIndex]?.let { visibleRemote.getOrNull(it) }
-                            if(remote != null) connectRemote(remote) else selectedRoute.connect()
-                        }
+                        val remote = selectedCard?.remoteDuid?.let { duid -> visibleRemote.firstOrNull { it.duid == duid } }
+                        if(remote != null) connectRemote(remote)
                     })
                 }
 
-				item {
-					AddConsoleMenu(expanded = fabExpanded, onToggle = { fabExpanded = !fabExpanded },
+				if(fabExpanded) item {
+					AddConsoleMenu(expanded = true, onToggle = { fabExpanded = false },
 						onAddManual = { fabExpanded = false; onAddManual() },
 						onRegister = { fabExpanded = false; onRegister() })
 				}
 				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
 					PsnMessage(stringResource(R.string.main_empty_body))
 				}
-				items(orderedHosts.indices.filter { !orderedHosts[it].isRegistered || gameRoutes.isEmpty() }.chunked(consoleColumns)) { indices ->
-					Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-						indices.forEach { index ->
-							Box(Modifier.weight(1f)) {
-					val host = orderedHosts[index]
-					val autoTarget = autoRegisterTarget(host)
-					val remote = routeMatches[index]?.let { visibleRemote[it] }
-					HostCard(
-						host = host,
-						onPlay = { connectLocal(host) },
-						onWakeup = { wakeup(host) },
-						onRegister = { register(host) },
-						onAutoRegister = autoTarget?.let { t -> { autoRegister(host as DiscoveredDisplayHost, t) } },
-						onEdit = { (host as? ManualDisplayHost)?.let { onEditManual(it.manualHost.id) } },
-						onDelete = { hostToDelete = host as? ManualDisplayHost },
-						onAway = remote?.let { console -> { connectRemote(console) } })
-							}
-						}
-						repeat(consoleColumns - indices.size) { Box(Modifier.weight(1f)) }
-					}
-				}
-				item {
-					PsnSectionHeader(loading = psnLoading, onRefresh = { refreshPsn() })
-				}
-				when {
-					!psnSignedIn && !psnLoading -> item { PsnSignInCard(psnError, onPsnLogin) }
-					psnError != null && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_error, psnError ?: "")) }
-					visibleRemote.isEmpty() && !psnLoading -> item { PsnMessage(stringResource(R.string.nixani_psn_no_consoles)) }
-					else -> items(visibleRemote.filterIndexed { index, _ -> index !in pairedRemote }.chunked(consoleColumns)) { consoles ->
-						Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-							consoles.forEach { console -> Box(Modifier.weight(1f)) { PsnConsoleCard(console, onPlay = { connectRemote(console) }) } }
-							repeat(consoleColumns - consoles.size) { Box(Modifier.weight(1f)) }
-						}
-					}
-				}
-				if(visibleRemote.isNotEmpty() && pairedRemote.size == visibleRemote.size) item {
-					PsnMessage(stringResource(R.string.first_sin_psn_combined))
-				}
+				if(!psnSignedIn && !psnLoading) item { PsnSignInCard(psnError, onPsnLogin) }
+				if(psnError != null && !psnLoading) item { PsnMessage(stringResource(R.string.nixani_psn_error, psnError ?: "")) }
 
                 item {
                     Column(Modifier.padding(vertical = 4.dp)) {
@@ -773,6 +754,28 @@ fun MainScreen(
 			onDismissRequest = { autoRegistMessage = null },
 			text = { Text(message) },
 			confirmButton = { TextButton(onClick = { autoRegistMessage = null }, modifier = Modifier.dpadTarget()) { Text(stringResource(android.R.string.ok)) } })
+	}
+
+	pendingLocalRegister?.let { host ->
+		val autoTarget = autoRegisterTarget(host)
+		AlertDialog(
+			onDismissRequest = { pendingLocalRegister = null },
+			title = { Text("Register ${host.name ?: host.host}") },
+			text = { Text("This console is on the local network at ${host.host} and is not registered yet.") },
+			confirmButton = {
+				Column {
+					if(autoTarget != null)
+						TextButton(onClick = {
+							pendingLocalRegister = null
+							autoRegister(host as DiscoveredDisplayHost, autoTarget)
+						}, modifier = Modifier.dpadTarget()) { Text("Register automatically (no PIN)") }
+					TextButton(onClick = {
+						pendingLocalRegister = null
+						register(host)
+					}, modifier = Modifier.dpadTarget()) { Text("Register with PIN") }
+				}
+			},
+			dismissButton = { TextButton(onClick = { pendingLocalRegister = null }, modifier = Modifier.dpadTarget()) { Text(stringResource(android.R.string.cancel)) } })
 	}
 
 	hostToDelete?.let { host ->
@@ -932,10 +935,13 @@ private fun AddConsoleMenu(expanded: Boolean, onToggle: () -> Unit, onAddManual:
 				icon = { DrawableIcon(R.drawable.ic_register, null) },
 				text = { Text(stringResource(R.string.action_register)) })
 		}
-		OutlinedButton(onClick = onToggle, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) {
-			DrawableIcon(if(expanded) R.drawable.ic_close else R.drawable.ic_add, null)
-			Text(stringResource(R.string.main_add_console), modifier = Modifier.padding(start = 8.dp))
-		}
+		if(!expanded)
+			OutlinedButton(onClick = onToggle, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) {
+				DrawableIcon(R.drawable.ic_add, null)
+				Text(stringResource(R.string.main_add_console), modifier = Modifier.padding(start = 8.dp))
+			}
+		else
+			TextButton(onClick = onToggle, modifier = Modifier.dpadTarget()) { Text(stringResource(android.R.string.cancel)) }
 	}
 }
 

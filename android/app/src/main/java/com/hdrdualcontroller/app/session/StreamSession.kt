@@ -888,6 +888,13 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 
 	fun setLoginPin(pin: String)
 	{
-		if(pin.length == 4 && pin.all { it in '0'..'9' }) session?.setLoginPin(pin)
+		if(pin.length == 4 && pin.all { it in '0'..'9' })
+		{
+			session?.setLoginPin(pin)
+			// Leave the PIN dialog as soon as the four digits are forwarded. A wrong PIN
+			// raises LoginPinRequest again; a correct PIN continues the existing handshake.
+			if(_state.value is StreamStateLoginPinRequest)
+				_state.postValue(StreamStateConnecting)
+		}
 	}
 }

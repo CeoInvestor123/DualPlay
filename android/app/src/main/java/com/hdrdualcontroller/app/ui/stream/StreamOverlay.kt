@@ -52,6 +52,7 @@ import com.hdrdualcontroller.app.input.ControllerProfile
 import com.hdrdualcontroller.app.input.LiveSnapshot
 import com.hdrdualcontroller.app.ui.settings.ControllerMappingContent
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -213,22 +214,56 @@ fun StreamOverlay(
 			}
 		}
 
-		// Botón fijo de arriba: abre el panel sin depender del gesto de borde.
+		// Quick Settings gear: long-press and drag along the edges; position is saved across streams.
 		if(state is StreamStateConnected && !panelOpen)
-			IconButton(
-				onClick = { onPanelOpenChange(true) },
-				modifier = Modifier
-					.align(Alignment.TopStart)
-					.windowInsetsPadding(WindowInsets.displayCutout)
-					.padding(top = if(status?.visible == true && status.mini && com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.miniAtTop(status.corner)) 36.dp else 2.dp)
-					.size(48.dp)
-					.alpha(0.85f)
-					.dpadTarget(androidx.compose.foundation.shape.CircleShape)
-			) {
-				Icon(
-					painterResource(R.drawable.ic_settings), stringResource(R.string.stream_overlay_open),
-					tint = Color.White)
+		{
+			val context = LocalContext.current
+			val prefs = remember { Preferences(context) }
+			var gearCorner by remember { mutableStateOf(prefs.gearButtonCorner) }
+			var gearX by remember { mutableStateOf(prefs.gearButtonX) }
+			var gearY by remember { mutableStateOf(prefs.gearButtonY) }
+			androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+				val density = androidx.compose.ui.platform.LocalDensity.current
+				val buttonPx = with(density) { 48.dp.toPx() }
+				val widthPx = with(density) { maxWidth.toPx() }
+				val heightPx = with(density) { maxHeight.toPx() }
+				val inset = with(density) { 8.dp.toPx() }
+				val resolved = com.hdrdualcontroller.app.stream.GearButtonPosition.resolve(
+					com.hdrdualcontroller.app.stream.GearButtonPosition.Saved(gearCorner, gearX, gearY),
+					widthPx, heightPx, buttonPx, inset, inset, inset, inset)
+				IconButton(
+					onClick = { onPanelOpenChange(true) },
+					modifier = Modifier
+						.offset { androidx.compose.ui.unit.IntOffset(resolved.x.toInt(), resolved.y.toInt()) }
+						.size(48.dp)
+						.alpha(0.85f)
+						.pointerInput(widthPx, heightPx) {
+							detectDragGesturesAfterLongPress(
+								onDrag = { change, drag ->
+									change.consume()
+									val baseX = if(gearX.isNaN()) resolved.x else gearX
+									val baseY = if(gearY.isNaN()) resolved.y else gearY
+									val next = com.hdrdualcontroller.app.stream.GearButtonPosition.clamp(
+										baseX + drag.x, baseY + drag.y, widthPx, heightPx, buttonPx, inset, inset, inset, inset)
+									gearX = next.x
+									gearY = next.y
+									gearCorner = com.hdrdualcontroller.app.stream.GearButtonPosition.snapCorner(next.x, next.y, widthPx, heightPx)
+								},
+								onDragEnd = {
+									prefs.gearButtonCorner = gearCorner
+									prefs.gearButtonX = gearX
+									prefs.gearButtonY = gearY
+								}
+							)
+						}
+						.dpadTarget(androidx.compose.foundation.shape.CircleShape)
+				) {
+					Icon(
+						painterResource(R.drawable.ic_settings), stringResource(R.string.stream_overlay_open),
+						tint = Color.White)
+				}
 			}
+		}
 
 		if(state is StreamStateConnecting || state is StreamStateIdle)
 			ConnectingScreen(consoleName, onCancel = onQuit)
@@ -362,6 +397,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                     QuickRow("Audio") { advanced = true }
                     if(mapping != null) QuickRow("Controller mapping", mapping.onOpen)
                     if(lightbar != null) QuickRow("Lightbar", lightbar.onOpen)
+                    GearPositionControls()
                     QuickRow("Resume game", onClose)
                     TextButton(onClick = { advanced = true }, modifier = Modifier.dpadTarget()) { Text("More stream options") }
                     TextButton(onClick = { controllerDetails = true }, modifier = Modifier.dpadTarget()) { Text("Controller diagnostics") }
@@ -383,6 +419,40 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                 }
 			}
 		}
+	}
+}
+
+@Composable
+private fun GearPositionControls()
+{
+	val context = LocalContext.current
+	val prefs = remember { Preferences(context) }
+	var corner by remember { mutableStateOf(prefs.gearButtonCorner) }
+	Text("Gear button position", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+	Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+		listOf(
+			com.hdrdualcontroller.app.stream.GearButtonPosition.TOP_LEFT,
+			com.hdrdualcontroller.app.stream.GearButtonPosition.TOP_RIGHT,
+			com.hdrdualcontroller.app.stream.GearButtonPosition.BOTTOM_LEFT,
+			com.hdrdualcontroller.app.stream.GearButtonPosition.BOTTOM_RIGHT
+		).forEach { value ->
+			FilterChip(
+				selected = corner == value,
+				onClick = {
+					corner = value
+					prefs.gearButtonCorner = value
+					prefs.gearButtonX = Float.NaN
+					prefs.gearButtonY = Float.NaN
+				},
+				label = { Text(com.hdrdualcontroller.app.stream.GearButtonPosition.label(value)) },
+				modifier = Modifier.dpadTarget())
+		}
+		FilterChip(selected = false, onClick = {
+			corner = com.hdrdualcontroller.app.stream.GearButtonPosition.TOP_LEFT
+			prefs.gearButtonCorner = corner
+			prefs.gearButtonX = Float.NaN
+			prefs.gearButtonY = Float.NaN
+		}, label = { Text("Reset") }, modifier = Modifier.dpadTarget())
 	}
 }
 

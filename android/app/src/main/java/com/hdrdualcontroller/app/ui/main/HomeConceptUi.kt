@@ -47,7 +47,9 @@ internal data class HomeCarouselItem(
 	val localAvailable: Boolean,
 	val awayAvailable: Boolean,
 	val accent: Color,
-	val status: String
+	val status: String,
+	val notRegistered: Boolean = false,
+	val localHint: String? = null
 )
 
 @Composable
@@ -128,8 +130,8 @@ internal fun ConsoleCarousel(
 			itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
 				val selected = item.id == selectedId
 				Column(
-					Modifier.width(if(television) 168.dp else 148.dp)
-						.height(if(television) 196.dp else 180.dp)
+					Modifier.width(if(television) 220.dp else 188.dp)
+						.height(if(television) 220.dp else 204.dp)
 						.clip(RoundedCornerShape(18.dp))
 						.background(MaterialTheme.colorScheme.surface)
 						.border(if(selected) 3.dp else 1.dp, if(selected) item.accent else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
@@ -142,8 +144,11 @@ internal fun ConsoleCarousel(
 						Text("${index + 1}", color = Color.Black, fontWeight = FontWeight.Bold)
 					}
 					Column {
-						Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+						Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
 						Text(if(item.ps5) "PS5" else "PS4", color = item.accent, style = MaterialTheme.typography.labelLarge)
+						Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+						if(item.notRegistered)
+							Text("Not registered", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
 					}
 				}
 			}
@@ -177,5 +182,10 @@ internal fun ConsoleConnectBar(
 				modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget()
 			) { Text("Away (PSN)") }
 		}
+		if(!item.localAvailable)
+			Text(item.localHint ?: "Local is unavailable until this console is registered or discovered on the current Wi-Fi.",
+				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+		if(item.awayAvailable)
+			Text("Away (PSN) available", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
 	}
 }

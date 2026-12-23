@@ -56,11 +56,25 @@ internal class UniversalSyncEngine(private val context: Context)
 	{
 		if(_state.value.running) return
 		val code = UniversalSyncProtocol.pairingCode(deviceId + Build.MODEL)
-		_state.value = _state.value.copy(running = true, pairingCode = code, status = honestStatus())
-		acquireMulticast()
-		startServer()
-		startNsd()
-		startUdpListen()
+		val wifiAvailable = wifiAvailable()
+		val nsdAvailable = nsdAvailable()
+		val opened = UniversalSyncOpenPolicy.opened(code, prefs.getString("paired_name", null), wifiAvailable, nsdAvailable)
+		_state.value = _state.value.copy(
+			running = true,
+			pairingCode = code,
+			status = if(opened.status == "Not paired" || opened.status.startsWith("Paired")) honestStatus() else opened.status,
+			lastError = opened.lastError
+		)
+		try { acquireMulticast() } catch(t: Throwable) { Log.w("DualPlay", "Universal Sync multicast: ${t.message}") }
+		try { startServer() } catch(t: Throwable) {
+			Log.w("DualPlay", "Universal Sync server start: ${t.message}")
+			_state.value = _state.value.copy(lastError = t.message ?: "Sync server unavailable")
+		}
+		try { startNsd() } catch(t: Throwable) {
+			Log.w("DualPlay", "Universal Sync NSD start: ${t.message}")
+			_state.value = _state.value.copy(status = UniversalSyncOpenPolicy.opened(code, prefs.getString("paired_name", null), wifiAvailable, false).status)
+		}
+		try { startUdpListen() } catch(t: Throwable) { Log.w("DualPlay", "Universal Sync UDP start: ${t.message}") }
 	}
 
 	fun stop()
@@ -329,7 +343,12 @@ internal class UniversalSyncEngine(private val context: Context)
 	{
 		try
 		{
-			val manager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+			val manager = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+			if(manager == null)
+			{
+				_state.value = _state.value.copy(status = UniversalSyncOpenPolicy.opened(_state.value.pairingCode, prefs.getString("paired_name", null), wifiAvailable(), false).status)
+				return
+			}
 			nsd = manager
 			val info = NsdServiceInfo().apply {
 				serviceName = "FirstSin-${Build.MODEL}".take(40)
@@ -342,6 +361,7 @@ internal class UniversalSyncEngine(private val context: Context)
 		catch(t: Throwable)
 		{
 			Log.w("DualPlay", "Universal Sync NSD: ${t.message}")
+			_state.value = _state.value.copy(status = UniversalSyncOpenPolicy.opened(_state.value.pairingCode, prefs.getString("paired_name", null), wifiAvailable(), false).status)
 		}
 	}
 
@@ -395,20 +415,34 @@ internal class UniversalSyncEngine(private val context: Context)
 	{
 		try
 		{
-			val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+			val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
 			multicast = wifi.createMulticastLock("firstsin-sync").also { it.setReferenceCounted(false); it.acquire() }
 		}
 		catch(_: Throwable) { }
 	}
 
-	private fun localAddress(): String? = try
+	private fun wifiAvailable(): Boolean = try
 	{
-		val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-		val ip = wifi.connectionInfo.ipAddress
-		if(ip == 0) null else InetAddress.getByAddress(
-			byteArrayOf(ip.toByte(), (ip shr 8).toByte(), (ip shr 16).toByte(), (ip shr 24).toByte())
-		).hostAddress
-	} catch(_: Throwable) { null }
+		val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+		wifi?.isWifiEnabled == true && (wifi.connectionInfo?.ipAddress ?: 0) != 0
+	} catch(_: Throwable) { false }
+
+	private fun nsdAvailable(): Boolean = try
+	{
+		context.applicationContext.getSystemService(Context.NSD_SERVICE) != null
+	} catch(_: Throwable) { false }
+
+	private fun localAddress(): String?
+	{
+		return try
+		{
+			val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
+			val ip = wifi.connectionInfo?.ipAddress ?: 0
+			if(ip == 0) null else InetAddress.getByAddress(
+				byteArrayOf(ip.toByte(), (ip shr 8).toByte(), (ip shr 16).toByte(), (ip shr 24).toByte())
+			).hostAddress
+		} catch(_: Throwable) { null }
+	}
 
 	companion object
 	{

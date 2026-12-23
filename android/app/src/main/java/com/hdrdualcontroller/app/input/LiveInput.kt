@@ -20,7 +20,11 @@ data class LiveSnapshot(
 	val left: Float = 0f,
 	val right: Float = 0f,
 	val l2: Int = 0,
-	val r2: Int = 0)
+	val r2: Int = 0,
+	val leftX: Float = 0f,
+	val leftY: Float = 0f,
+	val rightX: Float = 0f,
+	val rightY: Float = 0f)
 {
 	companion object { val EMPTY = LiveSnapshot() }
 }
@@ -50,8 +54,10 @@ object LiveMath
 			if(down)
 				pressed += source
 		}
+		fun axis(v: Int) = (v / STICK_MAX).coerceIn(-1f, 1f)
 		return LiveSnapshot(pressed, magnitude(raw.leftX.toInt(), raw.leftY.toInt()), magnitude(raw.rightX.toInt(), raw.rightY.toInt()),
-			raw.l2State.toInt(), raw.r2State.toInt())
+			raw.l2State.toInt(), raw.r2State.toInt(),
+			axis(raw.leftX.toInt()), axis(raw.leftY.toInt()), axis(raw.rightX.toInt()), axis(raw.rightY.toInt()))
 	}
 }
 
