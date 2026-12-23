@@ -50,6 +50,31 @@ class HomeConsoleMergeTest
 		assertTrue(cards[0].localDisabledReason()!!.contains("not registered or discovered"))
 	}
 
+	@Test fun syntheticPrimaryRequiresExplicitRegisteredPs4Link()
+	{
+		val primary = mainPs4.copy(synthetic = true)
+		val registered = blueLan.copy(registered = true)
+		assertEquals(2, HomeConsoleMerge.merge(listOf(registered), listOf(primary)).size)
+		assertEquals(2, HomeConsoleMerge.merge(listOf(blueLan), listOf(primary), blueLan.id).size)
+		val card = HomeConsoleMerge.merge(listOf(registered), listOf(primary), registered.id).single()
+		assertEquals(registered.id, card.id)
+		assertEquals(primary.duid, card.remoteDuid)
+		assertTrue(card.awayAvailable)
+		assertTrue(card.localEnabled)
+        val offline = registered.copy(discovered = false, address = null, ready = false)
+        val awayOnly = HomeConsoleMerge.merge(listOf(offline), listOf(primary), offline.id).single()
+        assertEquals(card.id, awayOnly.id)
+        assertFalse(awayOnly.localEnabled)
+        assertTrue(awayOnly.awayAvailable)
+	}
+	@Test fun registeredAliasesAndDuplicateNamesAreHandledSafely()
+	{
+		val registered = catLan.copy(registered = true)
+		assertEquals(1, HomeConsoleMerge.merge(listOf(registered, registered.copy(discovered = false)), listOf(catAway)).size)
+		val another = registered.copy(id = "lan:other", hostId = "other")
+		assertEquals(3, HomeConsoleMerge.merge(listOf(registered, another), listOf(catAway)).size)
+	}
+
 	@Test fun hostIdMatchBeatsNameCollisionAcrossTypes()
 	{
 		val ps4 = catLan.copy(ps5 = false, name = "Cat-Den")

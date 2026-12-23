@@ -166,6 +166,7 @@ fun MainScreen(
 	}
 
 	val hosts by viewModel.displayHosts.observeAsState(emptyList())
+	val registeredHosts by viewModel.registeredHosts.observeAsState(emptyList())
 	val discoveryActive by viewModel.discoveryActive.observeAsState(false)
 	// NIXANI: DualSense card (battery, charging, headphone jack) at the bottom of the console list.
 	val dualSenseCard = rememberDualSenseCardState()
@@ -465,9 +466,44 @@ fun MainScreen(
         )
     }
     val mergeRemotes = visibleRemote.map { console ->
-        HomeConsoleMerge.Remote(console.duid, consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.psnKey(console.duid), console.name), console.isPS5, console.remotePlayEnabled)
+        HomeConsoleMerge.Remote(console.duid, consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.psnKey(console.duid), console.name), console.isPS5, console.remotePlayEnabled, console.synthetic)
     }
-    val mergedCards = HomeConsoleMerge.merge(mergeLocals, mergeRemotes)
+    val linkPrefs = remember { context.getSharedPreferences("firstSinPrimaryPs4Links", 0) }
+    val linkAccount = psnHistoryAccount
+    var linkedPrimary by remember(linkAccount) {
+        mutableStateOf(linkAccount?.let { linkPrefs.getString(it, null) })
+    }
+    var linkDialog by remember(linkAccount) { mutableStateOf(false) }
+    val primaryRoute = mergeRemotes.singleOrNull { it.synthetic && !it.ps5 && it.remotePlayEnabled }
+    val linkCandidates = mergeLocals.filter { !it.ps5 && it.registered }.distinctBy { it.id }
+    // A registered primary PS4 has no LAN address while away. Preserve its identity and Away
+    // route without pretending Local is reachable, or requiring the user to link it again.
+    val linkedOffline = registeredHosts.firstOrNull { !it.target.isPS5 && "lan:${it.serverMac}" == linkedPrimary &&
+        mergeLocals.none { local -> local.id == linkedPrimary } }?.let { host ->
+        HomeConsoleMerge.Local("lan:${host.serverMac}", host.serverMac.toString(), host.serverNickname.orEmpty(),
+            false, true, false, null, false, false)
+    }
+    val mergedCards = HomeConsoleMerge.merge(mergeLocals + listOfNotNull(linkedOffline), mergeRemotes, linkedPrimary)
+    val routeAliases = mergedCards.mapNotNull { card ->
+        card.remoteDuid?.let { "psn:$it" }?.takeIf { it != card.id }?.let { it to card.id }
+    }.toMap()
+    if(linkDialog && linkAccount != null && primaryRoute != null) {
+        AlertDialog(
+            onDismissRequest = { linkDialog = false },
+            title = { Text("Link primary PS4") },
+            text = { Column {
+                Text("Choose the registered PS4 that is your PSN account's primary PS4. Away always connects to the account's primary PS4. This only combines the Home cards.")
+                linkCandidates.forEach { candidate ->
+                    TextButton(onClick = {
+                        linkPrefs.edit().putString(linkAccount, candidate.id).apply()
+                        linkedPrimary = candidate.id
+                        linkDialog = false
+                    }, modifier = Modifier.dpadTarget()) { Text(candidate.name) }
+                }
+            } },
+            confirmButton = { TextButton(onClick = { linkDialog = false }, modifier = Modifier.dpadTarget()) { Text("Cancel") } }
+        )
+    }
     var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
     var selectedConsoleId by rememberSaveable { mutableStateOf<String?>(null) }
     val unsortedRoutes = mergedCards.map { card ->
@@ -588,7 +624,7 @@ fun MainScreen(
 						})
 				}
                 if (gameRoutes.isNotEmpty()) item {
-                    val selectedRoute = gameRoutes.find { it.id == selectedConsoleId } ?: gameRoutes.first()
+                    val selectedRoute = gameRoutes.find { it.id == (selectedConsoleId?.let { routeAliases[it] ?: it }) } ?: gameRoutes.first()
                     val carousel = gameRoutes.map { route ->
                         val card = mergedCards.find { it.id == route.id }
                         val lookKey = if(route.id.startsWith("psn:")) route.id else route.id.replace("lan:", "local:")
@@ -621,6 +657,16 @@ fun MainScreen(
                         val remote = selectedCard?.remoteDuid?.let { duid -> visibleRemote.firstOrNull { it.duid == duid } }
                         if(remote != null) connectRemote(remote)
                     })
+                    if(linkAccount != null && primaryRoute != null && selectedCard != null && selectedCard.remoteDuid == primaryRoute.duid) {
+                        if(selectedCard.id == linkedPrimary) {
+                            TextButton(onClick = {
+                                linkPrefs.edit().remove(linkAccount).apply()
+                                linkedPrimary = null
+                            }, modifier = Modifier.dpadTarget()) { Text("Unlink primary PS4") }
+                        } else if(linkCandidates.isNotEmpty()) {
+                            TextButton(onClick = { linkDialog = true }, modifier = Modifier.dpadTarget()) { Text("Link to registered PS4") }
+                        }
+                    }
                 }
 
 				if(fabExpanded) item {
@@ -690,14 +736,14 @@ fun MainScreen(
                     Row(Modifier.fillMaxWidth()) {
                         for(column in 0 until gameColumns) {
                             val game = games.getOrNull(row * gameColumns + column)
-                            if(game != null) androidx.compose.runtime.key(game.key) { RecentTile(game, gameRoutes, Modifier.weight(1f)) }
+                            if(game != null) androidx.compose.runtime.key(game.key) { RecentTile(game, gameRoutes, Modifier.weight(1f), routeAliases) }
                             else androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                         }
                     }
                 }
 
                 item {
-					DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
+					HomeLiveControllerCard(dualSenseCard, onOpenMapping, onOpenControllerSettings)
 				}
 			}
         }

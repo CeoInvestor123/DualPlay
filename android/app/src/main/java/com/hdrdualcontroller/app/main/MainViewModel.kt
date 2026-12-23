@@ -23,6 +23,8 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences): Vi
 		}
 	}
 
+	val registeredHosts by lazy { database.registeredHostDao().getAll().asLiveData() }
+
 	val displayHosts by lazy {
 		combine(
 			database.manualHostDao().getAll(),

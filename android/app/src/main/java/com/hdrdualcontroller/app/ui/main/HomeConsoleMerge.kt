@@ -27,7 +27,8 @@ internal object HomeConsoleMerge
 		val duid: String,
 		val name: String,
 		val ps5: Boolean,
-		val remotePlayEnabled: Boolean
+		val remotePlayEnabled: Boolean,
+		val synthetic: Boolean = false
 	)
 
 	data class Card(
@@ -44,7 +45,7 @@ internal object HomeConsoleMerge
 		val localHostId: String?
 	)
 	{
-		val localEnabled: Boolean get() = localRegistered || localDiscovered
+		val localEnabled: Boolean get() = localDiscovered || (localRegistered && !localAddress.isNullOrBlank())
 		val notRegistered: Boolean get() = localDiscovered && !localRegistered
 		fun localStatusLine(): String
 		{
@@ -65,14 +66,23 @@ internal object HomeConsoleMerge
 			else "Local is unavailable: connect this device to the console Wi-Fi or register the console."
 	}
 
-	fun merge(locals: List<Local>, remotes: List<Remote>): List<Card>
+	fun merge(locals: List<Local>, remotes: List<Remote>, primaryPs4LocalId: String? = null): List<Card>
 	{
 		val usedRemote = BooleanArray(remotes.size)
 		val cards = ArrayList<Card>()
-		locals.forEach { local ->
-			val remoteIndex = remotes.indices.firstOrNull { index ->
-				!usedRemote[index] && matches(local, remotes[index])
+		// The PSN primary-PS4 route is a placeholder, not a physical console ID.
+		// Only an explicit account-scoped user association can attach it.
+		val uniqueLocals = locals.distinctBy { it.id }
+		val uniqueRemotes = remotes.distinctBy { it.duid }
+		if(uniqueRemotes.size != remotes.size) return merge(uniqueLocals, uniqueRemotes, primaryPs4LocalId)
+		uniqueLocals.forEach { local ->
+			val candidates = remotes.indices.filter { index ->
+				val remote = remotes[index]
+				!usedRemote[index] && remote.remotePlayEnabled &&
+					if(remote.synthetic) !remote.ps5 && !local.ps5 && local.registered && local.id == primaryPs4LocalId
+					else matches(local, remote) && uniqueLocals.count { matches(it, remote) } == 1
 			}
+			val remoteIndex = candidates.singleOrNull()
 			val remote = remoteIndex?.let { usedRemote[it] = true; remotes[it] }
 			cards += Card(
 				id = local.id,
@@ -109,10 +119,10 @@ internal object HomeConsoleMerge
 
 	fun matches(local: Local, remote: Remote): Boolean
 	{
-		if(local.ps5 != remote.ps5) return false
+		if(local.ps5 != remote.ps5 || remote.synthetic) return false
 		val localId = local.hostId?.trim()?.lowercase(Locale.ROOT).orEmpty()
 		val remoteId = remote.duid.trim().lowercase(Locale.ROOT)
-		if(localId.isNotEmpty() && remoteId.isNotEmpty() && (localId == remoteId || remoteId.contains(localId) || localId.contains(remoteId)))
+		if(localId.isNotEmpty() && remoteId.isNotEmpty() && localId == remoteId)
 			return true
 		val localName = local.name.trim().lowercase(Locale.ROOT)
 		val remoteName = remote.name.trim().lowercase(Locale.ROOT)

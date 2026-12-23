@@ -125,7 +125,7 @@ fun DualSenseLivePad(
 	val tv = rememberTelevision()
 	val accent = MaterialTheme.colorScheme.primary
 	var rear by remember { mutableStateOf(false) }
-	var selected by remember { mutableStateOf(if(edge) MapSource.EDGE_LEFT_BACK else MapSource.CROSS) }
+	var selected by remember(edge, productId) { mutableStateOf(if(edge) MapSource.EDGE_LEFT_BACK else MapSource.CROSS) }
 	var pick by remember { mutableStateOf(false) }
 	val snap = live.value
 	val playstation = layout == ControllerLayout.PLAYSTATION
@@ -134,7 +134,7 @@ fun DualSenseLivePad(
 		mutableStateOf(ControllerShellStore.get(context, shellKey, productId, edge || productId == DualSenseEdge.PRODUCT_EDGE))
 	}
 	LaunchedEffect(snap.pressed) {
-		snap.pressed.firstOrNull()?.let { selected = it }
+		snap.pressed.firstOrNull { edge || !it.name.startsWith("EDGE_") }?.let { selected = it }
 	}
 
 	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -143,7 +143,7 @@ fun DualSenseLivePad(
 			Text(if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name, color = accent)
 		}
 		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-			if(!tv)
+			if(!tv && edge)
 			{
 				FilterChip(selected = !rear, onClick = { rear = false }, label = { Text("Front") }, modifier = Modifier.dpadTarget())
 				FilterChip(selected = rear, onClick = { rear = true }, label = { Text("Rear") }, modifier = Modifier.dpadTarget())
@@ -158,7 +158,40 @@ fun DualSenseLivePad(
 				ControllerShellStore.put(context, shellKey, shell)
 			}, label = { Text("Black") }, modifier = Modifier.dpadTarget())
 		}
-		if(tv)
+		if(!edge) {
+            // The Edge artwork has physical paddles and Fn keys; do not show it for a standard pad.
+            var sourcePicker by remember { mutableStateOf(false) }
+            val controls: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Pressed: " + snap.pressed.filterNot { it.name.startsWith("EDGE_") }.joinToString(", ") { liveSourceLabel(it) }.ifEmpty { "None" })
+                    Box {
+                        TextButton(onClick = { sourcePicker = true }, modifier = Modifier.dpadTarget()) { Text("Select button: " + liveSourceLabel(selected)) }
+                        DropdownMenu(expanded = sourcePicker, onDismissRequest = { sourcePicker = false }) {
+                            MapSource.entries.filterNot { it.name.startsWith("EDGE_") }.forEach { source ->
+                                DropdownMenuItem(text = { Text(liveSourceLabel(source)) }, onClick = { selected = source; sourcePicker = false }, modifier = Modifier.dpadTarget())
+                            }
+                        }
+                    }
+                    MappingCallout(selected, profile.target(selected), profile.target(selected) == selected.defaultTarget, pick,
+                        { pick = true }, { pick = false }, { pick = false; onChange(selected, it) },
+                        { onChange(selected, selected.defaultTarget) }, Modifier.fillMaxWidth())
+                }
+            }
+            if(tv) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        StandardControllerArt(shell == ControllerShellStore.BLACK, snap, selected) { selected = it }
+                        LiveAnalogBars(snap, accent)
+                    }
+                    Column(Modifier.weight(1f)) { controls() }
+                }
+            } else {
+                StandardControllerArt(shell == ControllerShellStore.BLACK, snap, selected) { selected = it }
+                LiveAnalogBars(snap, accent)
+                controls()
+            }
+        }
+        else if(tv)
 		{
 			Row(
 				Modifier.fillMaxWidth().heightIn(min = 280.dp),
@@ -199,8 +232,8 @@ fun DualSenseLivePad(
 				modifier = Modifier.fillMaxWidth()
 			)
 		}
-		if(tv) LiveAnalogBars(snap, accent)
-		Text("Highlights follow the physical controller. Press a DualSense button or tap the artwork to remap.",
+		if(tv && edge) LiveAnalogBars(snap, accent)
+		Text(if(edge) "Highlights follow the physical controller. Press a DualSense button or tap the artwork to remap." else "Press a physical button or select a button to remap.",
 			style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	}
 }
@@ -429,4 +462,52 @@ private fun hits(rear: Boolean, art: FittedArt): List<Hit>
 		hit(MapSource.EDGE_LEFT_FN, 0.368f, 0.708f, 0.026f),
 		hit(MapSource.EDGE_RIGHT_FN, 0.628f, 0.708f, 0.026f)
 	)
+}
+
+
+/** The standard status vector has a distinct 160x100 viewport; its own hit geometry
+ * avoids drawing Edge Fn/paddle overlays on a regular DualSense. */
+@Composable
+private fun StandardControllerArt(black: Boolean, snap: LiveSnapshot, selected: MapSource, onSelect: (MapSource) -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val points = remember { listOf(
+        Triple(MapSource.DPAD_UP, 31f, 34f), Triple(MapSource.DPAD_DOWN, 31f, 52f),
+        Triple(MapSource.DPAD_LEFT, 22f, 43f), Triple(MapSource.DPAD_RIGHT, 40f, 43f),
+        Triple(MapSource.PYRAMID, 129f, 34f), Triple(MapSource.CROSS, 129f, 56f),
+        Triple(MapSource.BOX, 118f, 45f), Triple(MapSource.MOON, 140f, 45f),
+        Triple(MapSource.L3, 61f, 58f), Triple(MapSource.R3, 99f, 58f),
+        Triple(MapSource.TOUCHPAD, 80f, 29f)
+    ) }
+    Box(Modifier.fillMaxWidth().height(160.dp)) {
+        Image(painterResource(if(black) R.drawable.controller_status_standard_black else R.drawable.controller_status_standard_white),
+            contentDescription = "Standard controller front", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
+            detectTapGestures { offset ->
+                val scale = minOf(size.width / 160f, size.height / 100f)
+                val x = (size.width - 160f * scale) / 2
+                val y = (size.height - 100f * scale) / 2
+                points.minByOrNull { (_, px, py) ->
+                    val dx = offset.x - x - px * scale; val dy = offset.y - y - py * scale
+                    dx * dx + dy * dy
+                }?.let { (source, px, py) ->
+                    val dx = offset.x - x - px * scale; val dy = offset.y - y - py * scale
+                    if(dx * dx + dy * dy <= 100f * scale * scale) onSelect(source)
+                }
+            }
+        }) {
+            val scale = minOf(size.width / 160f, size.height / 100f)
+            val origin = Offset((size.width - 160f * scale) / 2, (size.height - 100f * scale) / 2)
+            points.forEach { (source, px, py) ->
+                val center = origin + Offset(px * scale, py * scale)
+                val radius = (if(source == MapSource.L3 || source == MapSource.R3) 10f else 5f) * scale
+                if(source in snap.pressed) drawCircle(accent.copy(alpha = 0.35f), radius * 1.4f, center)
+                if(source in snap.pressed || source == selected) drawCircle(accent, radius, center, style = Stroke(width = 2f * scale))
+                if(source == MapSource.L3 || source == MapSource.R3) {
+                    val x = if(source == MapSource.L3) snap.leftX else snap.rightX
+                    val y = if(source == MapSource.L3) snap.leftY else snap.rightY
+                    drawCircle(accent, radius * .22f, center + Offset(x * radius * .75f, y * radius * .75f))
+                }
+            }
+        }
+    }
 }

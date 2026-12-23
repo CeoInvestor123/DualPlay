@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -87,12 +89,30 @@ fun rememberDualSenseCardState(): DualSenseCardMonitor.State
  * pattern, white DualSense image, title and jack status, headphone icon in a circle and the battery ring.
  */
 @Composable
-fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier, onOpenDiagnostics: (() -> Unit)? = null)
+fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier, onOpenDiagnostics: (() -> Unit)? = null, liveArtwork: Boolean = false)
 {
 	val appearanceContext = LocalContext.current
 	val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
     var colorway by remember(appearanceContext, state.edge) {
         mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerAppearance.get(appearanceContext, state.edge))
+    }
+    val liveDevice = remember(state.connected, state.edge, state.name) {
+        android.view.InputDevice.getDeviceIds().mapNotNull { android.view.InputDevice.getDevice(it) }.firstOrNull {
+            it.vendorId == 0x054c && it.productId == (if(state.edge) 0x0df2 else 0x0ce6)
+        }
+    }
+    val liveProduct = liveDevice?.productId ?: if(state.edge) 0x0df2 else 0x0ce6
+    val liveShellKey = com.hdrdualcontroller.app.ui.settings.ControllerShellStore.key(liveDevice?.descriptor, liveDevice?.name ?: state.name, liveProduct)
+    var liveShell by remember(liveShellKey) {
+        mutableStateOf(com.hdrdualcontroller.app.ui.settings.ControllerShellStore.get(appearanceContext, liveShellKey, liveProduct, state.edge))
+    }
+    DisposableEffect(liveShellKey) {
+        val store = appearanceContext.getSharedPreferences(com.hdrdualcontroller.app.ui.settings.ControllerShellStore.PREFS, 0)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if(key == liveShellKey) liveShell = com.hdrdualcontroller.app.ui.settings.ControllerShellStore.get(appearanceContext, liveShellKey, liveProduct, state.edge)
+        }
+        store.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { store.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     var diagnosticsOpen by remember { mutableStateOf(false) }
 	if(diagnosticsOpen) {
@@ -148,6 +168,10 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 		) {
 			Image(
 				painter = painterResource(when {
+                    liveArtwork && state.edge && liveShell == com.hdrdualcontroller.app.ui.settings.ControllerShellStore.BLACK -> R.drawable.dualsense_edge_front_black
+                    liveArtwork && state.edge -> R.drawable.dualsense_edge_front_white
+                    liveArtwork && liveShell == com.hdrdualcontroller.app.ui.settings.ControllerShellStore.BLACK -> R.drawable.controller_status_standard_black
+                    liveArtwork -> R.drawable.controller_status_standard_white
                     state.edge && colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK -> R.drawable.controller_status_edge_black
                     state.edge -> R.drawable.controller_status_edge_white
                     colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK -> R.drawable.controller_status_standard_black
@@ -155,7 +179,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
                 }),
 				contentDescription = stringResource(R.string.dualsense_card_icon_description),
 				contentScale = ContentScale.Fit,
-				modifier = Modifier.width(if(tv) 96.dp else 68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
+				modifier = Modifier.width(if(tv || liveArtwork) 96.dp else 68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
 			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
 			Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
 				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -165,6 +189,37 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 			BatteryRing(percent = if(state.connected) state.batteryPercent else null, charging = state.connected && state.charging, enabled = state.connected)
 		}
 	}
+}
+
+/** Home owns the live preview only while explicitly expanded; TV opens the widescreen mapping screen. */
+@Composable
+fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () -> Unit, onOpenSettings: () -> Unit) {
+    val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
+    var expanded by remember { mutableStateOf(false) }
+    var diagnostics by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = expanded) { expanded = false }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        DualSenseStatusCard(state, Modifier.fillMaxWidth().height(DualSenseCardHeight),
+            onOpenDiagnostics = { if(tv) onOpenMapping() else expanded = !expanded }, liveArtwork = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { if(tv) onOpenMapping() else expanded = !expanded },
+                modifier = Modifier.weight(1f).dpadTarget()) {
+                Text(if(expanded && !tv) "Hide live controls" else "Live controls")
+            }
+            OutlinedButton(onClick = { diagnostics = true }, modifier = Modifier.dpadTarget()) { Text("Diagnostics") }
+        }
+        if(expanded && !tv) {
+            com.hdrdualcontroller.app.ui.settings.HomeLiveMappingPanel()
+            OutlinedButton(onClick = onOpenMapping, modifier = Modifier.fillMaxWidth().dpadTarget()) { Text("Full mapping & sensitivity") }
+            OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth().dpadTarget()) { Text("Controller settings") }
+        }
+    }
+    if(diagnostics) {
+        AlertDialog(onDismissRequest = { diagnostics = false },
+            title = { Text("Controller diagnostics") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { DualSenseDiagnosticsContent(state, requestInitialFocus = tv) } },
+            confirmButton = { TextButton(onClick = { diagnostics = false }, modifier = Modifier.dpadTarget()) { Text("Close") } })
+    }
 }
 
 /** Shared controller details; in-game callers keep the existing activity window and scroll parent. */

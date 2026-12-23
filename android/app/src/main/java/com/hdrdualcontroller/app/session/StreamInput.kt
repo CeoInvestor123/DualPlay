@@ -38,7 +38,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private var thermalCheckedAt = -1000L
 	private var thermalStatus = 0
 	@Volatile private var effectiveProcessingHz = 500
-	val fasterDeliveryAllowed: Boolean get() = effectiveProcessingHz >= 500 && !recoveryProbe.analogConservative(android.os.SystemClock.elapsedRealtime())
+	val fasterDeliveryAllowed: Boolean get() = ControllerProcessingPolicy.unbufferedAllowed(thermalStatus, recoveryProbe.analogConservative(android.os.SystemClock.elapsedRealtime()))
 	private var lastMotionDevice = -1
 	private var lastMotionSampleMs = 0L
 	private var processingBackoffUntil = 0L
@@ -1358,7 +1358,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(hatBefore != dpadButtons || moving != wasMoving || (oldL2 == 0.toUByte()) != (motionControllerState.l2State == 0.toUByte()) || (oldR2 == 0.toUByte()) != (motionControllerState.r2State == 0.toUByte())) {
 			cancelAnalog()
 			controllerStateUpdated()
-		} else queueAnalog(history < 0)
+		} else if(history < 0) queueAnalog(true) // the current event carries the latest analog state; history still preserves edges
 	}
 
 	private fun hasMeaningfulAxes(): Boolean = motionControllerState.l2State.toInt() > 8 ||

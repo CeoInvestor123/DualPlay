@@ -132,14 +132,15 @@ internal fun rememberLocalGames(context: Context, observed: List<RecentGame>): L
 }
 
 @Composable
-internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Modifier) {
+internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Modifier, aliases: Map<String, String> = emptyMap()) {
     val playRoutes = routes.map { RecentPlayRoute(it.id, it.name, it.local, it.ps5) }
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("gameRoutes", 0)
     val tv = rememberTelevision()
     val preferenceKey = RecentHistoryPolicy.displayPreferenceKey(game)
     var preferred by remember(preferenceKey) { mutableStateOf(prefs.getString(preferenceKey,
         prefs.getString(game.key, prefs.getString(game.nameKey, prefs.getString(game.name, null))))) }
-    val resolved = RecentPlayPolicy.resolve(game.ps5, game.lastConsole, preferred, playRoutes)
+    val canonicalPreferred = preferred?.let { aliases[it] ?: it }
+    val resolved = RecentPlayPolicy.resolve(game.ps5, game.lastConsole, canonicalPreferred, playRoutes)
     val selected = resolved?.let { pick -> routes.find { it.id == pick.id } }
     val artContext = androidx.compose.ui.platform.LocalContext.current
     val art by produceState<android.graphics.Bitmap?>(null, game.image) {
@@ -203,7 +204,7 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
                     maxLines = 1,
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (preferred != null && selected.id != preferred) Text("Preferred console unavailable", style = MaterialTheme.typography.labelSmall)
+            if (canonicalPreferred != null && selected.id != canonicalPreferred) Text("Preferred console unavailable", style = MaterialTheme.typography.labelSmall)
         } else Text("No compatible console")
     }
 }

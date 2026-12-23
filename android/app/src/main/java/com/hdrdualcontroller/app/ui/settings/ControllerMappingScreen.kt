@@ -113,6 +113,25 @@ fun ControllerMappingScreen(onBack: () -> Unit, onOpenKeyLearning: () -> Unit)
 	}
 }
 
+/** Inline Home preview shares the same physical events and persisted profile as full mapping. */
+@Composable
+fun HomeLiveMappingPanel() {
+    val context = LocalContext.current
+    val prefs = remember { Preferences(context) }
+    val physical = remember { PhysicalInputState(ButtonMapping.parse(prefs.buttonRemap, prefs.swapCrossMoon)) }
+    val monitor = remember { DualSenseEdgeMonitor(context, { physical.polledBits = it }, { Log.i("DualPlay", it) }, { true }) }
+    LifecycleResumeEffect(physical) {
+        LivePhysicalInput.state = physical
+        monitor.start()
+        onPauseOrDispose {
+            monitor.stop()
+            if(LivePhysicalInput.state === physical) LivePhysicalInput.state = null
+            physical.clear()
+        }
+    }
+    ControllerMappingContent(prefs, live = { physical.snapshot() }, onChanged = { _, _, _ -> }, compact = true)
+}
+
 /**
  * The whole mapping UI without a scaffold or scrolling (the caller provides both): layout chips, grouped rows with a dropdown of the
  * PS5 target, the Edge back buttons, stick and touchpad options, reset. Every change is saved at once and reported to [onChanged]
@@ -124,20 +143,33 @@ fun ControllerMappingContent(
 	prefs: Preferences,
 	live: () -> LiveSnapshot,
 	onChanged: (ControllerLayout, ControllerProfile, String) -> Unit,
-	onOpenKeyLearning: (() -> Unit)? = null)
+	onOpenKeyLearning: (() -> Unit)? = null,
+	compact: Boolean = false)
 {
 	val context = LocalContext.current
 	var connected by remember { mutableStateOf<InputDevice?>(null) }
-	LifecycleResumeEffect(Unit) {
-		connected = try
-		{
-			InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.firstOrNull {
-				!it.isVirtual && (it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD || it.sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK)
-			}
-		}
-		catch(_: Throwable) { null }
-		onPauseOrDispose { }
-	}
+    androidx.compose.runtime.DisposableEffect(context) {
+        fun refreshDevice() {
+            connected = runCatching {
+                InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.filter {
+                    !it.isVirtual && (it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
+                        it.sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK)
+                }.let { devices ->
+                    devices.firstOrNull { it.vendorId == 0x054c && (it.productId == 0x0ce6 || it.productId == 0x0df2) }
+                        ?: devices.firstOrNull()
+                }
+            }.getOrNull()
+        }
+        val manager = context.getSystemService(android.hardware.input.InputManager::class.java)
+        val listener = object : android.hardware.input.InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(deviceId: Int) = refreshDevice()
+            override fun onInputDeviceRemoved(deviceId: Int) = refreshDevice()
+            override fun onInputDeviceChanged(deviceId: Int) = refreshDevice()
+        }
+        refreshDevice()
+        manager?.registerInputDeviceListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
+        onDispose { manager?.unregisterInputDeviceListener(listener) }
+    }
 	val detected = connected?.let { ControllerLayout.detect(it.vendorId, it.productId, it.name) }
 
 	// The layout of the connected controller is the one being edited (and the one a stream uses); a chip lets you edit another.
@@ -153,7 +185,7 @@ fun ControllerMappingContent(
 			val s = live()
 			if(s != snapshot.value)
 				snapshot.value = s
-			delay(if(tv) 180 else 50)
+			delay(if(tv) 50 else 32)
 		}
 	}
 
@@ -166,11 +198,11 @@ fun ControllerMappingContent(
 
 	Column(Modifier.padding(bottom = if(tv) 8.dp else 24.dp))
 	{
-		if(!tv)
+		if(!tv && !compact)
 			Text(stringResource(R.string.map_header), style = MaterialTheme.typography.bodyMedium,
 				color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
 
-		Card(Modifier.padding(horizontal = 16.dp, vertical = if(tv) 4.dp else 6.dp)) {
+		if(!compact) Card(Modifier.padding(horizontal = 16.dp, vertical = if(tv) 4.dp else 6.dp)) {
 			Column(Modifier.padding(if(tv) 10.dp else 16.dp)) {
 				Text(stringResource(R.string.map_controller_label), style = MaterialTheme.typography.labelLarge, color = Accent)
 				Text(
@@ -209,16 +241,17 @@ fun ControllerMappingContent(
 			productId = connected?.productId ?: 0,
 			descriptor = connected?.descriptor,
 			controllerName = connected?.name)
-		if(!tv)
+		if(!tv && !compact)
 		{
 			Group(R.string.map_group_face, FACE, layout, profile, snapshot, change)
 			Group(R.string.map_group_shoulders, SHOULDERS, layout, profile, snapshot, change)
 			Group(R.string.map_group_sticks, STICKS, layout, profile, snapshot, change)
 			Group(R.string.map_group_system, SYSTEM, layout, profile, snapshot, change)
-			Group(R.string.map_group_edge, EDGE, layout, profile, snapshot, change, accent = true, note = R.string.map_edge_note)
+			if(connected?.let { DualSenseEdge.isEdge(it.vendorId, it.productId, it.name) } == true || connected == null)
+				Group(R.string.map_group_edge, EDGE, layout, profile, snapshot, change, accent = true, note = R.string.map_edge_note)
 		}
 
-		if(!tv) {
+		if(!tv && !compact) {
 		GroupTitle(R.string.map_group_options)
 		Card(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
 			Column {

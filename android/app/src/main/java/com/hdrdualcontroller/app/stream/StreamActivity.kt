@@ -2592,7 +2592,8 @@ class StreamActivity : AppCompatActivity()
 			com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.request(binding.surfaceView)
 			com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.request(window.decorView)
 		} else {
-			binding.surfaceView.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_NONE)
+			com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.clear(binding.surfaceView)
+			com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.clear(window.decorView)
 		}
 		unbufferedJoystick = want
 		viewModel.input.edgeLog("Controller: unbuffered Android joystick dispatch requested=" + want +

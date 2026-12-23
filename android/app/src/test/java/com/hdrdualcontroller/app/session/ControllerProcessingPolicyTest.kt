@@ -14,6 +14,12 @@ class ControllerProcessingPolicyTest {
         assertEquals(125, ControllerProcessingPolicy.ceiling(1000, 3, 0.1, false))
         assertEquals(125, ControllerProcessingPolicy.ceiling(125, 2, 0.1, true))
     }
+    @Test fun eventDeliveryIsIndependentOfProcessingCeiling() {
+        assertTrue(ControllerProcessingPolicy.unbufferedAllowed(0, false))
+        assertTrue(ControllerProcessingPolicy.unbufferedAllowed(2, false))
+        assertFalse(ControllerProcessingPolicy.unbufferedAllowed(3, false))
+        assertFalse(ControllerProcessingPolicy.unbufferedAllowed(0, true))
+    }
     @Test fun intentionalWaitDoesNotCauseBackoff() {
         assertFalse(ControllerProcessingPolicy.workerLate(9_000_000L, 8L))
         assertTrue(ControllerProcessingPolicy.workerLate(10_000_000L, 1L))
