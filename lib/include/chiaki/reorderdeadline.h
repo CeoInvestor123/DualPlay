@@ -5,23 +5,69 @@
 #define CHIAKI_VIDEO_REORDER_MIN_US 12000u
 #define CHIAKI_VIDEO_REORDER_INITIAL_US 22000u
 #define CHIAKI_VIDEO_REORDER_MAX_US 40000u
+#define CHIAKI_VIDEO_REORDER_WAN_MAX_US 80000u
 #define CHIAKI_VIDEO_REORDER_PRESSURE_US 8000u
+#define CHIAKI_VIDEO_REORDER_WAN_RTT_US 15000u
+
+static inline uint32_t chiaki_video_reorder_path_max_us(uint64_t rtt_us)
+{
+	return rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US
+		? CHIAKI_VIDEO_REORDER_WAN_MAX_US : CHIAKI_VIDEO_REORDER_MAX_US;
+}
+
+// Seed the wait from the Senkusha RTT so a 24 ms away path is not given a 22 ms LAN deadline.
+static inline uint32_t chiaki_video_reorder_seed_us(uint64_t rtt_us)
+{
+	uint32_t seed = CHIAKI_VIDEO_REORDER_INITIAL_US;
+	uint32_t path_max = chiaki_video_reorder_path_max_us(rtt_us);
+	if(rtt_us > 0)
+	{
+		uint64_t from_rtt = rtt_us + 12000u;
+		if(from_rtt > seed)
+			seed = from_rtt > path_max ? path_max : (uint32_t)from_rtt;
+	}
+	if(seed > path_max) seed = path_max;
+	if(seed < CHIAKI_VIDEO_REORDER_MIN_US) seed = CHIAKI_VIDEO_REORDER_MIN_US;
+	return seed;
+}
 
 // Bound latency when a near-full queue would otherwise evict buffered packets.
+// A WAN path must not collapse to the 8 ms LAN pressure floor: that is shorter than one RTT.
+static inline uint32_t chiaki_video_reorder_budget_for_path(uint32_t adaptive_us, uint64_t queued_span, uint64_t rtt_us)
+{
+	uint32_t budget = adaptive_us;
+	if(queued_span >= 80 && adaptive_us > CHIAKI_VIDEO_REORDER_PRESSURE_US)
+		budget = CHIAKI_VIDEO_REORDER_PRESSURE_US;
+	if(queued_span >= 80 && rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US)
+	{
+		uint32_t wan_floor = (uint32_t)rtt_us + 8000u;
+		uint32_t path_max = chiaki_video_reorder_path_max_us(rtt_us);
+		if(wan_floor > path_max) wan_floor = path_max;
+		if(budget < wan_floor) budget = wan_floor;
+	}
+	return budget;
+}
+
 static inline uint32_t chiaki_video_reorder_budget(uint32_t adaptive_us, uint64_t queued_span)
 {
-	return queued_span >= 80 && adaptive_us > CHIAKI_VIDEO_REORDER_PRESSURE_US
-		? CHIAKI_VIDEO_REORDER_PRESSURE_US : adaptive_us;
+	return chiaki_video_reorder_budget_for_path(adaptive_us, queued_span, 0);
 }
+
 // Update on observed recovery of a missing head, never on outright packet loss.
 // Expand quickly for genuinely delayed packets; decay gradually after fast recoveries.
-static inline uint32_t chiaki_video_reorder_deadline(uint32_t previous, uint64_t recovered_us)
+static inline uint32_t chiaki_video_reorder_deadline_for_path(uint32_t previous, uint64_t recovered_us, uint64_t rtt_us)
 {
-	uint32_t target = recovered_us >= CHIAKI_VIDEO_REORDER_MAX_US / 2
-		? CHIAKI_VIDEO_REORDER_MAX_US : (uint32_t)(recovered_us * 2);
+	uint32_t path_max = chiaki_video_reorder_path_max_us(rtt_us);
+	uint32_t target = recovered_us >= path_max / 2
+		? path_max : (uint32_t)(recovered_us * 2);
 	if(target < CHIAKI_VIDEO_REORDER_MIN_US) target = CHIAKI_VIDEO_REORDER_MIN_US;
 	if(previous < CHIAKI_VIDEO_REORDER_MIN_US) previous = CHIAKI_VIDEO_REORDER_MIN_US;
-	if(previous > CHIAKI_VIDEO_REORDER_MAX_US) previous = CHIAKI_VIDEO_REORDER_MAX_US;
+	if(previous > path_max) previous = path_max;
 	return target > previous ? target : previous - (previous - target + 3) / 4;
+}
+
+static inline uint32_t chiaki_video_reorder_deadline(uint32_t previous, uint64_t recovered_us)
+{
+	return chiaki_video_reorder_deadline_for_path(previous, recovered_us, 0);
 }
 #endif

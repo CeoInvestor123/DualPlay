@@ -804,6 +804,8 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	{
 		ChiakiSession *s = &session->session;
 		results[23] = (jlong)s->rtt_us;
+		if(session->audio_output && s->rtt_us > 0)
+			android_chiaki_audio_output_set_path_rtt_ms(session->audio_output, (uint32_t)(s->rtt_us / 1000));
 		ChiakiTakion *takion = &s->stream_connection.takion;
 		uint64_t observed = __atomic_load_n(&takion->control_rtt_at_us, __ATOMIC_ACQUIRE);
 		uint64_t now = chiaki_time_now_monotonic_us();

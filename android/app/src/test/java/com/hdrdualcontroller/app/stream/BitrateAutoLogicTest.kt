@@ -58,7 +58,7 @@ class BitrateAutoLogicTest
 		assertEquals(18000, BitrateAutoLogic.decide(awayInputs()).kbps)
         val quality = awayInputs().copy(qualityPriority = true)
         assertEquals(20400, BitrateAutoLogic.decide(quality).kbps)
-        assertTrue(BitrateAutoLogic.decide(quality.copy(linkMbps = 20)).kbps < 5000)
+        assertTrue(BitrateAutoLogic.decide(quality.copy(linkMbps = 20, rssi = -78)).kbps < 5000)
 	}
 
 	@Test fun awayUsesTheLearnedEstimate()
@@ -81,7 +81,7 @@ class BitrateAutoLogicTest
 	{
 		val h = hist(2000, dur = 41, peak = 832, rtt = 0)
 		assertEquals(18000, BitrateAutoLogic.decide(awayInputs(history = h, learned = 2000)).kbps)
-		assertEquals(2000, BitrateAutoLogic.decide(awayInputs(history = hist(2000, loss = 8.0), learned = 2000)).kbps)
+		assertEquals(18000, BitrateAutoLogic.decide(awayInputs(history = hist(2000, loss = 8.0), learned = 2000)).kbps)
 	}
 
 	@Test fun beta30LossyShortHistoryStillDoesNotJumpUp()
@@ -377,5 +377,35 @@ class BitrateAutoLogicTest
         val first = BitrateAutoLogic.decide(awayInputs())
         assertTrue(first.kbps in 8000..15000 || first.kbps >= 15000)
         assertTrue(first.kbps >= 8000)
+    }
+
+    @Test fun beta43BerylPocketTvBogusWifiPhyDoesNotCapAutoAtTwoMegabit() {
+        // Beryl First Sin log: away PS5, wifi, linkSpeed=6 Mbps, rssi=-44 dBm, freq=5540 MHz, no history.
+        val away = AutoInputs(true, AutoTransport.WIFI, 6, -44, 5540, 1920, 1080, 60, null)
+        val decision = BitrateAutoLogic.decide(away)
+        assertEquals(18000, decision.kbps)
+        assertTrue(decision.reason.contains("implausible") || decision.kbps >= 10000)
+        val local = BitrateAutoLogic.decide(away.copy(away = false))
+        assertEquals(25000, local.kbps)
+        assertEquals(null, BitrateAutoLogic.credibleWifiLinkMbps(6, -44, 5540))
+        assertEquals(866, BitrateAutoLogic.credibleWifiLinkMbps(866, -50, 5180))
+        assertEquals(20, BitrateAutoLogic.credibleWifiLinkMbps(20, -78, 5180))
+    }
+
+    @Test fun beta43CollapsedTwoMegabitHistoryDoesNotPinNextAwayLaunch() {
+        // Replay of Beryl CSV/log session summary: 55 s, requested 2000, peak 1004, avg loss 9.34%, 398 lost frames/min.
+        val history = AutoHistory(2000, 55, 9.34, 398.2, 1004, 0)
+        val next = BitrateAutoLogic.decide(AutoInputs(true, AutoTransport.WIFI, 6, -44, 5540, 1920, 1080, 60, history, learnedKbps = 2000))
+        assertTrue("next launch must leave the 2000 kbps floor", next.kbps >= 10000)
+        assertEquals(18000, next.kbps)
+    }
+
+    @Test fun beta43LiveAdvisoryOnCollapsedLaunchCannotExceedRequest() {
+        val live = LivePathEstimate(2000)
+        repeat(20) { live.update(0.0, 0.0, false, 700.0, 24.0, 1941) }
+        assertEquals(2000, live.estimateKbps)
+        val recovered = LivePathEstimate(18000)
+        repeat(8) { recovered.update(0.0, 0.0, false, 11000.0, 24.0, 17000) }
+        assertTrue(recovered.estimateKbps >= 18000)
     }
 }

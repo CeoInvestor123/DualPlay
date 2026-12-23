@@ -261,6 +261,17 @@ extern "C" void android_chiaki_audio_output_free(void *audio_output)
 	delete ao;
 }
 
+extern "C" void android_chiaki_audio_output_set_path_rtt_ms(void *audio_output, uint32_t rtt_ms)
+{
+	if(!audio_output)
+		return;
+	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
+	double seeded = audio_latency_target_for_rtt_ms((double)rtt_ms);
+	if(seeded > ao->target_ms)
+		ao->target_ms = seeded;
+	ao->target_tenths_ms.store((uint32_t)(ao->target_ms * 10), std::memory_order_relaxed);
+}
+
 extern "C" void android_chiaki_audio_output_settings(uint32_t channels, uint32_t rate, void *audio_output)
 {
 	auto ao = reinterpret_cast<AudioOutput *>(audio_output);

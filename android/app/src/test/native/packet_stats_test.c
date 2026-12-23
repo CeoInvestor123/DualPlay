@@ -12,6 +12,8 @@ int main(void)
     // v54 applies pressure at span 80 (was 96); test both sides of the new boundary.
     assert(chiaki_video_reorder_budget(40000, 79) == 40000);
     assert(chiaki_video_reorder_budget(40000, 80) == 8000);
+    assert(chiaki_video_reorder_seed_us(24310) == 36310);
+    assert(chiaki_video_reorder_budget_for_path(22000, 80, 24310) == 32310);
     assert(chiaki_video_reorder_budget(40000, 95) == 8000);
     assert(chiaki_video_reorder_budget(40000, 96) == 8000);
     assert(chiaki_video_reorder_budget(4000, 128) == 4000);

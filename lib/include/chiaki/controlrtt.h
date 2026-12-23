@@ -9,6 +9,11 @@ static inline uint64_t chiaki_control_rtt_sample(uint64_t sent, uint64_t now, ui
 }
 static inline bool chiaki_control_rtt_fresh(uint64_t at, uint64_t now)
 {
-	return at && now >= at && now - at <= 3000000;
+	if(!at)
+		return false;
+	if(now >= at)
+		return now - at <= 3000000;
+	// CLOCK_MONOTONIC samples can be observed a few dozen microseconds early across threads.
+	return at - now <= 100;
 }
 #endif

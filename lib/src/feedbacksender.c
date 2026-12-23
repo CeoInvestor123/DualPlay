@@ -4,6 +4,9 @@
 #include <chiaki/time.h>
 
 #include <string.h>
+#ifdef __ANDROID__
+#include <sys/resource.h>
+#endif
 
 #define FEEDBACK_STATE_TIMEOUT_MIN_MS 4 // minimum time to wait between sending 2 packets
 #define FEEDBACK_STATE_TIMEOUT_MAX_MS 200 // maximum time to wait between sending 2 packets
@@ -309,6 +312,9 @@ static void *feedback_sender_thread_func(void *user)
 {
 	ChiakiFeedbackSender *feedback_sender = user;
 	chiaki_thread_set_affinity(CHIAKI_THREAD_NAME_FEEDBACK);
+#ifdef __ANDROID__
+	setpriority(PRIO_PROCESS, 0, -8);
+#endif
 
 	ChiakiErrorCode err = chiaki_mutex_lock(&feedback_sender->state_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
