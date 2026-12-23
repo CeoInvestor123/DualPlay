@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
+import com.hdrdualcontroller.app.dualsense.DualSenseEdge
 import com.hdrdualcontroller.app.dualsense.DualSenseEdgeMonitor
 import com.hdrdualcontroller.app.input.ButtonMapping
 import com.hdrdualcontroller.app.input.LivePhysicalInput
@@ -103,7 +104,8 @@ fun ControllerMappingScreen(onBack: () -> Unit, onOpenKeyLearning: () -> Unit)
 		}
 	}
 	AppScaffold(title = stringResource(R.string.preferences_button_remap_title), onBack = onBack) { padding ->
-		Column(Modifier.padding(padding).verticalScroll(rememberScrollState()))
+		val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
+		Column(Modifier.padding(padding).then(if(tv) Modifier else Modifier.verticalScroll(rememberScrollState())))
 		{
 			ControllerMappingContent(prefs, live = { physical.snapshot() }, onChanged = { _, _, what -> Log.i("DualPlay", "Button mapping: " + what) },
 				onOpenKeyLearning = onOpenKeyLearning)
@@ -162,13 +164,14 @@ fun ControllerMappingContent(
 		onChanged(layout, p, what + " (layout " + layout + ")")
 	}
 
-	Column(Modifier.padding(bottom = 24.dp))
+	Column(Modifier.padding(bottom = if(tv) 8.dp else 24.dp))
 	{
-		Text(stringResource(R.string.map_header), style = MaterialTheme.typography.bodyMedium,
-			color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+		if(!tv)
+			Text(stringResource(R.string.map_header), style = MaterialTheme.typography.bodyMedium,
+				color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
 
-		Card(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-			Column(Modifier.padding(16.dp)) {
+		Card(Modifier.padding(horizontal = 16.dp, vertical = if(tv) 4.dp else 6.dp)) {
+			Column(Modifier.padding(if(tv) 10.dp else 16.dp)) {
 				Text(stringResource(R.string.map_controller_label), style = MaterialTheme.typography.labelLarge, color = Accent)
 				Text(
 					if(connected != null && detected != null)
@@ -184,10 +187,13 @@ fun ControllerMappingContent(
 							modifier = Modifier.dpadTarget())
 					}
 				}
-				Text(stringResource(R.string.map_only_physical), style = MaterialTheme.typography.bodySmall,
-					color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-				Text(stringResource(R.string.map_live_hint), style = MaterialTheme.typography.bodySmall,
-					color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+				if(!tv)
+				{
+					Text(stringResource(R.string.map_only_physical), style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+					Text(stringResource(R.string.map_live_hint), style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+				}
 			}
 		}
 
@@ -198,14 +204,21 @@ fun ControllerMappingContent(
 			layout = layout,
 			profile = profile,
 			live = snapshot,
-			edge = connected?.name?.contains("Edge", ignoreCase = true) == true || layout == ControllerLayout.PLAYSTATION,
-			onChange = change)
-		Group(R.string.map_group_face, FACE, layout, profile, snapshot, change)
-		Group(R.string.map_group_shoulders, SHOULDERS, layout, profile, snapshot, change)
-		Group(R.string.map_group_sticks, STICKS, layout, profile, snapshot, change)
-		Group(R.string.map_group_system, SYSTEM, layout, profile, snapshot, change)
-		Group(R.string.map_group_edge, EDGE, layout, profile, snapshot, change, accent = true, note = R.string.map_edge_note)
+			edge = connected?.let { DualSenseEdge.isEdge(it.vendorId, it.productId, it.name) } == true,
+			onChange = change,
+			productId = connected?.productId ?: 0,
+			descriptor = connected?.descriptor,
+			controllerName = connected?.name)
+		if(!tv)
+		{
+			Group(R.string.map_group_face, FACE, layout, profile, snapshot, change)
+			Group(R.string.map_group_shoulders, SHOULDERS, layout, profile, snapshot, change)
+			Group(R.string.map_group_sticks, STICKS, layout, profile, snapshot, change)
+			Group(R.string.map_group_system, SYSTEM, layout, profile, snapshot, change)
+			Group(R.string.map_group_edge, EDGE, layout, profile, snapshot, change, accent = true, note = R.string.map_edge_note)
+		}
 
+		if(!tv) {
 		GroupTitle(R.string.map_group_options)
 		Card(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
 			Column {
@@ -243,6 +256,7 @@ fun ControllerMappingContent(
 				headlineContent = { Text(stringResource(R.string.map_advanced_keys_title)) },
 				supportingContent = { Text(stringResource(R.string.map_advanced_keys_summary)) },
 				modifier = Modifier.tvActivate(onClick = onOpenKeyLearning).dpadTarget())
+		}
 	}
 }
 

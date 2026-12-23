@@ -148,6 +148,15 @@ class Preferences(context: Context)
 	var statusOverlayCorner
 		get() = sharedPreferences.getInt("stream_status_corner", 0).coerceIn(0, 3)
 		set(value) { sharedPreferences.edit().putInt("stream_status_corner", value.coerceIn(0, 3)).apply() }
+	var gearButtonCorner
+		get() = sharedPreferences.getInt("gear_button_corner", 0).coerceIn(0, 3)
+		set(value) { sharedPreferences.edit().putInt("gear_button_corner", value.coerceIn(0, 3)).apply() }
+	var gearButtonX
+		get() = sharedPreferences.getFloat("gear_button_x", Float.NaN)
+		set(value) { sharedPreferences.edit().putFloat("gear_button_x", value).apply() }
+	var gearButtonY
+		get() = sharedPreferences.getFloat("gear_button_y", Float.NaN)
+		set(value) { sharedPreferences.edit().putFloat("gear_button_y", value).apply() }
 
 	val buttonHapticEnabledKey get() = resources.getString(R.string.preferences_button_haptic_enabled_key)
 	var buttonHapticEnabled

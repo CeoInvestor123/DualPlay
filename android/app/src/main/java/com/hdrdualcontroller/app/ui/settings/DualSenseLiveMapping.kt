@@ -3,19 +3,22 @@
 package com.hdrdualcontroller.app.ui.settings
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -26,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,26 +37,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.hdrdualcontroller.app.R
+import com.hdrdualcontroller.app.dualsense.DualSenseEdge
 import com.hdrdualcontroller.app.input.ControllerLayout
 import com.hdrdualcontroller.app.input.ControllerProfile
 import com.hdrdualcontroller.app.input.LiveSnapshot
 import com.hdrdualcontroller.app.input.MapSource
 import com.hdrdualcontroller.app.input.PsButton
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
-
-private val Gold = Color(0xFFFFC857)
-private val Body = Color(0xFFE8E6EA)
-private val BodyDark = Color(0xFF2A2C33)
-private val Glow = Color(0xFFFFC857)
 
 internal fun liveSourceLabel(source: MapSource): String = when(source)
 {
@@ -112,30 +115,78 @@ fun DualSenseLivePad(
 	profile: ControllerProfile,
 	live: State<LiveSnapshot>,
 	edge: Boolean,
-	onChange: (MapSource, PsButton?) -> Unit
+	onChange: (MapSource, PsButton?) -> Unit,
+	productId: Int = 0,
+	descriptor: String? = null,
+	controllerName: String? = null
 )
 {
+	val context = LocalContext.current
+	val tv = rememberTelevision()
+	val accent = MaterialTheme.colorScheme.primary
 	var rear by remember { mutableStateOf(false) }
-	var selected by remember { mutableStateOf(MapSource.EDGE_LEFT_BACK) }
+	var selected by remember { mutableStateOf(if(edge) MapSource.EDGE_LEFT_BACK else MapSource.CROSS) }
 	var pick by remember { mutableStateOf(false) }
 	val snap = live.value
 	val playstation = layout == ControllerLayout.PLAYSTATION
+	val shellKey = ControllerShellStore.key(descriptor, controllerName, productId)
+	var shell by remember(shellKey, productId, edge) {
+		mutableStateOf(ControllerShellStore.get(context, shellKey, productId, edge || productId == DualSenseEdge.PRODUCT_EDGE))
+	}
+	LaunchedEffect(snap.pressed) {
+		snap.pressed.firstOrNull()?.let { selected = it }
+	}
 
 	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 			Text("DualSense Live", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-			Text(if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name, color = Gold)
+			Text(if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name, color = accent)
 		}
-		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			FilterChip(selected = !rear, onClick = { rear = false }, label = { Text("Front") }, modifier = Modifier.dpadTarget())
-			FilterChip(selected = rear, onClick = { rear = true }, label = { Text("Rear") }, modifier = Modifier.dpadTarget())
-		}
-		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-			Box(Modifier.weight(1.2f).height(if(rear) 220.dp else 260.dp)
-				.background(Color(0xFF12141A), RoundedCornerShape(18.dp))
-				.border(1.dp, Color(0xFF2E3140), RoundedCornerShape(18.dp))) {
-				DualSenseCanvas(rear = rear, edge = edge || playstation, snap = snap, selected = selected) { selected = it }
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			if(!tv)
+			{
+				FilterChip(selected = !rear, onClick = { rear = false }, label = { Text("Front") }, modifier = Modifier.dpadTarget())
+				FilterChip(selected = rear, onClick = { rear = true }, label = { Text("Rear") }, modifier = Modifier.dpadTarget())
 			}
+			Text("Shell:", style = MaterialTheme.typography.labelLarge)
+			FilterChip(selected = shell == ControllerShellStore.WHITE, onClick = {
+				shell = ControllerShellStore.WHITE
+				ControllerShellStore.put(context, shellKey, shell)
+			}, label = { Text("White") }, modifier = Modifier.dpadTarget())
+			FilterChip(selected = shell == ControllerShellStore.BLACK, onClick = {
+				shell = ControllerShellStore.BLACK
+				ControllerShellStore.put(context, shellKey, shell)
+			}, label = { Text("Black") }, modifier = Modifier.dpadTarget())
+		}
+		if(tv)
+		{
+			Row(
+				Modifier.fillMaxWidth().heightIn(min = 280.dp),
+				horizontalArrangement = Arrangement.spacedBy(12.dp),
+				verticalAlignment = Alignment.CenterVertically
+			) {
+				ControllerArt(rear = false, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, accent = accent,
+					modifier = Modifier.weight(1.15f)) { selected = it }
+				ControllerArt(rear = true, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, accent = accent,
+					modifier = Modifier.weight(0.82f)) { selected = it }
+				MappingCallout(
+					source = selected,
+					target = profile.target(selected),
+					isDefault = profile.target(selected) == selected.defaultTarget,
+					pick = pick,
+					onPickOpen = { pick = true },
+					onPickClose = { pick = false },
+					onPick = { pick = false; onChange(selected, it) },
+					onReset = { onChange(selected, selected.defaultTarget) },
+					modifier = Modifier.weight(1.05f).widthIn(min = 220.dp)
+				)
+			}
+		}
+		else
+		{
+			ControllerArt(rear = rear, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, accent = accent,
+				modifier = Modifier.fillMaxWidth()) { selected = it }
+			LiveAnalogBars(snap, accent)
 			MappingCallout(
 				source = selected,
 				target = profile.target(selected),
@@ -145,11 +196,11 @@ fun DualSenseLivePad(
 				onPickClose = { pick = false },
 				onPick = { pick = false; onChange(selected, it) },
 				onReset = { onChange(selected, selected.defaultTarget) },
-				modifier = Modifier.weight(0.8f)
+				modifier = Modifier.fillMaxWidth()
 			)
 		}
-		LiveAnalogBars(snap)
-		Text("Highlights follow the physical controller. Mapping changes apply immediately, including during a stream.",
+		if(tv) LiveAnalogBars(snap, accent)
+		Text("Highlights follow the physical controller. Press a DualSense button or tap the artwork to remap.",
 			style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	}
 }
@@ -167,18 +218,23 @@ private fun MappingCallout(
 	modifier: Modifier = Modifier
 )
 {
+	val accent = MaterialTheme.colorScheme.primary
 	Column(
 		modifier
-			.background(Color(0xFF1A1C24), RoundedCornerShape(16.dp))
-			.border(2.dp, Gold, RoundedCornerShape(16.dp))
+			.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp))
+			.border(2.dp, accent, RoundedCornerShape(16.dp))
 			.padding(14.dp),
 		verticalArrangement = Arrangement.spacedBy(8.dp)
 	) {
-		Text(liveSourceLabel(source), style = MaterialTheme.typography.titleMedium, color = Gold)
+		Text(liveSourceLabel(source), style = MaterialTheme.typography.titleMedium, color = accent)
 		Text("Maps to: ${liveTargetLabel(target)}", style = MaterialTheme.typography.bodyLarge)
 		Box {
-			Button(onClick = onPickOpen, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
-				Text("Change mapping")
+			Button(
+				onClick = onPickOpen,
+				modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget(),
+				contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+			) {
+				Text("Change mapping", maxLines = 1, softWrap = false)
 			}
 			DropdownMenu(expanded = pick, onDismissRequest = onPickClose) {
 				DropdownMenuItem(text = { Text("Nothing") }, onClick = { onPick(null) }, modifier = Modifier.dpadTarget())
@@ -192,116 +248,185 @@ private fun MappingCallout(
 }
 
 @Composable
-private fun LiveAnalogBars(snap: LiveSnapshot)
+private fun LiveAnalogBars(snap: LiveSnapshot, accent: Color)
 {
 	Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 		Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-			AnalogBar("L2", snap.l2 * 100 / 255, Modifier.weight(1f))
-			AnalogBar("R2", snap.r2 * 100 / 255, Modifier.weight(1f))
+			AnalogBar("L2", snap.l2 * 100 / 255, accent, Modifier.weight(1f))
+			AnalogBar("R2", snap.r2 * 100 / 255, accent, Modifier.weight(1f))
 		}
 		Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-			AnalogBar("Left stick", (snap.left * 100).toInt(), Modifier.weight(1f))
-			AnalogBar("Right stick", (snap.right * 100).toInt(), Modifier.weight(1f))
+			AnalogBar("Left stick", (snap.left * 100).toInt(), accent, Modifier.weight(1f))
+			AnalogBar("Right stick", (snap.right * 100).toInt(), accent, Modifier.weight(1f))
 		}
 	}
 }
 
 @Composable
-private fun AnalogBar(label: String, percent: Int, modifier: Modifier = Modifier)
+private fun AnalogBar(label: String, percent: Int, accent: Color, modifier: Modifier = Modifier)
 {
 	Column(modifier) {
 		Row {
 			Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-			Text("$percent%", color = Gold, style = MaterialTheme.typography.labelLarge)
+			Text("$percent%", color = accent, style = MaterialTheme.typography.labelLarge)
 		}
-		Box(Modifier.fillMaxWidth().height(8.dp).background(Color(0xFF2A2C33), RoundedCornerShape(4.dp))) {
-			Box(Modifier.fillMaxWidth((percent / 100f).coerceIn(0f, 1f)).height(8.dp).background(Gold, RoundedCornerShape(4.dp)))
+		Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))) {
+			Box(Modifier.fillMaxWidth((percent / 100f).coerceIn(0f, 1f)).height(8.dp).background(accent, RoundedCornerShape(4.dp)))
 		}
 	}
 }
 
 @Composable
-private fun DualSenseCanvas(rear: Boolean, edge: Boolean, snap: LiveSnapshot, selected: MapSource, onSelect: (MapSource) -> Unit)
+private fun ControllerArt(
+	rear: Boolean,
+	black: Boolean,
+	snap: LiveSnapshot,
+	selected: MapSource,
+	accent: Color,
+	modifier: Modifier = Modifier,
+	onSelect: (MapSource) -> Unit
+)
 {
-	Canvas(Modifier.fillMaxWidth().height(if(rear) 220.dp else 260.dp).pointerInput(rear, edge) {
-		detectTapGestures { offset ->
-			val hits = hits(rear, edge, size.width.toFloat(), size.height.toFloat())
-			hits.minByOrNull { hit ->
-				val dx = offset.x - hit.x
-				val dy = offset.y - hit.y
-				dx * dx + dy * dy
-			}?.takeIf { hit ->
-				val dx = offset.x - hit.x
-				val dy = offset.y - hit.y
-				dx * dx + dy * dy <= hit.r * hit.r * 2.2f
-			}?.let { onSelect(it.source) }
-		}
-	}) {
-		val w = size.width
-		val h = size.height
-		if(!rear)
-		{
-			drawRoundRect(Body, Offset(w * 0.08f, h * 0.18f), Size(w * 0.84f, h * 0.68f), CornerRadius(w * 0.12f, h * 0.18f))
-			drawRoundRect(BodyDark, Offset(w * 0.34f, h * 0.28f), Size(w * 0.32f, h * 0.22f), CornerRadius(12f, 12f))
-			drawCircle(BodyDark, w * 0.07f, Offset(w * 0.30f, h * 0.62f))
-			drawCircle(BodyDark, w * 0.07f, Offset(w * 0.70f, h * 0.62f))
-			drawRoundRect(Color(0xFF3A3D48), Offset(w * 0.18f, h * 0.08f), Size(w * 0.16f, h * 0.10f), CornerRadius(8f, 8f))
-			drawRoundRect(Color(0xFF3A3D48), Offset(w * 0.66f, h * 0.08f), Size(w * 0.16f, h * 0.10f), CornerRadius(8f, 8f))
-		}
-		else
-		{
-			drawRoundRect(Body, Offset(w * 0.18f, h * 0.12f), Size(w * 0.64f, h * 0.76f), CornerRadius(28f, 28f))
-			drawRoundRect(Color(0xFF3A3D48), Offset(w * 0.22f, h * 0.18f), Size(w * 0.18f, h * 0.10f), CornerRadius(8f, 8f))
-			drawRoundRect(Color(0xFF3A3D48), Offset(w * 0.60f, h * 0.18f), Size(w * 0.18f, h * 0.10f), CornerRadius(8f, 8f))
-		}
-		hits(rear, edge, w, h).forEach { hit ->
-			val pressed = hit.source in snap.pressed
-			val chosen = hit.source == selected
-			if(pressed)
-				drawCircle(Glow.copy(alpha = 0.45f), hit.r * 1.55f, Offset(hit.x, hit.y))
-			drawCircle(if(pressed) Glow else Color(0xFF4B4F5C), hit.r, Offset(hit.x, hit.y))
-			if(chosen)
-				drawCircle(Gold, hit.r + 3f, Offset(hit.x, hit.y), style = Stroke(width = 3f))
+	val art = when
+	{
+		rear && black -> R.drawable.dualsense_edge_rear_black
+		rear -> R.drawable.dualsense_edge_rear_white
+		black -> R.drawable.dualsense_edge_front_black
+		else -> R.drawable.dualsense_edge_front_white
+	}
+	val aspect = if(rear) 279f / 216f else 539f / 363f
+	BoxWithConstraints(
+		modifier
+			.aspectRatio(aspect)
+			.background(Color(0xFF12141A), RoundedCornerShape(18.dp))
+			.border(1.dp, Color(0xFF2E3140), RoundedCornerShape(18.dp))
+	) {
+		Image(
+			painter = painterResource(art),
+			contentDescription = if(rear) "DualSense rear" else "DualSense front",
+			modifier = Modifier.fillMaxSize(),
+			contentScale = ContentScale.Fit
+		)
+		Canvas(Modifier.fillMaxSize().pointerInput(rear) {
+			detectTapGestures { offset ->
+				val fitted = fittedArt(rear, size.width.toFloat(), size.height.toFloat())
+				val hits = hits(rear, fitted)
+				hits.minByOrNull { hit ->
+					val dx = offset.x - hit.x
+					val dy = offset.y - hit.y
+					dx * dx + dy * dy
+				}?.takeIf { hit ->
+					val dx = offset.x - hit.x
+					val dy = offset.y - hit.y
+					dx * dx + dy * dy <= hit.r * hit.r * 2.4f
+				}?.let { onSelect(it.source) }
+			}
+		}) {
+			val fitted = fittedArt(rear, size.width, size.height)
+			if(!rear)
+			{
+				val light = accent.copy(alpha = 0.85f)
+				drawRoundRect(
+					light,
+					Offset(fitted.x + fitted.w * 0.314f, fitted.y + fitted.h * 0.145f),
+					Size(fitted.w * 0.022f, fitted.h * 0.175f),
+					androidx.compose.ui.geometry.CornerRadius(8f, 8f)
+				)
+				drawRoundRect(
+					light,
+					Offset(fitted.x + fitted.w * 0.670f, fitted.y + fitted.h * 0.145f),
+					Size(fitted.w * 0.022f, fitted.h * 0.175f),
+					androidx.compose.ui.geometry.CornerRadius(8f, 8f)
+				)
+			}
+			hits(rear, fitted).forEach { hit ->
+				val pressed = hit.source in snap.pressed
+				val chosen = hit.source == selected
+				val paddle = hit.source == MapSource.EDGE_LEFT_BACK || hit.source == MapSource.EDGE_RIGHT_BACK
+				if(paddle)
+				{
+					val rw = hit.r * 1.15f
+					val rh = hit.r * 2.15f
+					if(pressed)
+						drawRoundRect(accent.copy(alpha = 0.28f), Offset(hit.x - rw, hit.y - rh), Size(rw * 2f, rh * 2f), androidx.compose.ui.geometry.CornerRadius(18f, 18f))
+					if(pressed || chosen)
+						drawRoundRect(accent, Offset(hit.x - rw, hit.y - rh), Size(rw * 2f, rh * 2f), androidx.compose.ui.geometry.CornerRadius(18f, 18f), style = Stroke(width = if(chosen) 4.5f else 3f))
+				}
+				else
+				{
+					if(pressed)
+						drawCircle(accent.copy(alpha = 0.40f), hit.r * 1.7f, Offset(hit.x, hit.y))
+					if(pressed || chosen)
+						drawCircle(accent, hit.r, Offset(hit.x, hit.y), style = Stroke(width = if(chosen) 4.5f else 3f))
+				}
+				if(hit.source == MapSource.L3 || hit.source == MapSource.R3)
+				{
+					val ax = if(hit.source == MapSource.L3) snap.leftX else snap.rightX
+					val ay = if(hit.source == MapSource.L3) snap.leftY else snap.rightY
+					drawCircle(accent.copy(alpha = 0.9f), hit.r * 0.28f, Offset(hit.x + ax * hit.r * 0.7f, hit.y + ay * hit.r * 0.7f))
+					if(snap.left > 0.08f && hit.source == MapSource.L3 || snap.right > 0.08f && hit.source == MapSource.R3)
+						drawArc(accent, -40f, 80f + (if(hit.source == MapSource.L3) snap.left else snap.right) * 200f, false,
+							Offset(hit.x - hit.r, hit.y - hit.r), Size(hit.r * 2, hit.r * 2), style = Stroke(width = 4f))
+				}
+			}
 		}
 	}
 }
 
-private fun hits(rear: Boolean, edge: Boolean, w: Float, h: Float): List<Hit>
+private data class FittedArt(val x: Float, val y: Float, val w: Float, val h: Float)
+
+private fun fittedArt(rear: Boolean, boxW: Float, boxH: Float): FittedArt
 {
+	val aspect = if(rear) 279f / 216f else 539f / 363f
+	val boxAspect = if(boxH <= 0f) aspect else boxW / boxH
+	return if(boxAspect > aspect)
+	{
+		val h = boxH
+		val w = h * aspect
+		FittedArt((boxW - w) / 2f, 0f, w, h)
+	}
+	else
+	{
+		val w = boxW
+		val h = w / aspect
+		FittedArt(0f, (boxH - h) / 2f, w, h)
+	}
+}
+
+private fun hits(rear: Boolean, art: FittedArt): List<Hit>
+{
+	fun hit(source: MapSource, x: Float, y: Float, r: Float) =
+		Hit(source, art.x + art.w * x, art.y + art.h * y, art.w * r)
 	if(rear)
 	{
-		val list = mutableListOf(
-			Hit(MapSource.L2, w * 0.31f, h * 0.23f, w * 0.05f),
-			Hit(MapSource.R2, w * 0.69f, h * 0.23f, w * 0.05f)
+		return listOf(
+			hit(MapSource.L2, 0.258f, 0.139f, 0.075f),
+			hit(MapSource.R2, 0.749f, 0.139f, 0.075f),
+			hit(MapSource.EDGE_LEFT_BACK, 0.308f, 0.590f, 0.062f),
+			hit(MapSource.EDGE_RIGHT_BACK, 0.692f, 0.590f, 0.062f)
 		)
-		if(edge)
-		{
-			list += Hit(MapSource.EDGE_LEFT_BACK, w * 0.38f, h * 0.52f, w * 0.045f)
-			list += Hit(MapSource.EDGE_RIGHT_BACK, w * 0.62f, h * 0.52f, w * 0.045f)
-			list += Hit(MapSource.EDGE_LEFT_FN, w * 0.38f, h * 0.70f, w * 0.04f)
-			list += Hit(MapSource.EDGE_RIGHT_FN, w * 0.62f, h * 0.70f, w * 0.04f)
-		}
-		return list
 	}
 	return listOf(
-		Hit(MapSource.L1, w * 0.22f, h * 0.16f, w * 0.045f),
-		Hit(MapSource.R1, w * 0.78f, h * 0.16f, w * 0.045f),
-		Hit(MapSource.L2, w * 0.22f, h * 0.08f, w * 0.04f),
-		Hit(MapSource.R2, w * 0.78f, h * 0.08f, w * 0.04f),
-		Hit(MapSource.SHARE, w * 0.38f, h * 0.30f, w * 0.03f),
-		Hit(MapSource.OPTIONS, w * 0.62f, h * 0.30f, w * 0.03f),
-		Hit(MapSource.TOUCHPAD, w * 0.50f, h * 0.36f, w * 0.08f),
-		Hit(MapSource.DPAD_UP, w * 0.24f, h * 0.34f, w * 0.028f),
-		Hit(MapSource.DPAD_DOWN, w * 0.24f, h * 0.46f, w * 0.028f),
-		Hit(MapSource.DPAD_LEFT, w * 0.19f, h * 0.40f, w * 0.028f),
-		Hit(MapSource.DPAD_RIGHT, w * 0.29f, h * 0.40f, w * 0.028f),
-		Hit(MapSource.PYRAMID, w * 0.76f, h * 0.34f, w * 0.03f),
-		Hit(MapSource.CROSS, w * 0.76f, h * 0.46f, w * 0.03f),
-		Hit(MapSource.BOX, w * 0.71f, h * 0.40f, w * 0.03f),
-		Hit(MapSource.MOON, w * 0.81f, h * 0.40f, w * 0.03f),
-		Hit(MapSource.L3, w * 0.30f, h * 0.62f, w * 0.055f),
-		Hit(MapSource.R3, w * 0.70f, h * 0.62f, w * 0.055f),
-		Hit(MapSource.PS, w * 0.50f, h * 0.58f, w * 0.03f),
-		Hit(MapSource.MUTE, w * 0.50f, h * 0.70f, w * 0.025f)
+		hit(MapSource.L2, 0.217f, 0.050f, 0.048f),
+		hit(MapSource.R2, 0.807f, 0.050f, 0.048f),
+		hit(MapSource.L1, 0.219f, 0.105f, 0.040f),
+		hit(MapSource.R1, 0.805f, 0.105f, 0.040f),
+		hit(MapSource.SHARE, 0.356f, 0.193f, 0.026f),
+		hit(MapSource.OPTIONS, 0.644f, 0.193f, 0.026f),
+		hit(MapSource.TOUCHPAD, 0.507f, 0.295f, 0.095f),
+		hit(MapSource.DPAD_UP, 0.209f, 0.232f, 0.032f),
+		hit(MapSource.DPAD_DOWN, 0.207f, 0.390f, 0.032f),
+		hit(MapSource.DPAD_LEFT, 0.155f, 0.312f, 0.032f),
+		hit(MapSource.DPAD_RIGHT, 0.260f, 0.308f, 0.032f),
+		hit(MapSource.PYRAMID, 0.812f, 0.206f, 0.034f),
+		hit(MapSource.CROSS, 0.811f, 0.422f, 0.034f),
+		hit(MapSource.BOX, 0.743f, 0.313f, 0.034f),
+		hit(MapSource.MOON, 0.880f, 0.312f, 0.034f),
+		hit(MapSource.L3, 0.371f, 0.545f, 0.055f),
+		hit(MapSource.R3, 0.629f, 0.545f, 0.055f),
+		hit(MapSource.PS, 0.501f, 0.501f, 0.032f),
+		hit(MapSource.MUTE, 0.497f, 0.603f, 0.028f),
+		hit(MapSource.EDGE_LEFT_FN, 0.368f, 0.708f, 0.026f),
+		hit(MapSource.EDGE_RIGHT_FN, 0.628f, 0.708f, 0.026f)
 	)
 }

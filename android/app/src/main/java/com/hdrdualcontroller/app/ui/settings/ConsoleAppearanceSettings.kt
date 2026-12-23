@@ -142,10 +142,10 @@ fun ConsoleAppearanceSettingsPane()
 		}
 	}
 
-	if(tv)
+		if(tv)
 	{
-		Row(Modifier.fillMaxWidth().fillMaxHeight()) {
-			Column(Modifier.weight(0.42f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+		Row(Modifier.fillMaxWidth()) {
+			Column(Modifier.weight(0.42f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 				Text("Console appearance", style = MaterialTheme.typography.headlineSmall)
 				if(choices.isEmpty())
 					Text("Register a console or sign in to PSN to rename it here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -158,7 +158,7 @@ fun ConsoleAppearanceSettingsPane()
 					)
 				}
 			}
-			Column(Modifier.weight(0.58f).verticalScroll(rememberScrollState())) { editor() }
+			Column(Modifier.weight(0.58f)) { editor() }
 		}
 	}
 	else
@@ -192,10 +192,12 @@ fun UniversalSyncSettingsPane()
 	var manualHost by remember { mutableStateOf("") }
 	var pairCode by remember { mutableStateOf("") }
 	DisposableEffect(Unit) {
-		engine.start()
-		onDispose { engine.stop() }
+		runCatching { engine.start() }
+		onDispose { runCatching { engine.stop() } }
 	}
-	Column(Modifier.fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+	// Parent Settings already scrolls. A nested verticalScroll here crashed on open
+	// with "Vertically scrollable component was measured with an infinity maximum height".
+	Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 		Text("Universal Sync", style = MaterialTheme.typography.headlineSmall)
 		Text("Optional local Wi-Fi sync. Devices pair with a 6-digit code. PSN tokens, registration keys, and account credentials never leave this device.",
 			style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

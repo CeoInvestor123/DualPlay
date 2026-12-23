@@ -415,6 +415,15 @@ static bool session_check_state_pred_ctrl_start(void *user)
 		   || session->ctrl_login_pin_requested;
 }
 
+// DUALPLAY: after a login PIN is forwarded, continue as soon as login succeeds.
+// Waiting only for the session id held "Checking PIN…" for up to 10 s on PSN.
+static bool session_check_state_pred_ctrl_login_or_start(void *user)
+{
+	ChiakiSession *session = user;
+	return session_check_state_pred_ctrl_start(user)
+		   || session->ctrl_login_success;
+}
+
 // NIXANI: Fast connect on the PSN (rudp) path: only the login answer is needed before the data holepunch can start
 static bool session_check_state_pred_ctrl_login(void *user)
 {
@@ -426,7 +435,9 @@ static bool session_check_state_pred_ctrl_login(void *user)
 		   || session->ctrl_login_pin_requested;
 }
 
-#define SESSION_EXPECT_CTRL_LOGIN_MS 3000
+// DUALPLAY: Beta 44 waited only 3 s for the PSN ctrl login. A late PIN request then missed the PIN loop,
+// data holepunch waited ~30 s, and the session quit with Unknown Ctrl Error after ~45 s.
+#define SESSION_EXPECT_CTRL_LOGIN_MS 10000
 
 static bool session_check_state_pred_pin(void *user)
 {
@@ -566,6 +577,12 @@ static void *session_thread_func(void *arg)
 				session->ctrl_login_success ? "succeeded" : "not confirmed",
 				(unsigned long long)(chiaki_time_now_monotonic_ms() - connect_phase_ms),
 				session->ctrl_session_id_received ? "received" : "not received");
+		// DUALPLAY: if login/PIN did not arrive in the first window, wait once more before the data holepunch.
+		if(!session->ctrl_failed && !session->should_stop && !session->ctrl_login_success && !session->ctrl_login_pin_requested && !session->ctrl_session_id_received)
+		{
+			CHIAKI_LOGI(session->log, "Connect: ctrl login still pending, waiting again before data holepunch");
+			err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_LOGIN_MS, session_check_state_pred_ctrl_login, session);
+		}
 	}
 	else
 		err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_START_MS, session_check_state_pred_ctrl_start, session);
@@ -606,8 +623,8 @@ static void *session_thread_func(void *arg)
 		free(session->login_pin);
 		session->login_pin = NULL;
 		session->login_pin_size = 0;
-		// wait for session id or new login pin request
-		err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_START_MS, session_check_state_pred_ctrl_start, session);
+		// DUALPLAY: wait for login success, session id, or a new PIN request. Do not sit on Checking PIN for the session-id timeout.
+		err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_START_MS, session_check_state_pred_ctrl_login_or_start, session);
 		CHECK_STOP(quit_ctrl);
 	}
 
