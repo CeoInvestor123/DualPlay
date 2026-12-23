@@ -170,12 +170,12 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 				painter = painterResource(when {
                     liveArtwork && state.edge && liveShell == com.hdrdualcontroller.app.ui.settings.ControllerShellStore.BLACK -> R.drawable.dualsense_edge_front_black
                     liveArtwork && state.edge -> R.drawable.dualsense_edge_front_white
-                    liveArtwork && liveShell == com.hdrdualcontroller.app.ui.settings.ControllerShellStore.BLACK -> R.drawable.controller_status_standard_black
-                    liveArtwork -> R.drawable.controller_status_standard_white
-                    state.edge && colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK -> R.drawable.controller_status_edge_black
-                    state.edge -> R.drawable.controller_status_edge_white
-                    colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK -> R.drawable.controller_status_standard_black
-                    else -> R.drawable.controller_status_standard_white
+                    liveArtwork && liveShell == com.hdrdualcontroller.app.ui.settings.ControllerShellStore.BLACK -> R.drawable.dualsense_standard_front_black
+                    liveArtwork -> R.drawable.dualsense_standard_front_white
+                    state.edge && colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK -> R.drawable.dualsense_edge_front_black
+                    state.edge -> R.drawable.dualsense_edge_front_white
+                    colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK -> R.drawable.dualsense_standard_front_black
+                    else -> R.drawable.dualsense_standard_front_white
                 }),
 				contentDescription = stringResource(R.string.dualsense_card_icon_description),
 				contentScale = ContentScale.Fit,

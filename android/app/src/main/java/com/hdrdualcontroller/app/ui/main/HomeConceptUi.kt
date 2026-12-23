@@ -2,7 +2,19 @@
 
 package com.hdrdualcontroller.app.ui.main
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collect
+import com.hdrdualcontroller.app.R
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +61,8 @@ internal data class HomeCarouselItem(
 	val accent: Color,
 	val status: String,
 	val notRegistered: Boolean = false,
-	val localHint: String? = null
+	val localHint: String? = null,
+	val artworkPs5: Boolean = ps5
 )
 
 @Composable
@@ -90,6 +103,7 @@ private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit)
 	) { Text(label, color = if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ConsoleCarousel(
 	items: List<HomeCarouselItem>,
@@ -99,61 +113,69 @@ internal fun ConsoleCarousel(
 	television: Boolean
 )
 {
-	val listState = rememberLazyListState()
-	val selectedIndex = items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
-	LaunchedEffect(selectedIndex, items.size) {
-		if(items.isNotEmpty()) listState.animateScrollToItem(selectedIndex)
-	}
-	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-		Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-			Text("Your consoles", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-			OutlinedButton(onClick = onAdd, modifier = Modifier.dpadTarget()) { Text("+ Add console") }
-		}
-		if(!television && items.isNotEmpty())
-		{
-			LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-				itemsIndexed(items) { _, item ->
-					FilterChip(
-						selected = item.id == selectedId,
-						onClick = { onSelect(item) },
-						label = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-						modifier = Modifier.dpadTarget()
-					)
-				}
-			}
-		}
-		LazyRow(
-			state = listState,
-			contentPadding = PaddingValues(vertical = 4.dp),
-			horizontalArrangement = Arrangement.spacedBy(12.dp)
-		) {
-			itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-				val selected = item.id == selectedId
-				Column(
-					Modifier.width(if(television) 220.dp else 188.dp)
-						.height(if(television) 220.dp else 204.dp)
-						.clip(RoundedCornerShape(18.dp))
-						.background(MaterialTheme.colorScheme.surface)
-						.border(if(selected) 3.dp else 1.dp, if(selected) item.accent else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
-						.tvActivate { onSelect(item) }
-						.dpadTarget(RoundedCornerShape(18.dp))
-						.padding(12.dp),
-					verticalArrangement = Arrangement.SpaceBetween
-				) {
-					Box(Modifier.size(28.dp).background(item.accent, CircleShape), contentAlignment = Alignment.Center) {
-						Text("${index + 1}", color = Color.Black, fontWeight = FontWeight.Bold)
-					}
-					Column {
-						Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-						Text(if(item.ps5) "PS5" else "PS4", color = item.accent, style = MaterialTheme.typography.labelLarge)
-						Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-						if(item.notRegistered)
-							Text("Not registered", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-					}
-				}
-			}
-		}
-	}
+    val selectedIndex = items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Your consoles", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = onAdd, modifier = Modifier.dpadTarget()) { Text("+ Add console") }
+        }
+        if(items.isNotEmpty() && !television) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(items, key = { _, item -> item.id }) { _, item ->
+                    FilterChip(selected = item.id == selectedId, onClick = { onSelect(item) },
+                        label = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.dpadTarget())
+                }
+            }
+            // One full card per viewport: release a drag to snap and update the Local/Away target.
+            val pager = rememberPagerState(initialPage = selectedIndex, pageCount = { items.size })
+            val currentItems by rememberUpdatedState(items)
+            val currentSelect by rememberUpdatedState(onSelect)
+            LaunchedEffect(selectedIndex, items.map { it.id }) {
+                if(pager.currentPage != selectedIndex) pager.animateScrollToPage(selectedIndex)
+            }
+            LaunchedEffect(pager) {
+                snapshotFlow { pager.settledPage }.drop(1).collect { page ->
+                    currentItems.getOrNull(page)?.let(currentSelect)
+                }
+            }
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth(), pageSpacing = 12.dp,
+                key = { index -> items[index].id }) { page ->
+                val item = items[page]
+                ConsoleArtworkCard(item, page, item.id == selectedId, Modifier.fillMaxWidth().height(190.dp)) { onSelect(item) }
+            }
+        } else if(items.isNotEmpty()) {
+            val listState = rememberLazyListState()
+            LaunchedEffect(selectedIndex, items.size) { listState.animateScrollToItem(selectedIndex) }
+            LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(vertical = 4.dp)) {
+                itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                    ConsoleArtworkCard(item, index, item.id == selectedId, Modifier.width(220.dp).height(220.dp)) { onSelect(item) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConsoleArtworkCard(item: HomeCarouselItem, index: Int, selected: Boolean, modifier: Modifier, onSelect: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(modifier.clip(shape).background(MaterialTheme.colorScheme.surface)
+        .border(if(selected) 3.dp else 1.dp, if(selected) item.accent else MaterialTheme.colorScheme.outlineVariant, shape)
+        .tvActivate(onClick = onSelect).dpadTarget(shape).padding(12.dp)) {
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            Image(painterResource(if(item.artworkPs5) R.drawable.firstsin_ps5_art else R.drawable.firstsin_ps4_art),
+                contentDescription = null, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Fit)
+            Box(Modifier.align(Alignment.TopStart).size(28.dp).background(item.accent, CircleShape), contentAlignment = Alignment.Center) {
+                Text("${index + 1}", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        }
+        Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if(item.ps5) "PS5" else "PS4", color = item.accent, style = MaterialTheme.typography.labelLarge)
+        Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if(item.notRegistered) Text("Not registered", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+    }
 }
 
 @Composable

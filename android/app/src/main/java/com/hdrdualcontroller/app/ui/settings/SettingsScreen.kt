@@ -350,7 +350,7 @@ fun SettingsScreen(
                 TextButton(onClick = { showInputRate = true }, modifier = Modifier.padding(horizontal = 8.dp).dpadTarget()) {
                     Text(if(inputRate == 0) "Automatic" else "$inputRate Hz" + if(inputRate == 1000) " (experimental)" else "")
                 }
-                Text("Analog processing ceiling; 500/1000 Hz and Automatic request unbuffered joystick delivery when stable. Actual Android/HID rates vary. Thermal/load fallback applies. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
+                Text("Analog processing ceiling, not hardware polling. All modes request unbuffered joystick delivery when stable. Thermal and recovery safeguards apply. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
                 if(showInputRate) AlertDialog(onDismissRequest = { showInputRate = false }, title = { Text("Input processing rate") }, text = {
                     Column { listOf(0, 125, 250, 500, 1000).forEach { hz ->
                         Row(Modifier.fillMaxWidth().selectable(selected = inputRate == hz, onClick = { inputRate = hz; prefs.controllerProcessingHz = hz; showInputRate = false }).dpadTarget().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {

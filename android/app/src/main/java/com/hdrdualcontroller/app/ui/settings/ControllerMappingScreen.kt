@@ -24,6 +24,8 @@ import com.hdrdualcontroller.app.input.PhysicalInputState
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.tvActivate
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -138,6 +140,7 @@ fun HomeLiveMappingPanel() {
  * (layout, new profile, a log text). [live] is polled about 20 times a second to light up the rows being pressed and to draw the
  * stick and trigger values.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ControllerMappingContent(
 	prefs: Preferences,
@@ -210,12 +213,12 @@ fun ControllerMappingContent(
 						stringResource(R.string.map_controller_layout, connected?.name ?: "", stringResource(detected.titleRes()))
 					else stringResource(R.string.map_controller_none),
 					style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
 					ControllerLayout.entries.forEach { option ->
 						FilterChip(
 							selected = option == layout,
 							onClick = { chosen = option; prefs.controllerLayout = option.name },
-							label = { Text(stringResource(option.titleRes())) },
+							label = { Text(stringResource(option.titleRes()), maxLines = 1, softWrap = false) },
 							modifier = Modifier.dpadTarget())
 					}
 				}

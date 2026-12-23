@@ -627,7 +627,7 @@ fun MainScreen(
                     val selectedRoute = gameRoutes.find { it.id == (selectedConsoleId?.let { routeAliases[it] ?: it }) } ?: gameRoutes.first()
                     val carousel = gameRoutes.map { route ->
                         val card = mergedCards.find { it.id == route.id }
-                        val lookKey = if(route.id.startsWith("psn:")) route.id else route.id.replace("lan:", "local:")
+                        val lookKey = if(route.id.startsWith("psn:")) route.id else route.id.replace("lan:", "local:").replace("disc:", "local:")
                         val look = consoleLooks.get(lookKey)
                         HomeCarouselItem(
                             id = route.id,
@@ -638,7 +638,12 @@ fun MainScreen(
                             accent = (look.accentArgb ?: 0xFFFFC857.toInt()).toComposeColor(),
                             status = card?.localStatusLine() ?: if(route.local) "Local console" else "PSN · Away",
                             notRegistered = card?.notRegistered == true,
-                            localHint = card?.localDisabledReason()
+                            localHint = card?.localDisabledReason(),
+                            artworkPs5 = when(look.artwork) {
+                                com.hdrdualcontroller.app.common.ConsoleAppearance.ARTWORK_PS5 -> true
+                                com.hdrdualcontroller.app.common.ConsoleAppearance.ARTWORK_PS4 -> false
+                                else -> route.ps5
+                            }
                         )
                     }
                     ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv)
