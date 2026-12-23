@@ -364,7 +364,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	{
 		Surface(
 			modifier = Modifier
-				.widthIn(max = if(isTv) 960.dp else if(landscape) 880.dp else 640.dp)
+				.widthIn(max = if(isTv) { if(advanced) 960.dp else if(controllerDetails) 560.dp else 420.dp } else if(landscape) 880.dp else 640.dp)
 				.fillMaxWidth()
 				.padding(8.dp)
 				// El panel consume sus propios toques (no cierran).
