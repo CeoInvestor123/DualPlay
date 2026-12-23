@@ -153,7 +153,7 @@ fun ControllerMappingContent(
 			val s = live()
 			if(s != snapshot.value)
 				snapshot.value = s
-			delay(if(tv) 180 else 50)
+			delay(if(tv) 50 else 33)
 		}
 	}
 
