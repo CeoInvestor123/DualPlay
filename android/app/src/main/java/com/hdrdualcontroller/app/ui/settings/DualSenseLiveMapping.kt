@@ -142,15 +142,13 @@ fun DualSenseLivePad(
 	}
 	var padView by remember(edge, productId) { mutableStateOf(PadView.FRONT) }
 	var lastTurnAt by remember { mutableStateOf(0L) }
-	var viewPrimed by remember(edge, productId) { mutableStateOf(false) }
-	LaunchedEffect(snap.pressed, selected) {
-		snap.pressed.firstOrNull { edge || !it.name.startsWith("EDGE_") }?.let { selected = it }
-		if(!viewPrimed) {
-			viewPrimed = true
-			return@LaunchedEffect
-		}
-		val next = if(snap.pressed.isNotEmpty()) PadViewPolicy.viewForPressed(snap.pressed) else PadViewPolicy.viewFor(selected)
-		if(next != PadView.FRONT || snap.pressed.isNotEmpty()) {
+	var previousPressed by remember(edge, productId) { mutableStateOf(emptySet<MapSource>()) }
+	LaunchedEffect(snap.pressed, edge, productId) {
+		val source = PadViewPolicy.newPress(previousPressed, snap.pressed, edge)
+		previousPressed = snap.pressed
+		if(source != null && !pick) {
+			selected = source
+			val next = PadViewPolicy.viewFor(source)
 			padView = next
 			rear = next == PadView.REAR
 			lastTurnAt = android.os.SystemClock.uptimeMillis()
@@ -280,8 +278,9 @@ fun DualSenseLivePad(
 				modifier = Modifier.fillMaxWidth()
 			)
 		}
-		if(tv && edge) LiveAnalogBars(snap, accent)
-		Text("Press a physical button or tap the artwork to remap.",
+		if(snap.touchPoints.isNotEmpty())
+            Text("Touchpad: " + snap.touchPoints.joinToString(" · ") { (x, y) -> "$x, $y" }, style = MaterialTheme.typography.bodySmall)
+        Text("Press a physical button or tap the artwork to remap.",
 			style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	}
 }
@@ -470,6 +469,13 @@ private fun ControllerArt(
 			hits(rear, fitted).forEach { hit ->
 				val pressed = hit.source in snap.pressed
 				val chosen = hit.source == selected
+                if(hit.source == MapSource.TOUCHPAD) {
+                    snap.touchPoints.forEach { (x, y) ->
+                        val px = (x / 1920f).coerceIn(0f, 1f)
+                        val py = (y / 942f).coerceIn(0f, 1f)
+                        drawCircle(accent, hit.r * 0.14f, Offset(hit.x + (px - .5f) * hit.r * 1.8f, hit.y + (py - .5f) * hit.r * .9f))
+                    }
+                }
 				val paddle = hit.source == MapSource.EDGE_LEFT_BACK || hit.source == MapSource.EDGE_RIGHT_BACK
 				val fn = hit.source == MapSource.EDGE_LEFT_FN || hit.source == MapSource.EDGE_RIGHT_FN
 				if(paddle)
@@ -637,6 +643,13 @@ private fun StandardControllerArt(rear: Boolean, black: Boolean, snap: LiveSnaps
                 val center = origin + Offset(hit.x * scale, hit.y * scale)
                 val radius = hit.radius * scale
                 val down = hit.source in snap.pressed
+                if(hit.source == MapSource.TOUCHPAD) {
+                    snap.touchPoints.forEach { (x, y) ->
+                        val px = (x / 1920f).coerceIn(0f, 1f)
+                        val py = (y / 942f).coerceIn(0f, 1f)
+                        drawCircle(accent, radius * .14f, center + Offset((px - .5f) * radius * 1.8f, (py - .5f) * radius * .9f))
+                    }
+                }
                 if(down) drawCircle(accent.copy(alpha = 0.32f), radius * 1.35f, center)
                 if(down || hit.source == selected) drawCircle(accent.copy(alpha = if(down) 1f else .55f), radius, center,
                     style = Stroke(width = (if(down) 7f else 4f) * scale))

@@ -408,11 +408,33 @@ class BetaPreviewScreenshotPhoneTest
 		}
 		compose.waitForIdle()
 		compose.saveShot("phone-connection-settings")
-		compose.onNodeWithText("Hold bitrate").performScrollTo()
+		compose.onNodeWithText("Local Auto ceiling").performScrollTo()
 		compose.waitForIdle()
 		compose.onNodeWithText("Try home first").performScrollTo()
 		compose.waitForIdle()
 		compose.saveShot("phone-connection-settings-advanced")
+	}
+
+	@Test fun expertBitrateSettingsPortrait()
+	{
+		val prefs = com.hdrdualcontroller.app.common.Preferences(RuntimeEnvironment.getApplication())
+		val previous = prefs.expertBitrateControls
+		prefs.expertBitrateControls = true
+		try {
+			compose.setContent {
+				DualPlayTheme {
+					Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+						com.hdrdualcontroller.app.ui.settings.ExpertBitrateSettings()
+					}
+				}
+			}
+			compose.onNodeWithText("Expert Auto bitrate overrides").performScrollTo()
+			compose.onNodeWithText("Hold bitrate").performScrollTo()
+			compose.waitForIdle()
+			compose.saveShot("phone-expert-bitrate-settings")
+		} finally {
+			prefs.expertBitrateControls = previous
+		}
 	}
 }
 
