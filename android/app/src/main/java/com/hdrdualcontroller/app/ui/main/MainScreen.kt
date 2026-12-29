@@ -107,6 +107,7 @@ import com.hdrdualcontroller.app.ui.TvFocusRestore
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
+import com.hdrdualcontroller.app.ui.tvConfirm
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -715,7 +716,8 @@ fun MainScreen(
 							}
 						},
 						onDiscover = { viewModel.discoveryManager.active = !discoveryActive },
-						discoveryActive = discoveryActive)
+						discoveryActive = discoveryActive,
+						onOpenLogs = onOpenLogs)
 				}
 				item {
 					HomeNetworkSortBar(
@@ -1029,7 +1031,8 @@ private fun HomeHeaderBar(
 	musicEnabled: Boolean,
 	onToggleMusic: () -> Unit,
 	onDiscover: () -> Unit,
-	discoveryActive: Boolean
+	discoveryActive: Boolean,
+	onOpenLogs: () -> Unit
 )
 {
 	Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1052,6 +1055,9 @@ private fun HomeHeaderBar(
 				contentDescription = stringResource(
 					if(musicEnabled) R.string.first_sin_music_turn_off else R.string.first_sin_music_turn_on),
 				tint = if(musicEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+		}
+		IconButton(onClick = onOpenLogs, modifier = Modifier.dpadTarget(CircleShape).tvConfirm(onClick = onOpenLogs)) {
+			DrawableIcon(R.drawable.ic_log, "Session logs")
 		}
 		Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 18.dp).background(MaterialTheme.colorScheme.outlineVariant))
 		Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, end = 4.dp)) {

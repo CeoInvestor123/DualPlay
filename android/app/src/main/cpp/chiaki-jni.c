@@ -733,10 +733,13 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetSurface)(JNIEnv *env, jobject obj, jlon
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	if(!session)
 		return;
-	android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
 	ChiakiVideoReceiver *vr = session->session.stream_connection.video_receiver;
-	if(vr)
-		chiaki_video_receiver_set_decode_paused(vr, surface == NULL);
+	if(vr && !surface)
+		chiaki_video_receiver_set_decode_paused(vr, true);
+	android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
+	vr = session->session.stream_connection.video_receiver;
+	if(vr && surface)
+		chiaki_video_receiver_set_decode_paused(vr, false);
 }
 
 JNIEXPORT jboolean JNICALL JNI_FCN(sessionHasVideoDecoder)(JNIEnv *env, jobject obj, jlong ptr)

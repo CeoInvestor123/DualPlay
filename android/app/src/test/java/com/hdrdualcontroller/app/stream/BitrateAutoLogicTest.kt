@@ -20,6 +20,13 @@ class BitrateAutoLogicTest
 		assertEquals(20000, BitrateAutoLogic.decide(inputs(history = h).copy(qualityPriority = true)).kbps)
 		assertTrue(BitrateAutoLogic.decide(inputs(history = h.copy(rttMs = 0))).kbps >= 20000)
 	}
+	@Test fun latencyFirstLanUsesFreshSessionEvidenceWithoutEightMegabitTrap() {
+		val h = hist(30000, dur = 121, loss = 0.19, lost = 4.0, peak = 24263, rtt = 6)
+		val i = inputs(history = h).copy(lanRttTargetMs = 2)
+		assertEquals(25500, BitrateAutoLogic.decide(i).kbps)
+		assertTrue(BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 2))).kbps > 30000)
+		assertTrue(BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 0))).kbps >= 30000)
+	}
 	@Test fun ceilings()
 	{
 		assertEquals(30000, BitrateAutoLogic.ceilingKbps(1920, 1080, 60))
