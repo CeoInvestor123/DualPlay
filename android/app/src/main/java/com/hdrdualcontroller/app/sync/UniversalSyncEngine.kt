@@ -187,9 +187,15 @@ internal class UniversalSyncEngine(private val context: Context)
 		val consolePrefs = context.getSharedPreferences(ConsoleAppearanceStore.PREFS, Context.MODE_PRIVATE)
 		val consoles = consolePrefs.all.mapNotNull { (k, v) -> v?.toString()?.let { k to it } }.toMap()
 		val preferences = Preferences(context)
+		val profiles = com.hdrdualcontroller.app.common.ProfileStore(context)
 		val controller = ControllerLayout.entries.associate { layout ->
 			"profile_${layout.name.lowercase()}" to preferences.controllerProfile(layout)
-		} + mapOf("layout" to preferences.controllerLayout, "processing_hz" to preferences.controllerProcessingHz.toString())
+		} + mapOf(
+			"layout" to preferences.controllerLayout,
+			"processing_hz" to preferences.controllerProcessingHz.toString(),
+			"named_profiles" to profiles.names().joinToString("|"),
+			"active_profile" to profiles.active()
+		)
 		val streaming = mapOf(
 			"resolution" to preferences.resolution.value,
 			"fps" to preferences.fps.value,
@@ -217,6 +223,9 @@ internal class UniversalSyncEngine(private val context: Context)
 			val preferences = Preferences(context)
 			payload.controller["layout"]?.let { preferences.controllerLayout = it }
 			payload.controller["processing_hz"]?.toIntOrNull()?.let { preferences.controllerProcessingHz = it }
+			val store = com.hdrdualcontroller.app.common.ProfileStore(context)
+			payload.controller["named_profiles"]?.split('|')?.filter { it.isNotBlank() }?.forEach { store.create(it) }
+			payload.controller["active_profile"]?.let { store.switchTo(it) }
 			ControllerLayout.entries.forEach { layout ->
 				payload.controller["profile_${layout.name.lowercase()}"]?.let { preferences.setControllerProfile(layout, it) }
 			}

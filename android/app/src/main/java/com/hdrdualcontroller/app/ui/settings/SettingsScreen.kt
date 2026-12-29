@@ -606,6 +606,17 @@ fun SettingsScreen(
 				SwitchItem(R.drawable.ic_log, R.string.preferences_log_verbose_title, R.string.preferences_log_verbose_summary, logVerbose) {
 					logVerbose = it; prefs.logVerbose = it
 				}
+			var showStickTest by remember { mutableStateOf(false) }
+			var networkTest by remember { mutableStateOf("Reads the latest session log for Senkusha ping and MTU.") }
+			if(showStickTest) ControllerCircleTestDialog { showStickTest = false }
+			ClickItem(R.drawable.ic_gamepad, R.string.developer_dualsense_spike_title, "30-second stick circle test") {
+				showStickTest = true
+			}
+			ClickItem(R.drawable.ic_discover_on, R.string.preferences_export_settings_title, networkTest) {
+				val log = com.hdrdualcontroller.app.common.LogManager(context).files.firstOrNull()?.file
+				val line = log?.takeIf { it.isFile }?.readLines()?.lastOrNull { it.contains("measured MTU") || it.contains("Senkusha determined") }
+				networkTest = line ?: "Network test: no Senkusha measurement in the latest session log yet."
+			}
 			ClickItem(R.drawable.ic_export, R.string.preferences_export_settings_title, stringResource(R.string.preferences_export_settings_summary)) {
 				context.findActivity()?.let { exportAndShareAllSettings(it, scope) }
 			}

@@ -484,6 +484,9 @@ fun MainScreen(
             false, true, false, null, false, false)
     }
     val mergedCards = HomeConsoleMerge.merge(mergeLocals + listOfNotNull(linkedOffline), mergeRemotes, linkedPrimary)
+    LaunchedEffect(mergedCards.map { it.id to it.name }) {
+        ConsoleShortcuts.publish(context, mergedCards.map { it.id to it.name })
+    }
     val routeAliases = mergedCards.mapNotNull { card ->
         card.remoteDuid?.let { "psn:$it" }?.takeIf { it != card.id }?.let { it to card.id }
     }.toMap()

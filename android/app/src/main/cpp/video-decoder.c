@@ -501,6 +501,7 @@ create_codec:
 	{
 		AMediaFormat_setInt32(format, "low-latency", 1);
 		AMediaFormat_setInt32(format, "priority", 0);
+		AMediaFormat_setInt32(format, "max-output-buffers", 2);
 	}
 	if(vendor_extras)
 	{
