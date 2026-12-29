@@ -538,6 +538,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 		clean = 0
 		quietClean = 0
 		lossyStreak = 0
+		lastCutAtMs = Long.MIN_VALUE / 4
 		baselineRttMs = null
 		inflatedRttSamples = 0
 		rttHoldIntervals = 0
@@ -548,7 +549,8 @@ class LivePathEstimate(private val launchKbps: Int) {
 		pathLimit = min(launchKbps.coerceAtLeast(BitrateAutoLogic.MIN_KBPS), (pathCap ?: launchKbps).coerceAtLeast(BitrateAutoLogic.MIN_KBPS))
 		reset(learnedKbps ?: if(identifiedPath) launchKbps else estimateKbps)
 	}
-	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, liveRttMs: Double? = null, consoleTargetKbps: Long? = null): Int {
+	private var lastCutAtMs = Long.MIN_VALUE / 4
+	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, liveRttMs: Double? = null, consoleTargetKbps: Long? = null, nowMs: Long? = null): Int {
 		// Compare fresh ACK samples with the path's observed minimum. RTT alone
 		// can reflect console scheduling, so it only gates upward probing.
 		if(liveRttMs != null && liveRttMs.isFinite() && liveRttMs > 0) {
@@ -573,17 +575,22 @@ class LivePathEstimate(private val launchKbps: Int) {
 			clean = 0
 			quietClean = 0
 			lossyStreak++
-			// A single brief burst must not slash 35% and trap the session at 1 Mbps.
-			// Isolated FEC-only noise stays a 5% nudge. Sustained loss can step down faster.
-			val severe = loss >= 15.0 || lostFps >= 8.0
-			val factor = when {
-				fecFailed && loss < 1.0 && lostFps < 1.0 -> 0.95
-				lossyStreak == 1 && !severe -> 0.90
-				severe || lossyStreak >= 3 -> 0.80
-				else -> 0.85
+			// Bursts inside one 10 s window are one advisory cut. A later window may cut again.
+			val grouped = nowMs != null && lastCutAtMs != Long.MIN_VALUE / 4 && nowMs - lastCutAtMs < 10_000L
+			if(!grouped) {
+				// A single brief burst must not slash 35% and trap the session at 1 Mbps.
+				// Isolated FEC-only noise stays a 5% nudge. Sustained loss can step down faster.
+				val severe = loss >= 15.0 || lostFps >= 8.0
+				val factor = when {
+					fecFailed && loss < 1.0 && lostFps < 1.0 -> 0.95
+					lossyStreak == 1 && !severe -> 0.90
+					severe || lossyStreak >= 3 -> 0.80
+					else -> 0.85
+				}
+				val floor = if(launchKbps >= 5000) max(floorKbps, 5000) else floorKbps
+				estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(floor)
+				if(nowMs != null) lastCutAtMs = nowMs
 			}
-			val floor = if(launchKbps >= 5000) max(floorKbps, 5000) else floorKbps
-			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(floor)
 		} else if(rttHoldIntervals > 0 && inflatedRttSamples > 0) {
 			// Fresh inflated RTT still gates fast recovery. Missing ACK is not loss.
 			if(liveRttMs == null && loss < 0.5 && lostFps < 0.5)
@@ -607,7 +614,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 				missingAckIntervals >= 3 -> 6
 				else -> 5
 			}
-			if(clean >= 4 || quietClean >= quietThreshold) {
+			if(clean >= 2 || quietClean >= quietThreshold) {
 				val step = if(clean >= 4) max(500, estimateKbps / 8) else max(500, estimateKbps / 10)
 				estimateKbps = (estimateKbps + step).coerceAtMost(pathLimit)
 				clean = 0

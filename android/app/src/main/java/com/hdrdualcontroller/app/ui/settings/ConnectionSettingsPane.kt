@@ -43,6 +43,7 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 	var result by remember { mutableStateOf(if(demo) "DEMO · not checked. A real check sends discovery probes and waits for the console reply." else "Not checked yet.") }
 	var details by remember { mutableStateOf(emptyList<String>()) }
 	var homeCap by remember { mutableStateOf(prefs.bitrateHomeCapKbps) }
+	var localAutoCeiling by remember { mutableStateOf(prefs.localAutoCeilingKbps) }
 	var awayCap by remember { mutableStateOf(prefs.bitrateAwayCapKbps) }
 	var minimumOn by remember { mutableStateOf(prefs.minimumBitrateEnabled) }
 	var minimum by remember { mutableStateOf(prefs.minimumBitrateKbps) }
@@ -91,6 +92,18 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 			Text("Auto bitrate")
 		}
 		Button(onClick = { showResetBandwidth = true }, modifier = Modifier.dpadTarget()) { Text("Reset learned bandwidth") }
+		Text("Local Auto ceiling", style = MaterialTheme.typography.titleSmall, color = ink)
+		Text("Default 20 Mbps on local Wi-Fi. 30 or 40 Mbps is optional when the link stays stable.", style = MaterialTheme.typography.bodySmall)
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			listOf(20000, 30000, 40000).forEach { kbps ->
+				Button(onClick = {
+					localAutoCeiling = kbps
+					prefs.localAutoCeilingKbps = kbps
+				}, modifier = Modifier.dpadTarget()) {
+					Text(if(localAutoCeiling == kbps) "${kbps / 1000} Mbps selected" else "${kbps / 1000} Mbps")
+				}
+			}
+		}
 		SettingSlider("Bitrate at home", "Ceiling for local Auto. Above 50 Mbps, prefer Ethernet. The console may not send more than it can encode.", homeCap, 2000f..100000f) {
 			homeCap = it
 			prefs.bitrateHomeCapKbps = it
