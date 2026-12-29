@@ -310,6 +310,17 @@ fun SettingsScreen(
 			SwitchItem(R.drawable.ic_bitrate, R.string.preferences_bitrate_quality_title, R.string.preferences_bitrate_quality_summary, qualityPriority) {
 				qualityPriority = it; prefs.bitrateQualityPriority = it
 			}
+			var minimumBitrate by remember { mutableStateOf(prefs.minimumBitrateKbps) }
+			var holdBitrate by remember { mutableStateOf(prefs.holdBitrate) }
+			Text("Minimum bitrate $minimumBitrate kbps", Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+			androidx.compose.material3.Slider(value = minimumBitrate.toFloat(), onValueChange = {
+				minimumBitrate = it.toInt().coerceIn(2000, 50000)
+				prefs.minimumBitrateKbps = minimumBitrate
+			}, valueRange = 2000f..20000f, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
+			Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+				Text("Hold bitrate", Modifier.weight(1f))
+				androidx.compose.material3.Switch(checked = holdBitrate, onCheckedChange = { holdBitrate = it; prefs.holdBitrate = it }, modifier = Modifier.dpadTarget())
+			}
 			ClickItem(R.drawable.ic_bitrate, R.string.first_sin_reset_bandwidth, stringResource(R.string.first_sin_reset_bandwidth_summary)) { showResetBandwidth = true }
 			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title)) { showCodec = true }
 			ClickItem(
@@ -401,6 +412,11 @@ fun SettingsScreen(
                     Text(if(inputRate == 0) "Automatic" else "$inputRate Hz" + if(inputRate == 1000) " (experimental)" else "")
                 }
                 Text("Analog processing ceiling, not hardware polling. All modes request unbuffered joystick delivery when stable. Thermal and recovery safeguards apply. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
+                var inputFirst by remember { mutableStateOf(prefs.controllerInputFirst) }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Controller input first", Modifier.weight(1f))
+                    androidx.compose.material3.Switch(checked = inputFirst, onCheckedChange = { inputFirst = it; prefs.controllerInputFirst = it }, modifier = Modifier.dpadTarget())
+                }
                 if(showInputRate) AlertDialog(onDismissRequest = { showInputRate = false }, title = { Text("Input processing rate") }, text = {
                     Column { listOf(0, 125, 250, 500, 1000).forEach { hz ->
                         Row(Modifier.fillMaxWidth().selectable(selected = inputRate == hz, onClick = { inputRate = hz; prefs.controllerProcessingHz = hz; showInputRate = false }).dpadTarget().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {

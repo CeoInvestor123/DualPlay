@@ -33,6 +33,9 @@ gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \
 gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/control_rtt_test.c" -o "$OUT/control_rtt_test"
 "$OUT/control_rtt_test"
 
+gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/gkcrypt_window_test.c" -o "$OUT/gkcrypt_window_test"
+"$OUT/gkcrypt_window_test"
+
 g++ -std=c++11 -Wall -Wextra -Werror -I"$SRC" "$HERE/audio_latency_test.cpp" -o "$OUT/audio_latency_test"
 "$OUT/audio_latency_test"
 

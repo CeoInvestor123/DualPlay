@@ -27,6 +27,8 @@ data class SessionReportStats(
 	val mtuOut: Int?,
 	val bluetoothReadAvgMs: Double? = null,
 	val bluetoothReadMaxMs: Double? = null,
+	val lateKeyDecrypted: Int? = null,
+	val lateKeyDropped: Int? = null,
 	val stutterTimesMs: List<Long> = emptyList()
 )
 {
@@ -77,6 +79,7 @@ data class SessionReportStats(
 				val elapsed = fields.getOrNull(0)?.toLongOrNull()
 				if(gap != null && gap > 50.0 && elapsed != null) elapsed else null
 			}
+			val keyWindow = Regex("late packets decrypted / dropped by key window: (\\d+) / (\\d+)").findAll(logText).lastOrNull()
 			return SessionReportStats(
 				consoleName = consoleName,
 				startedAtMs = startedAtMs,
@@ -101,6 +104,8 @@ data class SessionReportStats(
 				mtuOut = mtuOut,
 				bluetoothReadAvgMs = bluetoothLatency(logText).first,
 				bluetoothReadMaxMs = bluetoothLatency(logText).second,
+				lateKeyDecrypted = keyWindow?.groupValues?.get(1)?.toIntOrNull(),
+				lateKeyDropped = keyWindow?.groupValues?.get(2)?.toIntOrNull(),
 				stutterTimesMs = stutterGaps
 			)
 		}

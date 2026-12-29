@@ -17,6 +17,7 @@ static void *congestion_control_thread_func(void *user)
 	uint64_t report_received = 0, report_lost = 0;
 	unsigned successful = 0, failed = 0, intervals = 0, stale_intervals = 0;
 	uint64_t wire_received = 0, wire_lost = 0;
+	uint64_t last_client_skips = 0;
 	unsigned expired = 0;
 	bool severe_loss = false;
 	unsigned clean_intervals = 0;
@@ -29,6 +30,14 @@ static void *congestion_control_thread_func(void *user)
 		uint64_t received;
 		uint64_t lost;
 		chiaki_packet_stats_get(control->stats, true, &received, &lost);
+		// DUALPLAY: reorder timeouts are client-side drops. Do not report them to the console as network loss.
+		uint64_t skips = control->takion->av_reorder_skips;
+		uint64_t client_skips = skips >= last_client_skips ? skips - last_client_skips : 0;
+		last_client_skips = skips;
+		if(lost > client_skips)
+			lost -= client_skips;
+		else
+			lost = 0;
 		// Preserve real counts across failed sends; leave local interval loss unchanged.
 		report_received += received;
 		report_lost += lost;

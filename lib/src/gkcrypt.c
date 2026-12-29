@@ -18,6 +18,8 @@
 #endif
 
 #include "utils.h"
+#include <chiaki/gkcryptwindow.h>
+#include <chiaki/time.h>
 
 #define KEY_BUF_CHUNK_SIZE 0x1000
 
@@ -35,6 +37,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_gkcrypt_init(ChiakiGKCrypt *gkcrypt, Chiaki
 	gkcrypt->key_buf_key_pos_min = 0;
 	gkcrypt->key_buf_start_offset = 0;
 	gkcrypt->last_key_pos = 0;
+	gkcrypt->late_key_decrypted = 0;
+	gkcrypt->late_key_dropped = 0;
+	gkcrypt->late_key_summary_at_us = 0;
 	gkcrypt->key_buf_thread_stop = false;
 
 	ChiakiErrorCode err;
@@ -298,17 +303,29 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_gkcrypt_get_key_stream(ChiakiGKCrypt *gkcry
 	if(key_pos < gkcrypt->key_buf_key_pos_min
 		|| key_pos + buf_size >= gkcrypt->key_buf_key_pos_min + gkcrypt->key_buf_populated)
 	{
-		CHIAKI_LOGW(gkcrypt->log, "Requested key stream for key pos %#llx on GKCrypt %d, but it's not in the buffer:"
-				" key buf size %#llx, start offset: %#llx, populated: %#llx, min key pos: %#llx, last key pos: %#llx",
-				(unsigned long long)key_pos,
-				gkcrypt->index,
-				(unsigned long long)gkcrypt->key_buf_size,
-				(unsigned long long)gkcrypt->key_buf_start_offset,
-				(unsigned long long)gkcrypt->key_buf_populated,
-				(unsigned long long)gkcrypt->key_buf_key_pos_min,
-				(unsigned long long)gkcrypt->last_key_pos);
+		bool late = key_pos < gkcrypt->key_buf_key_pos_min;
 		chiaki_mutex_unlock(&gkcrypt->key_buf_mutex);
+		// DUALPLAY: late packets behind the window are still decryptable. Generate that
+		// key stream on demand and count the result. Do not log key positions.
 		err = chiaki_gkcrypt_gen_key_stream(gkcrypt, key_pos, buf, buf_size);
+		chiaki_mutex_lock(&gkcrypt->key_buf_mutex);
+		if(late)
+		{
+			if(err == CHIAKI_ERR_SUCCESS)
+				gkcrypt->late_key_decrypted++;
+			else
+				gkcrypt->late_key_dropped++;
+			uint64_t now = chiaki_time_now_monotonic_us();
+			if(gkcrypt->late_key_summary_at_us == 0 || now - gkcrypt->late_key_summary_at_us >= 5000000)
+			{
+				CHIAKI_LOGI(gkcrypt->log, "GKCrypt %d late packets decrypted / dropped by key window: %llu / %llu",
+					gkcrypt->index,
+					(unsigned long long)gkcrypt->late_key_decrypted,
+					(unsigned long long)gkcrypt->late_key_dropped);
+				gkcrypt->late_key_summary_at_us = now;
+			}
+		}
+		chiaki_mutex_unlock(&gkcrypt->key_buf_mutex);
 	}
 	else
 	{
@@ -525,20 +542,25 @@ static void *gkcrypt_thread_func(void *user)
 
 		if(gkcrypt->last_key_pos > gkcrypt->key_buf_key_pos_min + gkcrypt->key_buf_populated)
 		{
-			// skip ahead if the last key pos is already beyond our buffer
-			uint64_t key_pos = (gkcrypt->last_key_pos / KEY_BUF_CHUNK_SIZE) * KEY_BUF_CHUNK_SIZE;
-			CHIAKI_LOGW(gkcrypt->log, "Already requested a higher key pos than in the buffer, skipping ahead from min %#llx to %#llx",
-						(unsigned long long)gkcrypt->key_buf_key_pos_min,
-						(unsigned long long)key_pos);
+			// DUALPLAY: skip ahead only past the retained trailing window, so late packets
+			// behind the newest position can still be decrypted from the buffer.
+			uint64_t key_pos = chiaki_gkcrypt_skip_min(gkcrypt->last_key_pos, CHIAKI_GKCRYPT_KEY_RETAIN_BYTES, KEY_BUF_CHUNK_SIZE);
+			if(key_pos < gkcrypt->key_buf_key_pos_min)
+				key_pos = gkcrypt->key_buf_key_pos_min;
 			gkcrypt->key_buf_key_pos_min = key_pos;
 			gkcrypt->key_buf_start_offset = 0;
 			gkcrypt->key_buf_populated = 0;
 		}
 		else if(gkcrypt->key_buf_populated == gkcrypt->key_buf_size)
 		{
-			gkcrypt->key_buf_start_offset = (gkcrypt->key_buf_start_offset + KEY_BUF_CHUNK_SIZE) % gkcrypt->key_buf_size;
-			gkcrypt->key_buf_key_pos_min += KEY_BUF_CHUNK_SIZE;
-			gkcrypt->key_buf_populated -= KEY_BUF_CHUNK_SIZE;
+			uint64_t next_min = gkcrypt->key_buf_key_pos_min + KEY_BUF_CHUNK_SIZE;
+			uint64_t floor = chiaki_gkcrypt_retain_floor(gkcrypt->last_key_pos, CHIAKI_GKCRYPT_KEY_RETAIN_BYTES);
+			if(next_min <= floor || gkcrypt->key_buf_size > CHIAKI_GKCRYPT_KEY_RETAIN_BYTES)
+			{
+				gkcrypt->key_buf_start_offset = (gkcrypt->key_buf_start_offset + KEY_BUF_CHUNK_SIZE) % gkcrypt->key_buf_size;
+				gkcrypt->key_buf_key_pos_min = next_min;
+				gkcrypt->key_buf_populated -= KEY_BUF_CHUNK_SIZE;
+			}
 		}
 		err = gkcrypt_generate_next_chunk(gkcrypt);
 		if(err != CHIAKI_ERR_SUCCESS)

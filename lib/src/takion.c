@@ -267,6 +267,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	takion->postponed_packets_count = 0;
 	takion->enable_dualsense = info->enable_dualsense;
 	takion->path_rtt_us = info->path_rtt_us;
+	takion->av_reorder_skips = 0;
 	takion->audio_queue_initialized = false;
 	takion->audio_queue_head_wait_start_us = 0;
 	takion->audio_queue_head_wait_seq_num = 0;
@@ -1064,7 +1065,16 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 			break;
 		}
 
-		if(now - *head_wait_start_us < chiaki_video_reorder_budget_for_path(takion->video_reorder_timeout_us, queue->count, takion->path_rtt_us))
+		uint32_t budget_us = chiaki_video_reorder_budget_for_path(takion->video_reorder_timeout_us, queue->count, takion->path_rtt_us);
+		if(takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US)
+		{
+			uint64_t rtt = __atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED);
+			uint64_t jitter = rtt > takion->path_rtt_us ? rtt - takion->path_rtt_us : takion->path_rtt_us / 2;
+			uint32_t away_wait = chiaki_video_reorder_away_wait_us(jitter);
+			if(budget_us < away_wait)
+				budget_us = away_wait;
+		}
+		if(now - *head_wait_start_us < budget_us)
 			break;
 
 		// Timeout exceeded: skip directly to the first buffered packet so startup
@@ -1081,6 +1091,7 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 		if(skipped >= queue->count)
 			break;
 
+		takion->av_reorder_skips += skipped;
 		CHIAKI_LOGD(takion->log, "Takion AV reorder timeout: skipping %llu missing packet(s) before %#llx",
 			(unsigned long long)skipped,
 			(unsigned long long)queue->seq_num_add(queue->begin, skipped));

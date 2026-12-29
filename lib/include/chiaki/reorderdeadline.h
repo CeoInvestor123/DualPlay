@@ -33,6 +33,15 @@ static inline uint32_t chiaki_video_reorder_seed_us(uint64_t rtt_us)
 
 // Bound latency when a near-full queue would otherwise evict buffered packets.
 // A WAN path must not collapse to the 8 ms LAN pressure floor: that is shorter than one RTT.
+/** Away wait: about 1.5x measured RTT jitter, kept between 20 and 30 ms. */
+static inline uint32_t chiaki_video_reorder_away_wait_us(uint64_t jitter_us)
+{
+	uint64_t wait = jitter_us + jitter_us / 2;
+	if(wait < 20000u) wait = 20000u;
+	if(wait > 30000u) wait = 30000u;
+	return (uint32_t)wait;
+}
+
 static inline uint32_t chiaki_video_reorder_budget_for_path(uint32_t adaptive_us, uint64_t queued_span, uint64_t rtt_us)
 {
 	uint32_t budget = adaptive_us;

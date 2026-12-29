@@ -35,6 +35,7 @@ import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -97,6 +98,25 @@ fun LogsScreen(onBack: () -> Unit)
 				}
 				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.dpadTarget()) {
 					Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
+				}
+				if(com.hdrdualcontroller.app.ui.rememberTelevision()) {
+					var qr by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+					var qrUrl by remember { mutableStateOf<String?>(null) }
+					TextButton(onClick = {
+						val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
+						val text = SessionReport.build(context, chosen).joinToString("\n\n") { file ->
+							runCatching { file.readText() }.getOrDefault("")
+						}
+						qrUrl = LogShareServer.start(context, text)
+						qr = qrUrl?.let { com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(it, 512) }
+					}, modifier = Modifier.dpadTarget()) { Text("Show QR for phone") }
+					qrUrl?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+					qr?.let { bitmap ->
+						androidx.compose.foundation.Image(
+							bitmap = bitmap.asImageBitmap(),
+							contentDescription = "Session log QR code",
+							modifier = Modifier.padding(8.dp))
+					}
 				}
 			}
 		}

@@ -335,6 +335,15 @@ class Preferences(context: Context)
 	var bitrateQualityPriority: Boolean
 		get() = sharedPreferences.getBoolean("bitrate_quality_priority", false)
 		set(value) { sharedPreferences.edit().putBoolean("bitrate_quality_priority", value).apply() }
+	var minimumBitrateKbps: Int
+		get() = sharedPreferences.getInt("nixani_minimum_bitrate", 2000).coerceIn(2000, 50000)
+		set(value) { sharedPreferences.edit().putInt("nixani_minimum_bitrate", value.coerceIn(2000, 50000)).apply() }
+	var holdBitrate: Boolean
+		get() = sharedPreferences.getBoolean("nixani_hold_bitrate", false)
+		set(value) { sharedPreferences.edit().putBoolean("nixani_hold_bitrate", value).apply() }
+	var controllerInputFirst: Boolean
+		get() = sharedPreferences.getBoolean("nixani_controller_input_first", false)
+		set(value) { sharedPreferences.edit().putBoolean("nixani_controller_input_first", value).apply() }
 	val bitrateAuto get() = videoProfileDefaultBitrate.bitrate
 	// NIXANI: the bitrate Auto chose for the last session (shown in Settings)
 	/** NIXANI v39: Settings "Home upload speed (Mbps)", empty = not set. */

@@ -164,6 +164,7 @@ typedef struct chiaki_takion_t
 	uint64_t audio_queue_head_wait_seq_num;
 	uint64_t path_rtt_us;
 	uint32_t video_reorder_timeout_us; // adaptive bounded loss deadline, owned by Takion thread
+	uint64_t av_reorder_skips; // client-side reorder timeouts, not wire loss
 	ChiakiTakionSendBuffer send_buffer;
 	uint64_t control_rtt_us;
 	uint64_t control_rtt_at_us;

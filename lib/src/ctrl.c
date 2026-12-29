@@ -896,10 +896,10 @@ static void ctrl_message_received_session_id(ChiakiCtrl *ctrl, uint8_t *payload,
 		return;
 	}
 
-	if(payload[0] != 0x4a)
+	// DUALPLAY: the first byte is the session-id length. Accept it when it matches the payload.
+	if(payload[0] != 0x4a && payload_size != (size_t)payload[0] + 1)
 	{
 		CHIAKI_LOGW(ctrl->session->log, "Received presumably invalid Session Id:");
-		// DUALPLAY: payload is (presumably) the session id; dump only at VERBOSE.
 		chiaki_log_hexdump(ctrl->session->log, CHIAKI_LOG_VERBOSE, payload, payload_size);
 	}
 

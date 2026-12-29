@@ -200,7 +200,9 @@ object BitrateAuto
 		currentAwayType = if(away) awayTypeNow else null
 		val learned = if(away) loadLearned(context, awayTypeNow, scope) else null
 		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned, link.family, prefs.bitrateQualityPriority)
-		val decision = BitrateAutoLogic.decide(inputs)
+		val decided = BitrateAutoLogic.decide(inputs)
+		val held = if(prefs.holdBitrate && prefs.bitrateAutoLast > 0) prefs.bitrateAutoLast else decided.kbps
+		val decision = decided.copy(kbps = maxOf(held, prefs.minimumBitrateKbps))
 		prefs.bitrateAutoLast = decision.kbps
 		val lines = ArrayList<String>()
 		lines += "Bitrate: Auto chose " + decision.kbps + " kbps for " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +

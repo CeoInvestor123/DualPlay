@@ -5,5 +5,10 @@
             android:name=".ui.preview.PreviewHostActivity"
             android:exported="false"
             android:theme="@style/AppTheme" />
+        <activity
+            android:name=".ui.preview.PreviewStreamActivity"
+            android:exported="true"
+            android:theme="@style/StreamTheme"
+            android:screenOrientation="landscape" />
     </application>
 </manifest>
