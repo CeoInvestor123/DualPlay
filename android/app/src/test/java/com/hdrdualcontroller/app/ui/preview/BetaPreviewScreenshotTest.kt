@@ -220,6 +220,21 @@ class BetaPreviewScreenshotTvTest
 		compose.waitForIdle()
 		compose.saveShot("tv-controller-diagnostics")
 	}
+
+	@Test fun consoleDetailTv()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				com.hdrdualcontroller.app.ui.main.ConsoleDetailScreen(
+					model = demoConsoleDetail(),
+					onBack = {}, onPlayLocal = {}, onPlayAway = {}, onPlayGame = {})
+			}
+		}
+		compose.waitForIdle()
+		runCatching { compose.onNodeWithText("Competitive").requestFocus() }
+		compose.waitForIdle()
+		compose.saveShot("tv-console-detail")
+	}
 }
 
 @RunWith(AndroidJUnit4::class)
@@ -342,7 +357,35 @@ class BetaPreviewScreenshotPhoneTest
 		compose.waitForIdle()
 		compose.saveShot("phone-dualsense-rear")
 	}
+
+	@Test fun consoleDetailPortrait()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				com.hdrdualcontroller.app.ui.main.ConsoleDetailScreen(
+					model = demoConsoleDetail(),
+					onBack = {}, onPlayLocal = {}, onPlayAway = {}, onPlayGame = {})
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("phone-console-detail")
+	}
 }
+
+private fun demoConsoleDetail() = com.hdrdualcontroller.app.ui.main.ConsoleDetailModel(
+	name = "BLUE-LOCK",
+	online = true,
+	model = "PS4",
+	lanIp = "192.168.4.22",
+	modeLine = "Balanced · 1080p · 60 fps · Auto · h265 · Balanced pacing · FSR off",
+	controllerName = "DualSense",
+	controllerLink = "Bluetooth",
+	controllerHz = "active Hz not measured yet",
+	networkLine = "Wi-Fi 5 GHz -43 dBm",
+	networkHint = "Ethernet is steadier",
+	displayLine = "60 Hz · HDR off",
+	games = listOf(com.hdrdualcontroller.app.ui.main.RecentGame("DEMO title, no artwork", "", false, "")),
+	demo = true)
 
 private fun demoConsoles() = listOf(
 	HomeCarouselItem("lan:bluelock", "BLUE-LOCK", ps5 = false, localAvailable = true, awayAvailable = false,

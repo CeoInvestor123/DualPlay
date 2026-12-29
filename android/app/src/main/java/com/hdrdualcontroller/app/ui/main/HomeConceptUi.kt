@@ -182,7 +182,8 @@ private fun ConsoleArtworkCard(item: HomeCarouselItem, index: Int, selected: Boo
 internal fun ConsoleConnectBar(
 	item: HomeCarouselItem?,
 	onLocal: () -> Unit,
-	onAway: () -> Unit
+	onAway: () -> Unit,
+	onDetails: (() -> Unit)? = null
 )
 {
 	if(item == null) return
@@ -204,6 +205,10 @@ internal fun ConsoleConnectBar(
 				modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget()
 			) { Text("Away (PSN)") }
 		}
+		if(onDetails != null)
+			OutlinedButton(onClick = onDetails, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
+				Text("Console details")
+			}
 		if(!item.localAvailable)
 			Text(item.localHint ?: "Local is unavailable until this console is registered or discovered on the current Wi-Fi.",
 				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

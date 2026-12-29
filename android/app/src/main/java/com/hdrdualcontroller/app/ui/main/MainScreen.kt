@@ -270,6 +270,8 @@ fun MainScreen(
 			LiveStream.bringToFront(context)
 			return
 		}
+		com.hdrdualcontroller.app.stream.GamePresetStore(context).applyForLaunch(context, com.hdrdualcontroller.app.stream.PendingGameLaunch.key)
+		com.hdrdualcontroller.app.stream.PendingGameLaunch.key = null
 		val requested = Preferences(context).videoProfile
 		var profile = HdrSupport.adjust(context, requested)
 		if(profile.codec != requested.codec)
@@ -297,6 +299,8 @@ fun MainScreen(
 			return
 		}
 		val registeredHost = host.registeredHost ?: return
+		com.hdrdualcontroller.app.stream.GamePresetStore(context).applyForLaunch(context, com.hdrdualcontroller.app.stream.PendingGameLaunch.key)
+		com.hdrdualcontroller.app.stream.PendingGameLaunch.key = null
 		val requested = Preferences(context).videoProfile
 		// DUALPLAY: si se pidió HDR y el teléfono no puede, se baja a HEVC SDR y se avisa.
 		var profile = HdrSupport.adjust(context, requested)
@@ -509,6 +513,7 @@ fun MainScreen(
     }
     var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
     var selectedConsoleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var consoleDetailId by rememberSaveable { mutableStateOf<String?>(null) }
     val unsortedRoutes = mergedCards.map { card ->
         GameRoute(card.id, card.name, card.localEnabled, card.ps5) {
             val host = orderedHosts.firstOrNull { h ->
@@ -589,6 +594,37 @@ fun MainScreen(
 		}
 	) { padding ->
 		androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(padding)) {
+		if(consoleDetailId != null) {
+			val detailRoute = gameRoutes.find { it.id == consoleDetailId }
+			val detailHost = orderedHosts.firstOrNull { h ->
+				(h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == consoleDetailId
+			}
+			val games = RecentHistoryPolicy.displayGames(recent + localHistory)
+			ConsoleDetailScreen(
+				model = liveConsoleDetail(
+					context,
+					detailRoute?.name ?: detailHost?.name ?: "Console",
+					detailHost?.status() == ConsoleStatus.READY,
+					detailRoute?.ps5 ?: detailHost?.isPS5 ?: false,
+					detailHost?.host ?: "",
+					dualSenseCard.name ?: "No controller",
+					dualSenseCard.transport,
+					games),
+				onBack = { consoleDetailId = null },
+				onPlayLocal = {
+					val host = detailHost
+					if(host != null && host.isRegistered) connectLocal(host) else detailRoute?.connect?.invoke()
+				},
+				onPlayAway = {
+					val remote = mergedCards.find { it.id == consoleDetailId }?.remoteDuid?.let { duid -> visibleRemote.firstOrNull { it.duid == duid } }
+					if(remote != null) connectRemote(remote)
+				},
+				onPlayGame = { game ->
+					com.hdrdualcontroller.app.stream.PendingGameLaunch.key = game.key
+					val host = detailHost
+					if(host != null && host.isRegistered) connectLocal(host) else detailRoute?.connect?.invoke()
+				})
+		} else {
 		if(tv) TvNavRail(
 			active = when(activeTab) { 1 -> "controllers"; 2 -> "performance"; else -> "home" },
 			onHome = { activeTab = 0 },
@@ -660,7 +696,7 @@ fun MainScreen(
                     ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv)
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
                     val selectedCard = mergedCards.find { it.id == selectedRoute.id }
-                    ConsoleConnectBar(selectedItem, onLocal = {
+                    ConsoleConnectBar(selectedItem, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
                         val host = orderedHosts.firstOrNull { h ->
                             (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == selectedRoute.id
                         }
@@ -792,6 +828,7 @@ fun MainScreen(
 
 
         }
+		}
 		}
 	}
 
