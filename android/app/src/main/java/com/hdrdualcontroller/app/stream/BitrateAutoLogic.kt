@@ -34,7 +34,9 @@ data class AutoInputs(
 	/** Optional higher startup probe; never bypasses path or configured upload limits. */
 	val qualityPriority: Boolean = false,
 	/** User ceiling for this path. Auto never requests more than this. */
-	val userCapKbps: Int = 0
+	val userCapKbps: Int = 0,
+	/** Opt-in latency-first LAN learning; zero preserves legacy behavior. */
+	val lanRttTargetMs: Int = 0
 )
 
 /** What the previous session on this kind of network used and measured. */
@@ -439,6 +441,18 @@ object BitrateAutoLogic
 				kbps = latencyBudget
 				why += "; bounded LAN latency headroom after measured " + h.rttMs + " ms RTT"
 			}
+		}
+		// The launch request is fixed by the protocol. Learn from a sustained, high-demand
+		// LAN session instead of treating scene-limited payload as congestion.
+		if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
+			h.rttMs >= i.lanRttTargetMs * 3 && h.peakMeasuredKbps >= h.level * 7 / 10 &&
+			h.avgLossPercent < 2.0 && h.lostFramesPerMin < 30.0 && h.level > floor * 2) {
+			kbps = min(kbps, max(floor * 2, round500(h.level * 85 / 100)))
+			why += "; latency-first LAN: bounded next-start reduction after ${h.rttMs} ms RTT"
+		} else if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
+			h.rttMs in 1..i.lanRttTargetMs && kbps > h.level && !uninformativeCleanHistory(h)) {
+			kbps = min(kbps, h.level + 2000)
+			why += "; latency-first LAN: gradual clean-path probe"
 		}
 		val unclamped = kbps
 		kbps = min(max(kbps, floor), maxAllowed)

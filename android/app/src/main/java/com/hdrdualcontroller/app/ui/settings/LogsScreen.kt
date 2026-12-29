@@ -133,7 +133,7 @@ fun LogsScreen(onBack: () -> Unit)
 
 		if(logs.isNotEmpty()) {
 			Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-				Text("Send Report bundles the latest session log, performance CSV, and controller diagnostics. Private values are redacted.",
+				Text("Send Report bundles the latest session log, performance CSV, and controller diagnostics. Private values are redacted. QR links expire after five minutes.",
 					style = MaterialTheme.typography.bodySmall)
 				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 					val sendReport = {
@@ -143,7 +143,7 @@ fun LogsScreen(onBack: () -> Unit)
 							try {
 								SessionReport.share(context, SessionReport.build(context, chosen), "Send Report")
 							} catch(_: Exception) {
-								Toast.makeText(context, "Could not export session diagnostics", Toast.LENGTH_SHORT).show()
+								Toast.makeText(context, "Could not export session diagnostics; try QR download.", Toast.LENGTH_SHORT).show()
 							}
 						}
 					}
@@ -157,7 +157,8 @@ fun LogsScreen(onBack: () -> Unit)
 						catch(_: Exception) { Toast.makeText(context, "Could not copy report", Toast.LENGTH_SHORT).show() }
 					}, modifier = Modifier.weight(1f).dpadTarget()) { Text(stringResource(R.string.first_sin_copy_report)) }
 				}
-				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.dpadTarget()) {
+				TextButton(onClick = { showInAppShare() }, enabled = !sharing, modifier = Modifier.tvConfirm(enabled = !sharing) { showInAppShare() }.dpadTarget()) { Text("QR download") }
+				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.tvConfirm { selecting = !selecting; if(!selecting) selected = emptySet() }.dpadTarget()) {
 					Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
 				}
 				if(shareUrl != null || shareError != null) {
@@ -197,6 +198,7 @@ fun LogsScreen(onBack: () -> Unit)
 								{
 									androidx.compose.material3.Checkbox(
 										checked = logFile.filename in selected,
+										modifier = Modifier.tvConfirm { selected = if(logFile.filename in selected) selected - logFile.filename else selected + logFile.filename }.dpadTarget(),
 										onCheckedChange = { on ->
 											selected = if(on) selected + logFile.filename else selected - logFile.filename
 										})
@@ -342,6 +344,6 @@ private fun shareSessionBundle(context: Context, file: LogFile) {
         }
         context.startActivity(Intent.createChooser(send, context.getString(R.string.first_sin_share_latest)))
     } catch(e: IOException) {
-        Toast.makeText(context, "Could not export session diagnostics", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Could not export session diagnostics; try QR download.", Toast.LENGTH_SHORT).show()
     }
 }
