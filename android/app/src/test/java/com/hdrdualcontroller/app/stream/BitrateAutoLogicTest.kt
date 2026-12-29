@@ -28,6 +28,25 @@ class BitrateAutoLogicTest
 		assertEquals(15000, BitrateAutoLogic.ceilingKbps(1280, 720, 60))
 	}
 
+	@Test fun localAutoCeilingCapsAStrongLinkAtTwentyMegabits()
+	{
+		val capped = BitrateAutoLogic.decide(inputs(history = hist(40000)).copy(userCapKbps = 20000))
+		assertTrue(capped.kbps <= 20000)
+		val raised = BitrateAutoLogic.decide(inputs(history = hist(40000)).copy(userCapKbps = 40000))
+		assertTrue(raised.kbps <= 40000)
+		assertTrue(raised.kbps > 20000)
+	}
+
+	@Test fun advisoryCutsInsideTenSecondsStayOneStep()
+	{
+		val live = LivePathEstimate(20000)
+		live.update(0.0, 0.0, false, 16000.0, 2.0, null, 0L)
+		assertEquals(18000, live.update(8.0, 2.0, false, 12000.0, 40.0, null, 1_000L))
+		assertEquals(18000, live.update(8.0, 2.0, false, 12000.0, 40.0, null, 4_000L))
+		assertEquals(18000, live.update(8.0, 2.0, false, 12000.0, 40.0, null, 9_000L))
+		assertTrue(live.update(8.0, 2.0, false, 12000.0, 40.0, null, 12_000L) < 18000)
+	}
+
 	@Test fun localStrongWifiStartsHighAndStepsUpToTheCeiling()
 	{
 		val first = BitrateAutoLogic.decide(inputs())
