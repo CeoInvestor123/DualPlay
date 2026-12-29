@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.heightIn
@@ -223,6 +224,7 @@ class BetaPreviewScreenshotTvTest
 
 	@Test fun consoleDetailTv()
 	{
+		seedBalancedMode()
 		compose.setContent {
 			DualPlayTheme {
 				com.hdrdualcontroller.app.ui.main.ConsoleDetailScreen(
@@ -360,6 +362,7 @@ class BetaPreviewScreenshotPhoneTest
 
 	@Test fun consoleDetailPortrait()
 	{
+		seedBalancedMode()
 		compose.setContent {
 			DualPlayTheme {
 				com.hdrdualcontroller.app.ui.main.ConsoleDetailScreen(
@@ -369,15 +372,38 @@ class BetaPreviewScreenshotPhoneTest
 		}
 		compose.waitForIdle()
 		compose.saveShot("phone-console-detail")
+		compose.onNodeWithText("Play local").performScrollTo()
+		compose.waitForIdle()
+		compose.saveShot("phone-console-detail-games")
 	}
 }
 
-private fun demoConsoleDetail() = com.hdrdualcontroller.app.ui.main.ConsoleDetailModel(
+private fun seedBalancedMode()
+{
+	val context = RuntimeEnvironment.getApplication()
+	androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit()
+		.putString(context.getString(com.hdrdualcontroller.app.R.string.preferences_resolution_key), "1080p")
+		.putString(context.getString(com.hdrdualcontroller.app.R.string.preferences_fps_key), "60")
+		.putBoolean(context.getString(com.hdrdualcontroller.app.R.string.preferences_low_latency_key), true)
+		.putBoolean("bitrate_quality_priority", false)
+		.apply()
+	context.getSharedPreferences("streamTools", 0).edit().putInt("pacing", 0).apply()
+	context.getSharedPreferences("fsr1", 0).edit().putBoolean("enabled", false).putInt("sharp", 20).apply()
+	context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).edit().putInt("buffer_ms", 20).apply()
+}
+
+private fun demoConsoleDetail(): com.hdrdualcontroller.app.ui.main.ConsoleDetailModel
+{
+	val context = RuntimeEnvironment.getApplication()
+	val snapshot = com.hdrdualcontroller.app.stream.StreamModePresets.read(context)
+	val prefs = com.hdrdualcontroller.app.common.Preferences(context)
+	val bitrate = prefs.bitrate?.let { "$it kbps" } ?: "Auto"
+	return com.hdrdualcontroller.app.ui.main.ConsoleDetailModel(
 	name = "BLUE-LOCK",
 	online = true,
 	model = "PS4",
 	lanIp = "192.168.4.22",
-	modeLine = "Balanced · 1080p · 60 fps · Auto · h265 · Balanced pacing · FSR off",
+	modeLine = com.hdrdualcontroller.app.stream.StreamModePresets.modeLine(snapshot, bitrate, prefs.codec.value),
 	controllerName = "DualSense",
 	controllerLink = "Bluetooth",
 	controllerHz = "active Hz not measured yet",
@@ -386,6 +412,7 @@ private fun demoConsoleDetail() = com.hdrdualcontroller.app.ui.main.ConsoleDetai
 	displayLine = "60 Hz · HDR off",
 	games = listOf(com.hdrdualcontroller.app.ui.main.RecentGame("DEMO title, no artwork", "", false, "")),
 	demo = true)
+}
 
 private fun demoConsoles() = listOf(
 	HomeCarouselItem("lan:bluelock", "BLUE-LOCK", ps5 = false, localAvailable = true, awayAvailable = false,

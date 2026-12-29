@@ -22,4 +22,15 @@ class StreamModePresetsTest
 		assertEquals(5, turbo.response)
 		assertEquals(5, story.picture)
 	}
+
+	@Test fun activeHzLabelUsesOnlyARealSample()
+	{
+		assertEquals(null, ControllerHzLabel.live(null, connected = true))
+		assertEquals(null, ControllerHzLabel.live(240.0, connected = false))
+		assertEquals("240 Hz Android active-motion, not hardware polling", ControllerHzLabel.live(240.4, connected = true))
+		assertEquals(null, ControllerHzLabel.fromDiagnostics("Active-motion sample rate: Unavailable"))
+		assertEquals(
+			"198.5 Hz Android active-motion, last session, not hardware polling",
+			ControllerHzLabel.fromDiagnostics("Android sample rate: 90\nActive-motion sample rate: 198.5\n"))
+	}
 }

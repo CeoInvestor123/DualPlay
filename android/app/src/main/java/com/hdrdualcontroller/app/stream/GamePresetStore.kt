@@ -9,6 +9,8 @@ internal class GamePresetStore(context: Context)
 {
 	private val prefs = context.applicationContext.getSharedPreferences("game_stream_modes", Context.MODE_PRIVATE)
 
+	val hasDefault: Boolean get() = prefs.contains("default")
+
 	var defaultPreset: StreamModePreset
 		get() = StreamModePreset.fromId(prefs.getString("default", StreamModePreset.BALANCED.id)) ?: StreamModePreset.BALANCED
 		set(value) { prefs.edit().putString("default", value.id).apply() }
@@ -23,10 +25,13 @@ internal class GamePresetStore(context: Context)
 		}.apply()
 	}
 
+	/** Game preset, else an explicitly chosen default. Null leaves the current stream settings unchanged. */
+	fun presetForLaunch(gameKey: String?): StreamModePreset? =
+		gameKey?.let { presetFor(it) } ?: if(hasDefault) defaultPreset else null
+
 	fun applyForLaunch(context: Context, gameKey: String?)
 	{
-		val preset = gameKey?.let { presetFor(it) } ?: defaultPreset
-		StreamModePresets.apply(context, preset)
+		presetForLaunch(gameKey)?.let { StreamModePresets.apply(context, it) }
 	}
 }
 

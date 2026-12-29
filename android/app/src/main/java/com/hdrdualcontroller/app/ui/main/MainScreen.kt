@@ -514,6 +514,7 @@ fun MainScreen(
     var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
     var selectedConsoleId by rememberSaveable { mutableStateOf<String?>(null) }
     var consoleDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(enabled = consoleDetailId != null) { consoleDetailId = null }
     val unsortedRoutes = mergedCards.map { card ->
         GameRoute(card.id, card.name, card.localEnabled, card.ps5) {
             val host = orderedHosts.firstOrNull { h ->
@@ -608,7 +609,7 @@ fun MainScreen(
 					detailRoute?.ps5 ?: detailHost?.isPS5 ?: false,
 					detailHost?.host ?: "",
 					dualSenseCard.name ?: "No controller",
-					dualSenseCard.transport,
+					if(dualSenseCard.connected) dualSenseCard.transport else "not connected",
 					games),
 				onBack = { consoleDetailId = null },
 				onPlayLocal = {
