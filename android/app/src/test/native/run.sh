@@ -53,6 +53,9 @@ gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \
 gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/takion_ack_test.c" -o "$OUT/takion_ack_test"
 "$OUT/takion_ack_test"
 
+gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/ctrl_pin_counter_test.c" "$LIB/src/ctrl_pin_counter.c" -o "$OUT/ctrl_pin_counter_test"
+"$OUT/ctrl_pin_counter_test"
+
 gcc -g -O1 -Wall -Wextra -Wno-unused-parameter -I"$LIB/include" "$HERE/takion_send_expiry_test.c" \
   "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" -o "$OUT/takion_send_expiry_test" -lpthread
 "$OUT/takion_send_expiry_test"

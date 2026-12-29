@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include <chiaki/ctrl.h>
+#include <chiaki/ctrl_pin_counter.h>
 #include <chiaki/dualplay_qos.h>
 #include <chiaki/session.h>
 #include <chiaki/base64.h>
@@ -663,10 +664,12 @@ static ChiakiErrorCode ctrl_message_send(ChiakiCtrl *ctrl, uint16_t type, const 
 		enc = malloc(payload_size);
 		if(!enc)
 			return CHIAKI_ERR_MEMORY;
-		if(ctrl->session->rudp && type == CTRL_MESSAGE_TYPE_LOGIN_PIN_REP)
+		if(type == CTRL_MESSAGE_TYPE_LOGIN_PIN_REP)
 		{
-			uint16_t local_counter = ctrl->crypt_counter_local++;
-			err = chiaki_rpcrypt_encrypt(&ctrl->session->rpcrypt, local_counter - 1, payload, enc, payload_size);
+			uint64_t pin_counter = chiaki_ctrl_login_pin_encrypt_counter(&ctrl->crypt_counter_local, ctrl->session->rudp != NULL, chiaki_target_is_ps5(ctrl->session->target));
+			CHIAKI_LOGI(ctrl->session->log, "Ctrl login PIN encrypt counter %llu, path %s",
+					(unsigned long long)pin_counter, ctrl->session->rudp ? "RUDP" : "TCP");
+			err = chiaki_rpcrypt_encrypt(&ctrl->session->rpcrypt, pin_counter, payload, enc, payload_size);
 		}
 		else
 			err = chiaki_rpcrypt_encrypt(&ctrl->session->rpcrypt, ctrl->crypt_counter_local++, payload, enc, payload_size);
