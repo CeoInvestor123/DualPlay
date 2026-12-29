@@ -7,12 +7,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
 
 struct AMediaCodec { int started; };
 struct ANativeWindow { int dummy; };
 struct AMediaFormat { int has_csd0; size_t csd0_size; };
 
 static int g_failures;
+static int g_block_input;
+static pthread_t g_test_thread;
 static unsigned char g_input[8192];
 static uint8_t g_queued[32][8192];
 static size_t g_queued_size[32];
@@ -59,7 +62,7 @@ media_status_t AMediaCodec_start(AMediaCodec *c) { c->started = 1; return 0; }
 media_status_t AMediaCodec_setOutputSurface(AMediaCodec *c, ANativeWindow *w) { (void)c; (void)w; return 0; }
 media_status_t AMediaCodec_stop(AMediaCodec *c) { c->started = 0; return 0; }
 media_status_t AMediaCodec_delete(AMediaCodec *c) { g_deleted++; free(c); return 0; }
-ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c, int64_t t) { (void)c; (void)t; return 0; }
+ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c, int64_t t) { (void)c; (void)t; int mode = __atomic_load_n(&g_block_input, __ATOMIC_RELAXED); return (mode == 1 || (mode == 2 && !pthread_equal(pthread_self(), g_test_thread))) ? -1 : 0; }
 uint8_t *AMediaCodec_getInputBuffer(AMediaCodec *c, size_t i, size_t *sz) { (void)c; (void)i; *sz = sizeof(g_input); return g_input; }
 media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *c, size_t i, int32_t o, size_t s, uint64_t t, uint32_t f)
 {
@@ -170,6 +173,29 @@ int main(void)
 	if(g_queued_flags[before_fsr_idr] != AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG
 		|| memcmp(g_queued[before_fsr_idr], k_header, sizeof(k_header)) != 0)
 		FAIL("FSR path did not place the cached header immediately before the IDR");
+
+	// Backpressure must never let more recent frames bypass queued references.
+	const uint8_t older[] = {0,0,0,1,0x02,1,0xA1};
+	const uint8_t newer[] = {0,0,0,1,0x02,1,0xB2};
+	g_test_thread = pthread_self();
+	__atomic_store_n(&g_block_input, 1, __ATOMIC_RELAXED);
+	int before_fifo = g_queued_count;
+	if(!android_chiaki_video_decoder_video_sample((uint8_t*)older, sizeof(older), 0, false, &dec)) FAIL("older FIFO frame rejected");
+	__atomic_store_n(&g_block_input, 2, __ATOMIC_RELAXED); // direct path has a buffer, worker does not
+	if(!android_chiaki_video_decoder_video_sample((uint8_t*)newer, sizeof(newer), 0, false, &dec)) FAIL("newer FIFO frame rejected");
+	if(g_queued_count != before_fifo) FAIL("newer frame bypassed pending FIFO");
+	__atomic_store_n(&g_block_input, 0, __ATOMIC_RELAXED);
+	for(int i=0;i<100;i++) {
+		chiaki_mutex_lock(&dec.codec_mutex);
+		bool done = dec.pending_input_count == 0;
+		chiaki_mutex_unlock(&dec.codec_mutex);
+		if(done) break;
+		usleep(1000);
+	}
+	chiaki_mutex_lock(&dec.codec_mutex);
+	if(g_queued_count != before_fifo+2 || memcmp(g_queued[before_fifo], older, sizeof(older)) ||
+		memcmp(g_queued[before_fifo+1], newer, sizeof(newer))) FAIL("pending FIFO order incorrect");
+	chiaki_mutex_unlock(&dec.codec_mutex);
 
 	android_chiaki_video_decoder_fini(&dec);
 	if(g_codecs != g_deleted)

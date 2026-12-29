@@ -73,6 +73,8 @@ CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receive
 	video_receiver->nixani_frames_total = 0;
 	video_receiver->nixani_idr_requests = 0;
 	video_receiver->nixani_idr_request_ms = 0;
+	video_receiver->last_video_packet_ms = 0;
+	video_receiver->last_silence_probe_ms = 0;
 	video_receiver->nixani_idr_wait_retries = 0;
 	memset(video_receiver->reference_frames, -1, sizeof(video_receiver->reference_frames));
 	chiaki_bitstream_init(&video_receiver->bitstream, video_receiver->log, video_receiver->session->connect_info.video_profile.codec);
@@ -137,6 +139,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_stream_info(ChiakiVideoReceiver *video_
 
 CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_receiver, ChiakiTakionAVPacket *packet)
 {
+	video_receiver->last_video_packet_ms = chiaki_time_now_monotonic_ms();
 	// The reorder queue has finalized packet gaps before delivering video.
 	if(video_receiver->packet_stats)
 		chiaki_packet_stats_push_video_seq(video_receiver->packet_stats, packet->packet_index);
@@ -275,6 +278,28 @@ static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *
 	chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
 	CHIAKI_LOGI(video_receiver->log, "Quality: keyframe (IDR) requested, %s (request %u)", why, (unsigned)n);
 	return true;
+}
+
+CHIAKI_EXPORT void chiaki_video_receiver_audio_tick(ChiakiVideoReceiver *vr)
+{
+    if(!vr || !vr->session->connect_info.enable_idr_on_fec_failure || !vr->last_video_packet_ms)
+        return;
+    uint64_t now = chiaki_time_now_monotonic_ms();
+    if(chiaki_video_receiver_get_waiting_for_idr(vr)) {
+        nixani_request_idr(vr, "audio continues, recovery picture missing");
+        return;
+    }
+    if(!chiaki_video_silence_probe_due(now, vr->last_video_packet_ms, vr->last_silence_probe_ms)) return;
+    vr->last_silence_probe_ms = now;
+    // No reference corruption has been established. Request a refresh without
+    // forcing P-frame skips; source silence is different from an IDR wait.
+    if(stream_connection_send_idr_request(&vr->session->stream_connection) == CHIAKI_ERR_SUCCESS) {
+        chiaki_mutex_lock(&vr->frames_lost_mutex);
+        vr->nixani_idr_requests++;
+        chiaki_mutex_unlock(&vr->frames_lost_mutex);
+        CHIAKI_LOGI(vr->log, "Quality: video packet silence %llu ms while audio continues; keyframe probe",
+            (unsigned long long)(now - vr->last_video_packet_ms));
+    }
 }
 
 CHIAKI_EXPORT bool chiaki_video_receiver_get_current_resolution(ChiakiVideoReceiver *video_receiver, unsigned int *width, unsigned int *height)

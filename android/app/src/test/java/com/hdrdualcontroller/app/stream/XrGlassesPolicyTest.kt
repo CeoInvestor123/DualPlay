@@ -75,6 +75,13 @@ class XrGlassesPolicyTest {
         assertEquals(120f, XrGlassesPolicy.chooseRefreshHz(listOf(60f, 120f), 120))
         assertEquals(60f, XrGlassesPolicy.chooseRefreshHz(listOf(90f, 60f, 120f), 60, true, 90f))
     }
+    @Test fun tvAutoAvoidsRedundantModeRequest() {
+        assertTrue(XrGlassesPolicy.retainTvMode(true, 0, 2, 2))
+        assertFalse(XrGlassesPolicy.retainTvMode(true, 120, 2, 2))
+        assertFalse(XrGlassesPolicy.retainTvMode(true, 0, 2, 3))
+        assertFalse(XrGlassesPolicy.retainTvMode(false, 0, 2, 2))
+        assertFalse(XrGlassesPolicy.retainTvMode(true, 0, null, null))
+    }
     @Test fun autoOnlyActivatesForNamedGlassesOrManualOptIn() {
         assertTrue(XrGlassesPolicy.enabled(false, true, "VITURE Pro XR", true, emptyList()))
         assertTrue(XrGlassesPolicy.enabled(false, true, "Built-in", true, listOf("VITURE")))

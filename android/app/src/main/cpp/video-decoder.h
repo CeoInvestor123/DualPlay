@@ -69,6 +69,8 @@ typedef struct android_chiaki_video_decoder_t
 	uint8_t *pending_input[3];
 	size_t pending_input_size[3];
 	uint64_t pending_input_arrival_us[3];
+	uint32_t pending_input_flags[3];
+	bool pending_input_failed;
 	unsigned pending_input_count;
 } AndroidChiakiVideoDecoder;
 

@@ -48,6 +48,8 @@ typedef struct chiaki_video_receiver_t
 	uint64_t nixani_frames_total;
 	uint32_t nixani_idr_requests;
 	uint32_t nixani_idr_wait_retries;
+	uint64_t last_video_packet_ms;
+	uint64_t last_silence_probe_ms;
 	uint64_t nixani_idr_request_ms; // monotonic ms of the last IDR request sent by the receiver (0 = none)
 } ChiakiVideoReceiver;
 
@@ -71,6 +73,8 @@ CHIAKI_EXPORT void chiaki_video_receiver_fini(ChiakiVideoReceiver *video_receive
  */
 CHIAKI_EXPORT void chiaki_video_receiver_stream_info(ChiakiVideoReceiver *video_receiver, ChiakiVideoProfile *profiles, size_t profiles_count);
 
+// Called from the same Takion AV thread while audio continues.
+CHIAKI_EXPORT void chiaki_video_receiver_audio_tick(ChiakiVideoReceiver *video_receiver);
 CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_receiver, ChiakiTakionAVPacket *packet);
 CHIAKI_EXPORT void chiaki_video_receiver_set_waiting_for_idr(ChiakiVideoReceiver *video_receiver, bool waiting_for_idr);
 CHIAKI_EXPORT bool chiaki_video_receiver_get_waiting_for_idr(ChiakiVideoReceiver *video_receiver);

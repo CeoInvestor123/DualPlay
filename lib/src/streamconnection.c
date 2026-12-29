@@ -1262,8 +1262,10 @@ static void stream_connection_takion_av(ChiakiStreamConnection *stream_connectio
 		chiaki_video_receiver_av_packet(stream_connection->video_receiver, packet);
 	else if(packet->is_haptics)
 	    chiaki_audio_receiver_av_packet(stream_connection->haptics_receiver, packet);
-	else
+	else {
 		chiaki_audio_receiver_av_packet(stream_connection->audio_receiver, packet);
+		chiaki_video_receiver_audio_tick(stream_connection->video_receiver);
+	}
 }
 
 static ChiakiErrorCode stream_connection_send_heartbeat(ChiakiStreamConnection *stream_connection)

@@ -120,6 +120,7 @@ class StreamActivity : AppCompatActivity()
 	private var systemBarsWereHidden = false
 	private var xrGlassesOn by mutableStateOf(false)
 	private var xrRefreshApplied = false
+	private var xrFixedBuffer: Pair<Int, Int>? = null
 	private var lastXrDisplaySignature: String? = null
 	private var xrOutputStatus by mutableStateOf("Output refresh: unknown")
 	private var xrScalePercent by mutableIntStateOf(100)
@@ -2330,17 +2331,19 @@ class StreamActivity : AppCompatActivity()
 			// The stream surface votes for its actual content cadence, not the panel refresh.
 			viewModel.session.displayRefreshHint = null
 			val choice = runCatching { LatencyDisplay.chooseXr(this, fps, isTvDevice, viewModel.preferences.xrRefreshPreference) }.getOrNull()
+			val retain = XrGlassesPolicy.retainTvMode(isTvDevice, viewModel.preferences.xrRefreshPreference,
+				runCatching { display?.mode?.modeId }.getOrNull(), choice?.modeId)
 			runCatching {
 				window.attributes = window.attributes.also {
-					it.preferredDisplayModeId = choice?.modeId ?: 0
-					it.preferredRefreshRate = choice?.refresh ?: 0f
+					it.preferredDisplayModeId = if(retain) 0 else choice?.modeId ?: 0
+					it.preferredRefreshRate = if(retain) 0f else choice?.refresh ?: 0f
 				}
 			}
 			runCatching {
 				binding.surfaceView.holder.surface?.takeIf { it.isValid }?.setFrameRate(
 					fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
 			}
-			logStatus("XR output: " + (choice?.description ?: "no compatible mode; Android default") + "; " + xrOutputStatus)
+			logStatus("XR output: " + (choice?.description ?: "no compatible mode; Android default") + "; " + xrOutputStatus + if(retain) " (compatible TV mode retained)" else "")
 		} else if(xrRefreshApplied) {
 			xrRefreshApplied = false
 			lastXrDisplaySignature = null
@@ -2371,7 +2374,8 @@ class StreamActivity : AppCompatActivity()
 		applyDisplayMode(displayMode)
 		binding.aspectRatioLayout.post { applyXrSurfaceBuffer() }
 		applyXrPocketBlackout(why)
-		StreamBackground.log("XR glasses: " + (if(xrGlassesOn) "on" else "off") + ", scale " + xrScalePercent + "%, " + why)
+		logStatus("XR glasses: " + (if(xrGlassesOn) "on" else "off") + ", scale " + xrScalePercent + "%, " + why +
+			if(!xrGlassesOn && isTvDevice) "; enable XR manually for generic/mirrored output" else "")
 	}
 
 	private fun applyXrSurfaceBuffer()
@@ -2381,10 +2385,12 @@ class StreamActivity : AppCompatActivity()
 		val layout = binding.aspectRatioLayout
 		val holder = binding.surfaceView.holder
 		runCatching {
-			if(xrGlassesOn && layout.contentScale < 0.999f && layout.lastUnscaledWidth > 0 && layout.lastUnscaledHeight > 0)
-				holder.setFixedSize(layout.lastUnscaledWidth, layout.lastUnscaledHeight)
-			else
-				holder.setSizeFromLayout()
+			val wanted = if(xrGlassesOn && layout.contentScale < 0.999f && layout.lastUnscaledWidth > 0 && layout.lastUnscaledHeight > 0)
+				layout.lastUnscaledWidth to layout.lastUnscaledHeight else null
+			if(wanted != xrFixedBuffer) {
+				if(wanted != null) holder.setFixedSize(wanted.first, wanted.second) else holder.setSizeFromLayout()
+				xrFixedBuffer = wanted
+			}
 		}
 	}
 

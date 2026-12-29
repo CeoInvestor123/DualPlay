@@ -78,6 +78,10 @@ internal object XrGlassesPolicy {
     /** Safe output preference; never invent a mode that Android did not report. */
     fun normalizeRefreshPreference(hz: Int): Int = if(hz == 60 || hz == 120) hz else 0
 
+    // An already compatible TV output needs no mode switch request in Auto.
+    fun retainTvMode(isTv: Boolean, requestedHz: Int, currentModeId: Int?, selectedModeId: Int?): Boolean =
+        isTv && normalizeRefreshPreference(requestedHz) == 0 && currentModeId != null && currentModeId == selectedModeId
+
 	/**
 	 * Prefer an exact 60 Hz or 120 Hz mode so a 60 fps stream lands on a matching cadence.
 	 * 120 Hz wins when both exist. Other rates (90, 144, …) are ignored.
