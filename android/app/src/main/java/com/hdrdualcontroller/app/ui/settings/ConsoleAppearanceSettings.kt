@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -35,6 +36,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.hdrdualcontroller.app.common.ConsoleAppearance
@@ -46,6 +49,7 @@ import com.hdrdualcontroller.app.sync.UniversalSyncProtocol
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.theme.toComposeColor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -139,6 +143,35 @@ fun ConsoleAppearanceSettingsPane()
 				modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
 			) { Text("Save changes") }
 			if(saved) Text("Saved on this device.", color = MaterialTheme.colorScheme.primary)
+			val choice = selected
+			if(choice != null) {
+				fun hideIds(): Set<String>
+				{
+					val ids = mutableSetOf(choice.key)
+					if(choice.key.startsWith("local:")) ids += "lan:" + choice.key.removePrefix("local:")
+					return ids
+				}
+				OutlinedButton(onClick = {
+					val prefs = context.getSharedPreferences("homeUi", 0)
+					val hidden = prefs.getStringSet("hiddenConsoles", emptySet())?.toMutableSet() ?: mutableSetOf()
+					hidden += hideIds()
+					prefs.edit().putStringSet("hiddenConsoles", hidden).apply()
+				}, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Hide console") }
+				OutlinedButton(onClick = {
+					val prefs = context.getSharedPreferences("homeUi", 0)
+					val hidden = prefs.getStringSet("hiddenConsoles", emptySet())?.toMutableSet() ?: mutableSetOf()
+					hidden += hideIds()
+					prefs.edit().putStringSet("hiddenConsoles", hidden).apply()
+					if(choice.key.startsWith("local:")) {
+						val mac = runCatching { com.hdrdualcontroller.app.common.MacAddress(choice.key.removePrefix("local:")) }.getOrNull()
+						if(mac != null) kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+							runCatching { getDatabase(context).registeredHostDao().deleteByMac(mac) }
+						}
+					}
+					choices = choices.filterNot { it.key == choice.key }
+					selected = null
+				}, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Delete console") }
+			}
 		}
 	}
 
@@ -191,6 +224,12 @@ fun UniversalSyncSettingsPane()
 	var streaming by remember { mutableStateOf(true) }
 	var manualHost by remember { mutableStateOf("") }
 	var pairCode by remember { mutableStateOf("") }
+	val firstFocus = remember { FocusRequester() }
+	var editCode by remember { mutableStateOf(false) }
+	LaunchedEffect(Unit) {
+		kotlinx.coroutines.delay(60)
+		runCatching { firstFocus.requestFocus() }
+	}
 	DisposableEffect(Unit) {
 		runCatching { engine.start() }
 		onDispose { runCatching { engine.stop() } }
@@ -215,12 +254,17 @@ fun UniversalSyncSettingsPane()
 		if(state.peers.isEmpty())
 			Text("No peers discovered yet. Stay on the same Wi-Fi, or enter the other device IP.",
 				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-		state.peers.forEach { peer ->
+		state.peers.forEachIndexed { index, peer ->
 			TextButton(onClick = { if(pairCode.length == 6) scope.launch(Dispatchers.IO) { engine.pair(peer, pairCode) } },
-				modifier = Modifier.dpadTarget()) { Text("Pair ${peer.name} (${peer.host})") }
+				modifier = Modifier.then(if(index == 0) Modifier.focusRequester(firstFocus) else Modifier).dpadTarget()) { Text("Pair ${peer.name} (${peer.host})") }
 		}
-		OutlinedTextField(value = pairCode, onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
-			label = { Text("Peer pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
+		if(!editCode)
+			Button(onClick = { editCode = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if(state.peers.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier).dpadTarget()) {
+				Text(if(pairCode.isBlank()) "Enter pairing code" else "Pairing code $pairCode")
+			}
+		else
+			OutlinedTextField(value = pairCode, onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
+				label = { Text("Peer pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
 		OutlinedTextField(value = manualHost, onValueChange = { manualHost = it },
 			label = { Text("Manual host IP") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
 		Button(onClick = { scope.launch(Dispatchers.IO) { engine.pairManual(manualHost.trim(), pairCode) } },

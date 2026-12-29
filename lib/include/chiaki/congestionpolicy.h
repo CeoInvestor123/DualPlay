@@ -22,4 +22,22 @@ static inline bool chiaki_congestion_should_report_loss(bool rtt_known, bool rtt
 	return !rtt_known || rtt_rising;
 }
 
+// Local Wi-Fi keeps ACK RTT well under 15 ms. A short spike below 40 ms is radio
+// delay, not a filled queue, and must not keep the console target clamped.
+static inline bool chiaki_congestion_rtt_congested(uint64_t rtt_us, uint64_t baseline_us)
+{
+	if(!chiaki_congestion_rtt_rising(rtt_us, baseline_us))
+		return false;
+	if(baseline_us > 0 && baseline_us < 15000 && rtt_us < 40000)
+		return false;
+	return true;
+}
+
+// After a burst, flat RTT means the path recovered. Report no loss so the console
+// can raise the target again instead of holding the reduced rate.
+static inline bool chiaki_congestion_flat_rtt_recovered(bool saw_burst, bool rtt_known, bool rtt_congested)
+{
+	return saw_burst && rtt_known && !rtt_congested;
+}
+
 #endif

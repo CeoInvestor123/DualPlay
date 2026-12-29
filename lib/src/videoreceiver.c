@@ -15,6 +15,37 @@ CHIAKI_EXPORT uint32_t chiaki_video_receiver_get_recovery_skipped_total(ChiakiVi
 	return __atomic_load_n(&vr->recovery_skipped_total, __ATOMIC_RELAXED);
 }
 
+CHIAKI_EXPORT void chiaki_video_receiver_set_decode_paused(ChiakiVideoReceiver *video_receiver, bool paused)
+{
+	if(!video_receiver)
+		return;
+	video_receiver->decode_paused = paused;
+	if(paused)
+		chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
+}
+
+CHIAKI_EXPORT bool chiaki_video_receiver_get_decode_paused(ChiakiVideoReceiver *video_receiver)
+{
+	return video_receiver && video_receiver->decode_paused;
+}
+
+static void note_missing_reference(ChiakiVideoReceiver *video_receiver, int ref_frame, int frame, int changed_to, bool recovered)
+{
+	uint64_t now = chiaki_time_now_monotonic_ms();
+	video_receiver->missing_ref_events++;
+	if(video_receiver->missing_ref_log_ms != 0 && now - video_receiver->missing_ref_log_ms < 5000)
+		return;
+	if(video_receiver->missing_ref_events <= 1 && recovered)
+		CHIAKI_LOGW(video_receiver->log, "Missing reference frame %d for decoding frame %d -> changed to %d", ref_frame, frame, changed_to);
+	else if(video_receiver->missing_ref_events <= 1)
+		CHIAKI_LOGW(video_receiver->log, "Missing reference frame %d for decoding frame %d", ref_frame, frame);
+	else
+		CHIAKI_LOGW(video_receiver->log, "Missing reference frame summary: %u events in 5 s (latest frame %d%s)",
+			video_receiver->missing_ref_events, frame, recovered ? ", rewritten" : "");
+	video_receiver->missing_ref_log_ms = now;
+	video_receiver->missing_ref_events = 0;
+}
+
 static void count_lost_frames(ChiakiVideoReceiver *vr, uint16_t lost)
 {
 	chiaki_mutex_lock(&vr->frames_lost_mutex);
@@ -76,6 +107,9 @@ CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receive
 	video_receiver->last_video_packet_ms = 0;
 	video_receiver->last_silence_probe_ms = 0;
 	video_receiver->nixani_idr_wait_retries = 0;
+	video_receiver->decode_paused = false;
+	video_receiver->missing_ref_log_ms = 0;
+	video_receiver->missing_ref_events = 0;
 	memset(video_receiver->reference_frames, -1, sizeof(video_receiver->reference_frames));
 	chiaki_bitstream_init(&video_receiver->bitstream, video_receiver->log, video_receiver->session->connect_info.video_profile.codec);
 	chiaki_mutex_init(&video_receiver->waiting_for_idr_mutex, false);
@@ -271,6 +305,8 @@ static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *
 		video_receiver->nixani_idr_wait_retries++;
 	else if(!waiting)
 		video_receiver->nixani_idr_wait_retries = 0;
+	if(!chiaki_beta49_recovery_enabled())
+		chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 	chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
 	video_receiver->nixani_idr_requests++;
 	uint32_t n = video_receiver->nixani_idr_requests;
@@ -373,9 +409,29 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 	bool succ = flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED;
 	bool recovered = false;
 
+	if(video_receiver->decode_paused)
+	{
+		// No decoder or surface. Cache codec config if the callback wants it, but do not rewrite
+		// references, count recovery skips, or treat the missing decoder as a reject.
+		if(video_receiver->session->video_sample_cb)
+			video_receiver->session->video_sample_cb(frame, frame_size, video_receiver->frames_lost, false, video_receiver->session->video_sample_cb_user);
+		video_receiver->frame_index_prev = video_receiver->frame_index_cur;
+		return CHIAKI_ERR_SUCCESS;
+	}
+
 	ChiakiBitstreamSlice slice = { 0 };
 	if(chiaki_bitstream_slice(&video_receiver->bitstream, frame, frame_size, &slice))
 	{
+		if(!chiaki_beta49_recovery_enabled() && chiaki_video_receiver_get_waiting_for_idr(video_receiver) && slice.slice_type != CHIAKI_BITSTREAM_SLICE_I)
+		{
+			CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
+			nixani_request_idr(video_receiver, "keyframe still missing");
+			__atomic_add_fetch(&video_receiver->recovery_skipped_total, 1, __ATOMIC_RELAXED);
+			count_lost_frames(video_receiver, 1);
+			video_receiver->frame_index_prev = video_receiver->frame_index_cur;
+			return CHIAKI_ERR_SUCCESS;
+		}
+
 		if(slice.slice_type == CHIAKI_BITSTREAM_SLICE_P)
 		{
 			ChiakiSeqNum16 ref_frame_index = video_receiver->frame_index_cur - slice.reference_frame - 1;
@@ -389,7 +445,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 						if(chiaki_bitstream_slice_set_reference_frame(&video_receiver->bitstream, frame, frame_size, i))
 						{
 							recovered = true;
-							CHIAKI_LOGW(video_receiver->log, "Missing reference frame %d for decoding frame %d -> changed to %d", (int)ref_frame_index, (int)video_receiver->frame_index_cur, (int)ref_frame_index_new);
+							note_missing_reference(video_receiver, (int)ref_frame_index, (int)video_receiver->frame_index_cur, (int)ref_frame_index_new, true);
 						}
 						break;
 					}
@@ -401,7 +457,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 					count_lost_frames(video_receiver, 1);
 					if(video_receiver->session->connect_info.enable_idr_on_fec_failure)
 						nixani_request_idr(video_receiver, "missing unrecoverable reference frame");
-					CHIAKI_LOGW(video_receiver->log, "Missing reference frame %d for decoding frame %d", (int)ref_frame_index, (int)video_receiver->frame_index_cur);
+					note_missing_reference(video_receiver, (int)ref_frame_index, (int)video_receiver->frame_index_cur, -1, false);
 				}
 			}
 		}
@@ -418,7 +474,11 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			succ = false;
 			// Decoder rejection is not network frame loss; decoder counters track it separately.
 			if(video_receiver->session->connect_info.enable_idr_on_fec_failure)
+			{
+				if(!chiaki_beta49_recovery_enabled())
+					chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 				nixani_request_idr(video_receiver, "decoder rejected frame");
+			}
 			CHIAKI_LOGW(video_receiver->log, "Video callback did not process frame successfully.");
 		}
 		else

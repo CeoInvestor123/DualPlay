@@ -63,6 +63,10 @@ fun LogsScreen(onBack: () -> Unit)
 	val context = LocalContext.current
 	val viewModel: SettingsLogsViewModel = viewModel(factory = viewModelFactory { SettingsLogsViewModel(LogManager(context)) })
 	val logs by viewModel.sessionLogs.observeAsState(emptyList())
+	androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+		viewModel.refresh()
+		onPauseOrDispose { }
+	}
 	val dateFormat = DateFormat.getDateInstance(DateFormat.SHORT)
 	val timeFormat = SimpleDateFormat("HH:mm:ss:SSS", Locale.getDefault())
 
@@ -73,21 +77,47 @@ fun LogsScreen(onBack: () -> Unit)
 		Column(Modifier.fillMaxSize().padding(padding))
 		{
 		crash?.let { report ->
-			CrashCard(report, onShare = { shareCrash(context, report) }, onClear = { CrashLogger.clearLast(context); crash = null })
+			CrashCard(report, onShare = { shareCrash(context, report) }, onClear = { CrashLogger.clearLast(context); crash = null },
+				onClearOld = { CrashLogger.clearHistory(context); crash = null })
 		}
 		var selecting by remember { mutableStateOf(false) }
 		var selected by remember { mutableStateOf(setOf<String>()) }
+		var shareUrl by remember { mutableStateOf<String?>(null) }
+		var shareQr by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+		var shareError by remember { mutableStateOf<String?>(null) }
+		val television = com.hdrdualcontroller.app.ui.rememberTelevision()
+		fun reportText(): String {
+			val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOfNotNull(logs.firstOrNull())
+			return SessionReport.build(context, chosen).joinToString("\n\n") { file ->
+				runCatching { file.readText() }.getOrDefault("")
+			}
+		}
+		fun showInAppShare() {
+			shareError = null
+			try {
+				val url = LogShareServer.start(context, reportText())
+				shareUrl = url
+				shareQr = com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(url, 512)
+			} catch(t: Exception) {
+				shareUrl = null
+				shareQr = null
+				shareError = t.message ?: "The local log server could not start."
+			}
+		}
 		if(logs.isNotEmpty()) {
 			Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 				Text("Send Report bundles the latest session log, performance CSV, and controller diagnostics. Private values are redacted.",
 					style = MaterialTheme.typography.bodySmall)
 				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 					TextButton(onClick = {
-						val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
-						try {
-							SessionReport.share(context, SessionReport.build(context, chosen), "Send Report")
-						} catch(_: Exception) {
-							Toast.makeText(context, "Could not export session diagnostics", Toast.LENGTH_SHORT).show()
+						if(television) showInAppShare()
+						else {
+							val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
+							try {
+								SessionReport.share(context, SessionReport.build(context, chosen), "Send Report")
+							} catch(_: Exception) {
+								Toast.makeText(context, "Could not export session diagnostics", Toast.LENGTH_SHORT).show()
+							}
 						}
 					}, modifier = Modifier.weight(1f).dpadTarget()) { Text(stringResource(R.string.first_sin_send_report)) }
 					TextButton(onClick = {
@@ -99,25 +129,19 @@ fun LogsScreen(onBack: () -> Unit)
 				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.dpadTarget()) {
 					Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
 				}
-				if(com.hdrdualcontroller.app.ui.rememberTelevision()) {
-					var qr by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-					var qrUrl by remember { mutableStateOf<String?>(null) }
-					TextButton(onClick = {
-						val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
-						val text = SessionReport.build(context, chosen).joinToString("\n\n") { file ->
-							runCatching { file.readText() }.getOrDefault("")
-						}
-						qrUrl = LogShareServer.start(context, text)
-						qr = qrUrl?.let { com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(it, 512) }
-					}, modifier = Modifier.dpadTarget()) { Text("Show QR for phone") }
-					qrUrl?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-					qr?.let { bitmap ->
-						androidx.compose.foundation.Image(
-							bitmap = bitmap.asImageBitmap(),
-							contentDescription = "Session log QR code",
-							modifier = Modifier.padding(8.dp))
-					}
+				if(television) {
+					TextButton(onClick = { showInAppShare() }, modifier = Modifier.dpadTarget()) { Text("Show QR for phone") }
 				}
+				shareError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+				shareUrl?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+				shareQr?.let { bitmap ->
+					androidx.compose.foundation.Image(
+						bitmap = bitmap.asImageBitmap(),
+						contentDescription = "Session log QR code",
+						modifier = Modifier.padding(8.dp))
+				}
+				if(shareUrl != null)
+					TextButton(onClick = { shareUrl = null; shareQr = null; LogShareServer.stop() }, modifier = Modifier.dpadTarget()) { Text("Close QR") }
 			}
 		}
 		Box(Modifier.weight(1f).fillMaxWidth())
@@ -165,7 +189,7 @@ fun LogsScreen(onBack: () -> Unit)
 }
 
 @Composable
-private fun CrashCard(report: CrashReport, onShare: () -> Unit, onClear: () -> Unit)
+private fun CrashCard(report: CrashReport, onShare: () -> Unit, onClear: () -> Unit, onClearOld: () -> Unit)
 {
 	Card(Modifier.fillMaxWidth().padding(12.dp))
 	{
@@ -173,6 +197,7 @@ private fun CrashCard(report: CrashReport, onShare: () -> Unit, onClear: () -> U
 		{
 			Text(stringResource(R.string.crash_last_title), style = MaterialTheme.typography.titleMedium)
 			Text(CrashLogger.formatTime(report.timeMs), style = MaterialTheme.typography.bodySmall)
+			Text("App version: " + (CrashLogger.versionOf(report) ?: "not recorded"), style = MaterialTheme.typography.bodySmall)
 			Text(report.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
 			Text(
 				report.text.lines().filter { it.isNotBlank() }.take(8).joinToString("\n"),
@@ -180,7 +205,8 @@ private fun CrashCard(report: CrashReport, onShare: () -> Unit, onClear: () -> U
 				modifier = Modifier.padding(top = 4.dp))
 			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End)
 			{
-				TextButton(onClick = onClear, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.crash_clear)) }
+				TextButton(onClick = onClear, modifier = Modifier.dpadTarget()) { Text("Dismiss") }
+				TextButton(onClick = onClearOld, modifier = Modifier.dpadTarget()) { Text("Clear old crashes") }
 				TextButton(onClick = onShare, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.crash_share)) }
 			}
 		}

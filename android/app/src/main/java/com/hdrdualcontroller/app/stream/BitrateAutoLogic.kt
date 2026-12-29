@@ -299,9 +299,10 @@ object BitrateAutoLogic
 	 * rise by at most 2.5 Mbps over the requested rate and only after a clean session. Congested sessions of at least 10 seconds
 	 * reduce the next request, more sharply for severe loss. Otherwise the estimate stays at the requested rate.
 	 */
-	fun learnAway(requestedKbps: Int, p90GoodKbps: Int, lostPerMin: Double, fecFailed: Int, verdict: AutoVerdict, durationSec: Int, cleanQuiet: Boolean = false, maxLoss: Double = 0.0): Pair<Int, String>
+	fun learnAway(requestedKbps: Int, p90GoodKbps: Int, lostPerMin: Double, fecFailed: Int, verdict: AutoVerdict, durationSec: Int, cleanQuiet: Boolean = false, maxLoss: Double = 0.0, rttMs: Int = 0): Pair<Int, String>
 	{
-		val bad = lostPerMin > 20.0 || fecFailed >= 5 || verdict == AutoVerdict.BAD
+		val flatRtt = rttMs in 1..39
+		val bad = !flatRtt && (lostPerMin > 20.0 || fecFailed >= 5 || verdict == AutoVerdict.BAD)
 		var next: Int
 		var why: String
 		if(bad && durationSec >= 10)
@@ -339,6 +340,11 @@ object BitrateAutoLogic
 		{
 			next = requestedKbps
 			why = "no confirmed congestion or headroom: keeping requested bitrate; low scene demand is not a bandwidth limit"
+		}
+		if(flatRtt && durationSec >= 60 && requestedKbps < 11000)
+		{
+			next = max(next, min(11000, requestedKbps + AWAY_STEP_UP_KBPS))
+			why = "RTT stayed flat, so the path can take a higher request: " + next + " kbps"
 		}
 		next = next.coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
 		return Pair(next, why + "; learned " + next + " kbps (range " + AWAY_MIN_KBPS + "-" + AWAY_MAX_KBPS + ")")

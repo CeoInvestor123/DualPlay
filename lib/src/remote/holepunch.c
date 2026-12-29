@@ -4094,6 +4094,51 @@ cleanup:
     return err;
 }
 
+CHIAKI_EXPORT const char *chiaki_holepunch_session_id(ChiakiHolepunchSession session)
+{
+    if(!session || !session->session_id[0])
+        return NULL;
+    return session->session_id;
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_close_session_id(const char *psn_oauth2_token, const char *session_id, ChiakiLog *log)
+{
+    if(!psn_oauth2_token || !psn_oauth2_token[0] || !session_id || !session_id[0])
+        return CHIAKI_ERR_INVALID_DATA;
+    char *oauth_header = NULL;
+    ChiakiErrorCode err = make_oauth2_header(&oauth_header, psn_oauth2_token);
+    if(err != CHIAKI_ERR_SUCCESS)
+        return err;
+    char url[160] = {0};
+    snprintf(url, sizeof(url), delete_messsage_url_fmt, session_id);
+    CURL *curl = hp_curl_init(log);
+    if(!curl)
+    {
+        free(oauth_header);
+        return CHIAKI_ERR_MEMORY;
+    }
+    struct curl_slist *headers = NULL;
+    headers = curl_slist_append(headers, oauth_header);
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "DELETE");
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+    CURLcode res = curl_easy_perform(curl);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    free(oauth_header);
+    if(res != CURLE_OK)
+    {
+        if(log)
+            CHIAKI_LOGW(log, "PSN session close after crash failed");
+        return CHIAKI_ERR_NETWORK;
+    }
+    if(log)
+        CHIAKI_LOGI(log, "PSN session closed after crash");
+    return CHIAKI_ERR_SUCCESS;
+}
+
 /**
  * Retrieves the IP address on the local network of the client.
  *

@@ -7,6 +7,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -51,6 +52,7 @@ import com.hdrdualcontroller.app.input.ControllerLayout
 import com.hdrdualcontroller.app.input.ControllerProfile
 import com.hdrdualcontroller.app.input.LiveSnapshot
 import com.hdrdualcontroller.app.ui.settings.ControllerMappingContent
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
@@ -65,6 +67,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -169,6 +172,7 @@ fun StreamOverlay(
 	onReconnect: () -> Unit,
 	onQuit: () -> Unit,
 	onSubmitPin: (String) -> Unit,
+	connectNote: String? = null,
 	status: StreamStatusInfo? = null, // NIXANI: status overlay
 	mapping: StreamMappingInfo? = null, // NIXANI v29: button mapping sheet
 	pip: StreamPipInfo? = null, // NIXANI v34: picture-in-picture button
@@ -221,7 +225,7 @@ fun StreamOverlay(
 		}
 
 		// Quick Settings gear: long-press and drag along the edges; position is saved across streams.
-		if(state is StreamStateConnected && !panelOpen)
+		if(state is StreamStateConnected && !panelOpen && mapping?.visible != true && lightbar?.visible != true)
 		{
 			val context = LocalContext.current
 			val prefs = remember { Preferences(context) }
@@ -274,17 +278,16 @@ fun StreamOverlay(
 		}
 
 		if(state is StreamStateConnecting || state is StreamStateIdle)
-			ConnectingScreen(consoleName, onCancel = onQuit)
+			ConnectingScreen(consoleName, onCancel = onQuit, note = connectNote)
 
 		if(panelOpen)
 			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr)
 
-		// NIXANI v29: the button mapping opens over the stream (the stream keeps running underneath).
-		if(mapping != null && mapping.visible && state is StreamStateConnected)
+		// Mapping and lightbar open inside the options panel. These sheets remain only if the panel is not showing them.
+		if(mapping != null && mapping.visible && !panelOpen && state is StreamStateConnected)
 			MappingSheet(mapping)
 
-		// NIXANI lightbar: the lightbar colour sheet, over the stream like the mapping sheet.
-		if(lightbar != null && lightbar.visible && state is StreamStateConnected)
+		if(lightbar != null && lightbar.visible && !panelOpen && state is StreamStateConnected)
 			LightbarSheet(lightbar)
 
 		// NIXANI v37: auto-pause screen; over the stream and the panels, under the error dialogs
@@ -321,7 +324,7 @@ private fun errorDetail(reason: QuitReason, reasonString: String?)
 	= reason.toString() + (if(reasonString != null) " — $reasonString" else "")
 
 @Composable
-private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit)
+private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit, note: String? = null)
 {
 	Column(
 		Modifier
@@ -338,6 +341,9 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit)
 			stringResource(R.string.stream_connecting_to, consoleName),
 			style = MaterialTheme.typography.titleMedium, color = Color.White,
 			textAlign = TextAlign.Center, modifier = Modifier.padding(top = 24.dp))
+		if(!note.isNullOrBlank())
+			Text(note, style = MaterialTheme.typography.bodyMedium, color = Color.White,
+				textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp, start = 32.dp, end = 32.dp))
 		Text(
 			stringResource(R.string.stream_connecting_hint),
 			style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB4C2D6),
@@ -348,7 +354,7 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit)
 	}
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null, controllerStatus: DualSenseCardMonitor.State, xr: StreamXrInfo? = null)
 {
@@ -356,6 +362,8 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	Box(
 		Modifier
 			.fillMaxSize()
+			.background(Color(0x33000000))
+			.focusProperties { canFocus = false }
 			.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
 	val configuration = LocalConfiguration.current
 	val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -366,10 +374,22 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	var advanced by remember { mutableStateOf(false) }
 	fun stepBack() {
 		when {
+			mapping?.visible == true -> mapping.onClose()
+			lightbar?.visible == true -> lightbar.onClose()
 			controllerDetails -> controllerDetails = false
 			advanced -> advanced = false
 			else -> onClose()
 		}
+	}
+	DisposableEffect(mapping?.visible) {
+		val shown = mapping?.visible == true
+		if(shown) mapping?.onShown?.invoke()
+		onDispose { if(shown) mapping?.onHidden?.invoke() }
+	}
+	DisposableEffect(lightbar?.visible) {
+		val shown = lightbar?.visible == true
+		if(shown) lightbar?.onShown?.invoke()
+		onDispose { if(shown) lightbar?.onHidden?.invoke() }
 	}
 	BackHandler { stepBack() }
 	androidx.compose.runtime.DisposableEffect(controllerDetails, advanced) {
@@ -385,36 +405,52 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	}
 	val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
 	val xrInsetV = (xr?.insetVerticalDp ?: 0).dp
-	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH, vertical = xrInsetV), contentAlignment = if(isTv) Alignment.CenterEnd else Alignment.BottomCenter)
+	val panelContext = LocalContext.current
+	val panelPrefs = remember { Preferences(panelContext) }
+	var panelLeft by remember { mutableStateOf(panelPrefs.streamPanelOnLeft) }
+	val sidePanel = isTv || landscape
+	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH, vertical = xrInsetV),
+		contentAlignment = when {
+			sidePanel && panelLeft -> Alignment.CenterStart
+			sidePanel -> Alignment.CenterEnd
+			else -> Alignment.BottomCenter
+		})
 	{
 		Surface(
 			modifier = Modifier
-				.widthIn(max = if(isTv) 960.dp else if(landscape) 880.dp else 640.dp)
-				.fillMaxWidth()
+				.then(if(sidePanel) Modifier.fillMaxWidth(if(mapping?.visible == true) 0.62f else 0.34f).fillMaxHeight() else Modifier.fillMaxWidth().fillMaxHeight(0.58f))
 				.padding(8.dp)
+				.focusGroup()
+				.focusProperties { exit = { FocusRequester.Cancel } }
 				// El panel consume sus propios toques (no cierran).
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
-			color = if(xr?.lowGlare == true) Color(0xE0000000) else com.hdrdualcontroller.app.ui.theme.LocalAppearancePalette.current.overlay.toComposeColor().copy(alpha = 0.96f),
+			color = if(xr?.lowGlare == true) Color(0xCC000000) else com.hdrdualcontroller.app.ui.theme.LocalAppearancePalette.current.overlay.toComposeColor().copy(alpha = 0.78f),
 			contentColor = MaterialTheme.colorScheme.onSurface,
 			tonalElevation = 6.dp
 		) {
 			// Desplazable: en horizontal la pantalla es baja y el contenido podría no caber.
-			Column(Modifier.heightIn(max = (configuration.screenHeightDp * 0.86f).dp).padding(horizontal = 20.dp, vertical = 8.dp))
+			Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp))
 			{
 				Row(verticalAlignment = Alignment.CenterVertically)
 				{
 					Text(
-						if(controllerDetails) stringResource(R.string.first_sin_controller_details) else if(advanced) stringResource(R.string.title_settings) else stringResource(R.string.stream_options_title),
+						if(mapping?.visible == true) "Controller mapping" else if(lightbar?.visible == true) "Lightbar" else if(controllerDetails) stringResource(R.string.first_sin_controller_details) else if(advanced) stringResource(R.string.title_settings) else stringResource(R.string.stream_options_title),
 						style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = { if(controllerDetails) controllerDetails = false else if(advanced) advanced = false else onClose() }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget().then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(controllerDetails || advanced) R.string.action_back else R.string.action_done)) }
+					TextButton(onClick = { stepBack() }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget().then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(mapping?.visible == true || lightbar?.visible == true || controllerDetails || advanced) R.string.action_back else R.string.action_done)) }
 				}
 
-                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, advanced) { rememberScrollState() })) {
-				if(controllerDetails) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, advanced, mapping?.visible, lightbar?.visible) { rememberScrollState() })) {
+				if(mapping?.visible == true) {
+					val mappingFocus = remember { FocusRequester() }
+					LaunchedEffect(Unit) { kotlinx.coroutines.delay(60); runCatching { mappingFocus.requestFocus() } }
+					ControllerMappingContent(Preferences(panelContext), live = mapping.live, onChanged = mapping.onChanged, streamSheet = true, firstRowFocus = mappingFocus, doneFocus = doneFocus)
+				} else if(controllerDetails) {
 					Column(Modifier.fillMaxWidth()) {
 						DualSenseDiagnosticsContent(controllerStatus, requestInitialFocus = isTv)
 					}
+				} else if(lightbar?.visible == true) {
+					LightbarPanelBody()
 				} else if(!advanced) {
                     Text("Quick settings", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                     if(status != null) QuickRow("Performance overlay") { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() }
@@ -426,18 +462,13 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                     if(lightbar != null) QuickRow("Lightbar", lightbar.onOpen)
                     GearPositionControls()
                     QuickRow("Resume game", onClose)
+                    QuickRow(if(panelLeft) "Panel side: Left" else "Panel side: Right") {
+                        panelLeft = !panelLeft
+                        panelPrefs.streamPanelOnLeft = panelLeft
+                    }
                     TextButton(onClick = { advanced = true }, modifier = Modifier.dpadTarget()) { Text("More stream options") }
                     TextButton(onClick = { controllerDetails = true }, modifier = Modifier.dpadTarget()) { Text("Controller diagnostics") }
-                } else if(landscape || isTv)
-					Row(horizontalArrangement = Arrangement.spacedBy(32.dp))
-					{
-						Column(Modifier.weight(1f)) {
-							PanelToggles(options)
-							DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight), onOpenDiagnostics = { controllerDetails = true })
-						}
-						Column(Modifier.weight(1f)) { PanelPicture(options, onQuit, status, mapping, pip, lightbar) }
-					}
-				else
+                } else
 				{
 					PanelToggles(options)
 					DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight), onOpenDiagnostics = { controllerDetails = true })
@@ -767,13 +798,21 @@ private fun ErrorDialog(kind: StreamErrorKind, detail: String, onReconnect: (() 
 		},
 		confirmButton = {
 			if(onReconnect != null)
-				Button(onClick = onReconnect, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_reconnect)) }
+				Button(
+					onClick = onReconnect,
+					colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B4F9C), contentColor = Color.White),
+					modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text("Reconnect", color = Color.White) }
 			else
-				Button(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_quit_session)) }
+				Button(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text("Close", color = Color.White) }
 		},
 		dismissButton = {
 			if(onReconnect != null)
-				TextButton(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_quit_session)) }
+				OutlinedButton(
+					onClick = onQuit,
+					colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF102033)),
+					modifier = Modifier.heightIn(min = 48.dp).border(2.dp, Color(0xFF1B4F9C), RoundedCornerShape(20.dp)).dpadTarget()) {
+					Text("Close", color = Color(0xFF102033))
+				}
 		})
 }
 
@@ -939,9 +978,10 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
         val rate = timing.rateHz
         val jitter = timing.jitterMs
         if(controllerStatus.connected && rate != null && jitter != null) {
-            val rateRating = MetricHealth.controllerRate(rate, timing.samples, controllerStatus.transport, controllerStatus.edge)
-            val jitterRating = MetricHealth.jitter(jitter, rate, timing.samples)
-            Text(String.format(java.util.Locale.US, "Pad samples: %.0f Hz", rate) + " · " + rateRating.label(), color = rateRating.color(), fontSize = textSize)
+            val sticksMoving = com.hdrdualcontroller.app.dualsense.ControllerStickMotion.activeRecently()
+            val rateRating = MetricHealth.controllerRate(timing.activeRateHz, timing.samples, controllerStatus.transport, controllerStatus.edge, sticksMoving)
+            val jitterRating = if(sticksMoving) MetricHealth.jitter(jitter, rate, timing.samples) else MetricHealth.UNKNOWN
+            Text(if(!sticksMoving) "Move the sticks to measure" else String.format(java.util.Locale.US, "Pad samples: %.0f Hz", timing.activeRateHz ?: rate) + " · " + rateRating.label(), color = rateRating.color(), fontSize = textSize)
             Text(String.format(java.util.Locale.US, "Pad jitter: %.2f ms", jitter) + " · " + jitterRating.label(), color = jitterRating.color(), fontSize = textSize)
             run {
                 val gap = timing.maxIntervalMs
@@ -1069,6 +1109,7 @@ class StreamMappingInfo(
  * highlights). It is scrollable, wide in landscape, absorbs its own touches so nothing reaches the on-screen controls underneath, and
  * closes with Done or Back. Changes are saved and applied at once.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun MappingSheet(mapping: StreamMappingInfo)
 {
@@ -1081,28 +1122,32 @@ private fun MappingSheet(mapping: StreamMappingInfo)
 	val prefs = remember { Preferences(context) }
 	val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 	val isTv = rememberTelevision()
-	val sheetFocus = remember { FocusRequester() }
+	val firstRowFocus = remember { FocusRequester() }
+	val doneFocus = remember { FocusRequester() }
 	LaunchedEffect(isTv) {
-		if(!isTv) return@LaunchedEffect
-		kotlinx.coroutines.delay(50)
-		runCatching { sheetFocus.requestFocus() }
+		kotlinx.coroutines.delay(80)
+		runCatching { firstRowFocus.requestFocus() }
 	}
 	Box(
 		Modifier
 			.fillMaxSize()
-			.background(Color(0x99000000))
+			.background(Color(0x33000000))
+			.focusProperties { canFocus = false }
 			.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = mapping.onClose))
-	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center)
+	val panelLeft = prefs.streamPanelOnLeft
+	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+		contentAlignment = if(panelLeft) Alignment.CenterStart else Alignment.CenterEnd)
 	{
 		Surface(
 			modifier = Modifier
-				.widthIn(max = if(landscape) 880.dp else 640.dp)
-				.fillMaxWidth()
-				.fillMaxHeight(if(landscape) 1f else 0.92f)
+				.fillMaxWidth(if(isTv || landscape) 0.62f else 1f)
+				.fillMaxHeight(if(isTv || landscape) 1f else 0.78f)
 				.padding(8.dp)
+				.focusGroup()
+				.focusProperties { exit = { FocusRequester.Cancel } }
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
-			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.97f),
+			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
 			contentColor = MaterialTheme.colorScheme.onSurface,
 			tonalElevation = 6.dp
 		) {
@@ -1111,11 +1156,11 @@ private fun MappingSheet(mapping: StreamMappingInfo)
 				Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically)
 				{
 					Text("Controller mapping", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = mapping.onClose, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_done)) }
+					TextButton(onClick = mapping.onClose, modifier = Modifier.heightIn(min = 48.dp).focusRequester(doneFocus).dpadTarget()) { Text(stringResource(R.string.action_done)) }
 				}
-				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).focusRequester(sheetFocus))
+				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()))
 				{
-					ControllerMappingContent(prefs, live = mapping.live, onChanged = mapping.onChanged)
+					ControllerMappingContent(prefs, live = mapping.live, onChanged = mapping.onChanged, streamSheet = true, firstRowFocus = firstRowFocus, doneFocus = doneFocus)
 				}
 			}
 		}
@@ -1141,7 +1186,25 @@ private fun LightbarSwatch(rgb: Int, size: androidx.compose.ui.unit.Dp)
  * NIXANI lightbar: shows the current lightbar colour (swatch + hex), the game colour, a "Use game colour" switch, 9 presets and
  * hue / brightness sliders. Applies live. Blocks game input while open, like the mapping sheet (onShown / onHidden).
  */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun LightbarPanelBody()
+{
+	val state by com.hdrdualcontroller.app.dualsense.LightbarController.state.collectAsState()
+	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+		Text(stringResource(R.string.stream_lightbar_current, com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(state.shown)))
+		SwitchRow(stringResource(R.string.stream_lightbar_use_game), state.override == null && !state.randomEnabled) { on ->
+			if(on) com.hdrdualcontroller.app.dualsense.LightbarController.useGameColor()
+			else com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(state.shown)
+		}
+		for(rgb in com.hdrdualcontroller.app.dualsense.LightbarLogic.PRESETS) {
+			TextButton(onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(rgb) }, modifier = Modifier.dpadTarget()) {
+				Text(com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(rgb))
+			}
+		}
+	}
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun LightbarSheet(info: StreamLightbarInfo)
 {
@@ -1166,19 +1229,22 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 	Box(
 		Modifier
 			.fillMaxSize()
-			.background(Color(0x99000000))
+			.background(Color(0x33000000))
+			.focusProperties { canFocus = false }
 			.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = info.onClose))
-	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center)
+	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+		contentAlignment = if(Preferences(LocalContext.current).streamPanelOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
 	{
 		Surface(
 			modifier = Modifier
-				.widthIn(max = if(landscape) 880.dp else 640.dp)
-				.fillMaxWidth()
-				.fillMaxHeight(if(landscape) 1f else 0.92f)
+				.fillMaxWidth(if(isTv || landscape) 0.40f else 1f)
+				.fillMaxHeight(if(isTv || landscape) 1f else 0.72f)
 				.padding(8.dp)
+				.focusGroup()
+				.focusProperties { exit = { FocusRequester.Cancel } }
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
-			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.97f),
+			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
 			contentColor = MaterialTheme.colorScheme.onSurface,
 			tonalElevation = 6.dp
 		) {

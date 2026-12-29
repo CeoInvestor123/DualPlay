@@ -19,8 +19,8 @@ enum class MetricHealth {
         fun loss(v: Double?) = lower(v, 0.5, 2.0)
         fun fps(v: Double?, target: Int) = higher(v, target * 0.95, target * 0.75)
         // Android event rates are not physical HID polling rates. Require active sampling.
-        fun controllerRate(v: Double?, samples: Int, transport: String, edge: Boolean): MetricHealth {
-            if(samples < 30 || transport == "Unknown (multiple connections)") return UNKNOWN
+        fun controllerRate(v: Double?, samples: Int, transport: String, edge: Boolean, activeMotion: Boolean = true): MetricHealth {
+            if(!activeMotion || samples < 30 || transport == "Unknown (multiple connections)") return UNKNOWN
             val usb = transport == "USB"
             return higher(v, if(usb && edge) 90.0 else 60.0, if(usb && edge) 45.0 else 30.0)
         }

@@ -20,7 +20,7 @@
 #include <sys/syscall.h>
 
 #define NOTE_PATH_MAX 512
-#define BT_MAX 24
+#define BT_MAX 48
 
 static char note_path[NOTE_PATH_MAX];
 static struct sigaction old_actions[NSIG];
@@ -77,6 +77,8 @@ static _Unwind_Reason_Code bt_cb(struct _Unwind_Context *ctx, void *arg)
 		{
 			put(st->fd, " (");
 			put(st->fd, info.dli_sname);
+			put(st->fd, "+0x");
+			put_num(st->fd, info.dli_saddr ? pc - (uintptr_t)info.dli_saddr : 0, 16);
 			put(st->fd, ")");
 		}
 	}

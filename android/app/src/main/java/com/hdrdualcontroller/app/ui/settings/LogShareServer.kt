@@ -3,7 +3,6 @@
 package com.hdrdualcontroller.app.ui.settings
 
 import android.content.Context
-import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -14,10 +13,12 @@ internal object LogShareServer
 {
 	@Volatile private var server: ServerSocket? = null
 
-	fun start(context: Context, body: String): String?
+	fun start(context: Context, body: String): String
 	{
 		stop()
-		val socket = ServerSocket(0)
+		val socket = try { ServerSocket(0) } catch(t: Exception) {
+			throw IllegalStateException("The local log server could not start: ${t.message ?: t.javaClass.simpleName}")
+		}
 		server = socket
 		thread(name = "log-share", isDaemon = true) {
 			while(!socket.isClosed) {
@@ -31,7 +32,8 @@ internal object LogShareServer
 				}
 			}
 		}
-		val ip = localIpv4() ?: return null
+		val ip = localIpv4()
+			?: throw IllegalStateException("The local log server started, but this device has no Wi-Fi address for the phone to open.")
 		return "http://$ip:${socket.localPort}/session-log"
 	}
 
@@ -41,7 +43,15 @@ internal object LogShareServer
 		server = null
 	}
 
-	private fun localIpv4(): String? =
-		NetworkInterface.getNetworkInterfaces()?.toList()?.flatMap { it.inetAddresses.toList() }
-			?.firstOrNull { !it.isLoopbackAddress && it is Inet4Address }?.hostAddress
+	private fun localIpv4(): String?
+	{
+		val addresses = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+			.filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
+			.flatMap { it.inetAddresses.toList() }
+			.filterIsInstance<Inet4Address>()
+			.mapNotNull { it.hostAddress }
+			.filter { it != "127.0.0.1" }
+		return addresses.firstOrNull { it.startsWith("192.168.") || it.startsWith("10.") || it.startsWith("172.") }
+			?: addresses.firstOrNull()
+	}
 }

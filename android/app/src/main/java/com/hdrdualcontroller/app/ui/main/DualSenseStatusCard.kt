@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -136,13 +137,15 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 		else -> stringResource(R.string.dualsense_card_connected)
 	}
 	val shape = RoundedCornerShape(26.dp)
+	var cardFocused by remember { mutableStateOf(false) }
 	Box(
 		modifier = modifier
 			.clip(shape)
-			.dpadTarget(shape)
-			.tvActivate { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
+			.onFocusChanged { cardFocused = it.hasFocus }
 			.background(Color(0xF218181F))
-			.border(1.dp, Color(0x667C5DBA), shape)
+			.border(if(cardFocused) 3.dp else 1.dp, if(cardFocused) Color(0xFFE8C547) else Color(0x667C5DBA), shape)
+			.tvActivate { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
+			.dpadTarget(shape)
 	) {
 		if(!tv) {
 			Canvas(Modifier.matchParentSize()) {
@@ -241,20 +244,21 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
             }
         }
     val count = if(state.connected) timing.samples else 0
-    val rateRating = MetricHealth.controllerRate(timing.rateHz, count, state.transport, state.edge)
+    val sticksMoving = com.hdrdualcontroller.app.dualsense.ControllerStickMotion.activeRecently()
+    val rateRating = MetricHealth.controllerRate(timing.activeRateHz, count, state.transport, state.edge, sticksMoving)
     val gapRating = MetricHealth.gap(timing.maxIntervalMs, timing.rateHz, count)
     val jitterRating = MetricHealth.jitter(timing.jitterMs, timing.rateHz, count)
     val dispatchRating = MetricHealth.lower(dispatchLatency?.takeIf { state.connected }, 2.0, 5.0)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 				Text("Device: " + (if(!state.connected) "Not connected" else if(state.edge) "DualSense Edge" else state.name ?: "DualSense"),
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
 				Text("Connection: " + (if(state.connected) state.transport else "Not connected"),
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
 				val batteryHealth = MetricHealth.battery(state.batteryPercent.takeIf { state.connected })
 				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable") +
 					(if(state.connected && state.charging) " · Charging" else "") +
 					" · " + batteryHealth.label(), color = batteryHealth.color(),
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
 				val headsetHealth = when {
 					!state.connected || state.headphonesPlugged == null -> MetricHealth.UNKNOWN
 					state.headphonesPlugged == true -> MetricHealth.GOOD
@@ -262,9 +266,9 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
 				}
 				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown") +
 					" · " + headsetHealth.label(), color = headsetHealth.color(),
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
 				Text("Controller appearance: " + if(colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "Original White" else "Midnight Black",
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
                 val appearanceFocus = remember { androidx.compose.ui.focus.FocusRequester() }
                 LaunchedEffect(requestInitialFocus) {
                     if(requestInitialFocus) {
@@ -290,7 +294,7 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
                 Text("Hardware HID polling rate: Unavailable")
                 Text("HID GET_REPORT response rate: " + (hid.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
                 Text("HID response jitter: " + (hid.jitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
-                Text("Android sample rate: " + (timing.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable") + " · " + rateRating.label(), color = rateRating.color())
+                Text(if(!sticksMoving) "Move the sticks to measure" else "Android sample rate: " + (timing.activeRateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable") + " · " + rateRating.label(), color = if(!sticksMoving) MetricHealth.UNKNOWN.color() else rateRating.color())
                 Text("Maximum sample interval: " + (timing.maxIntervalMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + gapRating.label(), color = gapRating.color())
                 Text("Samples in window: " + timing.samples)
                 Text("Sample jitter: " + (timing.jitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + jitterRating.label(), color = jitterRating.color())
@@ -304,9 +308,9 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
                 val health = com.hdrdualcontroller.app.dualsense.ControllerTimingHealth.label(
                     state.connected, timing, android.os.SystemClock.uptimeMillis() * 1_000_000L, timing.lastSampleNs)
                 Text("Sample timing health: " + health, color = when(health) { "Consistent" -> MetricHealth.GOOD; "Variable" -> MetricHealth.FAIR; "Irregular" -> MetricHealth.POOR; "Idle" -> MetricHealth.UNKNOWN; else -> MetricHealth.UNKNOWN }.color(),
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
                 Text("Move the sticks continuously to assess timing. Android events are not raw HID reports.", fontSize = 11.sp,
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
                 TextButton(onClick = {
                     liveControllerTiming.reset()
                     com.hdrdualcontroller.app.dualsense.liveHidResponseTiming.reset()

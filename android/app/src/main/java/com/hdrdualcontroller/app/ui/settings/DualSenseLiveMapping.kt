@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -129,7 +130,7 @@ fun DualSenseLivePad(
 {
 	val context = LocalContext.current
 	val tv = rememberTelevision()
-	val accent = MaterialTheme.colorScheme.primary
+	val accent = Color(0xFFE8E8E8)
 	var rear by remember(edge, productId) { mutableStateOf(false) }
 	var selected by remember(edge, productId) { mutableStateOf(if(edge) MapSource.EDGE_LEFT_BACK else MapSource.CROSS) }
 	var pick by remember { mutableStateOf(false) }
@@ -167,8 +168,12 @@ fun DualSenseLivePad(
 	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 			Text("DualSense Live", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-			Text(if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name, color = accent)
+			Text(controllerName ?: if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name, color = MaterialTheme.colorScheme.onSurface)
 		}
+		val pressedNow = snap.pressed.firstOrNull { edge || !it.name.startsWith("EDGE_") }
+		if(pressedNow != null)
+			Text(liveSourceLabel(pressedNow) + " → " + liveTargetLabel(profile.target(pressedNow)),
+				style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = padView == PadView.FRONT, onClick = { padView = PadView.FRONT; rear = false; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Front", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
             FilterChip(selected = padView == PadView.SHOULDERS, onClick = { padView = PadView.SHOULDERS; rear = false; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Shoulders", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
@@ -214,12 +219,14 @@ fun DualSenseLivePad(
             }
             if(tv) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        TurningPadArt(edge = false, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
-                            onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
+                    TurningPadArt(edge = false, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
+                        modifier = Modifier.weight(1f),
+                        onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(controllerName ?: "DualSense", style = MaterialTheme.typography.titleMedium)
                         LiveAnalogBars(snap, accent)
+                        controls()
                     }
-                    Column(Modifier.weight(1f)) { controls() }
                 }
             } else {
                 TurningPadArt(edge = false, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
@@ -238,17 +245,21 @@ fun DualSenseLivePad(
 				TurningPadArt(edge = true, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
 					modifier = Modifier.weight(1.2f),
 					onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
-				MappingCallout(
-					source = selected,
-					target = profile.target(selected),
-					isDefault = profile.target(selected) == selected.defaultTarget,
-					pick = pick,
-					onPickOpen = { pick = true },
-					onPickClose = { pick = false },
-					onPick = { pick = false; onChange(selected, it) },
-					onReset = { onChange(selected, selected.defaultTarget) },
-					modifier = Modifier.weight(1.05f).widthIn(min = 220.dp)
-				)
+				Column(Modifier.weight(1.05f).widthIn(min = 220.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+					Text(controllerName ?: "DualSense Edge", style = MaterialTheme.typography.titleMedium)
+					LiveAnalogBars(snap, accent)
+					MappingCallout(
+						source = selected,
+						target = profile.target(selected),
+						isDefault = profile.target(selected) == selected.defaultTarget,
+						pick = pick,
+						onPickOpen = { pick = true },
+						onPickClose = { pick = false },
+						onPick = { pick = false; onChange(selected, it) },
+						onReset = { onChange(selected, selected.defaultTarget) },
+						modifier = Modifier.fillMaxWidth()
+					)
+				}
 			}
 		}
 		else
@@ -359,7 +370,7 @@ private fun TurningPadArt(
 	onSwipe: (PadView) -> Unit
 )
 {
-	val accent = MaterialTheme.colorScheme.primary
+	val accent = Color(0xFFE8E8E8)
 	Crossfade(targetState = padView, animationSpec = tween(280), modifier = modifier.pointerInput(tv) {
 		if(tv) return@pointerInput
 		var total = 0f
@@ -460,21 +471,20 @@ private fun ControllerArt(
 				val pressed = hit.source in snap.pressed
 				val chosen = hit.source == selected
 				val paddle = hit.source == MapSource.EDGE_LEFT_BACK || hit.source == MapSource.EDGE_RIGHT_BACK
+				val fn = hit.source == MapSource.EDGE_LEFT_FN || hit.source == MapSource.EDGE_RIGHT_FN
 				if(paddle)
 				{
-					val rw = hit.r * 1.15f
-					val rh = hit.r * 2.15f
-					if(pressed)
-						drawRoundRect(accent.copy(alpha = 0.28f), Offset(hit.x - rw, hit.y - rh), Size(rw * 2f, rh * 2f), androidx.compose.ui.geometry.CornerRadius(18f, 18f))
+					val rw = hit.r * 0.85f
+					val rh = hit.r * 1.7f
 					if(pressed || chosen)
-						drawRoundRect(accent, Offset(hit.x - rw, hit.y - rh), Size(rw * 2f, rh * 2f), androidx.compose.ui.geometry.CornerRadius(18f, 18f), style = Stroke(width = if(chosen) 4.5f else 3f))
+						drawRoundRect(accent.copy(alpha = if(pressed) 0.42f else 0.18f), Offset(hit.x - rw, hit.y - rh), Size(rw * 2f, rh * 2f), androidx.compose.ui.geometry.CornerRadius(14f, 14f))
 				}
 				else
 				{
 					if(pressed)
-						drawCircle(accent.copy(alpha = 0.40f), hit.r * 1.7f, Offset(hit.x, hit.y))
+						drawCircle(accent.copy(alpha = if(fn) 0.62f else 0.40f), hit.r * (if(fn) 2.1f else 1.7f), Offset(hit.x, hit.y))
 					if(pressed || chosen)
-						drawCircle(accent, hit.r, Offset(hit.x, hit.y), style = Stroke(width = if(chosen) 4.5f else 3f))
+						drawCircle(accent, hit.r, Offset(hit.x, hit.y), style = Stroke(width = if(chosen || fn && pressed) 4.5f else 3f))
 				}
 				if(hit.source == MapSource.L3 || hit.source == MapSource.R3)
 				{
@@ -484,6 +494,24 @@ private fun ControllerArt(
 					if(snap.left > 0.08f && hit.source == MapSource.L3 || snap.right > 0.08f && hit.source == MapSource.R3)
 						drawArc(accent, -40f, 80f + (if(hit.source == MapSource.L3) snap.left else snap.right) * 200f, false,
 							Offset(hit.x - hit.r, hit.y - hit.r), Size(hit.r * 2, hit.r * 2), style = Stroke(width = 4f))
+				}
+			}
+			if(rear)
+			{
+				val pressedFn = snap.pressed.filter { it == MapSource.EDGE_LEFT_FN || it == MapSource.EDGE_RIGHT_FN }
+				val pressedPad = snap.pressed.filter { it == MapSource.EDGE_LEFT_BACK || it == MapSource.EDGE_RIGHT_BACK }
+				(pressedFn + pressedPad).forEach { source ->
+					val hit = hits(true, fitted).firstOrNull { it.source == source } ?: return@forEach
+					drawContext.canvas.nativeCanvas.drawText(
+						liveSourceLabel(source),
+						hit.x,
+						hit.y + hit.r * 2.4f,
+						android.graphics.Paint().apply {
+							color = android.graphics.Color.WHITE
+							textSize = 28f
+							textAlign = android.graphics.Paint.Align.CENTER
+							isAntiAlias = true
+						})
 				}
 			}
 		}
@@ -520,7 +548,9 @@ private fun hits(rear: Boolean, art: FittedArt): List<Hit>
 			hit(MapSource.L2, 0.258f, 0.139f, 0.075f),
 			hit(MapSource.R2, 0.749f, 0.139f, 0.075f),
 			hit(MapSource.EDGE_LEFT_BACK, 0.308f, 0.590f, 0.062f),
-			hit(MapSource.EDGE_RIGHT_BACK, 0.692f, 0.590f, 0.062f)
+			hit(MapSource.EDGE_RIGHT_BACK, 0.692f, 0.590f, 0.062f),
+			hit(MapSource.EDGE_LEFT_FN, 0.360f, 0.860f, 0.040f),
+			hit(MapSource.EDGE_RIGHT_FN, 0.640f, 0.860f, 0.040f)
 		)
 	}
 	return listOf(
@@ -530,7 +560,7 @@ private fun hits(rear: Boolean, art: FittedArt): List<Hit>
 		hit(MapSource.R1, 0.805f, 0.105f, 0.040f),
 		hit(MapSource.SHARE, 0.356f, 0.193f, 0.026f),
 		hit(MapSource.OPTIONS, 0.644f, 0.193f, 0.026f),
-		hit(MapSource.TOUCHPAD, 0.507f, 0.295f, 0.095f),
+		hit(MapSource.TOUCHPAD, 0.507f, 0.320f, 0.070f),
 		hit(MapSource.DPAD_UP, 0.209f, 0.232f, 0.032f),
 		hit(MapSource.DPAD_DOWN, 0.207f, 0.390f, 0.032f),
 		hit(MapSource.DPAD_LEFT, 0.155f, 0.312f, 0.032f),
@@ -561,7 +591,7 @@ private fun standardHits(rear: Boolean): List<StandardHit> {
     ) else listOf(
         p(MapSource.L1, 173, 34, 36), p(MapSource.R1, 598, 34, 36),
         p(MapSource.SHARE, 226, 77, 16), p(MapSource.OPTIONS, 545, 77, 16),
-        p(MapSource.TOUCHPAD, 384, 99, 52),
+        p(MapSource.TOUCHPAD, 384, 112, 34),
         p(MapSource.DPAD_UP, 171, 117, 23), p(MapSource.DPAD_DOWN, 171, 190, 23),
         p(MapSource.DPAD_LEFT, 136, 153, 23), p(MapSource.DPAD_RIGHT, 208, 153, 23),
         p(MapSource.PYRAMID, 600, 104, 23), p(MapSource.CROSS, 600, 203, 23),
@@ -584,7 +614,7 @@ private fun StandardControllerArt(rear: Boolean, black: Boolean, snap: LiveSnaps
         else -> R.drawable.dualsense_standard_front_white
     }
     // Keep the image and overlay fitted to the identical 3:2 source canvas.
-    Box(Modifier.fillMaxWidth().height(if(tv) 150.dp else 205.dp)) {
+    Box(Modifier.fillMaxWidth().height(if(tv) 210.dp else 180.dp)) {
         Image(painterResource(art), contentDescription = if(rear) "DualSense rear" else "DualSense front",
             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         Canvas(Modifier.fillMaxSize().pointerInput(rear) {
@@ -614,6 +644,18 @@ private fun StandardControllerArt(rear: Boolean, black: Boolean, snap: LiveSnaps
                     val x = if(hit.source == MapSource.L3) snap.leftX else snap.rightX
                     val y = if(hit.source == MapSource.L3) snap.leftY else snap.rightY
                     drawCircle(accent, radius * .16f, center + Offset(x * radius * .75f, y * radius * .75f))
+                }
+                if(hit.source == MapSource.L1 || hit.source == MapSource.R1 || hit.source == MapSource.L2 || hit.source == MapSource.R2) {
+                    drawContext.canvas.nativeCanvas.drawText(
+                        liveSourceLabel(hit.source),
+                        center.x,
+                        center.y - radius - 4f,
+                        android.graphics.Paint().apply {
+                            color = android.graphics.Color.WHITE
+                            textSize = 22f * scale
+                            textAlign = android.graphics.Paint.Align.CENTER
+                            isAntiAlias = true
+                        })
                 }
             }
         }

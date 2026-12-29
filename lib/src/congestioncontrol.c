@@ -24,6 +24,8 @@ static void *congestion_control_thread_func(void *user)
 	unsigned clean_intervals = 0;
 	uint64_t baseline_rtt_us = 0;
 	bool logged_flat_loss = false;
+	bool saw_burst = false;
+	bool logged_recovery = false;
 	while(true)
 	{
 		err = chiaki_bool_pred_cond_timedwait(&control->stop_cond, CONGESTION_CONTROL_INTERVAL_MS);
@@ -77,7 +79,9 @@ static void *congestion_control_thread_func(void *user)
 		if(rtt_us && (!baseline_rtt_us || rtt_us < baseline_rtt_us))
 			baseline_rtt_us = rtt_us;
 		bool rtt_known = rtt_us && baseline_rtt_us;
-		bool rtt_rising = chiaki_congestion_rtt_rising(rtt_us, baseline_rtt_us);
+		bool rtt_rising = chiaki_congestion_rtt_congested(rtt_us, baseline_rtt_us);
+		if(lost && rtt_rising)
+			saw_burst = true;
 		if(lost && !chiaki_congestion_should_report_loss(rtt_known, rtt_rising))
 		{
 			if(!logged_flat_loss)
@@ -86,12 +90,28 @@ static void *congestion_control_thread_func(void *user)
 					report_loss * 100.0, (unsigned long long)rtt_us);
 				logged_flat_loss = true;
 			}
+			saw_burst = true;
 			received = total;
 			lost = 0;
 			report_loss = 0;
 		}
-		else if(rtt_rising)
+		else if(chiaki_congestion_flat_rtt_recovered(saw_burst, rtt_known, rtt_rising))
+		{
+			if(!logged_recovery)
+			{
+				CHIAKI_LOGI(control->takion->log, "Congestion: flat RTT recovered after a burst; reporting no loss so the console target can rise");
+				logged_recovery = true;
+			}
+			received = total;
+			lost = 0;
+			report_loss = 0;
 			logged_flat_loss = false;
+		}
+		else if(rtt_rising)
+		{
+			logged_flat_loss = false;
+			logged_recovery = false;
+		}
 		if(report_loss > control->packet_loss_max)
 		{
 			CHIAKI_LOGD(control->takion->log, "Clamping reported packet loss: measured=%.1f%% reported_max=%.1f%%",

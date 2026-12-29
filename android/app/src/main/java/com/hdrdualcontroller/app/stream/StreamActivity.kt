@@ -114,6 +114,7 @@ class StreamActivity : AppCompatActivity()
 	// Estado del overlay en Compose.
 	private var panelOpen by mutableStateOf(false)
 	private var sessionReport by mutableStateOf<com.hdrdualcontroller.app.stream.SessionReportStats?>(null)
+	private var sessionReachedConnected = false
 	private var controllerRecoverStatus by mutableStateOf<String?>(null)
 	private var controllerCardState by mutableStateOf(DualSenseCardMonitor.State())
 	private var controllerRouteState by mutableStateOf("android")
@@ -301,8 +302,11 @@ class StreamActivity : AppCompatActivity()
 		onBackPressedDispatcher.addCallback(this, backGuard)
 
 		viewModel.session.state.observe(this, Observer {
-			// Una salida normal (no error) cierra la pantalla; los errores los muestra el overlay.
-			if(it is StreamStateQuit && !it.reason.isError)
+			if(it === StreamStateConnected)
+				sessionReachedConnected = true
+			// A live session shows the report on every normal end, including a later Host is down quit.
+			// Connect failures that never reached Connected keep the error dialog. A crash never gets here.
+			if(it is StreamStateQuit && (sessionReachedConnected || !it.reason.isError))
 				showSessionReport()
 			onSessionStateChanged(it)
 		})
@@ -311,6 +315,8 @@ class StreamActivity : AppCompatActivity()
 
 		statusOverlayOn = Preferences(this).statusOverlayEnabled
 		statusMini = Preferences(this).statusOverlayMini
+		if(statusOverlayOn)
+			uiVisibilityHandler.post(statusRefreshRunnable)
 		statusSize = Preferences(this).statusOverlaySize
 		statusCorner = Preferences(this).statusOverlayCorner
 		viewModel.session.sessionStartedCallback = { uiVisibilityHandler.post { flushStatusLog() } }
@@ -340,8 +346,10 @@ class StreamActivity : AppCompatActivity()
 					panelOpen = panelOpen,
 					onPanelOpenChange = {
 						panelOpen = it
+						syncOverlayInput(if(it) "options panel opened" else "options panel closed")
 						updatePointerCapture(if(it) "options panel opened" else "options panel closed")
 						if(it) focusOptionsPanelForTv("options panel opened")
+						else binding.surfaceView.post { binding.surfaceView.requestFocus() }
 					},
 					options = StreamOptions(
 						onScreenControls = onScreenControls,
@@ -397,6 +405,7 @@ class StreamActivity : AppCompatActivity()
 					onReconnect = ::reconnect,
 					onQuit = { finish() },
 					onSubmitPin = { viewModel.session.setLoginPin(it) },
+					connectNote = viewModel.session.connectNote,
 					status = StreamStatusInfo(
 						visible = statusOverlayOn,
 						lines = statusLines,
@@ -415,8 +424,8 @@ class StreamActivity : AppCompatActivity()
 						onSetCorner = ::applyStatusCorner),
 					mapping = StreamMappingInfo(
 						visible = mappingOpen,
-						onOpen = { reopenPanelAfterSheet = panelOpen; mappingOpen = true; panelOpen = false; focusStreamSheetForTv("mapping opened") },
-						onClose = { mappingOpen = false; restorePanelAfterSheet("mapping closed") },
+						onOpen = { mappingOpen = true; panelOpen = true; syncOverlayInput("mapping opened"); focusOptionsPanelForTv("mapping opened") },
+						onClose = { mappingOpen = false; syncOverlayInput("mapping closed"); focusOptionsPanelForTv("mapping closed") },
 						onShown = ::onMappingShown,
 						onHidden = ::onMappingHidden,
 						live = { viewModel.input.liveSnapshot() },
@@ -426,8 +435,8 @@ class StreamActivity : AppCompatActivity()
 					controllerStatus = controllerCardState,
 					lightbar = StreamLightbarInfo(
 						visible = lightbarOpen,
-						onOpen = { reopenPanelAfterSheet = panelOpen; lightbarOpen = true; panelOpen = false; focusStreamSheetForTv("lightbar opened") },
-						onClose = { lightbarOpen = false; restorePanelAfterSheet("lightbar closed") },
+						onOpen = { lightbarOpen = true; panelOpen = true; syncOverlayInput("lightbar opened"); focusOptionsPanelForTv("lightbar opened") },
+						onClose = { lightbarOpen = false; syncOverlayInput("lightbar closed"); focusOptionsPanelForTv("lightbar closed") },
 						onShown = ::onLightbarShown,
 						onHidden = ::onLightbarHidden),
 					xr = StreamXrInfo(
@@ -722,12 +731,15 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		StreamBackground.log("ending the session: " + reason)
 		runCatching { releaseAllControls("session ended: " + reason) }
+		if(sessionReachedConnected)
+			showSessionReport()
 		runCatching { viewModel.session.shutdown() }
 		runCatching { restoreXrPocketBlackout("session ended") }
 		runCatching { stopKeepAwake("session ended") }
 		runCatching { StreamBackground.stop(this) }
 		serviceStarted = false
-		finishAndRemoveTask()
+		if(sessionReport == null)
+			finishAndRemoveTask()
 	}
 
 	/** The monitor that reads the controller's HID report runs for the Edge buttons / Mute / the mapping sheet and battery status during PiP. */
@@ -1073,7 +1085,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		viewModel.input.edgeLog("Button mapping: sheet opened in stream")
 		touchLayers.values.forEach { it.releaseTouches() }
-		viewModel.input.setGameInputSuppressed(true, "mapping sheet opened")
+		syncOverlayInput("mapping sheet opened")
 		edgeMonitor.start()
 		updatePointerCapture("mapping sheet opened")
 	}
@@ -1082,14 +1094,14 @@ class StreamActivity : AppCompatActivity()
 	private fun onLightbarShown()
 	{
 		touchLayers.values.forEach { it.releaseTouches() }
-		viewModel.input.setGameInputSuppressed(true, "lightbar sheet opened")
+		syncOverlayInput("lightbar sheet opened")
 		updatePointerCapture("lightbar sheet opened")
 	}
 
 	private fun onLightbarHidden()
 	{
 		touchLayers.values.forEach { it.releaseTouches() }
-		viewModel.input.setGameInputSuppressed(false, "lightbar sheet closed")
+		syncOverlayInput("lightbar sheet closed")
 		if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus()
 		updatePointerCapture("lightbar sheet closed")
 	}
@@ -1099,7 +1111,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		viewModel.input.edgeLog("Button mapping: sheet closed in stream")
 		touchLayers.values.forEach { it.releaseTouches() }
-		viewModel.input.setGameInputSuppressed(false, "mapping sheet closed")
+		syncOverlayInput("mapping sheet closed")
 		updateMonitor()
 		if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus() // joystick events go to the focused view: make sure it is the stream, not the overlay
 		updatePointerCapture("mapping sheet closed")
@@ -1370,7 +1382,7 @@ class StreamActivity : AppCompatActivity()
 			micEnabled = false // only a new session starts muted; preserve the existing mic state across PiP
 		applyControlsOpacity()
 		hideSystemUI()
-		if(viewModel.session.state.value === StreamStateIdle || viewModel.session.state.value === StreamStateConnecting)
+		if(sessionReport == null && (viewModel.session.state.value === StreamStateIdle || viewModel.session.state.value === StreamStateConnecting))
 			viewModel.session.resume()
 		updatePointerCapture("resumed")
 		restorePipFocus("onResume")
@@ -1874,6 +1886,8 @@ class StreamActivity : AppCompatActivity()
 
 	private fun reconnect()
 	{
+		sessionReport = null
+		sessionReachedConnected = false
 		viewModel.session.shutdown()
 		viewModel.session.resume()
 	}
@@ -2569,6 +2583,7 @@ class StreamActivity : AppCompatActivity()
 				StreamTvRemotePolicy.Decision.TOGGLE_OPTIONS ->
 				{
 					panelOpen = !panelOpen
+					syncOverlayInput(if(panelOpen) "TV remote opened options" else "TV remote closed options")
 					updatePointerCapture(if(panelOpen) "TV remote opened options" else "TV remote closed options")
 					if(panelOpen) focusOptionsPanelForTv("TV remote opened options")
 					return true
@@ -2604,20 +2619,35 @@ class StreamActivity : AppCompatActivity()
 		if(controller && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE))
 			lastControllerBackAt = SystemClock.elapsedRealtime()
 		if(if(controller) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.dispatchKeyEvent(event) } else viewModel.input.dispatchKeyEvent(event))
+		{
+			// Overlay owns the pad: keep the live highlight, and let Compose move focus and open the remap prompt.
+			if(controller && overlayCapturesInput())
+				return super.dispatchKeyEvent(event)
 			return true
+		}
 		if(controller)
 		{
 			viewModel.input.logConsumedKey(event)
+			if(overlayCapturesInput())
+				return super.dispatchKeyEvent(event)
 			return true
 		}
 		return super.dispatchKeyEvent(event)
 	}
 
+	private fun overlayCapturesInput() = panelOpen || mappingOpen || lightbarOpen || autoPauseInfo != null || sessionReport != null
+
+	private fun syncOverlayInput(reason: String)
+	{
+		if(!::viewModel.isInitialized) return
+		viewModel.input.setGameInputSuppressed(overlayCapturesInput(), reason)
+	}
+
 	override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-		(!isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyDown(keyCode, event)
+		(!overlayCapturesInput() && !isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyDown(keyCode, event)
 
 	override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-		(!isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyUp(keyCode, event)
+		(!overlayCapturesInput() && !isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyUp(keyCode, event)
 
 	private var lastControllerBackAt = 0L
 	/** True from the Center/OK DOWN that opened Options until the matching UP, so that UP cannot click Done. */
@@ -2633,6 +2663,7 @@ class StreamActivity : AppCompatActivity()
 		{
 			reopenPanelAfterSheet = false
 			panelOpen = true
+			syncOverlayInput(reason)
 			updatePointerCapture(reason)
 			focusOptionsPanelForTv(reason)
 		}
@@ -2655,6 +2686,7 @@ class StreamActivity : AppCompatActivity()
 	private fun openOptionsFromTvRemote()
 	{
 		panelOpen = true
+		syncOverlayInput("TV remote opened options")
 		updatePointerCapture("TV remote opened options")
 		focusOptionsPanelForTv("TV remote opened options")
 	}
@@ -2672,13 +2704,14 @@ class StreamActivity : AppCompatActivity()
 				tvBackArmedAt = 0L
 				when
 				{
-					mappingOpen -> { mappingOpen = false; restorePanelAfterSheet("TV remote closed mapping") }
-					lightbarOpen -> { lightbarOpen = false; restorePanelAfterSheet("TV remote closed lightbar") }
+					mappingOpen -> { mappingOpen = false; restorePanelAfterSheet("TV remote closed mapping"); syncOverlayInput("TV remote closed mapping") }
+					lightbarOpen -> { lightbarOpen = false; restorePanelAfterSheet("TV remote closed lightbar"); syncOverlayInput("TV remote closed lightbar") }
 					panelOpen ->
 					{
 						if(com.hdrdualcontroller.app.ui.stream.StreamOptionsNav.stepBack())
 							return
 						panelOpen = false
+						syncOverlayInput("TV remote closed options")
 						updatePointerCapture("TV remote closed options")
 					}
 				}
@@ -2691,7 +2724,15 @@ class StreamActivity : AppCompatActivity()
 			StreamBackPolicy.Result.EXIT ->
 			{
 				tvBackArmedAt = 0L
-				finish()
+				if(sessionReport != null)
+					finish()
+				else if(sessionReachedConnected)
+				{
+					showSessionReport()
+					runCatching { viewModel.session.shutdown() }
+				}
+				else
+					finish()
 			}
 		}
 	}
@@ -2768,7 +2809,10 @@ class StreamActivity : AppCompatActivity()
 			com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.onGenericMotionEvent(event) }
 			return true
 		}
-		return (if(event.isFromSource(InputDevice.SOURCE_JOYSTICK)) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.onGenericMotionEvent(event) } else viewModel.input.onGenericMotionEvent(event)) || super.dispatchGenericMotionEvent(event)
+		val handled = (if(event.isFromSource(InputDevice.SOURCE_JOYSTICK)) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.onGenericMotionEvent(event) } else viewModel.input.onGenericMotionEvent(event))
+		if(overlayCapturesInput() && event.isFromSource(InputDevice.SOURCE_JOYSTICK))
+			return true
+		return handled || super.dispatchGenericMotionEvent(event)
 	}
 	override fun onGenericMotionEvent(event: MotionEvent) =
 		(::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.onGenericMotionEvent(event)) || super.onGenericMotionEvent(event)
@@ -2791,11 +2835,25 @@ class StreamActivity : AppCompatActivity()
 	{
 		if(sessionReport != null) return
 		val logFile = runCatching { com.hdrdualcontroller.app.common.LogManager(this).files.firstOrNull()?.file }.getOrNull()
-		val logText = logFile?.takeIf { it.isFile }?.readText().orEmpty()
-		val rows = com.hdrdualcontroller.app.stream.PerformanceCsv.extract(logText.lineSequence()).toList()
-		val started = logFile?.lastModified()?.minus(1) ?: System.currentTimeMillis()
-		sessionReport = com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(
-			consoleLabel(), started, System.currentTimeMillis() - started, rows, null, null, logText)
+		val logText = runCatching { logFile?.takeIf { it.isFile }?.readText() }.getOrNull().orEmpty()
+		val rows = runCatching { com.hdrdualcontroller.app.stream.PerformanceCsv.extract(logText.lineSequence()).toList() }.getOrDefault(emptyList())
+		val started = logFile?.lastModified()?.takeIf { it > 0L } ?: System.currentTimeMillis()
+		val liveFreq = runCatching { com.hdrdualcontroller.app.stream.BitrateAuto.readLink(this).freqMhz }.getOrNull()
+		val stats = runCatching {
+			com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(
+				consoleLabel(), started, (System.currentTimeMillis() - started).coerceAtLeast(0L), rows, null, null, logText)
+		}.getOrElse {
+			com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(consoleLabel(), started, 0L, emptyList(), null, null)
+		}
+		sessionReport = if(stats.wifiNote == null)
+			stats.copy(wifiNote = com.hdrdualcontroller.app.stream.SessionReportStats.dfsChannelNote(liveFreq))
+		else stats
+		syncOverlayInput("session report shown")
+		if(isTvDevice && ::binding.isInitialized)
+		{
+			binding.composeOverlay.isFocusable = true
+			binding.composeOverlay.post { if(sessionReport != null && !isFinishing) binding.composeOverlay.requestFocus() }
+		}
 	}
 }
 

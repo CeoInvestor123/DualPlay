@@ -3,12 +3,13 @@
 #define CHIAKI_RECOVERY_POLICY_H
 #include <stdbool.h>
 #include <stdint.h>
+#include <chiaki/beta49_recovery.h>
 static inline bool chiaki_recovery_request_due(uint64_t now, uint64_t last, bool waiting, unsigned retries)
 {
-	(void)waiting;
-	(void)retries;
-	// DUALPLAY: keep decoding with reference-frame recovery. Ask for an IDR at most once a second.
-	return !last || (now >= last && now - last >= 1000);
+	uint64_t cooldown = 1000;
+	if(!chiaki_beta49_recovery_enabled())
+		cooldown = waiting ? (retries >= 2 ? 300 : retries == 1 ? 180 : 100) : 500;
+	return !last || (now >= last && now - last >= cooldown);
 }
 // Audio continuing while video packets stop is a bounded probe, not proof of decoder loss.
 // Do not mark a healthy decoder as waiting for an IDR merely because video is quiet.

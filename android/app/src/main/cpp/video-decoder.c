@@ -3,6 +3,7 @@
 #include "video-decoder.h"
 #include "video-pacing-policy.h"
 #include <chiaki/awayjitter.h>
+#include <chiaki/beta49_recovery.h>
 #include <sched.h>
 #ifdef __ANDROID__
 #include <sys/resource.h>
@@ -117,7 +118,8 @@ static void lat_report(AndroidChiakiVideoDecoder *decoder, uint64_t now_us, bool
 
 #define INPUT_BUFFER_TIMEOUT_US 0
 #define INPUT_RETRY_SLEEP_US 0
-#define PENDING_INPUT_MAX 8
+#define PENDING_INPUT_MAX 3
+_Static_assert(PENDING_INPUT_MAX <= 8, "pending input arrays in video-decoder.h are smaller than PENDING_INPUT_MAX");
 #define OUTPUT_POLL_SLEEP_US 1000 // Poll without blocking input or surface changes under codec_mutex.
 
 #ifndef AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG
@@ -659,7 +661,8 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 		if(no_decoder_count++ % 600 == 0)
 			CHIAKI_LOGW(decoder->log, "Received video data, but there is no video decoder (no surface: app in the background); %u frames skipped so far", no_decoder_count - 1);
 		r = false;
-		goto beach;
+		chiaki_mutex_unlock(&decoder->codec_mutex);
+		return r; // background: no surface, not a decoder reject
 	}
 
 	if(decoder->pending_input_failed) {
@@ -787,7 +790,7 @@ static void release_picture(AndroidChiakiVideoDecoder *decoder, AMediaCodec *cod
 	uint64_t present = request_render && android_chiaki_low_latency()
 		? video_present_us(now, decoder->last_present_us, decoder->last_release_us,
             decoder->target_fps, __atomic_load_n(&pacing_mode, __ATOMIC_RELAXED)) : now;
-	unsigned hold = __atomic_load_n(&away_jitter_frames, __ATOMIC_RELAXED);
+	unsigned hold = chiaki_beta49_recovery_enabled() ? __atomic_load_n(&away_jitter_frames, __ATOMIC_RELAXED) : 0;
 	if(request_render && hold)
 		present += chiaki_away_jitter_wait_us(hold, decoder->target_fps ? decoder->target_fps : 60);
 	if(request_render && present > now)

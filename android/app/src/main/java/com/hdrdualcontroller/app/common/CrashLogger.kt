@@ -42,8 +42,8 @@ object CrashLogger
 	private const val PREFS = "nixani_crash"
 	private const val KEY_LAST_EXIT_TS = "last_exit_ts"
 	const val HISTORY_MAX_BYTES = 200_000
-	const val TRACE_EXCERPT_CHARS = 4000
-	const val TRACE_READ_MAX_BYTES = 64_000
+	const val TRACE_EXCERPT_CHARS = 16000
+	const val TRACE_READ_MAX_BYTES = 128_000
 
 	@Volatile private var installed = false
 	@Volatile private var inHandler = false
@@ -130,6 +130,19 @@ object CrashLogger
 		runCatching { File(dir(context), LAST).delete() }
 	}
 
+	fun clearHistory(context: Context)
+	{
+		runCatching { File(dir(context), HISTORY).delete() }
+		clearLast(context)
+	}
+
+	/** App version stored in the crash text, or null for an older note that did not record one. */
+	fun versionOf(report: CrashReport): String?
+	{
+		val line = report.text.lineSequence().firstOrNull { it.startsWith("app: ") } ?: return null
+		return line.removePrefix("app: ").trim().ifEmpty { null }
+	}
+
 	// ---- pure helpers (unit tested) ----
 
 	/** Header, thread, exception and every cause with its frames. */
@@ -184,8 +197,23 @@ object CrashLogger
 	{
 		if(trace.isEmpty())
 			return ""
-		val raw = if(anr) String(trace, Charsets.UTF_8).take(TRACE_EXCERPT_CHARS) else printableStrings(trace)
+		val raw = if(anr) String(trace, Charsets.UTF_8).take(TRACE_EXCERPT_CHARS) else nativeExcerpt(trace)
 		return LogRedactor.redact(raw)
+	}
+
+	/** Keep tombstone backtrace lines, including pc offsets and the faulting thread. */
+	fun nativeExcerpt(trace: ByteArray): String
+	{
+		val text = String(trace, Charsets.UTF_8)
+		val useful = text.lineSequence().filter { line ->
+			line.contains("signal") || line.contains("fault addr") || line.contains("Abort message") ||
+				line.contains("pid:") || line.contains("tid:") || line.contains("name:") ||
+				line.contains("backtrace:") || line.contains(" pc ") || line.startsWith("  #") ||
+				line.contains("libchiaki-jni.so") || line.contains(">>> ")
+		}.joinToString("\n")
+		if(useful.isNotBlank())
+			return useful.take(TRACE_EXCERPT_CHARS)
+		return printableStrings(trace, minLength = 4)
 	}
 
 	fun printableStrings(bytes: ByteArray, minLength: Int = 6, maxChars: Int = TRACE_EXCERPT_CHARS): String
@@ -270,7 +298,7 @@ object CrashLogger
 			if(alreadyHave)
 				continue
 			val trace = runCatching { info.traceInputStream?.use { readTraceBytes(it) } }.getOrNull()
-			val excerpt = if(trace == null || trace.isEmpty()) "" else "\ntrace excerpt (printable text only):\n" +
+			val excerpt = if(trace == null || trace.isEmpty()) "" else "\nnative trace:\n" +
 				excerptTrace(trace, info.reason == ApplicationExitInfo.REASON_ANR)
 			record(context, exitReasonName(info.reason), line + "\napp: " + versionInfo(context) + excerpt, info.timestamp)
 		}

@@ -43,8 +43,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +83,8 @@ internal fun TvNavRail(
 	onHome: () -> Unit,
 	onControllers: () -> Unit,
 	onPerformance: () -> Unit,
-	onSettings: () -> Unit
+	onSettings: () -> Unit,
+	railFocus: FocusRequester? = null
 )
 {
 	Column(
@@ -81,27 +93,30 @@ internal fun TvNavRail(
 	) {
 		Text("FIRST SIN", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
 			modifier = Modifier.padding(8.dp))
-		RailItem("Home", active == "home", onHome)
-		RailItem("Controllers", active == "controllers", onControllers)
-		RailItem("Performance", active == "performance", onPerformance)
-		RailItem("Settings", active == "settings", onSettings)
+		RailItem("Home", active == "home", onHome, if(active == "home") railFocus else null)
+		RailItem("Controllers", active == "controllers", onControllers, if(active == "controllers") railFocus else null)
+		RailItem("Performance", active == "performance", onPerformance, if(active == "performance") railFocus else null)
+		RailItem("Settings", active == "settings", onSettings, if(active == "settings") railFocus else null)
 	}
 }
 
 @Composable
-private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit)
+private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit, focus: FocusRequester? = null)
 {
 	val shape = RoundedCornerShape(12.dp)
+	var focused by remember { mutableStateOf(false) }
 	Box(
 		Modifier.fillMaxWidth().heightIn(min = 56.dp)
+			.then(if(focus != null) Modifier.focusRequester(focus) else Modifier)
 			.clip(shape)
-			.background(if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
-			.border(if(selected) 2.dp else 0.dp, if(selected) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
+			.onFocusChanged { focused = it.hasFocus }
+			.background(if(focused) Color(0x33E8C547) else if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+			.border(if(focused) 3.dp else 0.dp, if(focused) Color(0xFFE8C547) else Color.Transparent, shape)
 			.tvActivate(onClick = onClick)
 			.dpadTarget(shape)
 			.padding(horizontal = 12.dp, vertical = 12.dp),
 		contentAlignment = Alignment.CenterStart
-	) { Text(label, color = if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
+	) { Text(label, color = if(focused || selected) Color(0xFFE8C547) else MaterialTheme.colorScheme.onSurface) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -111,14 +126,17 @@ internal fun ConsoleCarousel(
 	selectedId: String?,
 	onSelect: (HomeCarouselItem) -> Unit,
 	onAdd: () -> Unit,
-	television: Boolean
+	television: Boolean,
+	railFocus: FocusRequester? = null,
+	onOpenChoice: ((HomeCarouselItem) -> Unit)? = null
 )
 {
     val selectedIndex = items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Your consoles", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = onAdd, modifier = Modifier.dpadTarget()) { Text("+ Add console") }
+            if(!television)
+                OutlinedButton(onClick = onAdd, modifier = Modifier.dpadTarget()) { Text("+ Add console") }
         }
         if(items.isNotEmpty() && !television) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -143,7 +161,10 @@ internal fun ConsoleCarousel(
             HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth(), pageSpacing = 12.dp,
                 key = { index -> items[index].id }) { page ->
                 val item = items[page]
-                ConsoleArtworkCard(item, page, item.id == selectedId, Modifier.fillMaxWidth().height(190.dp)) { onSelect(item) }
+                ConsoleArtworkCard(item, page, item.id == selectedId, Modifier.fillMaxWidth().height(190.dp)) {
+                    onSelect(item)
+                    onOpenChoice?.invoke(item)
+                }
             }
         } else if(items.isNotEmpty()) {
             val listState = rememberLazyListState()
@@ -151,7 +172,24 @@ internal fun ConsoleCarousel(
             LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(vertical = 4.dp)) {
                 itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                    ConsoleArtworkCard(item, index, item.id == selectedId, Modifier.width(220.dp).height(220.dp)) { onSelect(item) }
+                    ConsoleArtworkCard(
+                        item, index, item.id == selectedId,
+                        Modifier.width(220.dp).height(220.dp).then(
+                            if(index == 0 && railFocus != null) Modifier.focusProperties { left = railFocus } else Modifier
+                        ).then(
+                            if(onOpenChoice != null) Modifier.onPreviewKeyEvent { event ->
+                                if(event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                                    event.key == androidx.compose.ui.input.key.Key.DirectionLeft && index != 0) {
+                                    onSelect(item)
+                                    onOpenChoice(item)
+                                    true
+                                } else false
+                            } else Modifier
+                        )
+                    ) {
+                        onSelect(item)
+                        onOpenChoice?.invoke(item)
+                    }
                 }
             }
         }
@@ -200,7 +238,8 @@ internal fun ConsoleConnectBar(
 	item: HomeCarouselItem?,
 	onLocal: () -> Unit,
 	onAway: () -> Unit,
-	onDetails: (() -> Unit)? = null
+	onDetails: (() -> Unit)? = null,
+	localFocus: FocusRequester? = null
 )
 {
 	if(item == null) return
@@ -213,7 +252,7 @@ internal fun ConsoleConnectBar(
 			Button(
 				onClick = onLocal,
 				enabled = item.localAvailable,
-				modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget(),
+				modifier = Modifier.weight(1f).heightIn(min = 48.dp).then(if(localFocus != null) Modifier.focusRequester(localFocus) else Modifier).dpadTarget(),
 				colors = ButtonDefaults.buttonColors()
 			) { Text("Local") }
 			OutlinedButton(

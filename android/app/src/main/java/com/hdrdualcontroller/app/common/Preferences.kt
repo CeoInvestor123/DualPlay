@@ -106,13 +106,18 @@ class Preferences(context: Context)
 
 	// NIXANI: status overlay during a stream (STATUS button in the stream panel).
 	var statusOverlayEnabled
-		get() = sharedPreferences.getBoolean("stream_status_overlay", false)
+		get() = sharedPreferences.getBoolean("stream_status_overlay", true)
 		set(value) { sharedPreferences.edit().putBoolean("stream_status_overlay", value).apply() }
 
-	/** Compact mid-stream readout: FPS, bitrate, RTT, loss, controller battery and network type. */
+	/** Compact mid-stream readout: FPS, bitrate, RTT, loss, controller battery and network type. Default on. */
 	var statusOverlayMini
-		get() = sharedPreferences.getBoolean("stream_status_mini", false)
+		get() = sharedPreferences.getBoolean("stream_status_mini", true)
 		set(value) { sharedPreferences.edit().putBoolean("stream_status_mini", value).apply() }
+
+	/** In-stream options panel side. false = right (default), true = left. */
+	var streamPanelOnLeft
+		get() = sharedPreferences.getBoolean("stream_panel_left", false)
+		set(value) { sharedPreferences.edit().putBoolean("stream_panel_left", value).apply() }
 
 	// NIXANI v37: auto-pause (phone call, controller disconnected) and whether it taps OPTIONS so the game pauses too; both default on
 	var autoPause
@@ -242,6 +247,9 @@ class Preferences(context: Context)
 		set(value) { sharedPreferences.edit().putBoolean("notification_permission_asked", value).apply() }
 
 	// NIXANI v37: keyframe request when a frame is lost (clears blocky artifacts faster)
+	var beta49Recovery
+		get() = sharedPreferences.getBoolean("beta49_recovery", false)
+		set(value) { sharedPreferences.edit().putBoolean("beta49_recovery", value).apply() }
 	val keyframeOnLossKey get() = resources.getString(R.string.preferences_keyframe_loss_key)
 	var keyframeOnLoss
 		get() = sharedPreferences.getBoolean(keyframeOnLossKey, true)

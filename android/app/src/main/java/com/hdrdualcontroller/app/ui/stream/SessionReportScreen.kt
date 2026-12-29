@@ -40,6 +40,13 @@ fun SessionReportScreen(
 		Text(stats.consoleName, style = MaterialTheme.typography.headlineSmall)
 		Text(DateFormat.getDateTimeInstance().format(Date(stats.startedAtMs)) + " · " + formatDuration(stats.durationMs),
 			color = MaterialTheme.colorScheme.onSurfaceVariant)
+		MetricTile("Time to first frame", stats.timeToFirstFrameMs?.let { "$it ms" } ?: "n/a", SessionReportStats.Grade.NA)
+		stats.backgroundPeriods.forEach { period ->
+			Text(period, style = MaterialTheme.typography.bodyMedium)
+		}
+		stats.wifiNote?.let { note ->
+			Text(note, style = MaterialTheme.typography.bodyMedium)
+		}
 		MetricTile("Avg FPS", fmt(stats.avgFps), stats.gradeFps(stats.avgFps))
 		MetricTile("1% low", fmt(stats.low1PctFps), stats.gradeFps(stats.low1PctFps, 50.0))
 		MetricTile("0.1% low", fmt(stats.low01PctFps), stats.gradeFps(stats.low01PctFps, 40.0))

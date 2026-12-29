@@ -109,6 +109,11 @@ import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.hdrdualcontroller.app.ui.settings.SettingsShortcutTile
 import com.hdrdualcontroller.app.ui.theme.DualPlayColors
@@ -527,6 +532,10 @@ fun MainScreen(
             false, true, false, null, false, false)
     }
     var hiddenConsoles by remember { mutableStateOf(context.getSharedPreferences("homeUi", 0).getStringSet("hiddenConsoles", emptySet())?.toSet() ?: emptySet()) }
+    LifecycleResumeEffect(Unit) {
+        hiddenConsoles = context.getSharedPreferences("homeUi", 0).getStringSet("hiddenConsoles", emptySet())?.toSet() ?: emptySet()
+        onPauseOrDispose { }
+    }
     var showHidden by rememberSaveable { mutableStateOf(false) }
     var renameConsoleId by remember { mutableStateOf<String?>(null) }
     var deleteConsoleId by remember { mutableStateOf<String?>(null) }
@@ -670,12 +679,14 @@ fun MainScreen(
 					if(host != null && host.isRegistered) connectLocal(host) else detailRoute?.connect?.invoke()
 				})
 		} else {
+		val railFocus = remember { FocusRequester() }
 		if(tv) TvNavRail(
 			active = when(activeTab) { 1 -> "controllers"; 2 -> "performance"; else -> "home" },
 			onHome = { activeTab = 0 },
 			onControllers = { activeTab = 1 },
 			onPerformance = { activeTab = 2 },
-			onSettings = onOpenSettings)
+			onSettings = onOpenSettings,
+			railFocus = railFocus)
 		Column(Modifier.weight(1f).fillMaxSize()) {
         if(activeTab == 0) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())
@@ -710,6 +721,7 @@ fun MainScreen(
 					HomeNetworkSortBar(
 						networkLabel = networkLabel,
 						localFirst = localFirst,
+						showToggle = !tv,
 						onToggleLocalFirst = {
 							localFirst = !localFirst
 							context.getSharedPreferences("homeUi", 0).edit().putBoolean("localFirst", localFirst).apply()
@@ -738,23 +750,35 @@ fun MainScreen(
                             }
                         )
                     }
-                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv)
+                    val localChoiceFocus = remember { FocusRequester() }
+                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv, railFocus = if(tv) railFocus else null,
+                        onOpenChoice = { item ->
+                            selectedConsoleId = item.id
+                            scope.launch {
+                                kotlinx.coroutines.delay(40)
+                                runCatching { localChoiceFocus.requestFocus() }
+                            }
+                        })
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
                     val selectedCard = mergedCards.find { it.id == selectedRoute.id }
-                    ConsoleActionRow(
-                        onUse = { selectedRoute.connect() },
-                        onRename = { renameConsoleId = selectedRoute.id },
-                        onHide = {
-                            hiddenConsoles = hiddenConsoles + selectedRoute.id
-                            context.getSharedPreferences("homeUi", 0).edit().putStringSet("hiddenConsoles", hiddenConsoles).apply()
-                            selectedConsoleId = null
-                        },
-                        onDelete = { deleteConsoleId = selectedRoute.id })
+                    if(tv) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            localFirst = !localFirst
+                            context.getSharedPreferences("homeUi", 0).edit().putBoolean("localFirst", localFirst).apply()
+                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
+                            Text(if(localFirst) "Local first" else "Remote first")
+                        }
+                        OutlinedButton(onClick = { fabExpanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
+                            Text("Add console")
+                        }
+                    } else {
+                        // Rename, Hide, and Delete live in Settings > Console setup.
+                    }
                     if(hiddenConsoles.isNotEmpty())
                         TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.dpadTarget()) {
                             Text(if(showHidden) "Hide hidden consoles" else "Show hidden consoles")
                         }
-                    ConsoleConnectBar(selectedItem, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
+                    ConsoleConnectBar(selectedItem, localFocus = localChoiceFocus, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
                         val host = orderedHosts.firstOrNull { h ->
                             (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == selectedRoute.id
                         }
@@ -858,11 +882,19 @@ fun MainScreen(
 			}
         }
         } else {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)
+                .then(if(tv) Modifier.onPreviewKeyEvent { event ->
+                    if(event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                        event.key == androidx.compose.ui.input.key.Key.DirectionLeft) {
+                        runCatching { railFocus.requestFocus() }
+                        true
+                    } else false
+                } else Modifier),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if(activeTab == 1) {
                     Text(stringResource(R.string.first_sin_controller_details), style = MaterialTheme.typography.headlineSmall)
                     DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
+                    com.hdrdualcontroller.app.ui.settings.HomeLiveMappingPanel()
                     DualSenseDiagnosticsContent(dualSenseCard)
                     Button(onClick = onOpenMapping, modifier = Modifier.dpadTarget()) { Text("DualSense Live remapping") }
                     Button(onClick = onOpenControllerSettings, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.settings_section_controller)) }
@@ -1032,7 +1064,7 @@ private fun HomeHeaderBar(
 }
 
 @Composable
-private fun HomeNetworkSortBar(networkLabel: String, localFirst: Boolean, onToggleLocalFirst: () -> Unit)
+private fun HomeNetworkSortBar(networkLabel: String, localFirst: Boolean, onToggleLocalFirst: () -> Unit, showToggle: Boolean = true)
 {
 	Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
 		Icon(
@@ -1041,7 +1073,7 @@ private fun HomeNetworkSortBar(networkLabel: String, localFirst: Boolean, onTogg
 			tint = if(HomeNetworkStatus.online(networkLabel)) DualPlayColors.Ready else DualPlayColors.Off,
 			modifier = Modifier.size(18.dp))
 		Text(networkLabel, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp).weight(1f))
-		TextButton(onClick = onToggleLocalFirst, modifier = Modifier.dpadTarget()) {
+		if(showToggle) TextButton(onClick = onToggleLocalFirst, modifier = Modifier.dpadTarget()) {
 			Text(if(localFirst) "Local first" else "Remote first")
 			Text("  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
 		}

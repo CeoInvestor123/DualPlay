@@ -314,6 +314,11 @@ CHIAKI_EXPORT void chiaki_holepunch_main_thread_cancel(
 */
 CHIAKI_EXPORT void chiaki_holepunch_session_fini(ChiakiHolepunchSession session);
 
+/** Session id of a created holepunch session, or NULL. Do not log the value. */
+CHIAKI_EXPORT const char *chiaki_holepunch_session_id(ChiakiHolepunchSession session);
+/** DELETE a leftover PSN remote-play session after a crash. Does not log the token or session id. */
+CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_close_session_id(const char *psn_oauth2_token, const char *session_id, ChiakiLog *log);
+
 /** NIXANI: verbose curl logging into the chiaki log (TLS details, headers, bodies). Off by default. */
 CHIAKI_EXPORT void chiaki_holepunch_set_diagnostics(bool enabled);
 

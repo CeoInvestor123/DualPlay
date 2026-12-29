@@ -54,6 +54,14 @@ static inline uint32_t chiaki_video_reorder_budget_for_path(uint32_t adaptive_us
 		if(wan_floor > path_max) wan_floor = path_max;
 		if(budget < wan_floor) budget = wan_floor;
 	}
+	// Packets already queued behind a gap are often the FEC parity units for that
+	// frame. An 8 ms LAN pressure floor discards the gap before those units arrive.
+	if(queued_span > 0)
+	{
+		uint32_t fec_wait = chiaki_video_reorder_path_max_us(rtt_us);
+		if(budget < fec_wait)
+			budget = fec_wait;
+	}
 	return budget;
 }
 

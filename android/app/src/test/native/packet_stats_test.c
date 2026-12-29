@@ -11,12 +11,13 @@ int main(void)
     assert(chiaki_video_reorder_deadline(28000, 1000000) == 40000);
     // v54 applies pressure at span 80 (was 96); test both sides of the new boundary.
     assert(chiaki_video_reorder_budget(40000, 79) == 40000);
-    assert(chiaki_video_reorder_budget(40000, 80) == 8000);
+    assert(chiaki_video_reorder_budget(40000, 80) == 40000);
     assert(chiaki_video_reorder_seed_us(24310) == 36310);
-    assert(chiaki_video_reorder_budget_for_path(22000, 80, 24310) == 32310);
-    assert(chiaki_video_reorder_budget(40000, 95) == 8000);
-    assert(chiaki_video_reorder_budget(40000, 96) == 8000);
-    assert(chiaki_video_reorder_budget(4000, 128) == 4000);
+    assert(chiaki_video_reorder_budget_for_path(22000, 80, 24310) == 80000);
+    assert(chiaki_video_reorder_budget(40000, 95) == 40000);
+    assert(chiaki_video_reorder_budget(40000, 96) == 40000);
+    assert(chiaki_video_reorder_budget(4000, 128) == 40000);
+    assert(chiaki_video_reorder_budget(40000, 0) == 40000);
     uint32_t timeout = 40000;
     for(int i = 0; i < 100; i++) timeout = chiaki_video_reorder_deadline(timeout, 1000);
     assert(timeout == 12000);

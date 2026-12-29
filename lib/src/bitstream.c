@@ -404,6 +404,11 @@ static bool slice_set_reference_frame_h265(ChiakiBitstream *bitstream, uint8_t *
 		{
 			vl_rbsp_ue(&rbsp); // delta_poc_s0_minus1[i]
 			uint32_t *d = (uint32_t*)rbsp.nal.data;
+			const uint8_t *frame_start = (const uint8_t *)rbsp.nal.input;
+			// DUALPLAY: the rewrite touches the 8 bytes before the cursor. Refuse it
+			// when that span is outside the frame, including on 32-bit builds.
+			if(!frame_start || (const uint8_t *)(d - 2) < frame_start || (const uint8_t *)d > frame_start + size)
+				return false;
 			uint64_t hi = ntohl(d[-2]);
 			uint64_t lo = ntohl(d[-1]);
 			uint64_t buffer = lo | (hi << 32);

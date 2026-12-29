@@ -104,6 +104,9 @@ private class ChiakiNative
 		@JvmStatic external fun holepunchCancel()
 		@JvmStatic external fun setFastConnect(enabled: Boolean)
 		@JvmStatic external fun setInputDscp(enabled: Boolean)
+		@JvmStatic external fun setBeta49Recovery(enabled: Boolean)
+		@JvmStatic external fun setPsnSessionMarker(path: String)
+		@JvmStatic external fun closeSavedPsnSession(token: String, sessionId: String): Int
 		@JvmStatic external fun setLowLatency(enabled: Boolean)
 		@JvmStatic external fun setSwapStereo(enabled: Boolean)
 		@JvmStatic external fun setAudioMuted(muted: Boolean)
@@ -407,6 +410,9 @@ object PsnHolepunch
 	/** NIXANI: Settings > Fast connect (native side). */
 	fun setFastConnect(enabled: Boolean) = ChiakiNative.setFastConnect(enabled)
 	fun setInputDscp(enabled: Boolean) = ChiakiNative.setInputDscp(enabled)
+	fun setBeta49Recovery(enabled: Boolean) = ChiakiNative.setBeta49Recovery(enabled)
+	fun setPsnSessionMarker(path: String) = ChiakiNative.setPsnSessionMarker(path)
+	fun closeSavedPsnSession(token: String, sessionId: String): Int = ChiakiNative.closeSavedPsnSession(token, sessionId)
 	/** NIXANI: Settings > Low latency mode (native decoder/audio side). */
 	fun setLowLatency(enabled: Boolean) = ChiakiNative.setLowLatency(enabled)
 	fun setSwapStereo(enabled: Boolean) = ChiakiNative.setSwapStereo(enabled)

@@ -27,6 +27,8 @@ import com.hdrdualcontroller.app.stream.StreamQualityMonitor
 import com.hdrdualcontroller.app.psn.NetworkProfile
 import android.net.wifi.WifiManager
 import com.hdrdualcontroller.app.psn.PsnRemote
+import com.hdrdualcontroller.app.psn.HostDownRetry
+import com.hdrdualcontroller.app.psn.PsnCrashCleanup
 
 sealed class StreamState
 object StreamStateIdle: StreamState()
@@ -282,6 +284,9 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	 * down with it) is stopped on a background thread by default, so closing the app never blocks the main thread; [resume] waits
 	 * for actual completion without blocking the UI. The process-wide lease also prevents overlap across activities.
 	 */
+	@Volatile var connectNote: String? = null
+		private set
+
 	fun shutdown(background: Boolean = true)
 	{
 		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
@@ -406,6 +411,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private fun resumePsn(duid: String)
 	{
 		_state.value = StreamStateConnecting
+		connectNote = null
 		val generation = ++psnGeneration
 		val main = Handler(Looper.getMainLooper())
 		val appContext = context.applicationContext
@@ -434,7 +440,29 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				phase("PSN token")
 				val accountId = PsnRemote.accountIdBytes(appContext)
 				PsnDiag.log("account id=" + Base64.encodeToString(accountId, Base64.NO_WRAP) + " (" + accountId.size + " bytes), starting holepunch")
-				val hp = PsnHolepunch.connect(token, duid, connectInfo.ps5, logFile.file.absolutePath)
+				var hp = 0L
+				var last: Exception? = null
+				for(attempt in 0..HostDownRetry.delaysMs.size)
+				{
+					try
+					{
+						hp = PsnHolepunch.connect(token, duid, connectInfo.ps5, logFile.file.absolutePath)
+						last = null
+						break
+					}
+					catch(e: PsnHolepunch.ConnectError)
+					{
+						last = e
+						if(!HostDownRetry.isHostDown(e.stage, e.errorCode.toString()) || attempt == HostDownRetry.delaysMs.size)
+							throw e
+						PsnDiag.log(HostDownRetry.MESSAGE)
+						main.post { if(generation == psnGeneration) connectNote = HostDownRetry.MESSAGE }
+						runCatching { PsnCrashCleanup.closeLeftover(appContext) }
+						Thread.sleep(HostDownRetry.delaysMs[attempt])
+					}
+				}
+				if(last != null)
+					throw last
 				phase("PSN holepunch (control connection)")
 				Pair(hp, accountId)
 			}
@@ -483,6 +511,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val lossMax = if(Preferences(context).bitrate == null) 1.0 else if(!tuning) 0.0 else if(connectInfo.psnDuid != null) PSN_REPORTED_LOSS_MAX else LOCAL_REPORTED_LOSS_MAX
 			PsnHolepunch.setPacketLossMax(lossMax)
 			val keyframeOnLoss = Preferences(context).keyframeOnLoss
+			PsnHolepunch.setBeta49Recovery(Preferences(context).beta49Recovery)
 			PsnHolepunch.setIdrOnLoss(keyframeOnLoss)
 			val wifi = runCatching { BitrateAuto.readLink(context) }.getOrNull()?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
 			val localAutoWifi = connectInfo.psnDuid == null && autoClassKey != null && autoLaunchLink?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
@@ -575,7 +604,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					if(qualityMonitor == null && session != null)
 					{
 						val monitor = StreamQualityMonitor(context, connectInfo.videoProfile.bitrate, autoClassKey, autoAway,
-							{ line -> runCatching { session?.log(0, line) } }, autoLaunchLink) { session?.getStreamStats() }
+							{ line -> runCatching { session?.log(0, line) } }, autoLaunchLink, { session?.getStreamStats() }, { pictureLost() })
 						qualityMonitor = monitor
 						monitor.start()
 					}

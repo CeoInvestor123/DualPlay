@@ -4,10 +4,8 @@ package com.hdrdualcontroller.app.common
 
 import android.content.Context
 import java.io.File
-import java.io.FilenameFilter
 import java.text.SimpleDateFormat
 import java.util.*
-import java.util.regex.Pattern
 
 fun fileProviderAuthority(context: Context) = "${context.packageName}.fileprovider"
 private const val baseDirName = "session_logs" // must be in sync with filepaths.xml
@@ -17,33 +15,65 @@ private const val filePostfix = ".log"
 private val fileRegex = Regex("$filePrefix(.*)$filePostfix")
 private const val keepLogFilesCount = 5
 
-class LogFile private constructor(val logManager: LogManager, val filename: String)
+class LogFile private constructor(val logManager: LogManager, val filename: String, val file: File)
 {
 	val date = fileRegex.matchEntire(filename)?.groupValues?.get(1)?.let {
 		// NIXANI: SimpleDateFormat is not thread-safe and the card monitor thread reads the file list while the UI thread does too
-		synchronized(dateFormat) { dateFormat.parse(it) }
-	} ?: throw IllegalArgumentException()
-
-	val file get() = File(logManager.baseDir, filename)
+		runCatching { synchronized(dateFormat) { dateFormat.parse(it) } }.getOrNull()
+	} ?: Date(file.lastModified())
 
 	companion object
 	{
-		fun fromFilename(logManager: LogManager, filename: String) = try { LogFile(logManager, filename) } catch(e: IllegalArgumentException) { null }
+		fun fromFile(logManager: LogManager, file: File) =
+			if(file.name.matches(fileRegex)) LogFile(logManager, file.name, file) else null
+
+		fun fromFilename(logManager: LogManager, filename: String) =
+			fromFile(logManager, File(logManager.baseDir, filename))
 	}
 }
 
 class LogManager(context: Context)
 {
-	val baseDir = File(context.filesDir, baseDirName).also {
+	private val app = context.applicationContext
+	val baseDir = File(app.filesDir, baseDirName).also {
 		it.mkdirs()
 	}
 
-	val files: List<LogFile> get() =
-		(baseDir.list { _, s -> s.matches(fileRegex) }?.toList() ?: listOf()).mapNotNull {
-			LogFile.fromFilename(this, it)
-		}.sortedByDescending {
-			it.date
+	/** App-private dirs that can hold session logs on phones and Android TV, including Android 14 scoped storage. */
+	private fun searchDirs(): List<File>
+	{
+		val dirs = mutableListOf(baseDir, app.filesDir, File(app.cacheDir, baseDirName))
+		runCatching { app.getExternalFilesDir(null) }.getOrNull()?.let { external ->
+			dirs += File(external, baseDirName)
+			dirs += external
 		}
+		runCatching { app.getExternalFilesDirs(null) }.getOrNull()?.forEach { external ->
+			if(external != null)
+			{
+				dirs += File(external, baseDirName)
+				dirs += external
+			}
+		}
+		return dirs.distinctBy { it.absolutePath }
+	}
+
+	val files: List<LogFile> get()
+	{
+		val found = LinkedHashMap<String, LogFile>()
+		for(dir in searchDirs())
+		{
+			val listed = dir.listFiles() ?: continue
+			for(file in listed)
+			{
+				if(!file.isFile || !file.name.matches(fileRegex)) continue
+				val log = LogFile.fromFile(this, file) ?: continue
+				val previous = found[file.name]
+				if(previous == null || file.lastModified() >= previous.file.lastModified())
+					found[file.name] = log
+			}
+		}
+		return found.values.sortedByDescending { it.date }
+	}
 
 	fun createNewFile(): LogFile
 	{

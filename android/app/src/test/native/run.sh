@@ -36,16 +36,35 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/control_rtt_test.c" -
 gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/gkcrypt_window_test.c" -o "$OUT/gkcrypt_window_test"
 "$OUT/gkcrypt_window_test"
 
+gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror -I"$LIB/include" \
+  "$HERE/gkcrypt_window_test.c" -o "$OUT/gkcrypt_window_asan"
+"$OUT/gkcrypt_window_asan"
+
+gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror -I"$LIB/include" \
+  "$HERE/away_loss_policy_test.c" "$LIB/src/beta49_recovery.c" -o "$OUT/away_loss_asan"
+"$OUT/away_loss_asan"
+
+gcc -DNDEBUG -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -I"$LIB/include" \
+  "$HERE/hevc_reference_bounds_test.c" "$LIB/src/bitstream.c" "$LIB/src/log.c" -o "$OUT/hevc_reference_bounds_test"
+"$OUT/hevc_reference_bounds_test"
+
+ARMV7_CC="${ARMV7_CC:-/home/ubuntu/Android/Sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang}"
+if [ -x "$ARMV7_CC" ]; then
+  "$ARMV7_CC" -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/gkcrypt_window_test.c" -o "$OUT/gkcrypt_window_armv7"
+  "$ARMV7_CC" -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/away_loss_policy_test.c" "$LIB/src/beta49_recovery.c" -o "$OUT/away_loss_armv7"
+  "$ARMV7_CC" -DNDEBUG -g -O1 -Wall -I"$LIB/include" "$HERE/hevc_reference_bounds_test.c" "$LIB/src/bitstream.c" "$LIB/src/log.c" -o "$OUT/hevc_reference_armv7"
+fi
+
 g++ -std=c++11 -Wall -Wextra -Werror -I"$SRC" "$HERE/audio_latency_test.cpp" -o "$OUT/audio_latency_test"
 "$OUT/audio_latency_test"
 
 gcc -std=c11 -Wall -Wextra -Werror -I"$SRC" "$HERE/video_pacing_test.c" -o "$OUT/video_pacing_test"
 "$OUT/video_pacing_test"
 
-gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/recovery_policy_test.c" -o "$OUT/recovery_policy_test"
+gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/recovery_policy_test.c" "$LIB/src/beta49_recovery.c" -o "$OUT/recovery_policy_test"
 "$OUT/recovery_policy_test"
 
-gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/away_loss_policy_test.c" -o "$OUT/away_loss_policy_test"
+gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/away_loss_policy_test.c" "$LIB/src/beta49_recovery.c" -o "$OUT/away_loss_policy_test"
 "$OUT/away_loss_policy_test"
 
 gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \

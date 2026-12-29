@@ -2,12 +2,16 @@
 #include <chiaki/awayjitter.h>
 #include <chiaki/congestionpolicy.h>
 #include <chiaki/recoverypolicy.h>
+#include <chiaki/beta49_recovery.h>
 
 int main(void)
 {
+	assert(!chiaki_recovery_request_due(199, 100, true, 0));
+	chiaki_set_beta49_recovery(true);
 	assert(chiaki_recovery_request_due(1000, 0, false, 0));
 	assert(!chiaki_recovery_request_due(1999, 1000, false, 0));
 	assert(chiaki_recovery_request_due(2000, 1000, true, 2));
+	chiaki_set_beta49_recovery(false);
 
 	assert(!chiaki_congestion_rtt_rising(26000, 26000));
 	assert(!chiaki_congestion_rtt_rising(30000, 26000));
@@ -15,6 +19,12 @@ int main(void)
 	assert(!chiaki_congestion_should_report_loss(true, false));
 	assert(chiaki_congestion_should_report_loss(true, true));
 	assert(chiaki_congestion_should_report_loss(false, false));
+	assert(!chiaki_congestion_rtt_congested(28000, 7500)); // local spike under 40 ms
+	assert(chiaki_congestion_rtt_congested(45000, 7500));
+	assert(chiaki_congestion_rtt_congested(40000, 26000));
+	assert(chiaki_congestion_flat_rtt_recovered(true, true, false));
+	assert(!chiaki_congestion_flat_rtt_recovered(true, true, true));
+	assert(!chiaki_congestion_flat_rtt_recovered(false, true, false));
 
 	assert(chiaki_away_jitter_frames(false, true, true) == 0);
 	assert(chiaki_away_jitter_frames(true, false, false) == 0);

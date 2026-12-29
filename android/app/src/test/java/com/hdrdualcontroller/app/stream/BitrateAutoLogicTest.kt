@@ -54,6 +54,13 @@ class BitrateAutoLogicTest
 	private fun awayInputs(history: AutoHistory? = null, upload: Double? = null, target: Int = 0, learned: Int? = null) =
 		AutoInputs(true, AutoTransport.WIFI, 866, -50, 5180, 1920, 1080, 60, history, upload, target, learned)
 
+	@Test fun flatRttAwaySessionRaisesTheNextRequest()
+	{
+		val next = BitrateAutoLogic.learnAway(8388, 6300, 28.0, 32, AutoVerdict.BAD, 300, false, 4.0, 28)
+		assertTrue(next.first > 8388)
+		assertTrue(next.first <= 11000)
+	}
+
 	@Test fun awayFirstSessionUsesPathBudget()
 	{
 		assertEquals(18000, BitrateAutoLogic.decide(awayInputs()).kbps)

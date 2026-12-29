@@ -23,4 +23,9 @@ class SettingsLogsViewModel(val logManager: LogManager): ViewModel()
 		file.file.delete()
 		updateLogs()
 	}
+
+	fun refresh()
+	{
+		updateLogs()
+	}
 }

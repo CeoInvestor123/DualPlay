@@ -51,6 +51,9 @@ typedef struct chiaki_video_receiver_t
 	uint64_t last_video_packet_ms;
 	uint64_t last_silence_probe_ms;
 	uint64_t nixani_idr_request_ms; // monotonic ms of the last IDR request sent by the receiver (0 = none)
+	bool decode_paused; // no decoder/surface: do not rewrite references or count recovery skips
+	uint64_t missing_ref_log_ms;
+	uint32_t missing_ref_events;
 } ChiakiVideoReceiver;
 
 /** NIXANI v37: video bytes and frames received (after FEC) since the session started, and IDR requests sent because of lost frames. */
@@ -80,6 +83,9 @@ CHIAKI_EXPORT void chiaki_video_receiver_set_waiting_for_idr(ChiakiVideoReceiver
 CHIAKI_EXPORT bool chiaki_video_receiver_get_waiting_for_idr(ChiakiVideoReceiver *video_receiver);
 CHIAKI_EXPORT int32_t chiaki_video_receiver_get_frames_lost_total(ChiakiVideoReceiver *video_receiver);
 CHIAKI_EXPORT uint32_t chiaki_video_receiver_get_recovery_skipped_total(ChiakiVideoReceiver *video_receiver);
+/** While true, frames are not rewritten and recovery skips are not counted. Used when the app has no decoder surface. */
+CHIAKI_EXPORT void chiaki_video_receiver_set_decode_paused(ChiakiVideoReceiver *video_receiver, bool paused);
+CHIAKI_EXPORT bool chiaki_video_receiver_get_decode_paused(ChiakiVideoReceiver *video_receiver);
 
 static inline ChiakiVideoReceiver *chiaki_video_receiver_new(struct chiaki_session_t *session, ChiakiPacketStats *packet_stats)
 {

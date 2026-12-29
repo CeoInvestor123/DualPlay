@@ -2,6 +2,7 @@ package com.hdrdualcontroller.app.stream
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionReportStatsTest
@@ -33,6 +34,45 @@ class SessionReportStatsTest
 		}.joinToString(",")
 		val stats = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 4000L, listOf(row("1000", "0.2"), row("2000", "12.0"), row("3000", "8.0"), row("4000", "0.1")), null, null)
 		assertEquals(listOf("network loss 2000-3000 ms"), stats.networkLossPeriods)
+	}
+
+	@Test fun startupGapIsTimeToFirstFrameAndExcludedFromLows()
+	{
+		val headerCols = PerformanceCsv.header.split(',').size
+		fun row(elapsed: String, fps: String) = List(headerCols) { "" }.toMutableList().also {
+			it[0] = elapsed; it[4] = fps
+		}.joinToString(",")
+		val rows = listOf(row("1000", "0"), row("8000", "0"), row("12000", "59"), row("13000", "60"), row("14000", "58"))
+		val stats = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 14000L, rows, null, null)
+		assertEquals(12000L, stats.timeToFirstFrameMs)
+		assertEquals(58.0, stats.low1PctFps!!, 0.01)
+		assertEquals(58.0, stats.low01PctFps!!, 0.01)
+	}
+
+	@Test fun backgroundWindowsAreNamedAndExcludedFromLows()
+	{
+		val headerCols = PerformanceCsv.header.split(',').size
+		fun row(elapsed: String, fps: String, background: String) = List(headerCols) { "" }.toMutableList().also {
+			it[0] = elapsed; it[4] = fps; it[29] = background
+		}.joinToString(",")
+		val started = 1_704_067_200_000L // 2024-01-01 00:00 UTC; clock text uses the device zone, so only the suffix is asserted
+		val rows = listOf(row("1000", "60", "0"), row("2000", "59", "0"), row("3000", "0", "1"), row("4000", "0", "1"), row("5000", "58", "0"))
+		val stats = SessionReportStats.fromCsv("BLUE-LOCK", started, 5000L, rows, null, null)
+		assertEquals(1, stats.backgroundPeriods.size)
+		assertTrue(stats.backgroundPeriods.single().endsWith(", not counted"))
+		assertTrue(stats.backgroundPeriods.single().startsWith("App in background "))
+		assertEquals(58.0, stats.low1PctFps!!, 0.01)
+		assertEquals(59.0, stats.avgFps!!, 0.01)
+	}
+
+	@Test fun namesDfsWifiChannelFromTheSessionLog()
+	{
+		val dfs = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 1000L, emptyList(), null, null,
+			"Bitrate: inputs: link=wifi radio=unknown linkSpeed=400 Mbps rssi=-50 dBm freq=5540 MHz")
+		assertEquals("Wi-Fi was on DFS channel 5540 MHz; radar detection can stall the radio.", dfs.wifiNote)
+		val clear = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 1000L, emptyList(), null, null,
+			"Bitrate: inputs: link=wifi radio=unknown linkSpeed=400 Mbps rssi=-50 dBm freq=5785 MHz")
+		assertNull(clear.wifiNote)
 	}
 
 	@Test fun readsFsrGpuTimeFromTheSessionLog()
