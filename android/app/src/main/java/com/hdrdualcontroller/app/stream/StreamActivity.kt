@@ -165,7 +165,7 @@ class StreamActivity : AppCompatActivity()
 				samples += com.hdrdualcontroller.app.stream.AutoTune.Sample(rates?.bitrateKbps, rates?.lossPercent?.takeIf { statusLossMeasured }, rates?.rttMs)
 			}
 			val away = viewModel.session.connectInfo.psnDuid != null
-			val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else viewModel.preferences.bitrateHomeCapKbps
+			val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else minOf(viewModel.preferences.bitrateHomeCapKbps, viewModel.preferences.localAutoCeilingKbps)
 			val result = com.hdrdualcontroller.app.stream.AutoTune.suggest(samples, viewModel.session.connectInfo.videoProfile.bitrate, cap, android.os.SystemClock.elapsedRealtime() - started)
 			autoTuneSuggested = result.suggestedKbps
 			autoTuneStatus = result.message
@@ -397,7 +397,7 @@ class StreamActivity : AppCompatActivity()
 						onAutoTune = { startAutoTune() },
 						onApplyAutoTune = autoTuneSuggested?.let { suggested -> {
 							val away = viewModel.session.connectInfo.psnDuid != null
-							val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else viewModel.preferences.bitrateHomeCapKbps
+							val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else minOf(viewModel.preferences.bitrateHomeCapKbps, viewModel.preferences.localAutoCeilingKbps)
 							viewModel.preferences.autoTuneNextKbps = suggested.coerceAtMost(cap)
 							autoTuneStatus = "Saved $suggested kbps for the next session. This stream keeps its starting bitrate."
 							autoTuneSuggested = null

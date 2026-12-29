@@ -355,6 +355,17 @@ class Preferences(context: Context)
 	var bitrateHomeCapKbps: Int
 		get() = sharedPreferences.getInt("bitrate_home_cap_kbps", 50000).coerceIn(2000, 100000)
 		set(value) { sharedPreferences.edit().putInt("bitrate_home_cap_kbps", value.coerceIn(2000, 100000)).apply() }
+	/** Local Auto ceiling. Default 20 Mbps. 30 and 40 Mbps are explicit opt-in. */
+	var localAutoCeilingKbps: Int
+		get() = when(sharedPreferences.getInt("local_auto_ceiling_kbps", 20000)) {
+			30000 -> 30000
+			40000 -> 40000
+			else -> 20000
+		}
+		set(value) {
+			val chosen = when(value) { 30000 -> 30000; 40000 -> 40000; else -> 20000 }
+			sharedPreferences.edit().putInt("local_auto_ceiling_kbps", chosen).apply()
+		}
 	var bitrateAwayCapKbps: Int
 		get() = sharedPreferences.getInt("bitrate_away_cap_kbps", 15000).coerceIn(2000, 50000)
 		set(value) { sharedPreferences.edit().putInt("bitrate_away_cap_kbps", value.coerceIn(2000, 50000)).apply() }

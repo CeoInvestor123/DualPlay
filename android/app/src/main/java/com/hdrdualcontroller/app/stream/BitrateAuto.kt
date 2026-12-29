@@ -181,14 +181,16 @@ object BitrateAuto
 		currentLaunchLink = readLink(context)
 		val tuned = prefs.autoTuneNextKbps.takeIf { it >= 2000 }
 		if(tuned != null) prefs.autoTuneNextKbps = 0
-		val cap = if(away) prefs.bitrateAwayCapKbps else prefs.bitrateHomeCapKbps
+		val pathCap = if(away) prefs.bitrateAwayCapKbps else prefs.bitrateHomeCapKbps
+		val cap = if(away) pathCap else minOf(pathCap, prefs.localAutoCeilingKbps)
 		if(manual != null || tuned != null)
 		{
-			val requested = (tuned ?: manual!!).coerceAtMost(cap)
+			val limit = if(manual != null && tuned == null) pathCap else cap
+			val requested = (tuned ?: manual!!).coerceAtMost(limit)
 			currentClassKey = null
 			currentAwayType = null
 			pendingLog = listOf("Bitrate: " + (if(tuned != null) "Auto-tune" else "manual setting") + " " + requested + " kbps; " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
-				"; ceiling " + cap + " kbps")
+				"; ceiling " + limit + " kbps")
 			return profile.copy(bitrate = requested)
 		}
 		val link = currentLaunchLink ?: readLink(context)

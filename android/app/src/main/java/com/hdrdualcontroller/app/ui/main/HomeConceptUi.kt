@@ -46,7 +46,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -168,24 +170,36 @@ internal fun ConsoleCarousel(
             }
         } else if(items.isNotEmpty()) {
             val listState = rememberLazyListState()
+            val cardFocus = remember(items.map { it.id }) { List(items.size) { FocusRequester() } }
+            val scope = rememberCoroutineScope()
             LaunchedEffect(selectedIndex, items.size) { listState.animateScrollToItem(selectedIndex) }
             LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(vertical = 4.dp)) {
                 itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                     ConsoleArtworkCard(
                         item, index, item.id == selectedId,
-                        Modifier.width(220.dp).height(220.dp).then(
-                            if(index == 0 && railFocus != null) Modifier.focusProperties { left = railFocus } else Modifier
-                        ).then(
-                            if(onOpenChoice != null) Modifier.onPreviewKeyEvent { event ->
-                                if(event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                        Modifier.width(220.dp).height(220.dp)
+                            .focusRequester(cardFocus[index])
+                            .focusProperties {
+                                if(index == 0 && railFocus != null) left = railFocus
+                                else if(index > 0) left = cardFocus[index - 1]
+                                if(index < items.lastIndex) right = cardFocus[index + 1]
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if(event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                if(event.key == androidx.compose.ui.input.key.Key.DirectionRight && index < items.lastIndex) {
+                                    scope.launch {
+                                        listState.animateScrollToItem(index + 1)
+                                        runCatching { cardFocus[index + 1].requestFocus() }
+                                    }
+                                    true
+                                } else if(onOpenChoice != null &&
                                     event.key == androidx.compose.ui.input.key.Key.DirectionLeft && index != 0) {
                                     onSelect(item)
                                     onOpenChoice(item)
                                     true
                                 } else false
-                            } else Modifier
-                        )
+                            }
                     ) {
                         onSelect(item)
                         onOpenChoice?.invoke(item)
