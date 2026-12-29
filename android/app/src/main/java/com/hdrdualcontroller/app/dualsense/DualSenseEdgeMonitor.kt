@@ -95,6 +95,7 @@ class DualSenseEdgeMonitor(
 	private fun loop(id: Int)
 	{
 		var reader: DualSenseBluetoothInputReader? = DualSenseBluetoothInputReader(appContext) { log(it) }.also { it.start() }
+		var priorityRequested = false
 		var cachedBt: android.bluetooth.BluetoothDevice? = null
 		var btCheckedAt = 0L
 		var usbConnection: UsbDeviceConnection? = null
@@ -195,6 +196,11 @@ class DualSenseEdgeMonitor(
 				if(bt != null)
 				{
 					transport = "Bluetooth"
+					if(!priorityRequested)
+					{
+						priorityRequested = true
+						log(BluetoothLinkPriority.requestHigh(bt))
+					}
 					report = reader.requestInputReport(bt, DualSenseEdge.REPORT_BT, 250L)
 				}
 				else

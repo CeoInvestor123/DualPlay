@@ -72,8 +72,10 @@ internal object XrGlassesPolicy {
         return listOf("viture", "rayneo", "xreal", "rokid", "nreal").any { normalized.contains(it) }
     }
 
-    fun enabled(manual: Boolean, auto: Boolean, currentName: String?, isTv: Boolean, connectedNames: List<String>): Boolean =
-        manual || (auto && (namedXrDisplay(currentName) || (isTv && connectedNames.any(::namedXrDisplay))))
+    fun enabled(manual: Boolean, auto: Boolean, currentName: String?, isTv: Boolean, connectedNames: List<String>,
+        autoExternal: Boolean = false, externalDisplay: Boolean = false): Boolean =
+        manual || (auto && (namedXrDisplay(currentName) || (isTv && connectedNames.any(::namedXrDisplay)))) ||
+            (autoExternal && externalDisplay && !isTv)
 
     /** Safe output preference; never invent a mode that Android did not report. */
     fun normalizeRefreshPreference(hz: Int): Int = if(hz == 60 || hz == 120) hz else 0

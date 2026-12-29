@@ -231,6 +231,7 @@ class StreamActivity : AppCompatActivity()
 			getSharedPreferences("first_sin_audio", MODE_PRIVATE).getBoolean("swap_stereo", false))
 		reloadXrPreferences()
 		applyXrPresentation("stream screen created")
+		updateMonitor()
 		if(!xrGlassesOn && Preferences(this).lowLatency)
 		{
 			val choice = runCatching { LatencyDisplay.choose(this, connectInfo.videoProfile.maxFPS) }.getOrNull()
@@ -248,6 +249,7 @@ class StreamActivity : AppCompatActivity()
 		}
 		else if(!xrGlassesOn)
 			logStatus("Latency: Low latency mode is off")
+		viewModel.input.onFnShortcut = { action -> handleFnShortcut(action) }
 		viewModel.session.attachToSurfaceView(binding.surfaceView)
 
 		// DUALPLAY: el touchpad del DualSense llega como puntero; con la captura no sale el cursor y entrega los dedos.
@@ -2306,7 +2308,8 @@ class StreamActivity : AppCompatActivity()
 				.filter { it.state != Display.STATE_OFF }.map { it.name }
 		}.getOrDefault(emptyList())
 		xrGlassesOn = XrGlassesPolicy.enabled(prefs.xrGlassesMode, prefs.xrAutoDetect,
-			runCatching { display?.name }.getOrNull(), isTvDevice, names)
+			runCatching { display?.name }.getOrNull(), isTvDevice, names,
+			prefs.xrAutoExternal, hasExternalDisplay())
 		xrScalePercent = XrGlassesPolicy.effectiveScalePercent(xrGlassesOn, viewModel.preferences.xrScreenScalePercent)
 		xrPocketOption = viewModel.preferences.xrPocketBlackout
 	}
@@ -2381,8 +2384,13 @@ class StreamActivity : AppCompatActivity()
 			return
 		reloadXrPreferences()
 		applyXrRefreshPolicy(why == "stream screen resumed" || why == "XR quick settings")
-		val scale = XrGlassesPolicy.scaleFraction(xrGlassesOn, viewModel.preferences.xrScreenScalePercent)
+		val xrDevice = XrDeviceProfile(this, runCatching { display?.name }.getOrNull() ?: android.os.Build.MODEL)
+		val scale = if(xrGlassesOn) xrDevice.sizePercent / 100f else XrGlassesPolicy.scaleFraction(false, viewModel.preferences.xrScreenScalePercent)
 		binding.aspectRatioLayout.contentScale = scale
+		binding.aspectRatioLayout.translationX = if(xrGlassesOn) xrDevice.offsetX * resources.displayMetrics.density * 4f else 0f
+		binding.aspectRatioLayout.translationY = if(xrGlassesOn) xrDevice.offsetY * resources.displayMetrics.density * 4f else 0f
+		if(xrGlassesOn)
+			binding.aspectRatioLayout.setPadding(xrDevice.safeMarginDp, xrDevice.safeMarginDp, xrDevice.safeMarginDp, xrDevice.safeMarginDp)
 		if(XrGlassesPolicy.useTrueBlackBackground(xrGlassesOn))
 		{
 			binding.mainStreamLayout.setBackgroundColor(XrGlassesPolicy.TRUE_BLACK)
@@ -2722,16 +2730,29 @@ class StreamActivity : AppCompatActivity()
 	override fun onGenericMotionEvent(event: MotionEvent) =
 		(::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.onGenericMotionEvent(event)) || super.onGenericMotionEvent(event)
 
+	private fun handleFnShortcut(action: com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action)
+	{
+		when(action)
+		{
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.OVERLAY -> panelOpen = !panelOpen
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.SESSION_REPORT -> showSessionReport()
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.TOGGLE_OVERLAY_STATS -> statusOverlayOn = !statusOverlayOn
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.BITRATE_UP,
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.BITRATE_DOWN ->
+				logStatus("Fn shortcut: bitrate change applies on the next session; live bitrate stays with Auto")
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.NONE -> {}
+		}
+	}
+
 	private fun showSessionReport()
 	{
 		if(sessionReport != null) return
 		val logFile = runCatching { com.hdrdualcontroller.app.common.LogManager(this).files.firstOrNull()?.file }.getOrNull()
-		val rows = logFile?.takeIf { it.isFile }?.readLines()?.let { lines ->
-			com.hdrdualcontroller.app.stream.PerformanceCsv.extract(lines.asSequence()).toList()
-		} ?: emptyList()
+		val logText = logFile?.takeIf { it.isFile }?.readText().orEmpty()
+		val rows = com.hdrdualcontroller.app.stream.PerformanceCsv.extract(logText.lineSequence()).toList()
 		val started = logFile?.lastModified()?.minus(1) ?: System.currentTimeMillis()
 		sessionReport = com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(
-			consoleLabel(), started, System.currentTimeMillis() - started, rows, null, null)
+			consoleLabel(), started, System.currentTimeMillis() - started, rows, null, null, logText)
 	}
 }
 

@@ -54,6 +54,9 @@ fun SessionReportScreen(
 		MetricTile("Audio delay", fmt(stats.audioDelayMs) + " ms", stats.gradeLower(stats.audioDelayMs, 30.0, 50.0))
 		MetricTile("Controller active-motion rate", fmt(stats.controllerActiveHz) + " Hz", SessionReportStats.Grade.NA)
 		MetricTile("Measured MTU in / out", (stats.mtuIn?.toString() ?: "n/a") + " / " + (stats.mtuOut?.toString() ?: "n/a"), SessionReportStats.Grade.NA)
+		MetricTile("Bluetooth HID read latency avg / max", fmt(stats.bluetoothReadAvgMs) + " / " + fmt(stats.bluetoothReadMaxMs) + " ms",
+			stats.gradeLower(stats.bluetoothReadAvgMs, 40.0, 80.0))
+		Text("Bluetooth latency is the HID GET_REPORT round trip, not the controller polling rate.", style = MaterialTheme.typography.bodySmall)
 		if(stats.stutterTimesMs.isNotEmpty()) {
 			Text("Stutter gaps over 50 ms", style = MaterialTheme.typography.titleMedium)
 			stats.stutterTimesMs.take(24).forEach { ms ->

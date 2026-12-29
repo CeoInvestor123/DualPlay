@@ -99,6 +99,27 @@ class BetaPreviewScreenshotTvTest
 		compose.saveShot("tv-session-report")
 	}
 
+	@Test fun xrAndFnSettings()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(Color(0xFF090A14)).padding(24.dp)) {
+					androidx.compose.material3.Text("XR glasses", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+					androidx.compose.material3.Text("Auto-enable XR on an external display", color = Color.White)
+					androidx.compose.material3.Text("Virtual screen size 80%", color = Color.White)
+					androidx.compose.material3.Text("Safe-area margin 24 dp", color = Color.White)
+					androidx.compose.material3.Text("Ultrawide letterbox", color = Color.White)
+					androidx.compose.material3.Text("Head tracking / 3DoF is not available without a glasses vendor SDK.", color = Color.White)
+					androidx.compose.material3.Text("Fn + Options: OVERLAY", color = Color.White)
+					androidx.compose.material3.Text("Fn + Share: SESSION_REPORT", color = Color.White)
+					androidx.compose.material3.Text("Fn shortcuts work only while Fn is held.", color = Color.White)
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("tv-xr-fn-settings")
+	}
+
 	@Test fun settingsRegroup()
 	{
 		compose.setContent {
@@ -241,6 +262,25 @@ class BetaPreviewScreenshotPhoneTest
 		}
 		compose.waitForIdle()
 		compose.saveShot("phone-session-report")
+	}
+
+	@Test fun xrAndFnSettingsPortrait()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(Color(0xFF090A14)).padding(16.dp)) {
+					androidx.compose.material3.Text("XR glasses", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+					androidx.compose.material3.Text("Auto-enable XR on an external display", color = Color.White)
+					androidx.compose.material3.Text("Virtual screen size 80%", color = Color.White)
+					androidx.compose.material3.Text("Position X 0 / Y 0", color = Color.White)
+					androidx.compose.material3.Text("Fn + Options: OVERLAY", color = Color.White)
+					androidx.compose.material3.Text("Fn shortcuts work only while Fn is held.", color = Color.White)
+					androidx.compose.material3.Text("Head tracking / 3DoF is not available without a glasses vendor SDK.", color = Color.White)
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("phone-xr-fn-settings")
 	}
 
 	@Test fun settingsPortrait()

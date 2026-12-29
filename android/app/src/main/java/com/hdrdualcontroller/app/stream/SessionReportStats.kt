@@ -25,6 +25,8 @@ data class SessionReportStats(
 	val controllerActiveHz: Double?,
 	val mtuIn: Int?,
 	val mtuOut: Int?,
+	val bluetoothReadAvgMs: Double? = null,
+	val bluetoothReadMaxMs: Double? = null,
 	val stutterTimesMs: List<Long> = emptyList()
 )
 {
@@ -48,7 +50,13 @@ data class SessionReportStats(
 
 	companion object
 	{
-		fun fromCsv(consoleName: String, startedAtMs: Long, durationMs: Long, rows: List<String>, mtuIn: Int?, mtuOut: Int?): SessionReportStats
+		fun bluetoothLatency(logText: String): Pair<Double?, Double?>
+		{
+			val match = Regex("input report read latency over Bluetooth: avg (\\d+) ms, max (\\d+) ms").find(logText) ?: return null to null
+			return match.groupValues[1].toDouble() to match.groupValues[2].toDouble()
+		}
+
+		fun fromCsv(consoleName: String, startedAtMs: Long, durationMs: Long, rows: List<String>, mtuIn: Int?, mtuOut: Int?, logText: String = ""): SessionReportStats
 		{
 			val parsed = rows.mapNotNull { row ->
 				val f = row.split(',')
@@ -91,6 +99,8 @@ data class SessionReportStats(
 				controllerActiveHz = nums(23).filter { it >= 100.0 }.takeIf { it.isNotEmpty() }?.average(),
 				mtuIn = mtuIn,
 				mtuOut = mtuOut,
+				bluetoothReadAvgMs = bluetoothLatency(logText).first,
+				bluetoothReadMaxMs = bluetoothLatency(logText).second,
 				stutterTimesMs = stutterGaps
 			)
 		}

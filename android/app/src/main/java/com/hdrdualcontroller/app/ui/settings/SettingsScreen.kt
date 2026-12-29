@@ -327,6 +327,33 @@ fun SettingsScreen(
 					prefs.xrScreenScalePercent = 96
 				}
 			}
+            var xrAutoExternal by remember { mutableStateOf(prefs.xrAutoExternal) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Auto-enable XR on an external display")
+                    Text("USB-C DisplayPort or a Presentation display. A normal TV still needs the manual XR switch.", style = MaterialTheme.typography.bodySmall)
+                }
+                androidx.compose.material3.Switch(checked = xrAutoExternal, onCheckedChange = { xrAutoExternal = it; prefs.xrAutoExternal = it }, modifier = Modifier.dpadTarget())
+            }
+            val xrDevice = remember { com.hdrdualcontroller.app.stream.XrDeviceProfile(context, android.os.Build.MODEL) }
+            var xrSize by remember { mutableStateOf(xrDevice.sizePercent) }
+            var xrOffsetX by remember { mutableStateOf(xrDevice.offsetX) }
+            var xrOffsetY by remember { mutableStateOf(xrDevice.offsetY) }
+            var xrSafe by remember { mutableStateOf(xrDevice.safeMarginDp) }
+            var xrWide by remember { mutableStateOf(xrDevice.ultrawideLetterbox) }
+            Text("Virtual screen size $xrSize%", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            androidx.compose.material3.Slider(value = xrSize.toFloat(), onValueChange = { xrSize = it.toInt(); xrDevice.sizePercent = xrSize }, valueRange = 50f..100f, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
+            Text("Position X $xrOffsetX / Y $xrOffsetY", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            androidx.compose.material3.Slider(value = xrOffsetX.toFloat(), onValueChange = { xrOffsetX = it.toInt(); xrDevice.offsetX = xrOffsetX }, valueRange = -20f..20f, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
+            androidx.compose.material3.Slider(value = xrOffsetY.toFloat(), onValueChange = { xrOffsetY = it.toInt(); xrDevice.offsetY = xrOffsetY }, valueRange = -20f..20f, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
+            Text("Safe-area margin $xrSafe dp", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            androidx.compose.material3.Slider(value = xrSafe.toFloat(), onValueChange = { xrSafe = it.toInt(); xrDevice.safeMarginDp = xrSafe }, valueRange = 0f..64f, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Ultrawide letterbox", Modifier.weight(1f))
+                androidx.compose.material3.Switch(checked = xrWide, onCheckedChange = { xrWide = it; xrDevice.ultrawideLetterbox = it }, modifier = Modifier.dpadTarget())
+            }
+            Text("Head tracking / 3DoF is not available without a glasses vendor SDK. First Sin does not fake head tracking.",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Detect named XR displays")
@@ -383,6 +410,26 @@ fun SettingsScreen(
                     } }
                 }, confirmButton = { TextButton(onClick = { showInputRate = false }, modifier = Modifier.dpadTarget()) { Text("Close") } })
 			ClickItem(R.drawable.ic_gamepad, R.string.preferences_button_remap_title, stringResource(R.string.preferences_button_remap_summary), onOpenButtonMapping)
+			val edgeProfiles = remember { com.hdrdualcontroller.app.dualsense.EdgeProfileStore(context) }
+			var edgeSlot by remember { mutableStateOf(edgeProfiles.activeSlot()) }
+			Text("Edge mapping profile $edgeSlot", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+			Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				listOf(1, 2, 3).forEach { slot ->
+					androidx.compose.material3.FilterChip(selected = edgeSlot == slot, onClick = { edgeSlot = slot; edgeProfiles.setSlot(slot) },
+						label = { Text("Profile $slot") }, modifier = Modifier.dpadTarget())
+				}
+			}
+			Text(edgeProfiles.hardwareProfileLabel(null), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+			Text("Fn shortcuts work only while Fn is held. Without Fn, Options, Share, and the D-pad still go to the game.",
+				style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+			listOf("fn_options" to "Fn + Options", "fn_share" to "Fn + Share", "fn_dpad_up" to "Fn + D-pad Up", "fn_dpad_down" to "Fn + D-pad Down").forEach { (key, label) ->
+				var action by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.load(context)[key] ?: com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.NONE) }
+				TextButton(onClick = {
+					val values = com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.values()
+					action = values[(values.indexOf(action) + 1) % values.size]
+					com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.save(context, key, action)
+				}, modifier = Modifier.padding(horizontal = 8.dp).dpadTarget()) { Text("$label: ${action.name}") }
+			}
 			SwitchItem(R.drawable.ic_gamepad, R.string.preferences_swap_cross_moon_title, R.string.preferences_swap_cross_moon_summary, swapCrossMoon) {
 				swapCrossMoon = it; prefs.swapCrossMoon = it
 			}
