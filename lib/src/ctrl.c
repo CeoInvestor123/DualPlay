@@ -490,6 +490,17 @@ static void *ctrl_thread_func(void *user)
 				CHIAKI_LOGI(ctrl->session->log, "Ctrl received entered Login PIN, sending to console");
 				uint8_t *login_pin = ctrl->login_pin;
 				size_t login_pin_size = ctrl->login_pin_size;
+				size_t digit_count = 0;
+				for(size_t i = 0; i < login_pin_size; i++)
+					if(login_pin[i] >= '0' && login_pin[i] <= '9')
+						digit_count++;
+				// DUALPLAY: never log the PIN digits. Length, digit count, path, and cipher counters only.
+				CHIAKI_LOGI(ctrl->session->log, "Ctrl login PIN send: path %s, length %llu, digits %llu, crypt local %llu, crypt remote %llu",
+						ctrl->session->rudp ? "RUDP" : "TCP",
+						(unsigned long long)login_pin_size,
+						(unsigned long long)digit_count,
+						(unsigned long long)ctrl->crypt_counter_local,
+						(unsigned long long)ctrl->crypt_counter_remote);
 				ctrl->login_pin_entered = false;
 				ctrl->login_pin = NULL;
 				ctrl->login_pin_size = 0;
