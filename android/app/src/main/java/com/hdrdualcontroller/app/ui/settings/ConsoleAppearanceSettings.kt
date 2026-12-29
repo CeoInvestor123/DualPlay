@@ -2,6 +2,10 @@
 
 package com.hdrdualcontroller.app.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -222,8 +226,41 @@ fun UniversalSyncSettingsPane()
 	var consoles by remember { mutableStateOf(true) }
 	var controller by remember { mutableStateOf(true) }
 	var streaming by remember { mutableStateOf(true) }
+    var receiveLogs by remember { mutableStateOf(false) }
+    var sendingLog by remember { mutableStateOf(false) }
+    var showPairQr by remember { mutableStateOf(false) }
+    var scanError by remember { mutableStateOf<String?>(null) }
 	var manualHost by remember { mutableStateOf("") }
 	var pairCode by remember { mutableStateOf("") }
+    fun acceptPairImage(bitmap: android.graphics.Bitmap?) {
+        if(bitmap == null) return
+        scope.launch {
+            val decoded = withContext(Dispatchers.Default) {
+                runCatching {
+                    val pixels = IntArray(bitmap.width * bitmap.height)
+                    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                    val source = com.google.zxing.RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+                    val binary = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source))
+                    com.hdrdualcontroller.app.sync.SyncPairQr.decode(com.google.zxing.qrcode.QRCodeReader().decode(binary).text)
+                }.getOrNull()
+            }
+            if(decoded == null) scanError = "Not a First Sin local pairing QR code"
+            else { manualHost = decoded.first; pairCode = decoded.second; scanError = null }
+        }
+    }
+    val cameraScan = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap -> acceptPairImage(bitmap) }
+    val imageScan = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if(uri != null) scope.launch {
+            val bitmap = withContext(Dispatchers.IO) { runCatching {
+                android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                    val scale = maxOf(1, (maxOf(info.size.width, info.size.height) + 1199) / 1200)
+                    decoder.setTargetSampleSize(scale)
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            }.getOrNull() }
+            if(bitmap == null) scanError = "Could not open QR image" else acceptPairImage(bitmap)
+        }
+    }
 	val firstFocus = remember { FocusRequester() }
 	var editCode by remember { mutableStateOf(false) }
 	LaunchedEffect(Unit) {
@@ -251,7 +288,19 @@ fun UniversalSyncSettingsPane()
 				Text("This device pairing code: ${state.pairingCode}", style = MaterialTheme.typography.bodyLarge)
 			state.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 		}
-		if(state.peers.isEmpty())
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { showPairQr = !showPairQr }, modifier = Modifier.dpadTarget()) { Text(if(showPairQr) "Hide pairing QR" else "Show pairing QR") }
+            TextButton(onClick = { runCatching { cameraScan.launch(null) }.onFailure { scanError = "No camera app. Use a QR image or enter the code manually." } }, modifier = Modifier.dpadTarget()) { Text("Scan QR") }
+            TextButton(onClick = { runCatching { imageScan.launch("image/*") }.onFailure { scanError = "No image picker. Enter the code manually." } }, modifier = Modifier.dpadTarget()) { Text("QR image") }
+        }
+        if(showPairQr) {
+            val qrText = engine.pairingQrText()
+            val qrBitmap = remember(qrText) { qrText?.let { com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(it, 512) } }
+            if(qrBitmap != null) Image(qrBitmap.asImageBitmap(), "First Sin pairing QR", Modifier.size(180.dp))
+            else Text("Pairing QR requires a local Wi-Fi address.")
+        }
+        scanError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if(state.peers.isEmpty())
 			Text("No peers discovered yet. Stay on the same Wi-Fi, or enter the other device IP.",
 				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 		state.peers.forEachIndexed { index, peer ->
@@ -283,8 +332,19 @@ fun UniversalSyncSettingsPane()
 			enabled = state.pairedName != null,
 			modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
 		) { Text("Sync now") }
-		if(state.pairedName != null)
-			TextButton(onClick = { engine.unpair() }, modifier = Modifier.dpadTarget()) { Text("Unpair") }
+		Text("Session logs", style = MaterialTheme.typography.titleMedium)
+        Text("Both devices must be paired on trusted local Wi-Fi and have Universal Sync open. Only a redacted excerpt of the latest local log is sent; receive is off by default.", style = MaterialTheme.typography.bodySmall)
+        SyncToggle("Receive session logs", receiveLogs) { receiveLogs = it; engine.receiveSessionLogs = it }
+        Button(onClick = {
+            sendingLog = true
+            scope.launch {
+                try { withContext(Dispatchers.IO) { engine.sendLatestSessionLog() } }
+                finally { sendingLog = false }
+            }
+        }, enabled = state.pairedName != null && !sendingLog,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text(if(sendingLog) "Sending…" else "Send latest session log") }
+        if(state.pairedName != null)
+			TextButton(onClick = { engine.unpair(); receiveLogs = false; engine.receiveSessionLogs = false }, modifier = Modifier.dpadTarget()) { Text("Unpair") }
 		Text("Authentication stays local; hardware-specific overrides are preserved.",
 			style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	}
