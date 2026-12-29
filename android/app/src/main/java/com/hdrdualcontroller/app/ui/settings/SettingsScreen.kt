@@ -448,6 +448,22 @@ fun SettingsScreen(
 
             }
             if(shownCategory == SettingsCategory.AUDIO) {
+                var audioBufferMs by remember { mutableStateOf(context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).getInt("buffer_ms", 20)) }
+                var swapStereo by remember { mutableStateOf(context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).getBoolean("swap_stereo", false)) }
+                Text("Audio buffer $audioBufferMs ms", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                androidx.compose.material3.Slider(
+                    value = audioBufferMs.toFloat(),
+                    onValueChange = {
+                        audioBufferMs = it.toInt().coerceIn(10, 80)
+                        context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).edit().putInt("buffer_ms", audioBufferMs).apply()
+                    },
+                    valueRange = 10f..80f,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget()
+                )
+                SwitchItem(R.drawable.ic_headphones, R.string.first_sin_audio_swap_title, R.string.first_sin_audio_swap_summary, swapStereo) {
+                    swapStereo = it
+                    context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).edit().putBoolean("swap_stereo", it).apply()
+                }
                 SwitchItem(R.drawable.ic_headphones, R.string.first_sin_music_title, R.string.first_sin_music_summary, homeMusicEnabled) { enabled ->
                     if(enabled && !homeMusicSelected) {
                         enableMusicAfterPick = true

@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+
+package com.hdrdualcontroller.app.stream
+
+/** End-of-session numbers. Missing measurements stay null and render as n/a. */
+data class SessionReportStats(
+	val consoleName: String,
+	val startedAtMs: Long,
+	val durationMs: Long,
+	val avgFps: Double?,
+	val low1PctFps: Double?,
+	val low01PctFps: Double?,
+	val stutters: Int?,
+	val framesSkipped: Int?,
+	val latencyAvgMs: Double?,
+	val latencyP99Ms: Double?,
+	val latencyWorstMs: Double?,
+	val pingMs: Double?,
+	val bitrateKbps: Double?,
+	val lossAvgPct: Double?,
+	val lossPeakPct: Double?,
+	val decodeAvgMs: Double?,
+	val decodeP95Ms: Double?,
+	val audioDelayMs: Double?,
+	val controllerActiveHz: Double?,
+	val mtuIn: Int?,
+	val mtuOut: Int?,
+	val stutterTimesMs: List<Long> = emptyList()
+)
+{
+	fun gradeFps(value: Double?, target: Double = 60.0) = when
+	{
+		value == null -> Grade.NA
+		value >= target * 0.95 -> Grade.GOOD
+		value >= target * 0.80 -> Grade.FAIR
+		else -> Grade.POOR
+	}
+
+	fun gradeLower(value: Double?, good: Double, fair: Double) = when
+	{
+		value == null -> Grade.NA
+		value <= good -> Grade.GOOD
+		value <= fair -> Grade.FAIR
+		else -> Grade.POOR
+	}
+
+	enum class Grade { GOOD, FAIR, POOR, NA }
+
+	companion object
+	{
+		fun fromCsv(consoleName: String, startedAtMs: Long, durationMs: Long, rows: List<String>, mtuIn: Int?, mtuOut: Int?): SessionReportStats
+		{
+			val parsed = rows.mapNotNull { row ->
+				val f = row.split(',')
+				if(f.size < 10) null else f
+			}
+			fun nums(index: Int) = parsed.mapNotNull { it.getOrNull(index)?.toDoubleOrNull() }
+			val fps = nums(4)
+			val sortedFps = fps.sorted()
+			fun percentileLow(p: Double): Double? {
+				if(sortedFps.isEmpty()) return null
+				val idx = ((sortedFps.size - 1) * p).toInt().coerceIn(0, sortedFps.lastIndex)
+				return sortedFps[idx]
+			}
+			val rtt = nums(3)
+			val loss = nums(2)
+			val stutterGaps = parsed.mapNotNull { fields ->
+				val gap = fields.getOrNull(9)?.toDoubleOrNull()
+				val elapsed = fields.getOrNull(0)?.toLongOrNull()
+				if(gap != null && gap > 50.0 && elapsed != null) elapsed else null
+			}
+			return SessionReportStats(
+				consoleName = consoleName,
+				startedAtMs = startedAtMs,
+				durationMs = durationMs,
+				avgFps = fps.takeIf { it.isNotEmpty() }?.average(),
+				low1PctFps = percentileLow(0.01),
+				low01PctFps = percentileLow(0.001),
+				stutters = parsed.lastOrNull()?.getOrNull(15)?.toIntOrNull() ?: stutterGaps.size.takeIf { parsed.isNotEmpty() },
+				framesSkipped = parsed.lastOrNull()?.getOrNull(11)?.toIntOrNull(),
+				latencyAvgMs = rtt.takeIf { it.isNotEmpty() }?.average(),
+				latencyP99Ms = rtt.sorted().let { if(it.isEmpty()) null else it[((it.size - 1) * 0.99).toInt()] },
+				latencyWorstMs = rtt.maxOrNull(),
+				pingMs = rtt.takeIf { it.isNotEmpty() }?.average(),
+				bitrateKbps = nums(1).takeIf { it.isNotEmpty() }?.average(),
+				lossAvgPct = loss.takeIf { it.isNotEmpty() }?.average(),
+				lossPeakPct = loss.maxOrNull(),
+				decodeAvgMs = nums(6).takeIf { it.isNotEmpty() }?.average(),
+				decodeP95Ms = nums(7).maxOrNull(),
+				audioDelayMs = nums(18).takeIf { it.isNotEmpty() }?.average(),
+				controllerActiveHz = nums(23).filter { it >= 100.0 }.takeIf { it.isNotEmpty() }?.average(),
+				mtuIn = mtuIn,
+				mtuOut = mtuOut,
+				stutterTimesMs = stutterGaps
+			)
+		}
+	}
+}

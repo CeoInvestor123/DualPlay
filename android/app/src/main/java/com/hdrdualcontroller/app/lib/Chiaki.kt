@@ -104,6 +104,7 @@ private class ChiakiNative
 		@JvmStatic external fun holepunchCancel()
 		@JvmStatic external fun setFastConnect(enabled: Boolean)
 		@JvmStatic external fun setLowLatency(enabled: Boolean)
+		@JvmStatic external fun setSwapStereo(enabled: Boolean)
 		@JvmStatic external fun setAudioMuted(muted: Boolean)
 		@JvmStatic external fun setAudioVolume(percent: Int)
 		@JvmStatic external fun checkAudioOutput(ptr: Long, why: String)
@@ -406,6 +407,7 @@ object PsnHolepunch
 	fun setFastConnect(enabled: Boolean) = ChiakiNative.setFastConnect(enabled)
 	/** NIXANI: Settings > Low latency mode (native decoder/audio side). */
 	fun setLowLatency(enabled: Boolean) = ChiakiNative.setLowLatency(enabled)
+	fun setSwapStereo(enabled: Boolean) = ChiakiNative.setSwapStereo(enabled)
 	/** NIXANI v37: auto-pause mutes / unmutes the stream audio. */
 	fun setAudioMuted(muted: Boolean) = ChiakiNative.setAudioMuted(muted)
 	fun setAudioVolume(percent: Int) = ChiakiNative.setAudioVolume(percent.coerceIn(0, 100))

@@ -450,8 +450,16 @@ static void set_surface_locked(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, 
 	// v50: prefer the dedicated Qualcomm component only in low-latency mode.
 	// Every creation/configure/start failure falls back to platform selection.
 	const bool low_latency = android_chiaki_low_latency();
+	// DUALPLAY: pick a vendor component that exists on this SoC. Attempt 0 used a
+	// Qualcomm-only name, so Exynos/Amlogic always failed the first create on resume.
 	const char *preferred_name = chiaki_codec_is_h265(decoder->target_codec)
 		? "c2.qti.hevc.decoder.low_latency" : "c2.qti.avc.decoder.low_latency";
+	AMediaCodec *probe = AMediaCodec_createCodecByName(preferred_name);
+	if(probe)
+		AMediaCodec_delete(probe);
+	else
+		preferred_name = chiaki_codec_is_h265(decoder->target_codec)
+			? "c2.exynos.hevc.decoder" : "c2.exynos.h264.decoder";
 	unsigned attempt = low_latency ? 0 : 3;
 	bool vendor_extras;
 	char codec_name_buf[96] = { 0 };
@@ -508,7 +516,10 @@ create_codec:
 			AMediaFormat_setInt32(format, "operating-rate", 32767);
 		}
 		else if(exynos)
+		{
 			AMediaFormat_setInt32(format, "vendor.rtc-ext-dec-low-latency.enable", 1);
+			AMediaFormat_setInt32(format, "operating-rate", 32767);
+		}
 		else
 			AMediaFormat_setInt32(format, "operating-rate", 120);
 		CHIAKI_LOGI(decoder->log, "Latency: decoder %s configured with low-latency, priority 0 and %s vendor keys",

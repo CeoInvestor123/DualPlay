@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name" translatable="false">First Sin</string>
+    <string name="first_sin_audio_swap_title">Swap stereo</string>
+    <string name="first_sin_audio_swap_summary">Swap left and right channels</string>
     <string name="title_main" translatable="false">First Sin</string>
     <string name="title_settings">Settings</string>
     <string name="alert_message_standby_wakeup">The Console is currently in standby mode. Do you want to send a Wakeup packet instead of trying to connect immediately?</string>

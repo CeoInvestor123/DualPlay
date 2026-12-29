@@ -70,6 +70,13 @@ object BitrateAutoLogic
 
 	fun floorKbps(width: Int, height: Int, fps: Int) = max(MIN_KBPS, round500(ceilingKbps(width, height, fps) / 5))
 
+	/** Local 5 GHz / ethernet can probe above the 30 Mbps baseline when the link is strong and loss stays at zero. */
+	fun localCeilingKbps(width: Int, height: Int, fps: Int): Int
+	{
+		val base = ceilingKbps(width, height, fps)
+		return if(height >= 1080 && fps >= 50) 45000 else base
+	}
+
 	/**
 	 * Android TV boxes sometimes report a 6 Mbps Wi-Fi PHY beside a strong RSSI.
 	 * That number is not capacity. Discard a PHY that cannot occur at the measured signal.
@@ -331,11 +338,13 @@ object BitrateAutoLogic
 	{
 		if(i.away)
 			return decideAway(i)
-		val ceiling = ceilingKbps(i.width, i.height, i.fps)
+		val baseCeiling = ceilingKbps(i.width, i.height, i.fps)
 		val floor = floorKbps(i.width, i.height, i.fps)
-		val (linkCap, linkText) = linkCapKbps(i, ceiling)
-		val maxAllowed = linkCap
-        val first = min(linkCap, round500(ceiling * 5 / 6))
+		val (linkCap, linkText) = linkCapKbps(i, baseCeiling)
+		// Only a link that already reaches the normal ceiling may probe higher.
+		val ceiling = if(linkCap >= baseCeiling) localCeilingKbps(i.width, i.height, i.fps) else baseCeiling
+		val maxAllowed = if(linkCap >= baseCeiling) ceiling else linkCap
+        val first = min(maxAllowed, round500(ceiling * 5 / 6))
         val step = max(2000, round500(ceiling / 6))
         val h = i.history
 		var kbps: Int

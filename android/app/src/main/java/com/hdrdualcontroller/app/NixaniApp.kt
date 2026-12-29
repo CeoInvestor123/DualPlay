@@ -15,5 +15,6 @@ class NixaniApp : Application()
 		CrashLogger.install(this)
 		CrashLogger.startupTasks(this)
 		runCatching { BitrateAuto.beginRadioObservation(this) }
+		com.hdrdualcontroller.app.common.MainThreadWatchdog.start()
 	}
 }

@@ -5,6 +5,7 @@
 #include <chiaki/base64.h>
 #include <chiaki/http.h>
 #include <chiaki/time.h>
+#include <time.h>
 
 #include "utils.h"
 
@@ -758,26 +759,26 @@ CHIAKI_EXPORT ChiakiErrorCode ctrl_message_toggle_microphone(ChiakiCtrl *ctrl, b
 CHIAKI_EXPORT ChiakiErrorCode ctrl_message_set_fallback_session_id(ChiakiCtrl *ctrl)
 {
 	char fallback_session_id[80];
-	int64_t time_seconds = chiaki_time_now_monotonic_ms() / 1000;
-	int len = snprintf(fallback_session_id, 16, "%"PRId64, time_seconds);
+	// DUALPLAY: console session ids are 10-digit unix time + 64 chars from A-Z0-9.
+	// A monotonic prefix or Base64 tail (+, /, lowercase) is rejected as InvalidSessionId.
+	int64_t time_seconds = (int64_t)time(NULL);
+	int len = snprintf(fallback_session_id, 16, "%010" PRId64, time_seconds);
 	if(len < 0)
 	{
 		CHIAKI_LOGI(ctrl->session->log, "Error writing time to fallback session id");
 		return CHIAKI_ERR_UNKNOWN;
 	}
-	uint8_t rand_bytes[48];
-	ChiakiErrorCode err = chiaki_random_bytes_crypt(rand_bytes, 48);
+	static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+	uint8_t rand_bytes[64];
+	ChiakiErrorCode err = chiaki_random_bytes_crypt(rand_bytes, sizeof(rand_bytes));
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(ctrl->session->log, "Couldn't generate random bytes to use for fallback session Id with error: %s.", chiaki_error_string(err));
 		return err;
 	}
-	err = chiaki_base64_encode(rand_bytes, sizeof(rand_bytes), fallback_session_id + len, 65);
-	if(err != CHIAKI_ERR_SUCCESS)
-	{
-		CHIAKI_LOGE(ctrl->session->log, "Couldn't base64 encode rand_bytes for fallback session Id with error: %s", chiaki_error_string(err));
-		return err;
-	}
+	for(size_t i = 0; i < sizeof(rand_bytes); i++)
+		fallback_session_id[len + (int)i] = alphabet[rand_bytes[i] % 36];
+	fallback_session_id[len + 64] = '\0';
 	chiaki_mutex_lock(&ctrl->session->state_mutex);
 	if(ctrl->session->ctrl_session_id_received)
 	{

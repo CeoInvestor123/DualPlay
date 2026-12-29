@@ -544,6 +544,14 @@ fun MainScreen(
 					stringResource(R.string.action_discover))
 			}
             if(activeTab == 0) {
+                val profiles = remember { com.hdrdualcontroller.app.common.ProfileStore(context) }
+                var profileName by remember { mutableStateOf(profiles.active()) }
+                Text(profileName, modifier = Modifier.padding(end = 8.dp).dpadTarget().tvActivate(onClick = {
+                    val names = profiles.names()
+                    val next = names[(names.indexOf(profileName) + 1).mod(names.size)]
+                    profiles.switchTo(next)
+                    profileName = next
+                }))
                 if (dualSenseCard.connected) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         DrawableIcon(R.drawable.ic_gamepad, "Controller battery")

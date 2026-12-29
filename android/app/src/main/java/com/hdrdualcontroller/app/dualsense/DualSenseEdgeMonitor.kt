@@ -94,7 +94,7 @@ class DualSenseEdgeMonitor(
 
 	private fun loop(id: Int)
 	{
-		var reader: DualSenseBluetoothInputReader? = null
+		var reader: DualSenseBluetoothInputReader? = DualSenseBluetoothInputReader(appContext) { log(it) }.also { it.start() }
 		var cachedBt: android.bluetooth.BluetoothDevice? = null
 		var btCheckedAt = 0L
 		var usbConnection: UsbDeviceConnection? = null
@@ -220,6 +220,14 @@ class DualSenseEdgeMonitor(
 							}
 							transport = "USB"
 							report = usbConnection?.let { readUsb(it, usbInterface) }
+						}
+					}
+					else if(!reader.ready)
+					{
+						if(!loggedNoRead)
+						{
+							loggedNoRead = true
+							log("DualSense Edge: Bluetooth HID Host is still connecting; extra buttons will be read when the proxy is ready")
 						}
 					}
 					else if(!loggedNoRead)

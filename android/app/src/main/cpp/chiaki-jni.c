@@ -1718,6 +1718,12 @@ JNIEXPORT void JNICALL JNI_FCN(setLowLatency)(JNIEnv *env, jobject obj, jboolean
 	android_chiaki_set_low_latency(enabled ? true : false);
 }
 
+extern void android_chiaki_set_swap_stereo(bool enabled);
+JNIEXPORT void JNICALL JNI_FCN(setSwapStereo)(JNIEnv *env, jobject obj, jboolean enabled)
+{
+	android_chiaki_set_swap_stereo(enabled ? true : false);
+}
+
 /** NIXANI v38: checks / reopens the audio output of the current session. */
 JNIEXPORT void JNICALL JNI_FCN(checkAudioOutput)(JNIEnv *env, jobject obj, jlong ptr, jstring why)
 {

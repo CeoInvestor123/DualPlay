@@ -19,6 +19,9 @@
 
 // NIXANI: "Low latency mode" flag lives in video-decoder.c
 extern "C" bool android_chiaki_low_latency(void);
+static std::atomic<bool> nixani_swap_stereo { false };
+extern "C" void android_chiaki_set_swap_stereo(bool enabled) { nixani_swap_stereo.store(enabled); }
+extern "C" bool android_chiaki_swap_stereo(void) { return nixani_swap_stereo.load(); }
 
 // NIXANI v37: auto-pause mutes the audio output (silence is written, the audio keeps being consumed)
 static std::atomic<bool> nixani_audio_muted { false };
@@ -522,6 +525,15 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		}
 		ao->stage_pos += step;
 		produced++;
+	}
+	if(channels == 2 && android_chiaki_swap_stereo())
+	{
+		for(int32_t i = 0; i < produced; i++)
+		{
+			int16_t left = out[(size_t)i * 2];
+			out[(size_t)i * 2] = out[(size_t)i * 2 + 1];
+			out[(size_t)i * 2 + 1] = left;
+		}
 	}
 	if(produced < num_frames)
 	{

@@ -82,6 +82,23 @@ class BetaPreviewScreenshotTvTest
 		compose.saveShot("tv-home-console-focus")
 	}
 
+	@Test fun sessionReport()
+	{
+		val stats = com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(
+			"BLUE-LOCK", 1_735_430_400_000L, 754_000L,
+			listOf(List(com.hdrdualcontroller.app.stream.PerformanceCsv.header.split(',').size) { "" }.toMutableList().also {
+				it[0] = "1200"; it[1] = "18000"; it[2] = "0.1"; it[3] = "4.2"; it[4] = "59.6"; it[6] = "4.7"; it[7] = "8.1"; it[9] = "72"; it[15] = "2"; it[18] = "24"; it[23] = "220"
+			}.joinToString(",")),
+			1454, 1454)
+		compose.setContent {
+			DualPlayTheme {
+				com.hdrdualcontroller.app.ui.stream.SessionReportScreen(stats, {}, {}, {})
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("tv-session-report")
+	}
+
 	@Test fun settingsRegroup()
 	{
 		compose.setContent {
@@ -206,6 +223,24 @@ class BetaPreviewScreenshotPhoneTest
 		}
 		compose.waitForIdle()
 		compose.saveShot("phone-home")
+	}
+
+	@Test fun sessionReportPortrait()
+	{
+		val stats = com.hdrdualcontroller.app.stream.SessionReportStats(
+			consoleName = "BLUE-LOCK", startedAtMs = 1_735_430_400_000L, durationMs = 754_000L,
+			avgFps = 59.6, low1PctFps = 54.0, low01PctFps = 48.0, stutters = 2, framesSkipped = 1,
+			latencyAvgMs = 4.2, latencyP99Ms = 10.8, latencyWorstMs = 33.0, pingMs = 3.1,
+			bitrateKbps = 18000.0, lossAvgPct = 0.1, lossPeakPct = 0.4, decodeAvgMs = 4.7, decodeP95Ms = 8.1,
+			audioDelayMs = 24.0, controllerActiveHz = 220.0, mtuIn = 1454, mtuOut = 1454,
+			stutterTimesMs = listOf(1200L))
+		compose.setContent {
+			DualPlayTheme {
+				com.hdrdualcontroller.app.ui.stream.SessionReportScreen(stats, {}, {}, {})
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("phone-session-report")
 	}
 
 	@Test fun settingsPortrait()

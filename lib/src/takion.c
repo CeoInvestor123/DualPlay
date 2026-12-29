@@ -1736,6 +1736,21 @@ static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uin
 	}
 
 	bool is_video = (base_type == TAKION_PACKET_TYPE_VIDEO);
+	// DUALPLAY: Senkusha probes reuse packet_index 0. The AV reorder queue then drops every
+	// echo after the first ("Takion dropping AV packet with index 0"), so only one pong
+	// arrives and outbound MTU collapses to 576. Unencrypted Takion is Senkusha only.
+	if(!takion->enable_crypt)
+	{
+		if(takion->cb)
+		{
+			ChiakiTakionEvent event = { 0 };
+			event.type = CHIAKI_TAKION_EVENT_TYPE_AV;
+			event.av = &packet;
+			takion->cb(&event, takion->cb_user);
+		}
+		free(buf);
+		return;
+	}
 	if(!is_video && packet.is_haptics)
 	{
 		if(takion->cb)

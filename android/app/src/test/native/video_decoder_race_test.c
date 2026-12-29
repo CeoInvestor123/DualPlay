@@ -34,7 +34,7 @@ void AMediaFormat_setBuffer(AMediaFormat *f, const char *k, const void *data, si
 bool AMediaFormat_getInt32(AMediaFormat *f, const char *k, int32_t *v) { (void)f; (void)k; (void)v; return false; }
 AMediaCodec *AMediaCodec_createDecoderByType(const char *m) { (void)m; atomic_fetch_add(&g_codecs, 1); return calloc(1, sizeof(AMediaCodec)); }
 AMediaCodec *AMediaCodec_createCodecByName(const char *name) {
-	if(strcmp(name, "c2.qti.hevc.decoder.low_latency")) FAIL("unexpected preferred decoder %s", name);
+	if(strcmp(name, "c2.qti.hevc.decoder.low_latency") && strcmp(name, "c2.exynos.hevc.decoder") && strcmp(name, "c2.qti.avc.decoder.low_latency") && strcmp(name, "c2.exynos.h264.decoder")) FAIL("unexpected preferred decoder %s", name);
 	// Alternate between present and absent to cover platform fallback.
 	if(atomic_fetch_add(&g_named_attempts, 1) % 2 == 0) return NULL;
 	return AMediaCodec_createDecoderByType(name);

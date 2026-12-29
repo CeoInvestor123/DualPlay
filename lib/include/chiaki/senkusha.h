@@ -27,6 +27,7 @@ typedef struct senkusha_t
 	uint16_t ping_index;
 	uint32_t ping_tag;
 	uint32_t mtu_id;
+	ChiakiSeqNum16 probe_packet_index;
 
 	/**
 	 * signaled on change of state_finished or should_stop

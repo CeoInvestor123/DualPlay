@@ -89,6 +89,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_senkusha_init(ChiakiSenkusha *senkusha, Chi
 	senkusha->data_ack_seq_num_expected = 0;
 	senkusha->ping_tag = 0;
 	senkusha->pong_time_us = 0;
+	senkusha->probe_packet_index = 1;
 
 	chiaki_key_state_init(&senkusha->takion.key_state);
 
@@ -316,6 +317,7 @@ static ChiakiErrorCode senkusha_run_rtt_test(ChiakiSenkusha *senkusha, uint16_t 
 		av_packet.frame_index = ping_test_index;
 		av_packet.unit_index = ping_index;
 		av_packet.units_in_frame_total = 0x800; // or 0
+		av_packet.packet_index = senkusha->probe_packet_index++;
 
 		uint8_t data[0x224];
 		memset(data, 0, sizeof(data));
@@ -535,6 +537,7 @@ static ChiakiErrorCode senkusha_run_mtu_out_test(ChiakiSenkusha *senkusha, uint3
 			av_packet.frame_index = senkusha->ping_test_index;
 			av_packet.unit_index = senkusha->ping_index;
 			av_packet.units_in_frame_total = 0x800;
+			av_packet.packet_index = senkusha->probe_packet_index++;
 
 			size_t header_size;
 			err = chiaki_takion_v7_av_packet_format_header(packet_buf, packet_buf_size, &header_size, &av_packet);

@@ -1,6 +1,8 @@
-name: First Sin v59 Beta 48 signed APK
+name: First Sin v59 Beta 49 signed APK
 on:
   push:
+    branches: [v59-test]
+  pull_request:
     branches: [v59-test]
   workflow_dispatch:
 jobs:
@@ -111,9 +113,9 @@ jobs:
         env:
           EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
         run: |
-          bash android/ci/verify-v59-beta1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/First-Sin-v59-Beta48.apk arm64-v8a armeabi-v7a
+          bash android/ci/verify-v59-beta1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/First-Sin-v59-Beta49.apk arm64-v8a armeabi-v7a
       - uses: actions/upload-artifact@v4
         with:
-          name: First-Sin-v59-Beta48-Verified
+          name: First-Sin-v59-Beta49-Verified
           path: verified/
           if-no-files-found: error

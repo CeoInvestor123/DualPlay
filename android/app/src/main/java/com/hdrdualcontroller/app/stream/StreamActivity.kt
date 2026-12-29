@@ -110,6 +110,7 @@ class StreamActivity : AppCompatActivity()
 
 	// Estado del overlay en Compose.
 	private var panelOpen by mutableStateOf(false)
+	private var sessionReport by mutableStateOf<com.hdrdualcontroller.app.stream.SessionReportStats?>(null)
 	private var controllerRecoverStatus by mutableStateOf<String?>(null)
 	private var controllerCardState by mutableStateOf(DualSenseCardMonitor.State())
 	private var controllerRouteState by mutableStateOf("android")
@@ -226,6 +227,8 @@ class StreamActivity : AppCompatActivity()
 			insets
 		}
 
+		com.hdrdualcontroller.app.lib.PsnHolepunch.setSwapStereo(
+			getSharedPreferences("first_sin_audio", MODE_PRIVATE).getBoolean("swap_stereo", false))
 		reloadXrPreferences()
 		applyXrPresentation("stream screen created")
 		if(!xrGlassesOn && Preferences(this).lowLatency)
@@ -271,7 +274,7 @@ class StreamActivity : AppCompatActivity()
 		viewModel.session.state.observe(this, Observer {
 			// Una salida normal (no error) cierra la pantalla; los errores los muestra el overlay.
 			if(it is StreamStateQuit && !it.reason.isError)
-				finish()
+				showSessionReport()
 			onSessionStateChanged(it)
 		})
 		applyDisplayMode(TransformMode.values().firstOrNull { it.name == streamPrefs.getString("picture", null) } ?: TransformMode.FIT)
@@ -288,6 +291,20 @@ class StreamActivity : AppCompatActivity()
 				val state by viewModel.session.state.observeAsState(StreamStateIdle)
 				val onScreenControls by viewModel.onScreenControlsEnabled.observeAsState(true)
 				val touchpadOnly by viewModel.touchpadOnlyEnabled.observeAsState(false)
+				sessionReport?.let { report ->
+					com.hdrdualcontroller.app.ui.stream.SessionReportScreen(
+						stats = report,
+						onOpenLog = { startActivity(android.content.Intent(this@StreamActivity, com.hdrdualcontroller.app.main.MainActivity::class.java).putExtra("open_logs", true)) },
+						onShare = {
+							runCatching {
+								val logs = com.hdrdualcontroller.app.common.LogManager(this@StreamActivity).files.take(1)
+								com.hdrdualcontroller.app.ui.settings.SessionReport.share(this@StreamActivity,
+									com.hdrdualcontroller.app.ui.settings.SessionReport.build(this@StreamActivity, logs), "Session Report")
+							}
+						},
+						onClose = { finish() })
+					return@DualPlayTheme
+				}
 				if(!inPip) StreamOverlay(
 					consoleName = consoleName,
 					state = state,
@@ -2704,6 +2721,18 @@ class StreamActivity : AppCompatActivity()
 	}
 	override fun onGenericMotionEvent(event: MotionEvent) =
 		(::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.onGenericMotionEvent(event)) || super.onGenericMotionEvent(event)
+
+	private fun showSessionReport()
+	{
+		if(sessionReport != null) return
+		val logFile = runCatching { com.hdrdualcontroller.app.common.LogManager(this).files.firstOrNull()?.file }.getOrNull()
+		val rows = logFile?.takeIf { it.isFile }?.readLines()?.let { lines ->
+			com.hdrdualcontroller.app.stream.PerformanceCsv.extract(lines.asSequence()).toList()
+		} ?: emptyList()
+		val started = logFile?.lastModified()?.minus(1) ?: System.currentTimeMillis()
+		sessionReport = com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(
+			consoleLabel(), started, System.currentTimeMillis() - started, rows, null, null)
+	}
 }
 
 enum class TransformMode

@@ -33,6 +33,8 @@ class DiscoveryManager
 	}
 
 	private var discoveryService: DiscoveryService? = null
+	private val extraDiscovery = mutableListOf<DiscoveryService>()
+	private val hostsByService = mutableMapOf<Int, List<DiscoveryHost>>()
 
 	private val _discoveryActive = MutableStateFlow(false)
 	val discoveryActive: StateFlow<Boolean> get() = _discoveryActive.asStateFlow()
@@ -75,6 +77,12 @@ class DiscoveryManager
 		DiscoveryService.wakeup(discoveryService, host, credential, ps5)
 	}
 
+	private fun publishHosts(source: Int, hosts: List<DiscoveryHost>)
+	{
+		hostsByService[source] = hosts
+		_discoveredHosts.value = hostsByService.values.flatten().distinctBy { it.hostAddr to it.hostId }
+	}
+
 	private fun updateService()
 	{
 		if(active && !paused && discoveryService == null)
@@ -84,7 +92,15 @@ class DiscoveryManager
 			{
 				discoveryService = DiscoveryService(DiscoveryServiceOptions(
 					HOSTS_MAX, DROP_PINGS, PING_MS, InetSocketAddress("255.255.255.255", PORT)
-				)) { hosts -> _discoveredHosts.value = hosts }
+				)) { hosts -> publishHosts(0, hosts) }
+				// Directed broadcasts reach consoles on the other home subnet (192.168.1.x and 192.168.4.x).
+				listOf("192.168.1.255", "192.168.4.255").forEachIndexed { index, address ->
+					runCatching {
+						extraDiscovery += DiscoveryService(DiscoveryServiceOptions(
+							HOSTS_MAX, DROP_PINGS, PING_MS, InetSocketAddress(address, PORT)
+						)) { hosts -> publishHosts(index + 1, hosts) }
+					}
+				}
 			}
 			catch(e: CreateError)
 			{
@@ -96,6 +112,9 @@ class DiscoveryManager
 			val service = discoveryService ?: return
 			service.dispose()
 			discoveryService = null
+			extraDiscovery.forEach { runCatching { it.dispose() } }
+			extraDiscovery.clear()
+			hostsByService.clear()
 			if(!active)
 				_discoveredHosts.value = listOf()
 		}

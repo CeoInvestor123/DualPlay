@@ -24,24 +24,25 @@ class BitrateAutoLogicTest
 	{
 		assertEquals(30000, BitrateAutoLogic.ceilingKbps(1920, 1080, 60))
 		assertEquals(21000, BitrateAutoLogic.ceilingKbps(1920, 1080, 30))
+		assertEquals(45000, BitrateAutoLogic.localCeilingKbps(1920, 1080, 60))
 		assertEquals(15000, BitrateAutoLogic.ceilingKbps(1280, 720, 60))
 	}
 
 	@Test fun localStrongWifiStartsHighAndStepsUpToTheCeiling()
 	{
 		val first = BitrateAutoLogic.decide(inputs())
-		assertEquals(25000, first.kbps)
+		assertEquals(37500, first.kbps)
 		val second = BitrateAutoLogic.decide(inputs(history = hist(first.kbps)))
-		assertEquals(30000, second.kbps)
+		assertEquals(45000, second.kbps)
 		val third = BitrateAutoLogic.decide(inputs(history = hist(second.kbps)))
-		assertEquals(30000, third.kbps)
-		val capped = BitrateAutoLogic.decide(inputs(history = hist(30000)))
-		assertEquals(30000, capped.kbps) // never above the strong-link cap
+		assertEquals(45000, third.kbps)
+		val capped = BitrateAutoLogic.decide(inputs(history = hist(45000)))
+		assertEquals(45000, capped.kbps) // never above the strong-link cap
 	}
 
 	@Test fun ethernetCanReachTheCeiling()
 	{
-		assertEquals(30000, BitrateAutoLogic.decide(inputs(transport = AutoTransport.ETHERNET, link = null, rssi = null, history = hist(28000))).kbps)
+		assertEquals(35500, BitrateAutoLogic.decide(inputs(transport = AutoTransport.ETHERNET, link = null, rssi = null, history = hist(28000))).kbps)
 	}
 
 	@Test fun weakOrSlowWifiIsLimited()
@@ -71,7 +72,7 @@ class BitrateAutoLogicTest
 	{
 		val h = hist(2000, dur = 41, loss = 0.0, lost = 0.0, peak = 832, rtt = 0)
 		val d = BitrateAutoLogic.decide(inputs(link = 864, rssi = -41, freq = 5560, history = h))
-		assertEquals(25000, d.kbps)
+		assertEquals(37500, d.kbps)
 		assertTrue(d.reason.contains("uninformative"))
 		assertTrue(d.reason.contains("requested 2000 kbps"))
 		assertTrue(d.reason.contains("received peak 832 kbps"))
@@ -183,7 +184,7 @@ class BitrateAutoLogicTest
 	@Test fun v53HomeWifiHistoryWithSeparatedRecoverySkips() {
 		val h = hist(30000, dur = 124, loss = 0.02, lost = 6.0 * 60 / 124, peak = 25352, rtt = 3)
 		assertEquals(AutoVerdict.GOOD, BitrateAutoLogic.verdict(h, false))
-		assertEquals(30000, BitrateAutoLogic.decide(inputs(history = h)).kbps)
+		assertEquals(37500, BitrateAutoLogic.decide(inputs(history = h)).kbps)
 	}
 
 	@Test fun cellularLogRecoveryWithLowMotion() {
@@ -367,7 +368,7 @@ class BitrateAutoLogicTest
         val quiet = hist(15000, dur = 180, loss = 0.0, lost = 0.0, peak = 480, rtt = 28)
         assertTrue(BitrateAutoLogic.uninformativeCleanHistory(quiet))
         val local = BitrateAutoLogic.decide(inputs(history = quiet))
-        assertEquals(25000, local.kbps)
+        assertEquals(37500, local.kbps)
         val away = BitrateAutoLogic.decide(awayInputs(history = quiet, learned = 2000))
         assertEquals(18000, away.kbps)
         assertTrue(away.kbps >= 8000)
@@ -386,7 +387,7 @@ class BitrateAutoLogicTest
         assertEquals(18000, decision.kbps)
         assertTrue(decision.reason.contains("implausible") || decision.kbps >= 10000)
         val local = BitrateAutoLogic.decide(away.copy(away = false))
-        assertEquals(25000, local.kbps)
+        assertEquals(37500, local.kbps)
         assertEquals(null, BitrateAutoLogic.credibleWifiLinkMbps(6, -44, 5540))
         assertEquals(866, BitrateAutoLogic.credibleWifiLinkMbps(866, -50, 5180))
         assertEquals(20, BitrateAutoLogic.credibleWifiLinkMbps(20, -78, 5180))

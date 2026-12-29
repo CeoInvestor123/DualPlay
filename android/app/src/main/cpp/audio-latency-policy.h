@@ -8,18 +8,18 @@ static inline double audio_latency_target_after_underflow(double target)
 // WAN jitter needs more than the 35 ms LAN start queue. 24 ms RTT starts at 65 ms.
 static inline double audio_latency_target_for_rtt_ms(double rtt_ms)
 {
-    if(rtt_ms >= 20.0) return 65.0;
-    if(rtt_ms >= 12.0) return 50.0;
-    return 35.0;
+    if(rtt_ms >= 20.0) return 50.0;
+    if(rtt_ms >= 12.0) return 36.0;
+    return 22.0;
 }
 static inline double audio_latency_target_after_stability(double target)
 {
-    return target >= 60.0 ? target - 10.0 : (target > 40.0 ? target - 5.0 : 35.0);
+    return target >= 50.0 ? target - 8.0 : (target > 28.0 ? target - 4.0 : 22.0);
 }
 // Stable low-latency playback can drain smaller persistent excesses.
 static inline double audio_latency_margin(double target)
 {
-    return target <= 35.0 ? 7.0 : 10.0;
+    return target <= 24.0 ? 5.0 : (target <= 36.0 ? 7.0 : 10.0);
 }
 static inline bool audio_latency_should_catch_up(double buffered, double target, uint64_t above_us)
 {
@@ -34,7 +34,7 @@ static inline double audio_latency_high_water(double target)
 }
 static inline double audio_latency_keep_after_trim(double target)
 {
-    return target + 10.0 < 50.0 ? 50.0 : target + 10.0;
+    return target + 6.0 < 28.0 ? 28.0 : target + 6.0;
 }
 
 // Do not consume the recovering queue faster than real time immediately
@@ -64,7 +64,7 @@ static inline bool audio_latency_should_raise_target_after_underflow(uint64_t si
 // After starvation, wait for five seconds of stable callbacks before reducing the queue target.
 static inline bool audio_latency_can_decay(double buffered, double target, uint64_t since_underflow_us, uint64_t since_decay_us)
 {
-    return target > 35.0 && buffered >= target - 8.0 && since_underflow_us >= 5000000 && since_decay_us >= 4000000;
+    return target > 22.0 && buffered >= target - 8.0 && since_underflow_us >= 5000000 && since_decay_us >= 4000000;
 }
 
 // Start draining a persistently elevated queue sooner, but keep the same starvation guard.
