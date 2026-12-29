@@ -331,11 +331,14 @@ class StreamActivity : AppCompatActivity()
 						stats = report,
 						onOpenLog = { startActivity(android.content.Intent(this@StreamActivity, com.hdrdualcontroller.app.main.MainActivity::class.java).putExtra("open_logs", true)) },
 						onShare = {
-							runCatching {
+							if(isTvDevice) {
+								startActivity(android.content.Intent(this@StreamActivity, com.hdrdualcontroller.app.main.MainActivity::class.java).putExtra("open_logs", true))
+								Toast.makeText(this@StreamActivity, "Select Send Report to open the phone QR code", Toast.LENGTH_LONG).show()
+							} else runCatching {
 								val logs = com.hdrdualcontroller.app.common.LogManager(this@StreamActivity).files.take(1)
 								com.hdrdualcontroller.app.ui.settings.SessionReport.share(this@StreamActivity,
 									com.hdrdualcontroller.app.ui.settings.SessionReport.build(this@StreamActivity, logs), "Session Report")
-							}
+							}.onFailure { Toast.makeText(this@StreamActivity, "Could not export session report", Toast.LENGTH_SHORT).show() }
 						},
 						onClose = { finish() })
 					return@DualPlayTheme
@@ -2616,6 +2619,25 @@ class StreamActivity : AppCompatActivity()
 			syncGameplayInput("key without foreground ownership")
 			return super.dispatchKeyEvent(event)
 		}
+		// In the options panel Cross/A is local OK, Circle/B is local Back.
+		// Keep mapping and PIN capture on their existing physical-input paths.
+		if(StreamPanelKeys.enabled(controller, panelOpen, mappingOpen, lightbarOpen, autoPauseInfo != null,
+			viewModel.session.state.value === StreamStateConnected)) {
+			when(StreamPanelKeys.action(event.keyCode)) {
+				StreamPanelKeys.Action.CONFIRM -> {
+					// Feed Compose a normal confirm key, never a console button.
+					val confirm = KeyEvent(event.downTime, event.eventTime, event.action,
+						KeyEvent.KEYCODE_DPAD_CENTER, event.repeatCount, event.metaState,
+						event.deviceId, event.scanCode, event.flags, event.source)
+					return super.dispatchKeyEvent(confirm)
+				}
+				StreamPanelKeys.Action.BACK -> {
+					if(event.action == KeyEvent.ACTION_UP && !event.isCanceled) handleStreamBack()
+					return true
+				}
+				StreamPanelKeys.Action.PASS -> Unit
+			}
+		}
 		if(controller && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE))
 			lastControllerBackAt = SystemClock.elapsedRealtime()
 		if(if(controller) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.dispatchKeyEvent(event) } else viewModel.input.dispatchKeyEvent(event))
@@ -2637,8 +2659,11 @@ class StreamActivity : AppCompatActivity()
 
 	private fun overlayCapturesInput() = panelOpen || mappingOpen || lightbarOpen || autoPauseInfo != null || sessionReport != null
 
+	private var panelStickDirection = KeyEvent.KEYCODE_UNKNOWN
+
 	private fun syncOverlayInput(reason: String)
 	{
+		panelStickDirection = KeyEvent.KEYCODE_UNKNOWN
 		if(!::viewModel.isInitialized) return
 		viewModel.input.setGameInputSuppressed(overlayCapturesInput(), reason)
 	}
@@ -2713,6 +2738,7 @@ class StreamActivity : AppCompatActivity()
 						panelOpen = false
 						syncOverlayInput("TV remote closed options")
 						updatePointerCapture("TV remote closed options")
+						binding.surfaceView.post { binding.surfaceView.requestFocus() }
 					}
 				}
 			}
@@ -2810,8 +2836,22 @@ class StreamActivity : AppCompatActivity()
 			return true
 		}
 		val handled = (if(event.isFromSource(InputDevice.SOURCE_JOYSTICK)) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.onGenericMotionEvent(event) } else viewModel.input.onGenericMotionEvent(event))
-		if(overlayCapturesInput() && event.isFromSource(InputDevice.SOURCE_JOYSTICK))
+		if(overlayCapturesInput() && event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
+			if(ownsGameplayWindow() && event.actionMasked == MotionEvent.ACTION_MOVE &&
+				StreamPanelKeys.enabled(true, panelOpen, mappingOpen, lightbarOpen, autoPauseInfo != null,
+					viewModel.session.state.value === StreamStateConnected)) {
+				val direction = StreamPanelKeys.stickDirection(event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y))
+				if(direction != panelStickDirection) {
+					panelStickDirection = direction
+					if(direction != KeyEvent.KEYCODE_UNKNOWN) {
+						val time = event.eventTime
+						super.dispatchKeyEvent(KeyEvent(time, time, KeyEvent.ACTION_DOWN, direction, 0))
+						super.dispatchKeyEvent(KeyEvent(time, time, KeyEvent.ACTION_UP, direction, 0))
+					}
+				}
+			}
 			return true
+		}
 		return handled || super.dispatchGenericMotionEvent(event)
 	}
 	override fun onGenericMotionEvent(event: MotionEvent) =
@@ -2821,7 +2861,13 @@ class StreamActivity : AppCompatActivity()
 	{
 		when(action)
 		{
-			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.OVERLAY -> panelOpen = !panelOpen
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.OVERLAY -> {
+				panelOpen = !panelOpen
+				syncOverlayInput("controller toggled options")
+				updatePointerCapture("controller toggled options")
+				if(panelOpen) focusOptionsPanelForTv("controller opened options")
+				else binding.surfaceView.post { binding.surfaceView.requestFocus() }
+			}
 			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.SESSION_REPORT -> showSessionReport()
 			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.TOGGLE_OVERLAY_STATS -> statusOverlayOn = !statusOverlayOn
 			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.BITRATE_UP,

@@ -280,7 +280,6 @@ fun DualSenseLivePad(
 				modifier = Modifier.fillMaxWidth()
 			)
 		}
-		if(tv && edge) LiveAnalogBars(snap, accent)
 		Text("Press a physical button or tap the artwork to remap.",
 			style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	}

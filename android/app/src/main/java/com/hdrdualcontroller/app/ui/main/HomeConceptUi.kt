@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.tvActivate
+import com.hdrdualcontroller.app.ui.tvConfirm
 
 internal data class HomeCarouselItem(
 	val id: String,
@@ -193,10 +194,11 @@ internal fun ConsoleCarousel(
                                         runCatching { cardFocus[index + 1].requestFocus() }
                                     }
                                     true
-                                } else if(onOpenChoice != null &&
-                                    event.key == androidx.compose.ui.input.key.Key.DirectionLeft && index != 0) {
-                                    onSelect(item)
-                                    onOpenChoice(item)
+                                } else if(event.key == androidx.compose.ui.input.key.Key.DirectionLeft && index > 0) {
+                                    scope.launch {
+                                        listState.animateScrollToItem(index - 1)
+                                        runCatching { cardFocus[index - 1].requestFocus() }
+                                    }
                                     true
                                 } else false
                             }
@@ -215,7 +217,7 @@ private fun ConsoleArtworkCard(item: HomeCarouselItem, index: Int, selected: Boo
     val shape = RoundedCornerShape(18.dp)
     Column(modifier.clip(shape).background(MaterialTheme.colorScheme.surface)
         .border(if(selected) 4.dp else 1.dp, if(selected) item.accent else MaterialTheme.colorScheme.outlineVariant, shape)
-        .tvActivate(onClick = onSelect).dpadTarget(shape).padding(12.dp)) {
+        .dpadTarget(shape).tvActivate(onClick = onSelect).padding(12.dp)) {
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             Image(painterResource(if(item.artworkPs5) R.drawable.firstsin_ps5_art else R.drawable.firstsin_ps4_art),
                 contentDescription = null, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Fit)
@@ -253,7 +255,8 @@ internal fun ConsoleConnectBar(
 	onLocal: () -> Unit,
 	onAway: () -> Unit,
 	onDetails: (() -> Unit)? = null,
-	localFocus: FocusRequester? = null
+	localFocus: FocusRequester? = null,
+	awayFocus: FocusRequester? = null
 )
 {
 	if(item == null) return
@@ -266,13 +269,15 @@ internal fun ConsoleConnectBar(
 			Button(
 				onClick = onLocal,
 				enabled = item.localAvailable,
-				modifier = Modifier.weight(1f).heightIn(min = 48.dp).then(if(localFocus != null) Modifier.focusRequester(localFocus) else Modifier).dpadTarget(),
+				modifier = Modifier.weight(1f).heightIn(min = 48.dp).then(if(localFocus != null) Modifier.focusRequester(localFocus) else Modifier).tvConfirm(enabled = item.localAvailable, onClick = onLocal).dpadTarget(),
 				colors = ButtonDefaults.buttonColors()
 			) { Text("Local") }
 			OutlinedButton(
 				onClick = onAway,
 				enabled = item.awayAvailable,
-				modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget()
+				modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+					.then(if(awayFocus != null) Modifier.focusRequester(awayFocus) else Modifier)
+					.tvConfirm(enabled = item.awayAvailable, onClick = onAway).dpadTarget()
 			) { Text("Away (PSN)") }
 		}
 		if(onDetails != null)
