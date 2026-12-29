@@ -1,4 +1,4 @@
-name: First Sin v59 Beta 49.2 signed APK
+name: First Sin v59 Beta 49.4 signed APK
 on:
   push:
     branches: [v59-test]
