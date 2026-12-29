@@ -2608,6 +2608,8 @@ class StreamActivity : AppCompatActivity()
 					lightbarOpen -> { lightbarOpen = false; restorePanelAfterSheet("TV remote closed lightbar") }
 					panelOpen ->
 					{
+						if(com.hdrdualcontroller.app.ui.stream.StreamOptionsNav.stepBack())
+							return
 						panelOpen = false
 						updatePointerCapture("TV remote closed options")
 					}

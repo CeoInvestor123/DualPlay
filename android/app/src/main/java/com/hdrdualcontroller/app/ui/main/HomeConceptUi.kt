@@ -92,13 +92,13 @@ private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit)
 {
 	val shape = RoundedCornerShape(12.dp)
 	Box(
-		Modifier.fillMaxWidth().heightIn(min = 48.dp)
+		Modifier.fillMaxWidth().heightIn(min = 56.dp)
 			.clip(shape)
-			.background(if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+			.background(if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
 			.border(if(selected) 2.dp else 0.dp, if(selected) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
 			.tvActivate(onClick = onClick)
 			.dpadTarget(shape)
-			.padding(horizontal = 12.dp, vertical = 10.dp),
+			.padding(horizontal = 12.dp, vertical = 12.dp),
 		contentAlignment = Alignment.CenterStart
 	) { Text(label, color = if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
 }
@@ -161,7 +161,7 @@ internal fun ConsoleCarousel(
 private fun ConsoleArtworkCard(item: HomeCarouselItem, index: Int, selected: Boolean, modifier: Modifier, onSelect: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     Column(modifier.clip(shape).background(MaterialTheme.colorScheme.surface)
-        .border(if(selected) 3.dp else 1.dp, if(selected) item.accent else MaterialTheme.colorScheme.outlineVariant, shape)
+        .border(if(selected) 4.dp else 1.dp, if(selected) item.accent else MaterialTheme.colorScheme.outlineVariant, shape)
         .tvActivate(onClick = onSelect).dpadTarget(shape).padding(12.dp)) {
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             Image(painterResource(if(item.artworkPs5) R.drawable.firstsin_ps5_art else R.drawable.firstsin_ps4_art),

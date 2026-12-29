@@ -301,19 +301,9 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
                 Text("Updates submitted/s: " + String.format(java.util.Locale.US, "%.1f", submissionRate))
                 Text("Dispatch to JNI: " + (dispatchLatency?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable") + " · " + dispatchRating.label(), color = dispatchRating.color())
                 Text("Raw report to sent: Unavailable")
-                val rate = timing.rateHz
-                val jitter = timing.jitterMs
-                val maxGap = timing.maxIntervalMs
-                val health = if(count < 30 || rate == null || jitter == null || maxGap == null) "Insufficient samples"
-                    else {
-                        val meanMs = 1000.0 / rate
-                        when {
-                            jitter / meanMs > 0.75 || maxGap / meanMs > 8.0 -> "Irregular"
-                            jitter / meanMs > 0.25 || maxGap / meanMs > 3.0 -> "Variable"
-                            else -> "Consistent"
-                        }
-                    }
-                Text("Sample timing health: " + health, color = when(health) { "Consistent" -> MetricHealth.GOOD; "Variable" -> MetricHealth.FAIR; "Irregular" -> MetricHealth.POOR; else -> MetricHealth.UNKNOWN }.color(),
+                val health = com.hdrdualcontroller.app.dualsense.ControllerTimingHealth.label(
+                    state.connected, timing, android.os.SystemClock.uptimeMillis() * 1_000_000L, timing.lastSampleNs)
+                Text("Sample timing health: " + health, color = when(health) { "Consistent" -> MetricHealth.GOOD; "Variable" -> MetricHealth.FAIR; "Irregular" -> MetricHealth.POOR; "Idle" -> MetricHealth.UNKNOWN; else -> MetricHealth.UNKNOWN }.color(),
 					modifier = Modifier.dpadTarget().focusable())
                 Text("Move the sticks continuously to assess timing. Android events are not raw HID reports.", fontSize = 11.sp,
 					modifier = Modifier.dpadTarget().focusable())

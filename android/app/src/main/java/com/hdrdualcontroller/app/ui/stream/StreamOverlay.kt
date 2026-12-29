@@ -358,10 +358,27 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 	val isTv = rememberTelevision()
 	val doneFocus = remember { FocusRequester() }
+	val firstActionFocus = remember { FocusRequester() }
 	var controllerDetails by remember { mutableStateOf(false) }
 	var advanced by remember { mutableStateOf(false) }
+	fun stepBack() {
+		when {
+			controllerDetails -> controllerDetails = false
+			advanced -> advanced = false
+			else -> onClose()
+		}
+	}
+	BackHandler { stepBack() }
+	androidx.compose.runtime.DisposableEffect(controllerDetails, advanced) {
+		StreamOptionsNav.nested = controllerDetails || advanced
+		StreamOptionsNav.onBack = { stepBack(); true }
+		onDispose {
+			StreamOptionsNav.nested = false
+			StreamOptionsNav.onBack = null
+		}
+	}
 	LaunchedEffect(isTv, controllerDetails, advanced) {
-		if(isTv) runCatching { doneFocus.requestFocus() }
+		if(isTv) runCatching { firstActionFocus.requestFocus() }
 	}
 	val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
 	val xrInsetV = (xr?.insetVerticalDp ?: 0).dp
@@ -398,7 +415,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 				} else if(!advanced) {
                     Text("Quick settings", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                     if(status != null) QuickRow("Performance overlay") { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() }
-                    QuickRow("Picture size") { advanced = true }
+                    Box(Modifier.focusRequester(firstActionFocus)) { QuickRow("Picture size") { advanced = true } }
                     QuickRow(if(options.xrEnabled) "XR glasses: On" else "XR glasses: Off") { options.onXrMode(!options.xrEnabled) }
                     if(options.xrEnabled) Text(options.xrOutputStatus, style = MaterialTheme.typography.bodySmall)
                     QuickRow("Audio") { advanced = true }
@@ -915,13 +932,8 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
             run {
                 val gap = timing.maxIntervalMs
                 if(gap != null) {
-                    val mean = 1000.0 / rate
-                    val health = when {
-                        timing.samples < 30 -> "Insufficient samples"
-                        jitter / mean > 0.75 || gap / mean > 8.0 -> "Irregular"
-                        jitter / mean > 0.25 || gap / mean > 3.0 -> "Variable"
-                        else -> "Consistent"
-                    }
+                    val health = com.hdrdualcontroller.app.dualsense.ControllerTimingHealth.label(
+                        controllerStatus.connected, timing, android.os.SystemClock.uptimeMillis() * 1_000_000L, timing.lastSampleNs)
                     Text(String.format(java.util.Locale.US, "Pad max gap: %.2f ms · %s", gap, health), color = MetricHealth.gap(gap, rate, timing.samples).color(), fontSize = textSize)
                 }
             }
@@ -1085,9 +1097,9 @@ private fun MappingSheet(mapping: StreamMappingInfo)
 				Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically)
 				{
 					Text("Controller mapping", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = mapping.onClose, modifier = Modifier.heightIn(min = 48.dp).focusRequester(sheetFocus).dpadTarget()) { Text(stringResource(R.string.action_done)) }
+					TextButton(onClick = mapping.onClose, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_done)) }
 				}
-				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()))
+				Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).focusRequester(sheetFocus))
 				{
 					ControllerMappingContent(prefs, live = mapping.live, onChanged = mapping.onChanged)
 				}

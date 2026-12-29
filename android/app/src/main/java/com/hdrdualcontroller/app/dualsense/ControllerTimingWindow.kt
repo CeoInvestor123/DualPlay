@@ -13,7 +13,8 @@ internal class ControllerTimingWindow {
         val idleGaps: Int = 0,
         val activeRateHz: Double? = null,
         val activeMaxIntervalMs: Double? = null,
-        val activeJitterMs: Double? = null
+        val activeJitterMs: Double? = null,
+        val lastSampleNs: Long? = null
     )
     private val times = java.util.ArrayDeque<Long>()
     private val windowNs = 5_000_000_000L
@@ -34,7 +35,7 @@ internal class ControllerTimingWindow {
 
     @Synchronized fun snapshot(nowNs: Long): Snapshot {
         trim(nowNs)
-        if (times.size < 2) return Snapshot(times.size, null, null, null)
+        if (times.size < 2) return Snapshot(times.size, null, null, null, lastSampleNs = times.peekLast())
         val gaps = times.toList().zipWithNext { a, b -> (b - a) / 1_000_000.0 }
         val mean = gaps.average()
         val jitter = sqrt(gaps.map { (it - mean) * (it - mean) }.average())
@@ -54,7 +55,8 @@ internal class ControllerTimingWindow {
             idleGaps = idleGaps,
             activeRateHz = activeMean?.let { 1000.0 / it },
             activeMaxIntervalMs = active.maxOrNull(),
-            activeJitterMs = activeJitter
+            activeJitterMs = activeJitter,
+            lastSampleNs = times.peekLast()
         )
     }
 

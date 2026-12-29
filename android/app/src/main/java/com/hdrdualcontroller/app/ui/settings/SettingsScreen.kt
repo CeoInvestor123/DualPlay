@@ -43,6 +43,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -83,15 +92,14 @@ private tailrec fun Context.findActivity(): Activity? = when(this)
 }
 
 enum class SettingsCategory(@StringRes val title: Int, @DrawableRes val icon: Int) {
+    STREAMING(R.string.settings_section_streaming, R.drawable.ic_discover_on),
     VIDEO(R.string.settings_section_video, R.drawable.ic_resolution),
-    CONTROLLER(R.string.settings_section_controller, R.drawable.ic_gamepad),
     AUDIO(R.string.settings_section_audio, R.drawable.ic_headphones),
-    CONNECTION(R.string.settings_section_connection, R.drawable.ic_discover_on),
-    ACCOUNT(R.string.psn_account_title, R.drawable.ic_psn_id),
+    CONTROLLER(R.string.settings_section_controller, R.drawable.ic_gamepad),
+    SYNC(R.string.settings_section_universal_sync, R.drawable.ic_discover_on),
     APPEARANCE(R.string.settings_section_appearance, R.drawable.ic_settings),
     CONSOLE(R.string.settings_section_console_setup, R.drawable.ic_gamepad),
-    SYNC(R.string.settings_section_universal_sync, R.drawable.ic_discover_on),
-    ADVANCED(R.string.settings_section_advanced, R.drawable.ic_settings),
+    ACCOUNT(R.string.psn_account_title, R.drawable.ic_psn_id),
     DEVELOPER(R.string.developer_category_title, R.drawable.ic_motion)
 }
 
@@ -195,7 +203,7 @@ fun SettingsScreen(
 	}
 	var lastAutoRequest by remember { mutableStateOf(prefs.bitrateAutoLast) }
 	var showResetBandwidth by remember { mutableStateOf(false) }
-	val bitrateAuto by viewModel.bitrateAuto.observeAsState(prefs.bitrateAuto)
+	var bitrateAuto by remember { mutableStateOf(0) }
 	var homeUpload by remember { mutableStateOf(prefs.homeUploadText) } // NIXANI v39
 	var showHomeUpload by remember { mutableStateOf(false) }
 	val registeredCount by viewModel.registeredHostsCount.observeAsState(0)
@@ -214,6 +222,9 @@ fun SettingsScreen(
 	var showFps by remember { mutableStateOf(false) }
 	var showCodec by remember { mutableStateOf(false) }
 	var showBitrate by remember { mutableStateOf(false) }
+	LaunchedEffect(showBitrate) {
+		if(showBitrate) bitrateAuto = runCatching { prefs.bitrateAuto }.getOrDefault(0)
+	}
 
 	// Los efectos de gatillo por Bluetooth necesitan BLUETOOTH_CONNECT: se pide al activar la opción.
 	val bluetoothPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -235,14 +246,14 @@ fun SettingsScreen(
     var categoryName by rememberSaveable { mutableStateOf(initialCategory?.name) }
     val tv = rememberTelevision()
     val category = categoryName?.let { name -> SettingsCategory.values().firstOrNull { it.name == name } }
-    val shownCategory = if(tv) (category ?: SettingsCategory.VIDEO) else category
+    val shownCategory = if(tv) (category ?: SettingsCategory.STREAMING) else category
     val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     fun navigateBack() {
         if(!tv && category != null && initialCategory == null) categoryName = null else onBack()
     }
     BackHandler(enabled = !tv && category != null && initialCategory == null) { navigateBack() }
     AppScaffold(title = stringResource(shownCategory?.title ?: R.string.title_settings), onBack = { navigateBack() }) { padding ->
-        val categories = SettingsCategory.values().filter { it != SettingsCategory.DEVELOPER || debug }
+        val categories = SettingsCategory.values().filter { it != SettingsCategory.ACCOUNT }
         val settingsBody: @Composable () -> Unit = {
 		Column(Modifier.padding(if(tv) androidx.compose.foundation.layout.PaddingValues(0.dp) else padding).verticalScroll(androidx.compose.runtime.key(shownCategory?.name) { rememberScrollState() }))
 		{
@@ -288,13 +299,6 @@ fun SettingsScreen(
 			ClickItem(R.drawable.ic_fps, R.string.performance_preset_title, stringResource(performancePreset)) {
 				showPerformancePreset = true
 			}
-			PerformanceOverlaySelector(overlayMode) { mode ->
-				overlayMode = mode
-				val (overlayOn, mini) = mode.storedFlags()
-				prefs.statusOverlayEnabled = overlayOn
-				prefs.statusOverlayMini = mini
-			}
-			StreamToolOrderSettings()
 			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title)) { showResolution = true }
 			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title)) { showFps = true }
 			ClickItem(
@@ -479,7 +483,7 @@ fun SettingsScreen(
                 )
 
             }
-            if(shownCategory == SettingsCategory.CONNECTION) {
+            if(shownCategory == SettingsCategory.STREAMING) {
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_fast_connect_title, R.string.preferences_fast_connect_summary, fastConnect) {
 				fastConnect = it; prefs.fastConnect = it
 			}
@@ -549,7 +553,7 @@ fun SettingsScreen(
 			}
 
             }
-            if(shownCategory == SettingsCategory.ACCOUNT) {
+            if(shownCategory == SettingsCategory.CONSOLE || shownCategory == SettingsCategory.ACCOUNT) {
 			if(psnAccountId == null)
 				ClickItem(
 					R.drawable.ic_psn_id, R.string.psn_sign_in,
@@ -575,7 +579,7 @@ fun SettingsScreen(
 				stringResource(R.string.preferences_registered_hosts_summary, registeredCount), onOpenRegisteredHosts)
 
             }
-            if(shownCategory == SettingsCategory.ADVANCED) {
+            if(shownCategory == SettingsCategory.DEVELOPER) {
 			ClickItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_gain_title, stringResource(R.string.preferences_hd_haptics_gain_value, hdGain)) { showHdGain = true }
 			ClickItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_buffer_title, stringResource(R.string.preferences_hd_haptics_buffer_value, hdBuffer)) { showHdBuffer = true }
 			SwitchItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_single_title, R.string.preferences_hd_haptics_single_summary, hdSingle) {
@@ -603,22 +607,38 @@ fun SettingsScreen(
 		}
         }
         if(tv) {
+            val railFocus = remember { FocusRequester() }
             Row(Modifier.padding(padding).fillMaxSize()) {
                 Column(Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
+                    FilterChip(selected = false, onClick = onOpenLogs, label = { Text(stringResource(R.string.preferences_logs_title)) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget())
                     categories.forEach { item ->
                         FilterChip(
                             selected = shownCategory == item,
                             onClick = { categoryName = item.name },
-                            label = { Text(stringResource(item.title)) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DrawableIcon(item.icon, null)
+                                    Text(stringResource(item.title))
+                                }
+                            },
+                            modifier = Modifier
+                                .then(if(shownCategory == item) Modifier.focusRequester(railFocus) else Modifier)
+                                .fillMaxWidth().heightIn(min = 52.dp).dpadTarget()
                         )
                     }
-                    FilterChip(selected = false, onClick = onOpenLogs, label = { Text(stringResource(R.string.preferences_logs_title)) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
                 }
-                Column(Modifier.weight(1f).fillMaxHeight()) { settingsBody() }
+                Column(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .onPreviewKeyEvent { event ->
+                            if(event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
+                                runCatching { railFocus.requestFocus() }
+                                true
+                            } else false
+                        }
+                ) { settingsBody() }
             }
         } else settingsBody()
 	}

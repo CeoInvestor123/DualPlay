@@ -764,8 +764,8 @@ fun MainScreen(
                 } else {
                     Text(stringResource(R.string.first_sin_tab_performance), style = MaterialTheme.typography.headlineSmall)
                     Text("Live network, video and audio measurements appear in the in-game Status overlay. Review saved session logs here.")
-                    SettingsShortcutTile(R.drawable.ic_resolution, R.string.settings_section_video, onOpenVideoSettings, Modifier.fillMaxWidth())
-                    FilledTonalButton(onClick = onOpenLogs, modifier = Modifier.dpadTarget()) { Text("Session logs") }
+                    FilledTonalButton(onClick = onOpenLogs, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget()) { Text("Session Logs") }
+                    Text("Streaming and video options live in Settings so they are not duplicated here.", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
