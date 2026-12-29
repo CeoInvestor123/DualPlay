@@ -352,6 +352,10 @@ class Preferences(context: Context)
 	var holdBitrate: Boolean
 		get() = sharedPreferences.getBoolean("nixani_hold_bitrate", false)
 		set(value) { sharedPreferences.edit().putBoolean("nixani_hold_bitrate", value).apply() }
+	/** Legacy caps and hold/floor only affect Auto after an explicit developer opt-in. */
+	var expertBitrateControls: Boolean
+		get() = sharedPreferences.getBoolean("expert_bitrate_controls_opt_in", false)
+		set(value) { sharedPreferences.edit().putBoolean("expert_bitrate_controls_opt_in", value).apply() }
 	var bitrateHomeCapKbps: Int
 		get() = sharedPreferences.getInt("bitrate_home_cap_kbps", 50000).coerceIn(2000, 100000)
 		set(value) { sharedPreferences.edit().putInt("bitrate_home_cap_kbps", value.coerceIn(2000, 100000)).apply() }

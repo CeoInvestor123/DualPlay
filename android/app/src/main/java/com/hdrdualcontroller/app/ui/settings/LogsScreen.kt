@@ -51,6 +51,7 @@ import com.hdrdualcontroller.app.settings.SettingsLogsViewModel
 import com.hdrdualcontroller.app.ui.AppScaffold
 import com.hdrdualcontroller.app.ui.DrawableIcon
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.tvConfirm
 import java.io.File
 import java.io.IOException
 import java.text.DateFormat
@@ -85,7 +86,13 @@ fun LogsScreen(onBack: () -> Unit)
 		var shareUrl by remember { mutableStateOf<String?>(null) }
 		var shareQr by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 		var shareError by remember { mutableStateOf<String?>(null) }
-		val television = com.hdrdualcontroller.app.ui.rememberTelevision()
+		androidx.compose.runtime.DisposableEffect(Unit) { onDispose { LogShareServer.stop() } }
+		fun selectedLogs() = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOfNotNull(logs.firstOrNull())
+		fun directShare() {
+			try { SessionReport.share(context, SessionReport.build(context, selectedLogs()), "Share log file") }
+			catch(_: Exception) { Toast.makeText(context, "No share app available; use QR download instead.", Toast.LENGTH_SHORT).show() }
+		}
+		fun toggleSelection() { selecting = !selecting; if(!selecting) selected = emptySet() }
 		fun reportText(): String {
 			val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOfNotNull(logs.firstOrNull())
 			return SessionReport.build(context, chosen).joinToString("\n\n") { file ->
@@ -106,32 +113,20 @@ fun LogsScreen(onBack: () -> Unit)
 		}
 		if(logs.isNotEmpty()) {
 			Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-				Text("Send Report bundles the latest session log, performance CSV, and controller diagnostics. Private values are redacted.",
+				Text("Share or scan to download a redacted session report. QR links expire after five minutes.",
 					style = MaterialTheme.typography.bodySmall)
 				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-					TextButton(onClick = {
-						if(television) showInAppShare()
-						else {
-							val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
-							try {
-								SessionReport.share(context, SessionReport.build(context, chosen), "Send Report")
-							} catch(_: Exception) {
-								Toast.makeText(context, "Could not export session diagnostics", Toast.LENGTH_SHORT).show()
-							}
-						}
-					}, modifier = Modifier.weight(1f).dpadTarget()) { Text(stringResource(R.string.first_sin_send_report)) }
-					TextButton(onClick = {
-						val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
-						try { SessionReport.copy(context, SessionReport.build(context, chosen)) }
-						catch(_: Exception) { Toast.makeText(context, "Could not copy report", Toast.LENGTH_SHORT).show() }
-					}, modifier = Modifier.weight(1f).dpadTarget()) { Text(stringResource(R.string.first_sin_copy_report)) }
+					TextButton(onClick = { directShare() }, modifier = Modifier.weight(1f).dpadTarget().tvConfirm { directShare() }) { Text("Share log file") }
+					TextButton(onClick = { showInAppShare() }, modifier = Modifier.weight(1f).dpadTarget().tvConfirm { showInAppShare() }) { Text("QR download") }
 				}
-				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.dpadTarget()) {
+				TextButton(onClick = { toggleSelection() }, modifier = Modifier.dpadTarget().tvConfirm { toggleSelection() }) {
 					Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
 				}
-				if(television) {
-					TextButton(onClick = { showInAppShare() }, modifier = Modifier.dpadTarget()) { Text("Show QR for phone") }
-				}
+				TextButton(onClick = {
+					try { SessionReport.copy(context, SessionReport.build(context, selectedLogs())) }
+					catch(_: Exception) { Toast.makeText(context, "Could not copy report", Toast.LENGTH_SHORT).show() }
+				}, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.first_sin_copy_report)) }
+
 				shareError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 				shareUrl?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 				shareQr?.let { bitmap ->
@@ -160,6 +155,9 @@ fun LogsScreen(onBack: () -> Unit)
 								{
 									androidx.compose.material3.Checkbox(
 										checked = logFile.filename in selected,
+										modifier = Modifier.dpadTarget().tvConfirm {
+											selected = if(logFile.filename in selected) selected - logFile.filename else selected + logFile.filename
+										},
 										onCheckedChange = { on ->
 											selected = if(on) selected + logFile.filename else selected - logFile.filename
 										})

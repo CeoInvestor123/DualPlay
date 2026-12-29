@@ -778,7 +778,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		val target = session ?: return
 		fun send(n: Int)
 		{
-			if(session !== target || _state.value !is StreamStateConnected)
+			if(session !== target || _state.value !is StreamStateConnected || !decoderAttached())
 				return
 			val ok = runCatching { target.requestIdr() }.isSuccess
 			if(n == 1)
