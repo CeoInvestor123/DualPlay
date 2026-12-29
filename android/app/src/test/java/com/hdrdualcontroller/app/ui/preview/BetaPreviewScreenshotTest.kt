@@ -31,6 +31,7 @@ import com.hdrdualcontroller.app.input.MapSource
 import com.hdrdualcontroller.app.session.StreamStateConnected
 import com.hdrdualcontroller.app.stream.TransformMode
 import com.hdrdualcontroller.app.ui.main.ConsoleCarousel
+import com.hdrdualcontroller.app.ui.main.ConsoleActionRow
 import com.hdrdualcontroller.app.ui.main.ConsoleConnectBar
 import com.hdrdualcontroller.app.ui.main.DualSenseDiagnosticsContent
 import com.hdrdualcontroller.app.ui.main.HomeCarouselItem
@@ -72,6 +73,7 @@ class BetaPreviewScreenshotTvTest
 							color = MaterialTheme.colorScheme.primary)
 						ConsoleCarousel(demoConsoles(), "lan:bluelock", {}, {}, television = true)
 						ConsoleConnectBar(demoConsoles().first(), {}, {})
+						ConsoleActionRow({}, {}, {}, {})
 					}
 				}
 			}
@@ -272,6 +274,7 @@ class BetaPreviewScreenshotPhoneTest
 						color = MaterialTheme.colorScheme.primary)
 					ConsoleCarousel(demoConsoles(), "lan:bluelock", {}, {}, television = false)
 					ConsoleConnectBar(demoConsoles().first(), {}, {})
+					ConsoleActionRow({}, {}, {}, {})
 				}
 			}
 		}

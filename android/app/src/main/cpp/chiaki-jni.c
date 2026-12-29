@@ -15,6 +15,7 @@
 #include <chiaki/regist.h>
 #include <chiaki/opusencoder.h> // DUALPLAY: micrófono
 #include <chiaki/remote/holepunch.h> // NIXANI: away-from-home play over PSN
+#include <chiaki/dualplay_qos.h> // DUALPLAY: Wi-Fi input DSCP
 
 #include <stdlib.h>
 
@@ -1765,6 +1766,13 @@ JNIEXPORT void JNICALL JNI_FCN(setAudioVolume)(JNIEnv *env, jobject obj, jint pe
 JNIEXPORT void JNICALL JNI_FCN(setFastConnect)(JNIEnv *env, jobject obj, jboolean enabled)
 {
 	chiaki_set_fast_connect(enabled ? true : false);
+}
+
+JNIEXPORT void JNICALL JNI_FCN(setInputDscp)(JNIEnv *env, jobject obj, jboolean enabled)
+{
+	(void)env;
+	(void)obj;
+	chiaki_dualplay_set_input_dscp(enabled ? true : false);
 }
 
 /** NIXANI: Fast connect prewarm (STUN server lists into the process cache). Blocking: call off the UI thread. */

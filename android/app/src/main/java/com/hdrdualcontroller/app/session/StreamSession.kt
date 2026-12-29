@@ -487,6 +487,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val wifi = runCatching { BitrateAuto.readLink(context) }.getOrNull()?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
 			val localAutoWifi = connectInfo.psnDuid == null && autoClassKey != null && autoLaunchLink?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
 			val wifiNote = if(wifi || tuning || localAutoWifi || Preferences(context).lowLatency) acquireWifiLock() else "Wi-Fi low-latency lock off"
+			val inputFirst = com.hdrdualcontroller.app.stream.InputDscpPolicy.enabled(Preferences(context).controllerInputFirst, wifi)
+			PsnHolepunch.setInputDscp(inputFirst)
 			val session = Session(connectInfo, (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
 			for(line in BitrateAuto.pendingLog)
@@ -501,6 +503,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			session.log(0, "Connect: stream tuning: requested " + connectInfo.videoProfile.width + "x" + connectInfo.videoProfile.height + "@" + connectInfo.videoProfile.maxFPS +
 				" " + connectInfo.videoProfile.bitrate + " kbps " + connectInfo.videoProfile.codec + ", negotiated launch bitrate " + connectInfo.videoProfile.bitrate +
 				" kbps, reported packet loss ceiling " + Math.round(lossMax * 100) + "%, " + wifiNote)
+			session.log(0, when {
+				!Preferences(context).controllerInputFirst -> "Controller input first on Wi-Fi: off"
+				!wifi -> "Controller input first on Wi-Fi: skipped, current link is not Wi-Fi"
+				else -> "Controller input first on Wi-Fi: marking control and input packets DSCP EF. Video packets unmarked. The session log records whether the OS accepted the marking. No latency gain is claimed."
+			})
 			_state.value = StreamStateConnecting
 			// events of a session that was already shut down (e.g. its QUIT after reconnect) must not touch the new state
 			session.eventCallback = { if(this.session === session) eventCallback(session, it) }

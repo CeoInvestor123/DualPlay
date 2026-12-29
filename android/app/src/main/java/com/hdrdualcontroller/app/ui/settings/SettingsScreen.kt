@@ -410,7 +410,10 @@ fun SettingsScreen(
                 Text("Analog processing ceiling, not hardware polling. All modes request unbuffered joystick delivery when stable. Thermal and recovery safeguards apply. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
                 var inputFirst by remember { mutableStateOf(prefs.controllerInputFirst) }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Controller input first", Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Text("Controller input first on Wi-Fi")
+                        Text("Default on. On Wi-Fi, marks controller and control packets DSCP EF so WMM can prefer them. No effect on Ethernet. Video packets stay unmarked. A latency gain is not claimed unless measured.", style = MaterialTheme.typography.bodySmall)
+                    }
                     androidx.compose.material3.Switch(checked = inputFirst, onCheckedChange = { inputFirst = it; prefs.controllerInputFirst = it }, modifier = Modifier.dpadTarget())
                 }
                 if(showInputRate) AlertDialog(onDismissRequest = { showInputRate = false }, title = { Text("Input processing rate") }, text = {

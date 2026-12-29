@@ -526,7 +526,12 @@ fun MainScreen(
         HomeConsoleMerge.Local("lan:${host.serverMac}", host.serverMac.toString(), host.serverNickname.orEmpty(),
             false, true, false, null, false, false)
     }
+    var hiddenConsoles by remember { mutableStateOf(context.getSharedPreferences("homeUi", 0).getStringSet("hiddenConsoles", emptySet())?.toSet() ?: emptySet()) }
+    var showHidden by rememberSaveable { mutableStateOf(false) }
+    var renameConsoleId by remember { mutableStateOf<String?>(null) }
+    var deleteConsoleId by remember { mutableStateOf<String?>(null) }
     val mergedCards = HomeConsoleMerge.merge(mergeLocals + listOfNotNull(linkedOffline), mergeRemotes, linkedPrimary)
+        .filter { showHidden || it.id !in hiddenConsoles }
     LaunchedEffect(mergedCards.map { it.id to it.name }) {
         ConsoleShortcuts.publish(context, mergedCards.map { it.id to it.name })
     }
@@ -718,7 +723,7 @@ fun MainScreen(
                         val look = consoleLooks.get(lookKey)
                         HomeCarouselItem(
                             id = route.id,
-                            name = route.name,
+                            name = look.displayName ?: route.name,
                             ps5 = route.ps5,
                             localAvailable = card?.localEnabled == true,
                             awayAvailable = card?.awayAvailable == true,
@@ -736,6 +741,19 @@ fun MainScreen(
                     ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv)
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
                     val selectedCard = mergedCards.find { it.id == selectedRoute.id }
+                    ConsoleActionRow(
+                        onUse = { selectedRoute.connect() },
+                        onRename = { renameConsoleId = selectedRoute.id },
+                        onHide = {
+                            hiddenConsoles = hiddenConsoles + selectedRoute.id
+                            context.getSharedPreferences("homeUi", 0).edit().putStringSet("hiddenConsoles", hiddenConsoles).apply()
+                            selectedConsoleId = null
+                        },
+                        onDelete = { deleteConsoleId = selectedRoute.id })
+                    if(hiddenConsoles.isNotEmpty())
+                        TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.dpadTarget()) {
+                            Text(if(showHidden) "Hide hidden consoles" else "Show hidden consoles")
+                        }
                     ConsoleConnectBar(selectedItem, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
                         val host = orderedHosts.firstOrNull { h ->
                             (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == selectedRoute.id
@@ -915,6 +933,47 @@ fun MainScreen(
 				}
 			},
 			dismissButton = { TextButton(onClick = { pendingLocalRegister = null }, modifier = Modifier.dpadTarget()) { Text(stringResource(android.R.string.cancel)) } })
+	}
+
+	renameConsoleId?.let { id ->
+		val card = mergedCards.find { it.id == id }
+		val lookKey = if(id.startsWith("psn:")) id else id.replace("lan:", "local:").replace("disc:", "local:")
+		var name by remember(id) { mutableStateOf(consoleLooks.get(lookKey).displayName ?: card?.name.orEmpty()) }
+		AlertDialog(
+			onDismissRequest = { renameConsoleId = null },
+			title = { Text("Rename console") },
+			text = { androidx.compose.material3.OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, singleLine = true, modifier = Modifier.dpadTarget()) },
+			confirmButton = {
+				TextButton(onClick = {
+					val current = consoleLooks.get(lookKey)
+					consoleLooks.put(lookKey, current.copy(displayName = name.trim().ifBlank { null }))
+					renameConsoleId = null
+				}, modifier = Modifier.dpadTarget()) { Text("Save") }
+			},
+			dismissButton = { TextButton(onClick = { renameConsoleId = null }, modifier = Modifier.dpadTarget()) { Text("Cancel") } })
+	}
+	deleteConsoleId?.let { id ->
+		AlertDialog(
+			onDismissRequest = { deleteConsoleId = null },
+			title = { Text("Delete console") },
+			text = { Text("Delete this console from First Sin? A discovered console that is not saved is hidden instead.") },
+			confirmButton = {
+				TextButton(onClick = {
+					val host = orderedHosts.firstOrNull { h ->
+						(h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == id
+					}
+					when {
+						host is ManualDisplayHost -> viewModel.deleteManualHost(host.manualHost)
+						host?.registeredHost != null -> viewModel.deleteRegisteredHost(host.registeredHost!!)
+						else -> {
+							hiddenConsoles = hiddenConsoles + id
+							context.getSharedPreferences("homeUi", 0).edit().putStringSet("hiddenConsoles", hiddenConsoles).apply()
+						}
+					}
+					deleteConsoleId = null
+				}, modifier = Modifier.dpadTarget()) { Text("Delete") }
+			},
+			dismissButton = { TextButton(onClick = { deleteConsoleId = null }, modifier = Modifier.dpadTarget()) { Text("Cancel") } })
 	}
 
 	hostToDelete?.let { host ->

@@ -2,6 +2,7 @@
 
 #include "chiaki/feedback.h"
 #include <chiaki/takion.h>
+#include <chiaki/dualplay_qos.h>
 #include <chiaki/takionack.h>
 #include <chiaki/congestioncontrol.h>
 #include <chiaki/reorderdeadline.h>
@@ -64,11 +65,10 @@ static void takion_tune_android_socket(ChiakiTakion *takion)
 		CHIAKI_LOGW(takion->log, "Takion SO_RCVBUF tune failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
 	if(setsockopt(takion->sock, SOL_SOCKET, SO_SNDBUF, (const CHIAKI_SOCKET_BUF_TYPE)&buf, sizeof(buf)) < 0)
 		CHIAKI_LOGW(takion->log, "Takion SO_SNDBUF tune failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
-	const int tos = TAKION_ANDROID_DSCP_EF;
-	if(setsockopt(takion->sock, IPPROTO_IP, IP_TOS, (const CHIAKI_SOCKET_BUF_TYPE)&tos, sizeof(tos)) < 0)
-		CHIAKI_LOGW(takion->log, "Takion IP_TOS DSCP EF failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
-	else
-		CHIAKI_LOGI(takion->log, "Takion socket QoS: DSCP EF, SO_RCVBUF/SO_SNDBUF %d", buf);
+	// DUALPLAY: do not mark the whole Takion socket. Video shares it, and video packets stay unmarked.
+	const int tos = 0;
+	setsockopt(takion->sock, IPPROTO_IP, IP_TOS, (const CHIAKI_SOCKET_BUF_TYPE)&tos, sizeof(tos));
+	CHIAKI_LOGI(takion->log, "Takion socket buffers %d; video packets unmarked", buf);
 }
 #endif
 
@@ -539,7 +539,12 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_crypt_advance_key_pos(ChiakiTakion *
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_raw(ChiakiTakion *takion, const uint8_t *buf, size_t buf_size)
 {
-	int r = send(takion->sock, buf, buf_size, 0);
+	int r;
+	// DUALPLAY: mark only control and controller-input packets, and only when Wi-Fi marking is enabled.
+	if(chiaki_dualplay_input_dscp() && chiaki_dualplay_packet_is_control_or_input(buf, buf_size))
+		r = chiaki_dualplay_send_marked(takion->sock, buf, buf_size, takion->log);
+	else
+		r = send(takion->sock, buf, buf_size, 0);
 	if(r < 0)
 	{
 		CHIAKI_LOGE(takion->log, "Takion failed to send raw: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);

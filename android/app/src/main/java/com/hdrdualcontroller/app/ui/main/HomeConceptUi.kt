@@ -5,6 +5,7 @@ package com.hdrdualcontroller.app.ui.main
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.layout.ContentScale
@@ -176,6 +177,22 @@ private fun ConsoleArtworkCard(item: HomeCarouselItem, index: Int, selected: Boo
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if(item.notRegistered) Text("Not registered", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
     }
+}
+
+@Composable
+internal fun ConsoleActionRow(
+	onUse: () -> Unit,
+	onRename: () -> Unit,
+	onHide: () -> Unit,
+	onDelete: () -> Unit
+)
+{
+	Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+		OutlinedButton(onClick = onUse, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text("Use this one", maxLines = 1) }
+		OutlinedButton(onClick = onRename, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text("Rename", maxLines = 1) }
+		OutlinedButton(onClick = onHide, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text("Hide", maxLines = 1) }
+		OutlinedButton(onClick = onDelete, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text("Delete", maxLines = 1) }
+	}
 }
 
 @Composable

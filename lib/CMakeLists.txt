@@ -55,6 +55,7 @@ set(SOURCE_FILES
 		src/ctrl.c
 		src/rpcrypt.c
 		src/takion.c
+		src/dualplay_qos.c
 		src/senkusha.c
 		src/utils.h
 		src/pb_utils.h

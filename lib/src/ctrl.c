@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include <chiaki/ctrl.h>
+#include <chiaki/dualplay_qos.h>
 #include <chiaki/session.h>
 #include <chiaki/base64.h>
 #include <chiaki/http.h>
@@ -358,6 +359,7 @@ static ChiakiErrorCode ctrl_connect_tcp(ChiakiCtrl *ctrl)
 		return CHIAKI_ERR_NETWORK;
 	}
 
+	chiaki_dualplay_mark_control_socket(sock, ctrl->session->log); // DUALPLAY: control socket only
 	ChiakiErrorCode err = chiaki_socket_set_nonblock(sock, true);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{

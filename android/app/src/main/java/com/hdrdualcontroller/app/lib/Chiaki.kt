@@ -103,6 +103,7 @@ private class ChiakiNative
 		@JvmStatic external fun holepunchLastStage(): String
 		@JvmStatic external fun holepunchCancel()
 		@JvmStatic external fun setFastConnect(enabled: Boolean)
+		@JvmStatic external fun setInputDscp(enabled: Boolean)
 		@JvmStatic external fun setLowLatency(enabled: Boolean)
 		@JvmStatic external fun setSwapStereo(enabled: Boolean)
 		@JvmStatic external fun setAudioMuted(muted: Boolean)
@@ -405,6 +406,7 @@ object PsnHolepunch
 	fun cancel() = ChiakiNative.holepunchCancel()
 	/** NIXANI: Settings > Fast connect (native side). */
 	fun setFastConnect(enabled: Boolean) = ChiakiNative.setFastConnect(enabled)
+	fun setInputDscp(enabled: Boolean) = ChiakiNative.setInputDscp(enabled)
 	/** NIXANI: Settings > Low latency mode (native decoder/audio side). */
 	fun setLowLatency(enabled: Boolean) = ChiakiNative.setLowLatency(enabled)
 	fun setSwapStereo(enabled: Boolean) = ChiakiNative.setSwapStereo(enabled)

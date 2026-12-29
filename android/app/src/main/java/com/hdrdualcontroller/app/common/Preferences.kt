@@ -357,7 +357,7 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getInt("auto_tune_next_kbps", 0)
 		set(value) { sharedPreferences.edit().putInt("auto_tune_next_kbps", value.coerceAtLeast(0)).apply() }
 	var controllerInputFirst: Boolean
-		get() = sharedPreferences.getBoolean("nixani_controller_input_first", false)
+		get() = sharedPreferences.getBoolean("nixani_controller_input_first", true)
 		set(value) { sharedPreferences.edit().putBoolean("nixani_controller_input_first", value).apply() }
 	val bitrateAuto get() = videoProfileDefaultBitrate.bitrate
 	// NIXANI: the bitrate Auto chose for the last session (shown in Settings)
