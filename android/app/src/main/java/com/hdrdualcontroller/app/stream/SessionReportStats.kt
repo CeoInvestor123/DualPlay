@@ -33,7 +33,8 @@ data class SessionReportStats(
 	val fsrGpuMaxMs: Double? = null,
 	val fsrTimingKind: String? = null,
 	val stutterTimesMs: List<Long> = emptyList(),
-	val networkLossPeriods: List<String> = emptyList()
+	val networkLossPeriods: List<String> = emptyList(),
+	val timeToFirstFrameMs: Long? = null
 )
 {
 	fun gradeFps(value: Double?, target: Double = 60.0) = when
@@ -69,7 +70,10 @@ data class SessionReportStats(
 				if(f.size < 10) null else f
 			}
 			fun nums(index: Int) = parsed.mapNotNull { it.getOrNull(index)?.toDoubleOrNull() }
-			val fps = nums(4)
+			val firstFrameMs = parsed.firstOrNull { (it.getOrNull(4)?.toDoubleOrNull() ?: 0.0) > 0.0 || (it.getOrNull(5)?.toDoubleOrNull() ?: 0.0) > 0.0 }
+				?.getOrNull(0)?.toLongOrNull()
+			val gameplay = if(firstFrameMs == null) parsed else parsed.filter { (it.getOrNull(0)?.toLongOrNull() ?: 0L) >= firstFrameMs }
+			val fps = gameplay.mapNotNull { it.getOrNull(4)?.toDoubleOrNull() }
 			val sortedFps = fps.sorted()
 			fun percentileLow(p: Double): Double? {
 				if(sortedFps.isEmpty()) return null
@@ -141,7 +145,8 @@ data class SessionReportStats(
 					else -> null
 				},
 				stutterTimesMs = stutterGaps,
-				networkLossPeriods = lossPeriods
+				networkLossPeriods = lossPeriods,
+				timeToFirstFrameMs = firstFrameMs
 			)
 		}
 	}

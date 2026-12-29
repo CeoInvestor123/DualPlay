@@ -265,7 +265,7 @@ class StreamQualityMonitor(
 			if(acc.goodPeriods >= 15) runCatching { BitrateAuto.recordUploadEvidence(context, acc.goodP90Kbps) }
 			val learningType: String = awayType?.takeUnless { it == "unknown" } ?: return
 			val cleanQuiet = acc.avgLoss < 0.5 && acc.maxLoss < 2.0 && acc.rttMs in 1..99 && acc.goodPeriods >= (if(requestedKbps <= 4000) 25 else 45)
-			val (next, why) = BitrateAutoLogic.learnAway(requestedKbps, acc.goodP90Kbps, acc.lostPerMin, fecFailedLast.toInt(), verdict, acc.durationSec, cleanQuiet, acc.maxLoss)
+			val (next, why) = BitrateAutoLogic.learnAway(requestedKbps, acc.goodP90Kbps, acc.lostPerMin, fecFailedLast.toInt(), verdict, acc.durationSec, cleanQuiet, acc.maxLoss, acc.rttMs)
 			val previous = runCatching { BitrateAuto.loadLearned(context, learningType, consoleScope) }.getOrNull()
 			if(previous == null || verdict == AutoVerdict.BAD || acc.lostPerMin > 20 || fecFailedLast >= 5 || (next > requestedKbps && next != previous))
 				runCatching { BitrateAuto.storeLearned(context, learningType, next, consoleScope) }

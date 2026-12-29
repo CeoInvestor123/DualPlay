@@ -35,6 +35,19 @@ class SessionReportStatsTest
 		assertEquals(listOf("network loss 2000-3000 ms"), stats.networkLossPeriods)
 	}
 
+	@Test fun startupGapIsTimeToFirstFrameAndExcludedFromLows()
+	{
+		val headerCols = PerformanceCsv.header.split(',').size
+		fun row(elapsed: String, fps: String) = List(headerCols) { "" }.toMutableList().also {
+			it[0] = elapsed; it[4] = fps
+		}.joinToString(",")
+		val rows = listOf(row("1000", "0"), row("8000", "0"), row("12000", "59"), row("13000", "60"), row("14000", "58"))
+		val stats = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 14000L, rows, null, null)
+		assertEquals(12000L, stats.timeToFirstFrameMs)
+		assertEquals(58.0, stats.low1PctFps!!, 0.01)
+		assertEquals(58.0, stats.low01PctFps!!, 0.01)
+	}
+
 	@Test fun readsFsrGpuTimeFromTheSessionLog()
 	{
 		val stats = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 1000L, emptyList(), null, null,

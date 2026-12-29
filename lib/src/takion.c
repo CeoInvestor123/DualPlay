@@ -1073,6 +1073,11 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 		}
 
 		uint32_t budget_us = chiaki_video_reorder_budget_for_path(takion->video_reorder_timeout_us, queue->count, takion->path_rtt_us);
+		// Later packets already queued behind this gap may be the FEC units for the
+		// same frame. On a WAN path, wait out the path maximum before discarding them.
+		if(takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US && queue->count > 0
+			&& budget_us < CHIAKI_VIDEO_REORDER_WAN_MAX_US)
+			budget_us = CHIAKI_VIDEO_REORDER_WAN_MAX_US;
 		if(chiaki_beta49_recovery_enabled() && takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US)
 		{
 			uint64_t rtt = __atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED);
