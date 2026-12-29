@@ -34,7 +34,8 @@ data class SessionReportStats(
 	val fsrTimingKind: String? = null,
 	val stutterTimesMs: List<Long> = emptyList(),
 	val networkLossPeriods: List<String> = emptyList(),
-	val timeToFirstFrameMs: Long? = null
+	val timeToFirstFrameMs: Long? = null,
+	val backgroundPeriods: List<String> = emptyList()
 )
 {
 	fun gradeFps(value: Double?, target: Double = 60.0) = when
@@ -70,10 +71,33 @@ data class SessionReportStats(
 				if(f.size < 10) null else f
 			}
 			fun nums(index: Int) = parsed.mapNotNull { it.getOrNull(index)?.toDoubleOrNull() }
-			val firstFrameMs = parsed.firstOrNull { (it.getOrNull(4)?.toDoubleOrNull() ?: 0.0) > 0.0 || (it.getOrNull(5)?.toDoubleOrNull() ?: 0.0) > 0.0 }
+			fun background(fields: List<String>) = fields.getOrNull(29) == "1"
+			val foreground = parsed.filterNot { background(it) }
+			val firstFrameMs = foreground.firstOrNull { (it.getOrNull(4)?.toDoubleOrNull() ?: 0.0) > 0.0 || (it.getOrNull(5)?.toDoubleOrNull() ?: 0.0) > 0.0 }
 				?.getOrNull(0)?.toLongOrNull()
-			val gameplay = if(firstFrameMs == null) parsed else parsed.filter { (it.getOrNull(0)?.toLongOrNull() ?: 0L) >= firstFrameMs }
+			val gameplay = (if(firstFrameMs == null) foreground else foreground.filter { (it.getOrNull(0)?.toLongOrNull() ?: 0L) >= firstFrameMs })
 			val fps = gameplay.mapNotNull { it.getOrNull(4)?.toDoubleOrNull() }
+			val backgroundPeriods = ArrayList<String>()
+			var bgStart: Long? = null
+			var bgEnd: Long? = null
+			fun clock(elapsed: Long) = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(startedAtMs + elapsed))
+			fun closeBackground() {
+				val start = bgStart
+				val end = bgEnd
+				if(start != null && end != null)
+					backgroundPeriods += "App in background ${clock(start)}-${clock(end)}, not counted"
+				bgStart = null
+				bgEnd = null
+			}
+			for(fields in parsed) {
+				val elapsed = fields.getOrNull(0)?.toLongOrNull() ?: continue
+				if(background(fields)) {
+					if(bgStart == null) bgStart = elapsed
+					bgEnd = elapsed
+				} else closeBackground()
+			}
+			closeBackground()
+			val counted = foreground.ifEmpty { parsed }
 			val sortedFps = fps.sorted()
 			fun percentileLow(p: Double): Double? {
 				if(sortedFps.isEmpty()) return null
@@ -82,7 +106,7 @@ data class SessionReportStats(
 			}
 			val rtt = nums(3)
 			val loss = nums(2)
-			val stutterGaps = parsed.mapNotNull { fields ->
+			val stutterGaps = counted.mapNotNull { fields ->
 				val gap = fields.getOrNull(9)?.toDoubleOrNull()
 				val elapsed = fields.getOrNull(0)?.toLongOrNull()
 				if(gap != null && gap > 50.0 && elapsed != null) elapsed else null
@@ -98,7 +122,7 @@ data class SessionReportStats(
 				lossStart = null
 				lossEnd = null
 			}
-			for(fields in parsed) {
+			for(fields in counted) {
 				val elapsed = fields.getOrNull(0)?.toLongOrNull() ?: continue
 				val pct = fields.getOrNull(2)?.toDoubleOrNull() ?: 0.0
 				if(pct >= 3.0) {
@@ -118,8 +142,8 @@ data class SessionReportStats(
 				avgFps = fps.takeIf { it.isNotEmpty() }?.average(),
 				low1PctFps = percentileLow(0.01),
 				low01PctFps = percentileLow(0.001),
-				stutters = parsed.lastOrNull()?.getOrNull(15)?.toIntOrNull() ?: stutterGaps.size.takeIf { parsed.isNotEmpty() },
-				framesSkipped = parsed.lastOrNull()?.getOrNull(11)?.toIntOrNull(),
+				stutters = counted.lastOrNull()?.getOrNull(15)?.toIntOrNull() ?: stutterGaps.size.takeIf { counted.isNotEmpty() },
+				framesSkipped = counted.lastOrNull()?.getOrNull(11)?.toIntOrNull(),
 				latencyAvgMs = rtt.takeIf { it.isNotEmpty() }?.average(),
 				latencyP99Ms = rtt.sorted().let { if(it.isEmpty()) null else it[((it.size - 1) * 0.99).toInt()] },
 				latencyWorstMs = rtt.maxOrNull(),
@@ -146,7 +170,8 @@ data class SessionReportStats(
 				},
 				stutterTimesMs = stutterGaps,
 				networkLossPeriods = lossPeriods,
-				timeToFirstFrameMs = firstFrameMs
+				timeToFirstFrameMs = firstFrameMs,
+				backgroundPeriods = backgroundPeriods
 			)
 		}
 	}

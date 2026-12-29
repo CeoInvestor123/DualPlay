@@ -661,7 +661,8 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
 		if(no_decoder_count++ % 600 == 0)
 			CHIAKI_LOGW(decoder->log, "Received video data, but there is no video decoder (no surface: app in the background); %u frames skipped so far", no_decoder_count - 1);
 		r = false;
-		goto beach;
+		chiaki_mutex_unlock(&decoder->codec_mutex);
+		return r; // background: no surface, not a decoder reject
 	}
 
 	if(decoder->pending_input_failed) {

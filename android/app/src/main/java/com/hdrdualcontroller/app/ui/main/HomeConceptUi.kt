@@ -45,6 +45,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +75,8 @@ internal fun TvNavRail(
 	onHome: () -> Unit,
 	onControllers: () -> Unit,
 	onPerformance: () -> Unit,
-	onSettings: () -> Unit
+	onSettings: () -> Unit,
+	railFocus: FocusRequester? = null
 )
 {
 	Column(
@@ -81,19 +85,20 @@ internal fun TvNavRail(
 	) {
 		Text("FIRST SIN", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
 			modifier = Modifier.padding(8.dp))
-		RailItem("Home", active == "home", onHome)
-		RailItem("Controllers", active == "controllers", onControllers)
-		RailItem("Performance", active == "performance", onPerformance)
-		RailItem("Settings", active == "settings", onSettings)
+		RailItem("Home", active == "home", onHome, if(active == "home") railFocus else null)
+		RailItem("Controllers", active == "controllers", onControllers, if(active == "controllers") railFocus else null)
+		RailItem("Performance", active == "performance", onPerformance, if(active == "performance") railFocus else null)
+		RailItem("Settings", active == "settings", onSettings, if(active == "settings") railFocus else null)
 	}
 }
 
 @Composable
-private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit)
+private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit, focus: FocusRequester? = null)
 {
 	val shape = RoundedCornerShape(12.dp)
 	Box(
 		Modifier.fillMaxWidth().heightIn(min = 56.dp)
+			.then(if(focus != null) Modifier.focusRequester(focus) else Modifier)
 			.clip(shape)
 			.background(if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
 			.border(if(selected) 2.dp else 0.dp, if(selected) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
@@ -111,14 +116,16 @@ internal fun ConsoleCarousel(
 	selectedId: String?,
 	onSelect: (HomeCarouselItem) -> Unit,
 	onAdd: () -> Unit,
-	television: Boolean
+	television: Boolean,
+	railFocus: FocusRequester? = null
 )
 {
     val selectedIndex = items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Your consoles", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = onAdd, modifier = Modifier.dpadTarget()) { Text("+ Add console") }
+            if(!television)
+                OutlinedButton(onClick = onAdd, modifier = Modifier.dpadTarget()) { Text("+ Add console") }
         }
         if(items.isNotEmpty() && !television) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -151,7 +158,12 @@ internal fun ConsoleCarousel(
             LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(vertical = 4.dp)) {
                 itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                    ConsoleArtworkCard(item, index, item.id == selectedId, Modifier.width(220.dp).height(220.dp)) { onSelect(item) }
+                    ConsoleArtworkCard(
+                        item, index, item.id == selectedId,
+                        Modifier.width(220.dp).height(220.dp).then(
+                            if(index == 0 && railFocus != null) Modifier.focusProperties { left = railFocus } else Modifier
+                        )
+                    ) { onSelect(item) }
                 }
             }
         }

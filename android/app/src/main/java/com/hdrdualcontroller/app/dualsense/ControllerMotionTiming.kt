@@ -14,6 +14,7 @@ internal object ControllerMotionTiming
 		for(i in 0 until event.historySize)
 			window.record(event.getHistoricalEventTime(i) * 1_000_000L)
 		window.record(event.eventTime * 1_000_000L)
+		ControllerStickMotion.note(event)
 	}
 
 	fun isDualSenseMotion(event: MotionEvent): Boolean
@@ -24,6 +25,27 @@ internal object ControllerMotionTiming
 			event.isFromSource(InputDevice.SOURCE_JOYSTICK) &&
 			event.actionMasked == MotionEvent.ACTION_MOVE
 	}
+}
+
+/** Stick or trigger movement used to decide whether a sample-rate grade is meaningful. Idle reports are not graded. */
+internal object ControllerStickMotion
+{
+	@Volatile private var lastActiveMs = 0L
+
+	fun note(event: MotionEvent)
+	{
+		val left = kotlin.math.hypot(event.getAxisValue(MotionEvent.AXIS_X).toDouble(), event.getAxisValue(MotionEvent.AXIS_Y).toDouble())
+		val right = kotlin.math.hypot(event.getAxisValue(MotionEvent.AXIS_Z).toDouble(), event.getAxisValue(MotionEvent.AXIS_RZ).toDouble())
+		val trigger = maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+			event.getAxisValue(MotionEvent.AXIS_BRAKE), event.getAxisValue(MotionEvent.AXIS_GAS))
+		if(left > 0.18 || right > 0.18 || trigger > 0.12)
+			lastActiveMs = android.os.SystemClock.uptimeMillis()
+	}
+
+	fun activeRecently(nowMs: Long = android.os.SystemClock.uptimeMillis(), windowMs: Long = 1500L) =
+		lastActiveMs > 0L && nowMs - lastActiveMs <= windowMs
+
+	fun reset() { lastActiveMs = 0L }
 }
 
 /** Ask Android not to batch joystick/gamepad events to the display frame. Not a hardware poll rate. */

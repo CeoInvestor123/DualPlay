@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -460,21 +461,20 @@ private fun ControllerArt(
 				val pressed = hit.source in snap.pressed
 				val chosen = hit.source == selected
 				val paddle = hit.source == MapSource.EDGE_LEFT_BACK || hit.source == MapSource.EDGE_RIGHT_BACK
+				val fn = hit.source == MapSource.EDGE_LEFT_FN || hit.source == MapSource.EDGE_RIGHT_FN
 				if(paddle)
 				{
-					val rw = hit.r * 1.15f
-					val rh = hit.r * 2.15f
-					if(pressed)
-						drawRoundRect(accent.copy(alpha = 0.28f), Offset(hit.x - rw, hit.y - rh), Size(rw * 2f, rh * 2f), androidx.compose.ui.geometry.CornerRadius(18f, 18f))
+					val rw = hit.r * 0.85f
+					val rh = hit.r * 1.7f
 					if(pressed || chosen)
-						drawRoundRect(accent, Offset(hit.x - rw, hit.y - rh), Size(rw * 2f, rh * 2f), androidx.compose.ui.geometry.CornerRadius(18f, 18f), style = Stroke(width = if(chosen) 4.5f else 3f))
+						drawRoundRect(accent.copy(alpha = if(pressed) 0.42f else 0.18f), Offset(hit.x - rw, hit.y - rh), Size(rw * 2f, rh * 2f), androidx.compose.ui.geometry.CornerRadius(14f, 14f))
 				}
 				else
 				{
 					if(pressed)
-						drawCircle(accent.copy(alpha = 0.40f), hit.r * 1.7f, Offset(hit.x, hit.y))
+						drawCircle(accent.copy(alpha = if(fn) 0.62f else 0.40f), hit.r * (if(fn) 2.1f else 1.7f), Offset(hit.x, hit.y))
 					if(pressed || chosen)
-						drawCircle(accent, hit.r, Offset(hit.x, hit.y), style = Stroke(width = if(chosen) 4.5f else 3f))
+						drawCircle(accent, hit.r, Offset(hit.x, hit.y), style = Stroke(width = if(chosen || fn && pressed) 4.5f else 3f))
 				}
 				if(hit.source == MapSource.L3 || hit.source == MapSource.R3)
 				{
@@ -484,6 +484,24 @@ private fun ControllerArt(
 					if(snap.left > 0.08f && hit.source == MapSource.L3 || snap.right > 0.08f && hit.source == MapSource.R3)
 						drawArc(accent, -40f, 80f + (if(hit.source == MapSource.L3) snap.left else snap.right) * 200f, false,
 							Offset(hit.x - hit.r, hit.y - hit.r), Size(hit.r * 2, hit.r * 2), style = Stroke(width = 4f))
+				}
+			}
+			if(rear)
+			{
+				val pressedFn = snap.pressed.filter { it == MapSource.EDGE_LEFT_FN || it == MapSource.EDGE_RIGHT_FN }
+				val pressedPad = snap.pressed.filter { it == MapSource.EDGE_LEFT_BACK || it == MapSource.EDGE_RIGHT_BACK }
+				(pressedFn + pressedPad).forEach { source ->
+					val hit = hits(true, fitted).firstOrNull { it.source == source } ?: return@forEach
+					drawContext.canvas.nativeCanvas.drawText(
+						liveSourceLabel(source),
+						hit.x,
+						hit.y + hit.r * 2.4f,
+						android.graphics.Paint().apply {
+							color = android.graphics.Color.WHITE
+							textSize = 28f
+							textAlign = android.graphics.Paint.Align.CENTER
+							isAntiAlias = true
+						})
 				}
 			}
 		}
@@ -520,7 +538,9 @@ private fun hits(rear: Boolean, art: FittedArt): List<Hit>
 			hit(MapSource.L2, 0.258f, 0.139f, 0.075f),
 			hit(MapSource.R2, 0.749f, 0.139f, 0.075f),
 			hit(MapSource.EDGE_LEFT_BACK, 0.308f, 0.590f, 0.062f),
-			hit(MapSource.EDGE_RIGHT_BACK, 0.692f, 0.590f, 0.062f)
+			hit(MapSource.EDGE_RIGHT_BACK, 0.692f, 0.590f, 0.062f),
+			hit(MapSource.EDGE_LEFT_FN, 0.360f, 0.860f, 0.040f),
+			hit(MapSource.EDGE_RIGHT_FN, 0.640f, 0.860f, 0.040f)
 		)
 	}
 	return listOf(
@@ -584,7 +604,7 @@ private fun StandardControllerArt(rear: Boolean, black: Boolean, snap: LiveSnaps
         else -> R.drawable.dualsense_standard_front_white
     }
     // Keep the image and overlay fitted to the identical 3:2 source canvas.
-    Box(Modifier.fillMaxWidth().height(if(tv) 150.dp else 205.dp)) {
+    Box(Modifier.fillMaxWidth().height(if(tv) 280.dp else 205.dp)) {
         Image(painterResource(art), contentDescription = if(rear) "DualSense rear" else "DualSense front",
             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         Canvas(Modifier.fillMaxSize().pointerInput(rear) {

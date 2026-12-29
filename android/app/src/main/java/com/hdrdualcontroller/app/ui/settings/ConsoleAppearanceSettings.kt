@@ -35,6 +35,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.hdrdualcontroller.app.common.ConsoleAppearance
@@ -46,6 +48,7 @@ import com.hdrdualcontroller.app.sync.UniversalSyncProtocol
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.theme.toComposeColor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -191,6 +194,12 @@ fun UniversalSyncSettingsPane()
 	var streaming by remember { mutableStateOf(true) }
 	var manualHost by remember { mutableStateOf("") }
 	var pairCode by remember { mutableStateOf("") }
+	val firstFocus = remember { FocusRequester() }
+	var editCode by remember { mutableStateOf(false) }
+	LaunchedEffect(Unit) {
+		kotlinx.coroutines.delay(60)
+		runCatching { firstFocus.requestFocus() }
+	}
 	DisposableEffect(Unit) {
 		runCatching { engine.start() }
 		onDispose { runCatching { engine.stop() } }
@@ -215,12 +224,17 @@ fun UniversalSyncSettingsPane()
 		if(state.peers.isEmpty())
 			Text("No peers discovered yet. Stay on the same Wi-Fi, or enter the other device IP.",
 				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-		state.peers.forEach { peer ->
+		state.peers.forEachIndexed { index, peer ->
 			TextButton(onClick = { if(pairCode.length == 6) scope.launch(Dispatchers.IO) { engine.pair(peer, pairCode) } },
-				modifier = Modifier.dpadTarget()) { Text("Pair ${peer.name} (${peer.host})") }
+				modifier = Modifier.then(if(index == 0) Modifier.focusRequester(firstFocus) else Modifier).dpadTarget()) { Text("Pair ${peer.name} (${peer.host})") }
 		}
-		OutlinedTextField(value = pairCode, onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
-			label = { Text("Peer pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
+		if(!editCode)
+			Button(onClick = { editCode = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if(state.peers.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier).dpadTarget()) {
+				Text(if(pairCode.isBlank()) "Enter pairing code" else "Pairing code $pairCode")
+			}
+		else
+			OutlinedTextField(value = pairCode, onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
+				label = { Text("Peer pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
 		OutlinedTextField(value = manualHost, onValueChange = { manualHost = it },
 			label = { Text("Manual host IP") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
 		Button(onClick = { scope.launch(Dispatchers.IO) { engine.pairManual(manualHost.trim(), pairCode) } },

@@ -241,7 +241,8 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
             }
         }
     val count = if(state.connected) timing.samples else 0
-    val rateRating = MetricHealth.controllerRate(timing.rateHz, count, state.transport, state.edge)
+    val sticksMoving = com.hdrdualcontroller.app.dualsense.ControllerStickMotion.activeRecently()
+    val rateRating = MetricHealth.controllerRate(timing.activeRateHz, count, state.transport, state.edge, sticksMoving)
     val gapRating = MetricHealth.gap(timing.maxIntervalMs, timing.rateHz, count)
     val jitterRating = MetricHealth.jitter(timing.jitterMs, timing.rateHz, count)
     val dispatchRating = MetricHealth.lower(dispatchLatency?.takeIf { state.connected }, 2.0, 5.0)
@@ -290,7 +291,7 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
                 Text("Hardware HID polling rate: Unavailable")
                 Text("HID GET_REPORT response rate: " + (hid.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
                 Text("HID response jitter: " + (hid.jitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
-                Text("Android sample rate: " + (timing.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable") + " · " + rateRating.label(), color = rateRating.color())
+                Text(if(!sticksMoving) "Move the sticks to measure" else "Android sample rate: " + (timing.activeRateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable") + " · " + rateRating.label(), color = if(!sticksMoving) MetricHealth.UNKNOWN.color() else rateRating.color())
                 Text("Maximum sample interval: " + (timing.maxIntervalMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + gapRating.label(), color = gapRating.color())
                 Text("Samples in window: " + timing.samples)
                 Text("Sample jitter: " + (timing.jitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + jitterRating.label(), color = jitterRating.color())

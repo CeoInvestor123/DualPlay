@@ -18,6 +18,7 @@ class EdgeProfileStore(context: Context)
 
 	fun mapping(slot: Int = activeSlot()): String = prefs.getString("map_$slot", "") ?: ""
 	fun saveMapping(slot: Int, encoded: String) { prefs.edit().putString("map_$slot", encoded).apply() }
+	fun resetMapping(slot: Int) { prefs.edit().remove("map_${slot.coerceIn(1, 3)}").apply() }
 
 	fun hardwareProfileLabel(report: ByteArray?): String
 	{

@@ -130,6 +130,19 @@ object CrashLogger
 		runCatching { File(dir(context), LAST).delete() }
 	}
 
+	fun clearHistory(context: Context)
+	{
+		runCatching { File(dir(context), HISTORY).delete() }
+		clearLast(context)
+	}
+
+	/** App version stored in the crash text, or null for an older note that did not record one. */
+	fun versionOf(report: CrashReport): String?
+	{
+		val line = report.text.lineSequence().firstOrNull { it.startsWith("app: ") } ?: return null
+		return line.removePrefix("app: ").trim().ifEmpty { null }
+	}
+
 	// ---- pure helpers (unit tested) ----
 
 	/** Header, thread, exception and every cause with its frames. */

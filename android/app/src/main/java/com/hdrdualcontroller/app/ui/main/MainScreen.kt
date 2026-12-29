@@ -670,12 +670,14 @@ fun MainScreen(
 					if(host != null && host.isRegistered) connectLocal(host) else detailRoute?.connect?.invoke()
 				})
 		} else {
+		val railFocus = remember { FocusRequester() }
 		if(tv) TvNavRail(
 			active = when(activeTab) { 1 -> "controllers"; 2 -> "performance"; else -> "home" },
 			onHome = { activeTab = 0 },
 			onControllers = { activeTab = 1 },
 			onPerformance = { activeTab = 2 },
-			onSettings = onOpenSettings)
+			onSettings = onOpenSettings,
+			railFocus = railFocus)
 		Column(Modifier.weight(1f).fillMaxSize()) {
         if(activeTab == 0) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())
@@ -710,6 +712,7 @@ fun MainScreen(
 					HomeNetworkSortBar(
 						networkLabel = networkLabel,
 						localFirst = localFirst,
+						showToggle = !tv,
 						onToggleLocalFirst = {
 							localFirst = !localFirst
 							context.getSharedPreferences("homeUi", 0).edit().putBoolean("localFirst", localFirst).apply()
@@ -738,10 +741,28 @@ fun MainScreen(
                             }
                         )
                     }
-                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv)
+                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv, railFocus = if(tv) railFocus else null)
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
                     val selectedCard = mergedCards.find { it.id == selectedRoute.id }
-                    ConsoleActionRow(
+                    if(tv) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            localFirst = !localFirst
+                            context.getSharedPreferences("homeUi", 0).edit().putBoolean("localFirst", localFirst).apply()
+                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
+                            Text(if(localFirst) "Local first" else "Remote first")
+                        }
+                        OutlinedButton(onClick = { fabExpanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
+                            Text("Add console")
+                        }
+                        OutlinedButton(onClick = { selectedRoute.connect() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Use this one") }
+                        OutlinedButton(onClick = { renameConsoleId = selectedRoute.id }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Rename") }
+                        OutlinedButton(onClick = {
+                            hiddenConsoles = hiddenConsoles + selectedRoute.id
+                            context.getSharedPreferences("homeUi", 0).edit().putStringSet("hiddenConsoles", hiddenConsoles).apply()
+                            selectedConsoleId = null
+                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Hide") }
+                        OutlinedButton(onClick = { deleteConsoleId = selectedRoute.id }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Delete") }
+                    } else ConsoleActionRow(
                         onUse = { selectedRoute.connect() },
                         onRename = { renameConsoleId = selectedRoute.id },
                         onHide = {
@@ -1032,7 +1053,7 @@ private fun HomeHeaderBar(
 }
 
 @Composable
-private fun HomeNetworkSortBar(networkLabel: String, localFirst: Boolean, onToggleLocalFirst: () -> Unit)
+private fun HomeNetworkSortBar(networkLabel: String, localFirst: Boolean, onToggleLocalFirst: () -> Unit, showToggle: Boolean = true)
 {
 	Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
 		Icon(
@@ -1041,7 +1062,7 @@ private fun HomeNetworkSortBar(networkLabel: String, localFirst: Boolean, onTogg
 			tint = if(HomeNetworkStatus.online(networkLabel)) DualPlayColors.Ready else DualPlayColors.Off,
 			modifier = Modifier.size(18.dp))
 		Text(networkLabel, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp).weight(1f))
-		TextButton(onClick = onToggleLocalFirst, modifier = Modifier.dpadTarget()) {
+		if(showToggle) TextButton(onClick = onToggleLocalFirst, modifier = Modifier.dpadTarget()) {
 			Text(if(localFirst) "Local first" else "Remote first")
 			Text("  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
 		}

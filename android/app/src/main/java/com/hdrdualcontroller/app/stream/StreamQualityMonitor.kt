@@ -16,7 +16,8 @@ class StreamQualityMonitor(
 	private val away: Boolean,
 	private val log: (String) -> Unit,
 	private val launchLink: BitrateAuto.Link? = BitrateAuto.currentLaunchLink,
-	private val statsProvider: () -> LongArray?
+	private val statsProvider: () -> LongArray?,
+	private val backgrounded: () -> Boolean = { false }
 )
 {
 	private val handler = Handler(Looper.getMainLooper())
@@ -90,6 +91,7 @@ class StreamQualityMonitor(
 				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19),
 				decoderRejectsTotal = raw.getOrNull(21), lateRenderDropsTotal = raw.getOrNull(22), releaseFailuresTotal = raw.getOrNull(32))
 		val prior = prev
+		val background = runCatching { backgrounded() }.getOrDefault(false)
 		val rates = StreamStatsMath.rates(prior, now)
 		val releaseCount = raw.getOrNull(27)
 		val oldRelease = previousReleaseCount
@@ -163,8 +165,9 @@ class StreamQualityMonitor(
             val controllerFields = listOf(pad.rateHz, pad.maxIntervalMs, pad.jitterMs, pad.samples.toDouble(),
                 com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(uptime),
                 com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs())
-            log(PerformanceCsv.prefix + PerformanceCsv.row(now.timeMs - csvStartMs, rates, releaseFps, raw, networkLost,
-                HandoverWindow.radioCode(link?.family), handover.generation, settling, advisoryKbps, controllerFields))
+            val csvRates = if(background) rates.copy(decodedFps = null) else rates
+            log(PerformanceCsv.prefix + PerformanceCsv.row(now.timeMs - csvStartMs, csvRates, if(background) null else releaseFps, raw, networkLost,
+                HandoverWindow.radioCode(link?.family), handover.generation, settling, advisoryKbps, controllerFields, background))
         }
 		if(classKey != null && link != null && handoverSamples > 0 && prior != null && old?.networkHandle == link.networkHandle && old?.family == link.family) {
 			handoverSamples--

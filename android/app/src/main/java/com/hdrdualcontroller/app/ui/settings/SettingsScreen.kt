@@ -308,16 +308,9 @@ fun SettingsScreen(
 			}
 			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title) + " · Restarts on the next stream") { showResolution = true }
 			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title) + " · Restarts on the next stream") { showFps = true }
-			ClickItem(
-				R.drawable.ic_bitrate, R.string.preferences_bitrate_title,
-				bitrate?.let { stringResource(R.string.preferences_bitrate_manual, it) }
-					?: lastAutoRequest.takeIf { it > 0 }?.let { stringResource(R.string.preferences_bitrate_auto_last, it) }
-					?: stringResource(R.string.preferences_bitrate_auto_new)
-			) { showBitrate = true }
 			SwitchItem(R.drawable.ic_bitrate, R.string.preferences_bitrate_quality_title, R.string.preferences_bitrate_quality_summary, qualityPriority) {
 				qualityPriority = it; prefs.bitrateQualityPriority = it
 			}
-			ClickItem(R.drawable.ic_bitrate, R.string.first_sin_reset_bandwidth, stringResource(R.string.first_sin_reset_bandwidth_summary)) { showResetBandwidth = true }
 			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title) + " · Restarts on the next stream") { showCodec = true }
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_home_upload_title,
@@ -428,10 +421,11 @@ fun SettingsScreen(
 			val edgeProfiles = remember { com.hdrdualcontroller.app.dualsense.EdgeProfileStore(context) }
 			var edgeSlot by remember { mutableStateOf(edgeProfiles.activeSlot()) }
 			Text("Edge mapping profile $edgeSlot", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-			Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-				listOf(1, 2, 3).forEach { slot ->
+			listOf(1, 2, 3).forEach { slot ->
+				Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 					androidx.compose.material3.FilterChip(selected = edgeSlot == slot, onClick = { edgeSlot = slot; edgeProfiles.setSlot(slot) },
 						label = { Text("Profile $slot") }, modifier = Modifier.dpadTarget())
+					TextButton(onClick = { edgeProfiles.resetMapping(slot) }, modifier = Modifier.dpadTarget()) { Text("Reset profile $slot") }
 				}
 			}
 			Text(edgeProfiles.hardwareProfileLabel(null), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
@@ -462,16 +456,14 @@ fun SettingsScreen(
 				else
 					bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
 			}
-			SwitchItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_title, R.string.preferences_hd_haptics_summary, hdHaptics) {
-				hdHaptics = it; prefs.hdHaptics = it
+			Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				DrawableIcon(R.drawable.ic_gamepad, null)
+				Text("Adaptive triggers", style = MaterialTheme.typography.titleSmall)
 			}
-			ClickItem(R.drawable.ic_rumble, R.string.preferences_dualsense_intensity_title, stringResource(intensityLabel(dsIntensity))) { showDsIntensity = true }
-			ClickItem(R.drawable.ic_rumble, R.string.preferences_dualsense_haptics_boost_title, stringResource(R.string.preferences_dualsense_haptics_boost_value, dsBoost)) { showDsBoost = true }
-			// NIXANI: adaptive triggers (modelled on the "Haptics & adaptive triggers" card of nixani.com/nixanipsn).
-			ClickItem(R.drawable.ic_gamepad, R.string.preferences_trigger_strength_title, stringResource(R.string.preferences_trigger_strength_value, trigStrength)) { showTrigStrength = true }
 			SwitchItem(R.drawable.ic_gamepad, R.string.preferences_trigger_follow_ps5_title, R.string.preferences_trigger_follow_ps5_summary, trigFollow) {
 				trigFollow = it; prefs.triggerFollowPs5 = it
 			}
+			ClickItem(R.drawable.ic_gamepad, R.string.preferences_trigger_strength_title, stringResource(R.string.preferences_trigger_strength_value, trigStrength)) { showTrigStrength = true }
 			ClickItem(R.drawable.ic_gamepad, R.string.trigger_test_title, stringResource(R.string.trigger_test_summary)) {
 				// v30: TriggerTest does all Bluetooth/USB work on a background thread and reports back on the main thread.
 				if(trigStrength <= 0)
@@ -495,6 +487,15 @@ fun SettingsScreen(
 			SwitchItem(R.drawable.ic_motion, R.string.preferences_motion_enabled_title, R.string.preferences_motion_enabled_summary, motion) {
 				motion = it; prefs.motionEnabled = it
 			}
+			Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				DrawableIcon(R.drawable.ic_rumble, null)
+				Text("Vibration, haptics and rumble", style = MaterialTheme.typography.titleSmall)
+			}
+			SwitchItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_title, R.string.preferences_hd_haptics_summary, hdHaptics) {
+				hdHaptics = it; prefs.hdHaptics = it
+			}
+			ClickItem(R.drawable.ic_rumble, R.string.preferences_dualsense_intensity_title, stringResource(intensityLabel(dsIntensity))) { showDsIntensity = true }
+			ClickItem(R.drawable.ic_rumble, R.string.preferences_dualsense_haptics_boost_title, stringResource(R.string.preferences_dualsense_haptics_boost_value, dsBoost)) { showDsBoost = true }
 			ClickItem(R.drawable.ic_rumble, R.string.haptics_test_title, stringResource(R.string.haptics_test_summary)) {
 				VibrationTest.run(context) { ok ->
 					if(!ok)
@@ -927,7 +928,7 @@ private fun <T> ChoiceDialog(
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSave: (Int?) -> Unit)
+internal fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSave: (Int?) -> Unit)
 {
 	var text by remember { mutableStateOf(current?.toString() ?: "") }
 	// NIXANI: presets (kbps); empty = Auto, anything else is a manual bitrate between 2000 and 50000 kbps

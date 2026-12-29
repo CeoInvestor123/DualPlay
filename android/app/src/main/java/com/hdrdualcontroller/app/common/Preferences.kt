@@ -106,13 +106,18 @@ class Preferences(context: Context)
 
 	// NIXANI: status overlay during a stream (STATUS button in the stream panel).
 	var statusOverlayEnabled
-		get() = sharedPreferences.getBoolean("stream_status_overlay", false)
+		get() = sharedPreferences.getBoolean("stream_status_overlay", true)
 		set(value) { sharedPreferences.edit().putBoolean("stream_status_overlay", value).apply() }
 
-	/** Compact mid-stream readout: FPS, bitrate, RTT, loss, controller battery and network type. */
+	/** Compact mid-stream readout: FPS, bitrate, RTT, loss, controller battery and network type. Default on. */
 	var statusOverlayMini
-		get() = sharedPreferences.getBoolean("stream_status_mini", false)
+		get() = sharedPreferences.getBoolean("stream_status_mini", true)
 		set(value) { sharedPreferences.edit().putBoolean("stream_status_mini", value).apply() }
+
+	/** In-stream options panel side. false = right (default), true = left. */
+	var streamPanelOnLeft
+		get() = sharedPreferences.getBoolean("stream_panel_left", false)
+		set(value) { sharedPreferences.edit().putBoolean("stream_panel_left", value).apply() }
 
 	// NIXANI v37: auto-pause (phone call, controller disconnected) and whether it taps OPTIONS so the game pauses too; both default on
 	var autoPause

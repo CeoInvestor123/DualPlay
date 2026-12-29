@@ -48,6 +48,11 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 	var minimum by remember { mutableStateOf(prefs.minimumBitrateKbps) }
 	var hold by remember { mutableStateOf(prefs.holdBitrate) }
 	var tryHome by remember { mutableStateOf(prefs.tryHomeFirst) }
+	var bitrate by remember { mutableStateOf(prefs.bitrate) }
+	var bitrateAuto by remember { mutableStateOf(runCatching { prefs.bitrateAuto }.getOrDefault(0)) }
+	var lastAutoRequest by remember { mutableStateOf(prefs.bitrateAutoLast) }
+	var showBitrate by remember { mutableStateOf(false) }
+	var showResetBandwidth by remember { mutableStateOf(false) }
 	val ink = MaterialTheme.colorScheme.onBackground
 	Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
 		Card(Modifier.fillMaxWidth()) {
@@ -76,6 +81,16 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 				}, enabled = !checking, modifier = Modifier.dpadTarget()) { Text(if(checking) "Checking…" else "Check again") }
 			}
 		}
+		Text("Bitrate", style = MaterialTheme.typography.titleMedium)
+		Text(
+			bitrate?.let { "Manual $it kbps" }
+				?: lastAutoRequest.takeIf { it > 0 }?.let { "Auto, last request $it kbps" }
+				?: "Auto",
+			style = MaterialTheme.typography.bodyMedium)
+		Button(onClick = { bitrateAuto = runCatching { prefs.bitrateAuto }.getOrDefault(0); showBitrate = true }, modifier = Modifier.dpadTarget()) {
+			Text("Auto bitrate")
+		}
+		Button(onClick = { showResetBandwidth = true }, modifier = Modifier.dpadTarget()) { Text("Reset learned bandwidth") }
 		SettingSlider("Bitrate at home", "Ceiling for local Auto. Above 50 Mbps, prefer Ethernet. The console may not send more than it can encode.", homeCap, 2000f..100000f) {
 			homeCap = it
 			prefs.bitrateHomeCapKbps = it
@@ -103,6 +118,24 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 			prefs.tryHomeFirst = it
 		}
 	}
+	if(showBitrate)
+		BitrateDialog(bitrate, bitrateAuto, { showBitrate = false }) {
+			prefs.bitrate = it
+			bitrate = prefs.bitrate
+		}
+	if(showResetBandwidth)
+		androidx.compose.material3.AlertDialog(
+			onDismissRequest = { showResetBandwidth = false },
+			title = { Text("Reset learned bandwidth") },
+			text = { Text("Clears the last Auto bitrate request so the next session starts from the default.") },
+			confirmButton = {
+				androidx.compose.material3.TextButton(onClick = {
+					com.hdrdualcontroller.app.stream.BitrateAuto.resetLearned(context)
+					lastAutoRequest = prefs.bitrateAutoLast
+					showResetBandwidth = false
+				}, modifier = Modifier.dpadTarget()) { Text("Reset") }
+			},
+			dismissButton = { androidx.compose.material3.TextButton(onClick = { showResetBandwidth = false }, modifier = Modifier.dpadTarget()) { Text("Cancel") } })
 }
 
 @Composable

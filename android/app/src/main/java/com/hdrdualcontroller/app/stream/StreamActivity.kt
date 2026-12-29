@@ -340,6 +340,7 @@ class StreamActivity : AppCompatActivity()
 					panelOpen = panelOpen,
 					onPanelOpenChange = {
 						panelOpen = it
+						syncOverlayInput(if(it) "options panel opened" else "options panel closed")
 						updatePointerCapture(if(it) "options panel opened" else "options panel closed")
 						if(it) focusOptionsPanelForTv("options panel opened")
 					},
@@ -416,7 +417,7 @@ class StreamActivity : AppCompatActivity()
 						onSetCorner = ::applyStatusCorner),
 					mapping = StreamMappingInfo(
 						visible = mappingOpen,
-						onOpen = { reopenPanelAfterSheet = panelOpen; mappingOpen = true; panelOpen = false; focusStreamSheetForTv("mapping opened") },
+						onOpen = { reopenPanelAfterSheet = panelOpen; mappingOpen = true; panelOpen = false; syncOverlayInput("mapping opened"); focusStreamSheetForTv("mapping opened") },
 						onClose = { mappingOpen = false; restorePanelAfterSheet("mapping closed") },
 						onShown = ::onMappingShown,
 						onHidden = ::onMappingHidden,
@@ -427,7 +428,7 @@ class StreamActivity : AppCompatActivity()
 					controllerStatus = controllerCardState,
 					lightbar = StreamLightbarInfo(
 						visible = lightbarOpen,
-						onOpen = { reopenPanelAfterSheet = panelOpen; lightbarOpen = true; panelOpen = false; focusStreamSheetForTv("lightbar opened") },
+						onOpen = { reopenPanelAfterSheet = panelOpen; lightbarOpen = true; panelOpen = false; syncOverlayInput("lightbar opened"); focusStreamSheetForTv("lightbar opened") },
 						onClose = { lightbarOpen = false; restorePanelAfterSheet("lightbar closed") },
 						onShown = ::onLightbarShown,
 						onHidden = ::onLightbarHidden),
@@ -1074,7 +1075,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		viewModel.input.edgeLog("Button mapping: sheet opened in stream")
 		touchLayers.values.forEach { it.releaseTouches() }
-		viewModel.input.setGameInputSuppressed(true, "mapping sheet opened")
+		syncOverlayInput("mapping sheet opened")
 		edgeMonitor.start()
 		updatePointerCapture("mapping sheet opened")
 	}
@@ -1083,14 +1084,14 @@ class StreamActivity : AppCompatActivity()
 	private fun onLightbarShown()
 	{
 		touchLayers.values.forEach { it.releaseTouches() }
-		viewModel.input.setGameInputSuppressed(true, "lightbar sheet opened")
+		syncOverlayInput("lightbar sheet opened")
 		updatePointerCapture("lightbar sheet opened")
 	}
 
 	private fun onLightbarHidden()
 	{
 		touchLayers.values.forEach { it.releaseTouches() }
-		viewModel.input.setGameInputSuppressed(false, "lightbar sheet closed")
+		syncOverlayInput("lightbar sheet closed")
 		if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus()
 		updatePointerCapture("lightbar sheet closed")
 	}
@@ -1100,7 +1101,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		viewModel.input.edgeLog("Button mapping: sheet closed in stream")
 		touchLayers.values.forEach { it.releaseTouches() }
-		viewModel.input.setGameInputSuppressed(false, "mapping sheet closed")
+		syncOverlayInput("mapping sheet closed")
 		updateMonitor()
 		if(viewModel.session.state.value !is StreamStateLoginPinRequest) binding.surfaceView.requestFocus() // joystick events go to the focused view: make sure it is the stream, not the overlay
 		updatePointerCapture("mapping sheet closed")
@@ -2570,6 +2571,7 @@ class StreamActivity : AppCompatActivity()
 				StreamTvRemotePolicy.Decision.TOGGLE_OPTIONS ->
 				{
 					panelOpen = !panelOpen
+					syncOverlayInput(if(panelOpen) "TV remote opened options" else "TV remote closed options")
 					updatePointerCapture(if(panelOpen) "TV remote opened options" else "TV remote closed options")
 					if(panelOpen) focusOptionsPanelForTv("TV remote opened options")
 					return true
@@ -2605,20 +2607,35 @@ class StreamActivity : AppCompatActivity()
 		if(controller && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE))
 			lastControllerBackAt = SystemClock.elapsedRealtime()
 		if(if(controller) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.dispatchKeyEvent(event) } else viewModel.input.dispatchKeyEvent(event))
+		{
+			// Overlay owns the pad: keep the live highlight, and let Compose move focus and open the remap prompt.
+			if(controller && overlayCapturesInput())
+				return super.dispatchKeyEvent(event)
 			return true
+		}
 		if(controller)
 		{
 			viewModel.input.logConsumedKey(event)
+			if(overlayCapturesInput())
+				return super.dispatchKeyEvent(event)
 			return true
 		}
 		return super.dispatchKeyEvent(event)
 	}
 
+	private fun overlayCapturesInput() = panelOpen || mappingOpen || lightbarOpen || autoPauseInfo != null
+
+	private fun syncOverlayInput(reason: String)
+	{
+		if(!::viewModel.isInitialized) return
+		viewModel.input.setGameInputSuppressed(overlayCapturesInput(), reason)
+	}
+
 	override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-		(!isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyDown(keyCode, event)
+		(!overlayCapturesInput() && !isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyDown(keyCode, event)
 
 	override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-		(!isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyUp(keyCode, event)
+		(!overlayCapturesInput() && !isLocalSystemKey(event) && ::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.isControllerKey(event)) || super.onKeyUp(keyCode, event)
 
 	private var lastControllerBackAt = 0L
 	/** True from the Center/OK DOWN that opened Options until the matching UP, so that UP cannot click Done. */
@@ -2634,6 +2651,7 @@ class StreamActivity : AppCompatActivity()
 		{
 			reopenPanelAfterSheet = false
 			panelOpen = true
+			syncOverlayInput(reason)
 			updatePointerCapture(reason)
 			focusOptionsPanelForTv(reason)
 		}
@@ -2656,6 +2674,7 @@ class StreamActivity : AppCompatActivity()
 	private fun openOptionsFromTvRemote()
 	{
 		panelOpen = true
+		syncOverlayInput("TV remote opened options")
 		updatePointerCapture("TV remote opened options")
 		focusOptionsPanelForTv("TV remote opened options")
 	}
@@ -2673,13 +2692,14 @@ class StreamActivity : AppCompatActivity()
 				tvBackArmedAt = 0L
 				when
 				{
-					mappingOpen -> { mappingOpen = false; restorePanelAfterSheet("TV remote closed mapping") }
-					lightbarOpen -> { lightbarOpen = false; restorePanelAfterSheet("TV remote closed lightbar") }
+					mappingOpen -> { mappingOpen = false; restorePanelAfterSheet("TV remote closed mapping"); syncOverlayInput("TV remote closed mapping") }
+					lightbarOpen -> { lightbarOpen = false; restorePanelAfterSheet("TV remote closed lightbar"); syncOverlayInput("TV remote closed lightbar") }
 					panelOpen ->
 					{
 						if(com.hdrdualcontroller.app.ui.stream.StreamOptionsNav.stepBack())
 							return
 						panelOpen = false
+						syncOverlayInput("TV remote closed options")
 						updatePointerCapture("TV remote closed options")
 					}
 				}

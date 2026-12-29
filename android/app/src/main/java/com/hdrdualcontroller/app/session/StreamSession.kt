@@ -604,7 +604,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					if(qualityMonitor == null && session != null)
 					{
 						val monitor = StreamQualityMonitor(context, connectInfo.videoProfile.bitrate, autoClassKey, autoAway,
-							{ line -> runCatching { session?.log(0, line) } }, autoLaunchLink) { session?.getStreamStats() }
+							{ line -> runCatching { session?.log(0, line) } }, autoLaunchLink, { session?.getStreamStats() }, { pictureLost() })
 						qualityMonitor = monitor
 						monitor.start()
 					}

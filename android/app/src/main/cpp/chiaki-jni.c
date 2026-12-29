@@ -702,7 +702,11 @@ JNIEXPORT jint JNICALL JNI_FCN(sessionStart)(JNIEnv *env, jobject obj, jlong ptr
 	if(!session) // NIXANI: Kotlin passes 0 once the session is disposed
 		return CHIAKI_ERR_INVALID_DATA;
 	CHIAKI_LOGI(session->log, "Start JNI Session");
-	return chiaki_session_start(&session->session);
+	ChiakiErrorCode started = chiaki_session_start(&session->session);
+	ChiakiVideoReceiver *vr = session->session.stream_connection.video_receiver;
+	if(vr && !android_chiaki_video_decoder_has_codec(&session->video_decoder))
+		chiaki_video_receiver_set_decode_paused(vr, true);
+	return started;
 }
 
 JNIEXPORT jint JNICALL JNI_FCN(sessionStop)(JNIEnv *env, jobject obj, jlong ptr)
@@ -730,6 +734,9 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetSurface)(JNIEnv *env, jobject obj, jlon
 	if(!session)
 		return;
 	android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
+	ChiakiVideoReceiver *vr = session->session.stream_connection.video_receiver;
+	if(vr)
+		chiaki_video_receiver_set_decode_paused(vr, surface == NULL);
 }
 
 JNIEXPORT jboolean JNICALL JNI_FCN(sessionHasVideoDecoder)(JNIEnv *env, jobject obj, jlong ptr)
