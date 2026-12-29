@@ -15,6 +15,8 @@
 #include <chiaki/regist.h>
 #include <chiaki/opusencoder.h> // DUALPLAY: micrófono
 #include <chiaki/remote/holepunch.h> // NIXANI: away-from-home play over PSN
+#include <chiaki/dualplay_qos.h> // DUALPLAY: Wi-Fi input DSCP
+#include <chiaki/awayjitter.h>
 
 #include <stdlib.h>
 
@@ -804,8 +806,13 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	{
 		ChiakiSession *s = &session->session;
 		results[23] = (jlong)s->rtt_us;
-		if(session->audio_output && s->rtt_us > 0)
-			android_chiaki_audio_output_set_path_rtt_ms(session->audio_output, (uint32_t)(s->rtt_us / 1000));
+		bool away = s->holepunch_session != NULL || s->rudp != NULL;
+		if(session->audio_output)
+		{
+			android_chiaki_audio_output_set_away(session->audio_output, away);
+			if(s->rtt_us > 0)
+				android_chiaki_audio_output_set_path_rtt_ms(session->audio_output, (uint32_t)(s->rtt_us / 1000));
+		}
 		ChiakiTakion *takion = &s->stream_connection.takion;
 		uint64_t observed = __atomic_load_n(&takion->control_rtt_at_us, __ATOMIC_ACQUIRE);
 		uint64_t now = chiaki_time_now_monotonic_us();
@@ -854,6 +861,15 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 		results[21] = (jlong)__atomic_load_n(&session->video_decoder.input_rejected, __ATOMIC_RELAXED);
 		results[22] = (jlong)__atomic_load_n(&session->video_decoder.lat_dropped_total, __ATOMIC_RELAXED);
 		results[6] = (jlong)(s->stream_connection.congestion_control.packet_loss * 10000.0);
+		{
+			bool loss_or_jitter = results[6] >= 100 || s->stream_connection.takion.av_reorder_skips > 0;
+			uint64_t live_rtt = results[0] > 0 ? (uint64_t)results[0] : 0;
+			uint64_t path_rtt = s->rtt_us;
+			bool severe = results[6] >= 1500 || (live_rtt && path_rtt && live_rtt > path_rtt + 12000);
+			if(live_rtt && path_rtt && live_rtt > path_rtt + 4000)
+				loss_or_jitter = true;
+			android_chiaki_video_decoder_set_away_jitter(chiaki_away_jitter_frames(away, loss_or_jitter, severe));
+		}
 		uint64_t packet_received = 0, packet_lost = 0;
 		chiaki_packet_stats_get_totals(&s->stream_connection.packet_stats, &packet_received, &packet_lost);
 		results[18] = (jlong)packet_received;
@@ -1718,6 +1734,12 @@ JNIEXPORT void JNICALL JNI_FCN(setLowLatency)(JNIEnv *env, jobject obj, jboolean
 	android_chiaki_set_low_latency(enabled ? true : false);
 }
 
+extern void android_chiaki_set_swap_stereo(bool enabled);
+JNIEXPORT void JNICALL JNI_FCN(setSwapStereo)(JNIEnv *env, jobject obj, jboolean enabled)
+{
+	android_chiaki_set_swap_stereo(enabled ? true : false);
+}
+
 /** NIXANI v38: checks / reopens the audio output of the current session. */
 JNIEXPORT void JNICALL JNI_FCN(checkAudioOutput)(JNIEnv *env, jobject obj, jlong ptr, jstring why)
 {
@@ -1759,6 +1781,13 @@ JNIEXPORT void JNICALL JNI_FCN(setAudioVolume)(JNIEnv *env, jobject obj, jint pe
 JNIEXPORT void JNICALL JNI_FCN(setFastConnect)(JNIEnv *env, jobject obj, jboolean enabled)
 {
 	chiaki_set_fast_connect(enabled ? true : false);
+}
+
+JNIEXPORT void JNICALL JNI_FCN(setInputDscp)(JNIEnv *env, jobject obj, jboolean enabled)
+{
+	(void)env;
+	(void)obj;
+	chiaki_dualplay_set_input_dscp(enabled ? true : false);
 }
 
 /** NIXANI: Fast connect prewarm (STUN server lists into the process cache). Blocking: call off the UI thread. */

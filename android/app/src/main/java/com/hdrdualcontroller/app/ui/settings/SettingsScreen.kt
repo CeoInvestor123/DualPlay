@@ -43,6 +43,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -83,15 +92,15 @@ private tailrec fun Context.findActivity(): Activity? = when(this)
 }
 
 enum class SettingsCategory(@StringRes val title: Int, @DrawableRes val icon: Int) {
-    VIDEO(R.string.settings_section_video, R.drawable.ic_resolution),
-    CONTROLLER(R.string.settings_section_controller, R.drawable.ic_gamepad),
-    AUDIO(R.string.settings_section_audio, R.drawable.ic_headphones),
+    STREAMING(R.string.settings_section_streaming, R.drawable.ic_discover_on),
     CONNECTION(R.string.settings_section_connection, R.drawable.ic_discover_on),
-    ACCOUNT(R.string.psn_account_title, R.drawable.ic_psn_id),
+    VIDEO(R.string.settings_section_video, R.drawable.ic_resolution),
+    AUDIO(R.string.settings_section_audio, R.drawable.ic_headphones),
+    CONTROLLER(R.string.settings_section_controller, R.drawable.ic_gamepad),
+    SYNC(R.string.settings_section_universal_sync, R.drawable.ic_discover_on),
     APPEARANCE(R.string.settings_section_appearance, R.drawable.ic_settings),
     CONSOLE(R.string.settings_section_console_setup, R.drawable.ic_gamepad),
-    SYNC(R.string.settings_section_universal_sync, R.drawable.ic_discover_on),
-    ADVANCED(R.string.settings_section_advanced, R.drawable.ic_settings),
+    ACCOUNT(R.string.psn_account_title, R.drawable.ic_psn_id),
     DEVELOPER(R.string.developer_category_title, R.drawable.ic_motion)
 }
 
@@ -195,7 +204,7 @@ fun SettingsScreen(
 	}
 	var lastAutoRequest by remember { mutableStateOf(prefs.bitrateAutoLast) }
 	var showResetBandwidth by remember { mutableStateOf(false) }
-	val bitrateAuto by viewModel.bitrateAuto.observeAsState(prefs.bitrateAuto)
+	var bitrateAuto by remember { mutableStateOf(0) }
 	var homeUpload by remember { mutableStateOf(prefs.homeUploadText) } // NIXANI v39
 	var showHomeUpload by remember { mutableStateOf(false) }
 	val registeredCount by viewModel.registeredHostsCount.observeAsState(0)
@@ -214,6 +223,9 @@ fun SettingsScreen(
 	var showFps by remember { mutableStateOf(false) }
 	var showCodec by remember { mutableStateOf(false) }
 	var showBitrate by remember { mutableStateOf(false) }
+	LaunchedEffect(showBitrate) {
+		if(showBitrate) bitrateAuto = runCatching { prefs.bitrateAuto }.getOrDefault(0)
+	}
 
 	// Los efectos de gatillo por Bluetooth necesitan BLUETOOTH_CONNECT: se pide al activar la opción.
 	val bluetoothPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -235,14 +247,14 @@ fun SettingsScreen(
     var categoryName by rememberSaveable { mutableStateOf(initialCategory?.name) }
     val tv = rememberTelevision()
     val category = categoryName?.let { name -> SettingsCategory.values().firstOrNull { it.name == name } }
-    val shownCategory = if(tv) (category ?: SettingsCategory.VIDEO) else category
+    val shownCategory = if(tv) (category ?: SettingsCategory.STREAMING) else category
     val debug = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     fun navigateBack() {
         if(!tv && category != null && initialCategory == null) categoryName = null else onBack()
     }
     BackHandler(enabled = !tv && category != null && initialCategory == null) { navigateBack() }
     AppScaffold(title = stringResource(shownCategory?.title ?: R.string.title_settings), onBack = { navigateBack() }) { padding ->
-        val categories = SettingsCategory.values().filter { it != SettingsCategory.DEVELOPER || debug }
+        val categories = SettingsCategory.values().filter { it != SettingsCategory.ACCOUNT }
         val settingsBody: @Composable () -> Unit = {
 		Column(Modifier.padding(if(tv) androidx.compose.foundation.layout.PaddingValues(0.dp) else padding).verticalScroll(androidx.compose.runtime.key(shownCategory?.name) { rememberScrollState() }))
 		{
@@ -265,12 +277,18 @@ fun SettingsScreen(
             if(shownCategory == SettingsCategory.APPEARANCE) AppearanceSettingsPane()
             if(shownCategory == SettingsCategory.CONSOLE) ConsoleAppearanceSettingsPane()
             if(shownCategory == SettingsCategory.SYNC) UniversalSyncSettingsPane()
+            if(shownCategory == SettingsCategory.CONNECTION) ConnectionSettingsPane(emptyList(), ps5 = true)
             if(shownCategory == SettingsCategory.VIDEO) {
                 val fsr = remember { context.getSharedPreferences("fsr1", 0) }
                 var enabled by remember { mutableStateOf(fsr.getBoolean("enabled", false)) }
                 var sharp by remember { mutableStateOf(fsr.getInt("sharp", 40)) }
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("AMD FSR 1.0 (experimental)", Modifier.weight(1f))
+                }
+                Text("AMD FidelityFX Super Resolution 1.0, MIT license. Copyright (c) 2021 Advanced Micro Devices, Inc. Off keeps the decoder on the direct surface.",
+                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Enable FSR", Modifier.weight(1f))
                     androidx.compose.material3.Switch(checked = enabled, onCheckedChange = {
                         enabled = it
                         fsr.edit().putBoolean("enabled", it).apply()
@@ -288,15 +306,8 @@ fun SettingsScreen(
 			ClickItem(R.drawable.ic_fps, R.string.performance_preset_title, stringResource(performancePreset)) {
 				showPerformancePreset = true
 			}
-			PerformanceOverlaySelector(overlayMode) { mode ->
-				overlayMode = mode
-				val (overlayOn, mini) = mode.storedFlags()
-				prefs.statusOverlayEnabled = overlayOn
-				prefs.statusOverlayMini = mini
-			}
-			StreamToolOrderSettings()
-			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title)) { showResolution = true }
-			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title)) { showFps = true }
+			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title) + " · Restarts on the next stream") { showResolution = true }
+			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title) + " · Restarts on the next stream") { showFps = true }
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_bitrate_title,
 				bitrate?.let { stringResource(R.string.preferences_bitrate_manual, it) }
@@ -307,7 +318,7 @@ fun SettingsScreen(
 				qualityPriority = it; prefs.bitrateQualityPriority = it
 			}
 			ClickItem(R.drawable.ic_bitrate, R.string.first_sin_reset_bandwidth, stringResource(R.string.first_sin_reset_bandwidth_summary)) { showResetBandwidth = true }
-			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title)) { showCodec = true }
+			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title) + " · Restarts on the next stream") { showCodec = true }
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_home_upload_title,
 				homeUpload.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }?.let {
@@ -323,6 +334,33 @@ fun SettingsScreen(
 					prefs.xrScreenScalePercent = 96
 				}
 			}
+            var xrAutoExternal by remember { mutableStateOf(prefs.xrAutoExternal) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Auto-enable XR on an external display")
+                    Text("USB-C DisplayPort or a Presentation display. A normal TV still needs the manual XR switch.", style = MaterialTheme.typography.bodySmall)
+                }
+                androidx.compose.material3.Switch(checked = xrAutoExternal, onCheckedChange = { xrAutoExternal = it; prefs.xrAutoExternal = it }, modifier = Modifier.dpadTarget())
+            }
+            val xrDevice = remember { com.hdrdualcontroller.app.stream.XrDeviceProfile(context, android.os.Build.MODEL) }
+            var xrSize by remember { mutableStateOf(xrDevice.sizePercent) }
+            var xrOffsetX by remember { mutableStateOf(xrDevice.offsetX) }
+            var xrOffsetY by remember { mutableStateOf(xrDevice.offsetY) }
+            var xrSafe by remember { mutableStateOf(xrDevice.safeMarginDp) }
+            var xrWide by remember { mutableStateOf(xrDevice.ultrawideLetterbox) }
+            Text("Virtual screen size $xrSize%", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            androidx.compose.material3.Slider(value = xrSize.toFloat(), onValueChange = { xrSize = it.toInt(); xrDevice.sizePercent = xrSize }, valueRange = 50f..100f, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
+            Text("Position X $xrOffsetX / Y $xrOffsetY", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            androidx.compose.material3.Slider(value = xrOffsetX.toFloat(), onValueChange = { xrOffsetX = it.toInt(); xrDevice.offsetX = xrOffsetX }, valueRange = -20f..20f, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
+            androidx.compose.material3.Slider(value = xrOffsetY.toFloat(), onValueChange = { xrOffsetY = it.toInt(); xrDevice.offsetY = xrOffsetY }, valueRange = -20f..20f, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
+            Text("Safe-area margin $xrSafe dp", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            androidx.compose.material3.Slider(value = xrSafe.toFloat(), onValueChange = { xrSafe = it.toInt(); xrDevice.safeMarginDp = xrSafe }, valueRange = 0f..64f, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Ultrawide letterbox", Modifier.weight(1f))
+                androidx.compose.material3.Switch(checked = xrWide, onCheckedChange = { xrWide = it; xrDevice.ultrawideLetterbox = it }, modifier = Modifier.dpadTarget())
+            }
+            Text("Head tracking / 3DoF is not available without a glasses vendor SDK. First Sin does not fake head tracking.",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Detect named XR displays")
@@ -370,6 +408,14 @@ fun SettingsScreen(
                     Text(if(inputRate == 0) "Automatic" else "$inputRate Hz" + if(inputRate == 1000) " (experimental)" else "")
                 }
                 Text("Analog processing ceiling, not hardware polling. All modes request unbuffered joystick delivery when stable. Thermal and recovery safeguards apply. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
+                var inputFirst by remember { mutableStateOf(prefs.controllerInputFirst) }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Controller input first on Wi-Fi")
+                        Text("Default on. On Wi-Fi, marks controller and control packets DSCP EF so WMM can prefer them. No effect on Ethernet. Video packets stay unmarked. A latency gain is not claimed unless measured.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    androidx.compose.material3.Switch(checked = inputFirst, onCheckedChange = { inputFirst = it; prefs.controllerInputFirst = it }, modifier = Modifier.dpadTarget())
+                }
                 if(showInputRate) AlertDialog(onDismissRequest = { showInputRate = false }, title = { Text("Input processing rate") }, text = {
                     Column { listOf(0, 125, 250, 500, 1000).forEach { hz ->
                         Row(Modifier.fillMaxWidth().selectable(selected = inputRate == hz, onClick = { inputRate = hz; prefs.controllerProcessingHz = hz; showInputRate = false }).dpadTarget().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -379,6 +425,26 @@ fun SettingsScreen(
                     } }
                 }, confirmButton = { TextButton(onClick = { showInputRate = false }, modifier = Modifier.dpadTarget()) { Text("Close") } })
 			ClickItem(R.drawable.ic_gamepad, R.string.preferences_button_remap_title, stringResource(R.string.preferences_button_remap_summary), onOpenButtonMapping)
+			val edgeProfiles = remember { com.hdrdualcontroller.app.dualsense.EdgeProfileStore(context) }
+			var edgeSlot by remember { mutableStateOf(edgeProfiles.activeSlot()) }
+			Text("Edge mapping profile $edgeSlot", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+			Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				listOf(1, 2, 3).forEach { slot ->
+					androidx.compose.material3.FilterChip(selected = edgeSlot == slot, onClick = { edgeSlot = slot; edgeProfiles.setSlot(slot) },
+						label = { Text("Profile $slot") }, modifier = Modifier.dpadTarget())
+				}
+			}
+			Text(edgeProfiles.hardwareProfileLabel(null), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+			Text("Fn shortcuts work only while Fn is held. Without Fn, Options, Share, and the D-pad still go to the game.",
+				style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+			listOf("fn_options" to "Fn + Options", "fn_share" to "Fn + Share", "fn_dpad_up" to "Fn + D-pad Up", "fn_dpad_down" to "Fn + D-pad Down").forEach { (key, label) ->
+				var action by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.load(context)[key] ?: com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.NONE) }
+				TextButton(onClick = {
+					val values = com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.values()
+					action = values[(values.indexOf(action) + 1) % values.size]
+					com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.save(context, key, action)
+				}, modifier = Modifier.padding(horizontal = 8.dp).dpadTarget()) { Text("$label: ${action.name}") }
+			}
 			SwitchItem(R.drawable.ic_gamepad, R.string.preferences_swap_cross_moon_title, R.string.preferences_swap_cross_moon_summary, swapCrossMoon) {
 				swapCrossMoon = it; prefs.swapCrossMoon = it
 			}
@@ -444,6 +510,22 @@ fun SettingsScreen(
 
             }
             if(shownCategory == SettingsCategory.AUDIO) {
+                var audioBufferMs by remember { mutableStateOf(context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).getInt("buffer_ms", 20)) }
+                var swapStereo by remember { mutableStateOf(context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).getBoolean("swap_stereo", false)) }
+                Text("Audio buffer $audioBufferMs ms", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                androidx.compose.material3.Slider(
+                    value = audioBufferMs.toFloat(),
+                    onValueChange = {
+                        audioBufferMs = it.toInt().coerceIn(10, 80)
+                        context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).edit().putInt("buffer_ms", audioBufferMs).apply()
+                    },
+                    valueRange = 10f..80f,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget()
+                )
+                SwitchItem(R.drawable.ic_headphones, R.string.first_sin_audio_swap_title, R.string.first_sin_audio_swap_summary, swapStereo) {
+                    swapStereo = it
+                    context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).edit().putBoolean("swap_stereo", it).apply()
+                }
                 SwitchItem(R.drawable.ic_headphones, R.string.first_sin_music_title, R.string.first_sin_music_summary, homeMusicEnabled) { enabled ->
                     if(enabled && !homeMusicSelected) {
                         enableMusicAfterPick = true
@@ -479,7 +561,7 @@ fun SettingsScreen(
                 )
 
             }
-            if(shownCategory == SettingsCategory.CONNECTION) {
+            if(shownCategory == SettingsCategory.STREAMING) {
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_fast_connect_title, R.string.preferences_fast_connect_summary, fastConnect) {
 				fastConnect = it; prefs.fastConnect = it
 			}
@@ -489,6 +571,7 @@ fun SettingsScreen(
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_low_latency_title, R.string.preferences_low_latency_summary, lowLatency) {
 				lowLatency = it; prefs.lowLatency = it
 			}
+			Text("Decoder low latency applies when the next stream starts.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
 			if (lowLatency) {
                 val timing = remember { context.getSharedPreferences("streamTools", 0) }
                 var chosen by remember { mutableStateOf(timing.getInt("pacing", 0).coerceIn(0, 2)) }
@@ -549,7 +632,7 @@ fun SettingsScreen(
 			}
 
             }
-            if(shownCategory == SettingsCategory.ACCOUNT) {
+            if(shownCategory == SettingsCategory.CONSOLE || shownCategory == SettingsCategory.ACCOUNT) {
 			if(psnAccountId == null)
 				ClickItem(
 					R.drawable.ic_psn_id, R.string.psn_sign_in,
@@ -575,7 +658,7 @@ fun SettingsScreen(
 				stringResource(R.string.preferences_registered_hosts_summary, registeredCount), onOpenRegisteredHosts)
 
             }
-            if(shownCategory == SettingsCategory.ADVANCED) {
+            if(shownCategory == SettingsCategory.DEVELOPER) {
 			ClickItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_gain_title, stringResource(R.string.preferences_hd_haptics_gain_value, hdGain)) { showHdGain = true }
 			ClickItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_buffer_title, stringResource(R.string.preferences_hd_haptics_buffer_value, hdBuffer)) { showHdBuffer = true }
 			SwitchItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_single_title, R.string.preferences_hd_haptics_single_summary, hdSingle) {
@@ -586,6 +669,17 @@ fun SettingsScreen(
 				SwitchItem(R.drawable.ic_log, R.string.preferences_log_verbose_title, R.string.preferences_log_verbose_summary, logVerbose) {
 					logVerbose = it; prefs.logVerbose = it
 				}
+			var showStickTest by remember { mutableStateOf(false) }
+			var networkTest by remember { mutableStateOf("Reads the latest session log for Senkusha ping and MTU.") }
+			if(showStickTest) ControllerCircleTestDialog { showStickTest = false }
+			ClickItem(R.drawable.ic_gamepad, R.string.developer_dualsense_spike_title, "30-second stick circle test") {
+				showStickTest = true
+			}
+			ClickItem(R.drawable.ic_discover_on, R.string.preferences_export_settings_title, networkTest) {
+				val log = com.hdrdualcontroller.app.common.LogManager(context).files.firstOrNull()?.file
+				val line = log?.takeIf { it.isFile }?.readLines()?.lastOrNull { it.contains("measured MTU") || it.contains("Senkusha determined") }
+				networkTest = line ?: "Network test: no Senkusha measurement in the latest session log yet."
+			}
 			ClickItem(R.drawable.ic_export, R.string.preferences_export_settings_title, stringResource(R.string.preferences_export_settings_summary)) {
 				context.findActivity()?.let { exportAndShareAllSettings(it, scope) }
 			}
@@ -603,22 +697,38 @@ fun SettingsScreen(
 		}
         }
         if(tv) {
+            val railFocus = remember { FocusRequester() }
             Row(Modifier.padding(padding).fillMaxSize()) {
                 Column(Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
+                    FilterChip(selected = false, onClick = onOpenLogs, label = { Text(stringResource(R.string.preferences_logs_title)) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget())
                     categories.forEach { item ->
                         FilterChip(
                             selected = shownCategory == item,
                             onClick = { categoryName = item.name },
-                            label = { Text(stringResource(item.title)) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DrawableIcon(item.icon, null)
+                                    Text(stringResource(item.title))
+                                }
+                            },
+                            modifier = Modifier
+                                .then(if(shownCategory == item) Modifier.focusRequester(railFocus) else Modifier)
+                                .fillMaxWidth().heightIn(min = 52.dp).dpadTarget()
                         )
                     }
-                    FilterChip(selected = false, onClick = onOpenLogs, label = { Text(stringResource(R.string.preferences_logs_title)) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
                 }
-                Column(Modifier.weight(1f).fillMaxHeight()) { settingsBody() }
+                Column(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .onPreviewKeyEvent { event ->
+                            if(event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
+                                runCatching { railFocus.requestFocus() }
+                                true
+                            } else false
+                        }
+                ) { settingsBody() }
             }
         } else settingsBody()
 	}

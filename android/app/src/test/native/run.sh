@@ -33,6 +33,9 @@ gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \
 gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/control_rtt_test.c" -o "$OUT/control_rtt_test"
 "$OUT/control_rtt_test"
 
+gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/gkcrypt_window_test.c" -o "$OUT/gkcrypt_window_test"
+"$OUT/gkcrypt_window_test"
+
 g++ -std=c++11 -Wall -Wextra -Werror -I"$SRC" "$HERE/audio_latency_test.cpp" -o "$OUT/audio_latency_test"
 "$OUT/audio_latency_test"
 
@@ -42,6 +45,9 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$SRC" "$HERE/video_pacing_test.c" -o "$OUT
 gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/recovery_policy_test.c" -o "$OUT/recovery_policy_test"
 "$OUT/recovery_policy_test"
 
+gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/away_loss_policy_test.c" -o "$OUT/away_loss_policy_test"
+"$OUT/away_loss_policy_test"
+
 gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \
   -I"$LIB/include" "$HERE/hevc_irap_recovery_test.c" "$LIB/src/bitstream.c" "$LIB/src/log.c" \
   -o "$OUT/hevc_irap_recovery_test"
@@ -49,6 +55,9 @@ gcc -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall \
 
 gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/takion_ack_test.c" -o "$OUT/takion_ack_test"
 "$OUT/takion_ack_test"
+
+gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/ctrl_pin_counter_test.c" "$LIB/src/ctrl_pin_counter.c" -o "$OUT/ctrl_pin_counter_test"
+"$OUT/ctrl_pin_counter_test"
 
 gcc -g -O1 -Wall -Wextra -Wno-unused-parameter -I"$LIB/include" "$HERE/takion_send_expiry_test.c" \
   "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" -o "$OUT/takion_send_expiry_test" -lpthread

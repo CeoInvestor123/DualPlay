@@ -167,6 +167,13 @@ fun MainScreen(
 
 	val hosts by viewModel.displayHosts.observeAsState(emptyList())
 	val registeredHosts by viewModel.registeredHosts.observeAsState(emptyList())
+	LaunchedEffect(hosts) {
+		val store = com.hdrdualcontroller.app.stream.HomeAddressStore(context)
+		hosts.forEach { host ->
+			val mac = host.registeredHost?.serverMac?.toString()
+			if(mac != null && host.host.isNotBlank()) store.remember(mac, host.host)
+		}
+	}
 	val discoveryActive by viewModel.discoveryActive.observeAsState(false)
 	// NIXANI: DualSense card (battery, charging, headphone jack) at the bottom of the console list.
 	val dualSenseCard = rememberDualSenseCardState()
@@ -261,33 +268,6 @@ fun MainScreen(
 
 	var pendingWake by remember { mutableStateOf<Job?>(null) }
 
-	fun connectRemote(console: PsnRemoteConsole)
-	{
-		pendingWake?.cancel()
-		if(LiveStream.shouldReturnToStream())
-		{
-			Toast.makeText(context, R.string.stream_resume_existing, Toast.LENGTH_SHORT).show()
-			LiveStream.bringToFront(context)
-			return
-		}
-		val requested = Preferences(context).videoProfile
-		var profile = HdrSupport.adjust(context, requested)
-		if(profile.codec != requested.codec)
-			Toast.makeText(context, R.string.stream_hdr_unavailable, Toast.LENGTH_LONG).show()
-		// NIXANI: Auto bitrate (Settings > Bitrate): chosen from the link and the previous session on this network; a bitrate
-		// set by hand is used unchanged.
-		profile = com.hdrdualcontroller.app.stream.BitrateAuto.apply(context, profile, away = true, consoleDuid = console.duid)
-		if(!console.isPS5) // NIXANI v40: PS4 over PSN: H264, 1080p, 60 fps, 15 Mbps
-			profile = Ps4Caps.apply(profile)
-		// registKey/morning are not used for PSN connections (chiaki registers over RUDP), so they stay zero.
-		val connectInfo = ConnectInfo(console.isPS5, "PSN", ByteArray(0x10), ByteArray(0x10), profile, Preferences(context).dualsenseFeatures,
-			Preferences(context).dualsenseFeatures && Preferences(context).hdHaptics, psnDuid = console.duid)
-		homeMusic.stop()
-        context.startActivity(Intent(context, StreamActivity::class.java)
-			.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
-			.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, console.name))
-	}
-
 	fun connect(host: DisplayHost)
 	{
 		if(LiveStream.shouldReturnToStream())
@@ -297,6 +277,8 @@ fun MainScreen(
 			return
 		}
 		val registeredHost = host.registeredHost ?: return
+		com.hdrdualcontroller.app.stream.GamePresetStore(context).applyForLaunch(context, com.hdrdualcontroller.app.stream.PendingGameLaunch.key)
+		com.hdrdualcontroller.app.stream.PendingGameLaunch.key = null
 		val requested = Preferences(context).videoProfile
 		// DUALPLAY: si se pidió HDR y el teléfono no puede, se baja a HEVC SDR y se avisa.
 		var profile = HdrSupport.adjust(context, requested)
@@ -312,6 +294,67 @@ fun MainScreen(
 			.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
 			// DUALPLAY: nombre visible en la pantalla de conexión.
 			.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, host.name))
+	}
+
+	fun connectRemoteNow(console: PsnRemoteConsole)
+	{
+		if(LiveStream.shouldReturnToStream())
+		{
+			Toast.makeText(context, R.string.stream_resume_existing, Toast.LENGTH_SHORT).show()
+			LiveStream.bringToFront(context)
+			return
+		}
+		com.hdrdualcontroller.app.stream.GamePresetStore(context).applyForLaunch(context, com.hdrdualcontroller.app.stream.PendingGameLaunch.key)
+		com.hdrdualcontroller.app.stream.PendingGameLaunch.key = null
+		val requested = Preferences(context).videoProfile
+		var profile = HdrSupport.adjust(context, requested)
+		if(profile.codec != requested.codec)
+			Toast.makeText(context, R.string.stream_hdr_unavailable, Toast.LENGTH_LONG).show()
+		profile = com.hdrdualcontroller.app.stream.BitrateAuto.apply(context, profile, away = true, consoleDuid = console.duid)
+		if(!console.isPS5)
+			profile = Ps4Caps.apply(profile)
+		val connectInfo = ConnectInfo(console.isPS5, "PSN", ByteArray(0x10), ByteArray(0x10), profile, Preferences(context).dualsenseFeatures,
+			Preferences(context).dualsenseFeatures && Preferences(context).hdHaptics, psnDuid = console.duid)
+		homeMusic.stop()
+		context.startActivity(Intent(context, StreamActivity::class.java)
+			.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
+			.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, console.name))
+	}
+
+	fun connectRemote(console: PsnRemoteConsole)
+	{
+		pendingWake?.cancel()
+		if(LiveStream.shouldReturnToStream())
+		{
+			Toast.makeText(context, R.string.stream_resume_existing, Toast.LENGTH_SHORT).show()
+			LiveStream.bringToFront(context)
+			return
+		}
+		if(Preferences(context).tryHomeFirst)
+		{
+			val localHosts = viewModel.displayHosts.value.orEmpty()
+			val registeredList = viewModel.registeredHosts.value.orEmpty()
+			val local = localHosts.firstOrNull { host ->
+				host.isRegistered && host.isPS5 == console.isPS5 && host.host.isNotBlank() &&
+					(host.id?.equals(console.duid, true) == true || host.registeredHost?.serverMac?.toString()?.equals(console.duid, true) == true)
+			}
+			val registered = local?.registeredHost ?: registeredList.firstOrNull { it.target.isPS5 == console.isPS5 && registeredList.count { host -> host.target.isPS5 == console.isPS5 } == 1 }
+			val last = registered?.let { com.hdrdualcontroller.app.stream.HomeAddressStore(context).last(it.serverMac.toString()) }
+			if(local == null && registered != null && last != null)
+			{
+				scope.launch {
+					val answered = withContext(Dispatchers.IO) {
+						com.hdrdualcontroller.app.stream.NetworkCheck.replied(last, console.isPS5)
+					}
+					if(answered)
+						connect(com.hdrdualcontroller.app.common.ManualDisplayHost(registered, com.hdrdualcontroller.app.common.ManualHost(host = last, registeredHost = registered.id)))
+					else
+						connectRemoteNow(console)
+				}
+				return
+			}
+		}
+		connectRemoteNow(console)
 	}
 
 	fun wakeup(host: DisplayHost)
@@ -483,7 +526,15 @@ fun MainScreen(
         HomeConsoleMerge.Local("lan:${host.serverMac}", host.serverMac.toString(), host.serverNickname.orEmpty(),
             false, true, false, null, false, false)
     }
+    var hiddenConsoles by remember { mutableStateOf(context.getSharedPreferences("homeUi", 0).getStringSet("hiddenConsoles", emptySet())?.toSet() ?: emptySet()) }
+    var showHidden by rememberSaveable { mutableStateOf(false) }
+    var renameConsoleId by remember { mutableStateOf<String?>(null) }
+    var deleteConsoleId by remember { mutableStateOf<String?>(null) }
     val mergedCards = HomeConsoleMerge.merge(mergeLocals + listOfNotNull(linkedOffline), mergeRemotes, linkedPrimary)
+        .filter { showHidden || it.id !in hiddenConsoles }
+    LaunchedEffect(mergedCards.map { it.id to it.name }) {
+        ConsoleShortcuts.publish(context, mergedCards.map { it.id to it.name })
+    }
     val routeAliases = mergedCards.mapNotNull { card ->
         card.remoteDuid?.let { "psn:$it" }?.takeIf { it != card.id }?.let { it to card.id }
     }.toMap()
@@ -506,6 +557,8 @@ fun MainScreen(
     }
     var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
     var selectedConsoleId by rememberSaveable { mutableStateOf<String?>(null) }
+    var consoleDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(enabled = consoleDetailId != null) { consoleDetailId = null }
     val unsortedRoutes = mergedCards.map { card ->
         GameRoute(card.id, card.name, card.localEnabled, card.ps5) {
             val host = orderedHosts.firstOrNull { h ->
@@ -544,6 +597,14 @@ fun MainScreen(
 					stringResource(R.string.action_discover))
 			}
             if(activeTab == 0) {
+                val profiles = remember { com.hdrdualcontroller.app.common.ProfileStore(context) }
+                var profileName by remember { mutableStateOf(profiles.active()) }
+                Text(profileName, modifier = Modifier.padding(end = 8.dp).dpadTarget().tvActivate(onClick = {
+                    val names = profiles.names()
+                    val next = names[(names.indexOf(profileName) + 1).mod(names.size)]
+                    profiles.switchTo(next)
+                    profileName = next
+                }))
                 if (dualSenseCard.connected) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         DrawableIcon(R.drawable.ic_gamepad, "Controller battery")
@@ -578,6 +639,37 @@ fun MainScreen(
 		}
 	) { padding ->
 		androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(padding)) {
+		if(consoleDetailId != null) {
+			val detailRoute = gameRoutes.find { it.id == consoleDetailId }
+			val detailHost = orderedHosts.firstOrNull { h ->
+				(h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == consoleDetailId
+			}
+			val games = RecentHistoryPolicy.displayGames(recent + localHistory)
+			ConsoleDetailScreen(
+				model = liveConsoleDetail(
+					context,
+					detailRoute?.name ?: detailHost?.name ?: "Console",
+					detailHost?.status() == ConsoleStatus.READY,
+					detailRoute?.ps5 ?: detailHost?.isPS5 ?: false,
+					detailHost?.host ?: "",
+					dualSenseCard.name ?: "No controller",
+					if(dualSenseCard.connected) dualSenseCard.transport else "not connected",
+					games),
+				onBack = { consoleDetailId = null },
+				onPlayLocal = {
+					val host = detailHost
+					if(host != null && host.isRegistered) connectLocal(host) else detailRoute?.connect?.invoke()
+				},
+				onPlayAway = {
+					val remote = mergedCards.find { it.id == consoleDetailId }?.remoteDuid?.let { duid -> visibleRemote.firstOrNull { it.duid == duid } }
+					if(remote != null) connectRemote(remote)
+				},
+				onPlayGame = { game ->
+					com.hdrdualcontroller.app.stream.PendingGameLaunch.key = game.key
+					val host = detailHost
+					if(host != null && host.isRegistered) connectLocal(host) else detailRoute?.connect?.invoke()
+				})
+		} else {
 		if(tv) TvNavRail(
 			active = when(activeTab) { 1 -> "controllers"; 2 -> "performance"; else -> "home" },
 			onHome = { activeTab = 0 },
@@ -631,7 +723,7 @@ fun MainScreen(
                         val look = consoleLooks.get(lookKey)
                         HomeCarouselItem(
                             id = route.id,
-                            name = route.name,
+                            name = look.displayName ?: route.name,
                             ps5 = route.ps5,
                             localAvailable = card?.localEnabled == true,
                             awayAvailable = card?.awayAvailable == true,
@@ -649,7 +741,20 @@ fun MainScreen(
                     ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv)
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
                     val selectedCard = mergedCards.find { it.id == selectedRoute.id }
-                    ConsoleConnectBar(selectedItem, onLocal = {
+                    ConsoleActionRow(
+                        onUse = { selectedRoute.connect() },
+                        onRename = { renameConsoleId = selectedRoute.id },
+                        onHide = {
+                            hiddenConsoles = hiddenConsoles + selectedRoute.id
+                            context.getSharedPreferences("homeUi", 0).edit().putStringSet("hiddenConsoles", hiddenConsoles).apply()
+                            selectedConsoleId = null
+                        },
+                        onDelete = { deleteConsoleId = selectedRoute.id })
+                    if(hiddenConsoles.isNotEmpty())
+                        TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.dpadTarget()) {
+                            Text(if(showHidden) "Hide hidden consoles" else "Show hidden consoles")
+                        }
+                    ConsoleConnectBar(selectedItem, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
                         val host = orderedHosts.firstOrNull { h ->
                             (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == selectedRoute.id
                         }
@@ -764,8 +869,8 @@ fun MainScreen(
                 } else {
                     Text(stringResource(R.string.first_sin_tab_performance), style = MaterialTheme.typography.headlineSmall)
                     Text("Live network, video and audio measurements appear in the in-game Status overlay. Review saved session logs here.")
-                    SettingsShortcutTile(R.drawable.ic_resolution, R.string.settings_section_video, onOpenVideoSettings, Modifier.fillMaxWidth())
-                    FilledTonalButton(onClick = onOpenLogs, modifier = Modifier.dpadTarget()) { Text("Session logs") }
+                    FilledTonalButton(onClick = onOpenLogs, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget()) { Text("Session Logs") }
+                    Text("Streaming and video options live in Settings so they are not duplicated here.", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -781,6 +886,7 @@ fun MainScreen(
 
 
         }
+		}
 		}
 	}
 
@@ -827,6 +933,47 @@ fun MainScreen(
 				}
 			},
 			dismissButton = { TextButton(onClick = { pendingLocalRegister = null }, modifier = Modifier.dpadTarget()) { Text(stringResource(android.R.string.cancel)) } })
+	}
+
+	renameConsoleId?.let { id ->
+		val card = mergedCards.find { it.id == id }
+		val lookKey = if(id.startsWith("psn:")) id else id.replace("lan:", "local:").replace("disc:", "local:")
+		var name by remember(id) { mutableStateOf(consoleLooks.get(lookKey).displayName ?: card?.name.orEmpty()) }
+		AlertDialog(
+			onDismissRequest = { renameConsoleId = null },
+			title = { Text("Rename console") },
+			text = { androidx.compose.material3.OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, singleLine = true, modifier = Modifier.dpadTarget()) },
+			confirmButton = {
+				TextButton(onClick = {
+					val current = consoleLooks.get(lookKey)
+					consoleLooks.put(lookKey, current.copy(displayName = name.trim().ifBlank { null }))
+					renameConsoleId = null
+				}, modifier = Modifier.dpadTarget()) { Text("Save") }
+			},
+			dismissButton = { TextButton(onClick = { renameConsoleId = null }, modifier = Modifier.dpadTarget()) { Text("Cancel") } })
+	}
+	deleteConsoleId?.let { id ->
+		AlertDialog(
+			onDismissRequest = { deleteConsoleId = null },
+			title = { Text("Delete console") },
+			text = { Text("Delete this console from First Sin? A discovered console that is not saved is hidden instead.") },
+			confirmButton = {
+				TextButton(onClick = {
+					val host = orderedHosts.firstOrNull { h ->
+						(h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == id
+					}
+					when {
+						host is ManualDisplayHost -> viewModel.deleteManualHost(host.manualHost)
+						host?.registeredHost != null -> viewModel.deleteRegisteredHost(host.registeredHost!!)
+						else -> {
+							hiddenConsoles = hiddenConsoles + id
+							context.getSharedPreferences("homeUi", 0).edit().putStringSet("hiddenConsoles", hiddenConsoles).apply()
+						}
+					}
+					deleteConsoleId = null
+				}, modifier = Modifier.dpadTarget()) { Text("Delete") }
+			},
+			dismissButton = { TextButton(onClick = { deleteConsoleId = null }, modifier = Modifier.dpadTarget()) { Text("Cancel") } })
 	}
 
 	hostToDelete?.let { host ->

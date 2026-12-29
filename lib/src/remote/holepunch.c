@@ -16,6 +16,7 @@
  
 // TODO: Make portable for Switch
 
+#include <chiaki/dualplay_qos.h>
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
@@ -2101,6 +2102,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_punch_hole(Session* sessi
     {
         session->state |= SESSION_STATE_CTRL_ESTABLISHED;
         session->ctrl_sock = sock;
+        chiaki_dualplay_mark_control_socket(sock, session->log); // DUALPLAY: control socket only
         session->ctrl_port = selected_candidate.port;
         CHIAKI_LOGV(session->log, "chiaki_holepunch_session_punch_holes: Control connection established.");
     }

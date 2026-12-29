@@ -424,6 +424,16 @@ static bool session_check_state_pred_ctrl_login_or_start(void *user)
 		   || session->ctrl_login_success;
 }
 
+// DUALPLAY: PS4 PIN result is login success or another PIN request, not the session id.
+static bool session_check_state_pred_ps4_pin_result(void *user)
+{
+	ChiakiSession *session = user;
+	return session->should_stop
+		|| session->ctrl_failed
+		|| session->ctrl_login_success
+		|| session->ctrl_login_pin_requested;
+}
+
 // NIXANI: Fast connect on the PSN (rudp) path: only the login answer is needed before the data holepunch can start
 static bool session_check_state_pred_ctrl_login(void *user)
 {
@@ -557,6 +567,15 @@ static void *session_thread_func(void *arg)
 	CONNECT_PHASE("session request");
 
 	chiaki_rpcrypt_init_auth(&session->rpcrypt, session->target, session->nonce, session->connect_info.morning);
+	{
+		bool morning_blank = true;
+		for(size_t i = 0; i < sizeof(session->connect_info.morning); i++)
+			if(session->connect_info.morning[i])
+				morning_blank = false;
+		CHIAKI_LOGI(session->log, "Ctrl auth key: %s, morning %s",
+				session->psn_regist_succeeded ? "from this session registration" : "from the stored registration",
+				morning_blank ? "blank" : "present");
+	}
 
 	// PS4 doesn't always react right away, sleep a bit
 	chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, 10, session_check_state_pred, session);
@@ -573,10 +592,11 @@ static void *session_thread_func(void *arg)
 		// waiting for it here always ran into the full 10 s timeout (v20 away log: "ctrl start" took 10011 ms) and then
 		// fell back to the generated id anyway. The login answer is all that is needed to start the data holepunch.
 		err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_LOGIN_MS, session_check_state_pred_ctrl_login, session);
-		CHIAKI_LOGI(session->log, "Connect: ctrl login %s after %llu ms (session id %s yet), starting the data holepunch right away",
+		CHIAKI_LOGI(session->log, "Connect: ctrl login %s after %llu ms (session id %s yet, PIN %s). Data holepunch waits until login is confirmed when a PS4 PIN was requested",
 				session->ctrl_login_success ? "succeeded" : "not confirmed",
 				(unsigned long long)(chiaki_time_now_monotonic_ms() - connect_phase_ms),
-				session->ctrl_session_id_received ? "received" : "not received");
+				session->ctrl_session_id_received ? "received" : "not received",
+				session->ctrl_login_pin_requested ? "requested" : "not requested");
 		// DUALPLAY: if login/PIN did not arrive in the first window, wait once more before the data holepunch.
 		if(!session->ctrl_failed && !session->should_stop && !session->ctrl_login_success && !session->ctrl_login_pin_requested && !session->ctrl_session_id_received)
 		{
@@ -596,8 +616,11 @@ static void *session_thread_func(void *arg)
 
 	CONNECT_PHASE("ctrl start (login, session id)");
 	bool pin_incorrect = false;
+	bool ps4_pin_requested = false;
+ps4_pin_again:
 	while(session->ctrl_login_pin_requested)
 	{
+		ps4_pin_requested = true;
 		session->ctrl_login_pin_requested = false;
 		if(pin_incorrect)
 			CHIAKI_LOGI(session->log, "Login PIN was incorrect, requested again by Ctrl");
@@ -623,9 +646,24 @@ static void *session_thread_func(void *arg)
 		free(session->login_pin);
 		session->login_pin = NULL;
 		session->login_pin_size = 0;
-		// DUALPLAY: wait for login success, session id, or a new PIN request. Do not sit on Checking PIN for the session-id timeout.
-		err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_START_MS, session_check_state_pred_ctrl_login_or_start, session);
+		// DUALPLAY: PS4 waits for login success or another PIN request. PS5 keeps the previous session-id wait.
+		if(session->rudp && !session->connect_info.ps5)
+			err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_START_MS, session_check_state_pred_ps4_pin_result, session);
+		else
+			err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_START_MS, session_check_state_pred_ctrl_login_or_start, session);
 		CHECK_STOP(quit_ctrl);
+		if(session->rudp && !session->connect_info.ps5 && !session->ctrl_login_success && !session->ctrl_login_pin_requested && !session->ctrl_failed)
+			CHIAKI_LOGI(session->log, "Connect: PS4 login PIN was sent, but login is not confirmed yet");
+	}
+
+	// DUALPLAY: on PS4, do not start the data holepunch until a requested login PIN is confirmed.
+	if(session->rudp && !session->connect_info.ps5 && ps4_pin_requested && !session->ctrl_login_success && !session->ctrl_failed && !session->should_stop)
+	{
+		CHIAKI_LOGI(session->log, "Connect: PS4 login not confirmed, waiting before data holepunch");
+		err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_CTRL_START_MS, session_check_state_pred_ps4_pin_result, session);
+		CHECK_STOP(quit_ctrl);
+		if(session->ctrl_login_pin_requested)
+			goto ps4_pin_again;
 	}
 
 	chiaki_socket_t *data_sock = NULL;

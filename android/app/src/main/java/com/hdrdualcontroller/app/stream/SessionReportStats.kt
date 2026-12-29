@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+
+package com.hdrdualcontroller.app.stream
+
+/** End-of-session numbers. Missing measurements stay null and render as n/a. */
+data class SessionReportStats(
+	val consoleName: String,
+	val startedAtMs: Long,
+	val durationMs: Long,
+	val avgFps: Double?,
+	val low1PctFps: Double?,
+	val low01PctFps: Double?,
+	val stutters: Int?,
+	val framesSkipped: Int?,
+	val latencyAvgMs: Double?,
+	val latencyP99Ms: Double?,
+	val latencyWorstMs: Double?,
+	val pingMs: Double?,
+	val bitrateKbps: Double?,
+	val lossAvgPct: Double?,
+	val lossPeakPct: Double?,
+	val decodeAvgMs: Double?,
+	val decodeP95Ms: Double?,
+	val audioDelayMs: Double?,
+	val controllerActiveHz: Double?,
+	val mtuIn: Int?,
+	val mtuOut: Int?,
+	val bluetoothReadAvgMs: Double? = null,
+	val bluetoothReadMaxMs: Double? = null,
+	val lateKeyDecrypted: Int? = null,
+	val lateKeyDropped: Int? = null,
+	val fsrGpuAvgMs: Double? = null,
+	val fsrGpuMaxMs: Double? = null,
+	val fsrTimingKind: String? = null,
+	val stutterTimesMs: List<Long> = emptyList(),
+	val networkLossPeriods: List<String> = emptyList()
+)
+{
+	fun gradeFps(value: Double?, target: Double = 60.0) = when
+	{
+		value == null -> Grade.NA
+		value >= target * 0.95 -> Grade.GOOD
+		value >= target * 0.80 -> Grade.FAIR
+		else -> Grade.POOR
+	}
+
+	fun gradeLower(value: Double?, good: Double, fair: Double) = when
+	{
+		value == null -> Grade.NA
+		value <= good -> Grade.GOOD
+		value <= fair -> Grade.FAIR
+		else -> Grade.POOR
+	}
+
+	enum class Grade { GOOD, FAIR, POOR, NA }
+
+	companion object
+	{
+		fun bluetoothLatency(logText: String): Pair<Double?, Double?>
+		{
+			val match = Regex("input report read latency over Bluetooth: avg (\\d+) ms, max (\\d+) ms").find(logText) ?: return null to null
+			return match.groupValues[1].toDouble() to match.groupValues[2].toDouble()
+		}
+
+		fun fromCsv(consoleName: String, startedAtMs: Long, durationMs: Long, rows: List<String>, mtuIn: Int?, mtuOut: Int?, logText: String = ""): SessionReportStats
+		{
+			val parsed = rows.mapNotNull { row ->
+				val f = row.split(',')
+				if(f.size < 10) null else f
+			}
+			fun nums(index: Int) = parsed.mapNotNull { it.getOrNull(index)?.toDoubleOrNull() }
+			val fps = nums(4)
+			val sortedFps = fps.sorted()
+			fun percentileLow(p: Double): Double? {
+				if(sortedFps.isEmpty()) return null
+				val idx = ((sortedFps.size - 1) * p).toInt().coerceIn(0, sortedFps.lastIndex)
+				return sortedFps[idx]
+			}
+			val rtt = nums(3)
+			val loss = nums(2)
+			val stutterGaps = parsed.mapNotNull { fields ->
+				val gap = fields.getOrNull(9)?.toDoubleOrNull()
+				val elapsed = fields.getOrNull(0)?.toLongOrNull()
+				if(gap != null && gap > 50.0 && elapsed != null) elapsed else null
+			}
+			val lossPeriods = ArrayList<String>()
+			var lossStart: Long? = null
+			var lossEnd: Long? = null
+			fun closeLoss() {
+				val start = lossStart
+				val end = lossEnd
+				if(start != null && end != null)
+					lossPeriods += "network loss ${start}-${end} ms"
+				lossStart = null
+				lossEnd = null
+			}
+			for(fields in parsed) {
+				val elapsed = fields.getOrNull(0)?.toLongOrNull() ?: continue
+				val pct = fields.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+				if(pct >= 3.0) {
+					if(lossStart == null) lossStart = elapsed
+					lossEnd = elapsed
+				} else closeLoss()
+			}
+			closeLoss()
+			val keyWindow = Regex("late packets decrypted / dropped by key window: (\\d+) / (\\d+)").findAll(logText).lastOrNull()
+			val fsrGpu = Regex("FSR GPU time avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
+			val fsrWall = Regex("FSR pass wall avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
+			val fsrTiming = fsrGpu ?: fsrWall
+			return SessionReportStats(
+				consoleName = consoleName,
+				startedAtMs = startedAtMs,
+				durationMs = durationMs,
+				avgFps = fps.takeIf { it.isNotEmpty() }?.average(),
+				low1PctFps = percentileLow(0.01),
+				low01PctFps = percentileLow(0.001),
+				stutters = parsed.lastOrNull()?.getOrNull(15)?.toIntOrNull() ?: stutterGaps.size.takeIf { parsed.isNotEmpty() },
+				framesSkipped = parsed.lastOrNull()?.getOrNull(11)?.toIntOrNull(),
+				latencyAvgMs = rtt.takeIf { it.isNotEmpty() }?.average(),
+				latencyP99Ms = rtt.sorted().let { if(it.isEmpty()) null else it[((it.size - 1) * 0.99).toInt()] },
+				latencyWorstMs = rtt.maxOrNull(),
+				pingMs = rtt.takeIf { it.isNotEmpty() }?.average(),
+				bitrateKbps = nums(1).takeIf { it.isNotEmpty() }?.average(),
+				lossAvgPct = loss.takeIf { it.isNotEmpty() }?.average(),
+				lossPeakPct = loss.maxOrNull(),
+				decodeAvgMs = nums(6).takeIf { it.isNotEmpty() }?.average(),
+				decodeP95Ms = nums(7).maxOrNull(),
+				audioDelayMs = nums(18).takeIf { it.isNotEmpty() }?.average(),
+				controllerActiveHz = nums(23).filter { it >= 100.0 }.takeIf { it.isNotEmpty() }?.average(),
+				mtuIn = mtuIn,
+				mtuOut = mtuOut,
+				bluetoothReadAvgMs = bluetoothLatency(logText).first,
+				bluetoothReadMaxMs = bluetoothLatency(logText).second,
+				lateKeyDecrypted = keyWindow?.groupValues?.get(1)?.toIntOrNull(),
+				lateKeyDropped = keyWindow?.groupValues?.get(2)?.toIntOrNull(),
+				fsrGpuAvgMs = fsrTiming?.groupValues?.get(1)?.toDoubleOrNull(),
+				fsrGpuMaxMs = fsrTiming?.groupValues?.get(2)?.toDoubleOrNull(),
+				fsrTimingKind = when {
+					fsrGpu != null -> "GPU"
+					fsrWall != null -> "pass wall"
+					else -> null
+				},
+				stutterTimesMs = stutterGaps,
+				networkLossPeriods = lossPeriods
+			)
+		}
+	}
+}

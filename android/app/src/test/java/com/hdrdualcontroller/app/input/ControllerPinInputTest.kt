@@ -40,6 +40,22 @@ class ControllerPinInputTest {
         assertNull(LoginPinEntry("123").update("12").second)
         assertEquals("0034", LoginPinEntry().update("00 34").second)
     }
+    @Test fun controllerShortcutsSubmitTheIntendedFourDigitPin() {
+        val codes = listOf(
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_X)
+        var entry = LoginPinEntry()
+        var submitted: String? = null
+        for(code in codes) {
+            val digit = ControllerPinInput.digit(code) ?: error("missing digit")
+            val (next, pin) = entry.update(entry.digits + digit)
+            entry = next
+            if(pin != null) submitted = pin
+        }
+        assertEquals("1290", submitted)
+        assertTrue(entry.submitted)
+    }
+
     @Test fun tvRemoteIsNotGamepad() {
         assertFalse(ControllerPinInput.isController(InputDevice.SOURCE_DPAD, InputDevice.SOURCE_KEYBOARD))
         assertTrue(ControllerPinInput.isController(InputDevice.SOURCE_DPAD, InputDevice.SOURCE_GAMEPAD))

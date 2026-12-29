@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include <chiaki/ctrl.h>
+#include <chiaki/ctrl_pin_counter.h>
+#include <chiaki/dualplay_qos.h>
 #include <chiaki/session.h>
 #include <chiaki/base64.h>
 #include <chiaki/http.h>
 #include <chiaki/time.h>
+#include <time.h>
 
 #include "utils.h"
 
@@ -357,6 +360,7 @@ static ChiakiErrorCode ctrl_connect_tcp(ChiakiCtrl *ctrl)
 		return CHIAKI_ERR_NETWORK;
 	}
 
+	chiaki_dualplay_mark_control_socket(sock, ctrl->session->log); // DUALPLAY: control socket only
 	ChiakiErrorCode err = chiaki_socket_set_nonblock(sock, true);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
@@ -487,6 +491,17 @@ static void *ctrl_thread_func(void *user)
 				CHIAKI_LOGI(ctrl->session->log, "Ctrl received entered Login PIN, sending to console");
 				uint8_t *login_pin = ctrl->login_pin;
 				size_t login_pin_size = ctrl->login_pin_size;
+				size_t digit_count = 0;
+				for(size_t i = 0; i < login_pin_size; i++)
+					if(login_pin[i] >= '0' && login_pin[i] <= '9')
+						digit_count++;
+				// DUALPLAY: never log the PIN digits. Length, digit count, path, and cipher counters only.
+				CHIAKI_LOGI(ctrl->session->log, "Ctrl login PIN send: path %s, length %llu, digits %llu, crypt local %llu, crypt remote %llu",
+						ctrl->session->rudp ? "RUDP" : "TCP",
+						(unsigned long long)login_pin_size,
+						(unsigned long long)digit_count,
+						(unsigned long long)ctrl->crypt_counter_local,
+						(unsigned long long)ctrl->crypt_counter_remote);
 				ctrl->login_pin_entered = false;
 				ctrl->login_pin = NULL;
 				ctrl->login_pin_size = 0;
@@ -649,10 +664,12 @@ static ChiakiErrorCode ctrl_message_send(ChiakiCtrl *ctrl, uint16_t type, const 
 		enc = malloc(payload_size);
 		if(!enc)
 			return CHIAKI_ERR_MEMORY;
-		if(ctrl->session->rudp && type == CTRL_MESSAGE_TYPE_LOGIN_PIN_REP)
+		if(type == CTRL_MESSAGE_TYPE_LOGIN_PIN_REP)
 		{
-			uint16_t local_counter = ctrl->crypt_counter_local++;
-			err = chiaki_rpcrypt_encrypt(&ctrl->session->rpcrypt, local_counter - 1, payload, enc, payload_size);
+			uint64_t pin_counter = chiaki_ctrl_login_pin_encrypt_counter(&ctrl->crypt_counter_local, ctrl->session->rudp != NULL, chiaki_target_is_ps5(ctrl->session->target));
+			CHIAKI_LOGI(ctrl->session->log, "Ctrl login PIN encrypt counter %llu, path %s",
+					(unsigned long long)pin_counter, ctrl->session->rudp ? "RUDP" : "TCP");
+			err = chiaki_rpcrypt_encrypt(&ctrl->session->rpcrypt, pin_counter, payload, enc, payload_size);
 		}
 		else
 			err = chiaki_rpcrypt_encrypt(&ctrl->session->rpcrypt, ctrl->crypt_counter_local++, payload, enc, payload_size);
@@ -758,26 +775,26 @@ CHIAKI_EXPORT ChiakiErrorCode ctrl_message_toggle_microphone(ChiakiCtrl *ctrl, b
 CHIAKI_EXPORT ChiakiErrorCode ctrl_message_set_fallback_session_id(ChiakiCtrl *ctrl)
 {
 	char fallback_session_id[80];
-	int64_t time_seconds = chiaki_time_now_monotonic_ms() / 1000;
-	int len = snprintf(fallback_session_id, 16, "%"PRId64, time_seconds);
+	// DUALPLAY: console session ids are 10-digit unix time + 64 chars from A-Z0-9.
+	// A monotonic prefix or Base64 tail (+, /, lowercase) is rejected as InvalidSessionId.
+	int64_t time_seconds = (int64_t)time(NULL);
+	int len = snprintf(fallback_session_id, 16, "%010" PRId64, time_seconds);
 	if(len < 0)
 	{
 		CHIAKI_LOGI(ctrl->session->log, "Error writing time to fallback session id");
 		return CHIAKI_ERR_UNKNOWN;
 	}
-	uint8_t rand_bytes[48];
-	ChiakiErrorCode err = chiaki_random_bytes_crypt(rand_bytes, 48);
+	static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+	uint8_t rand_bytes[64];
+	ChiakiErrorCode err = chiaki_random_bytes_crypt(rand_bytes, sizeof(rand_bytes));
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(ctrl->session->log, "Couldn't generate random bytes to use for fallback session Id with error: %s.", chiaki_error_string(err));
 		return err;
 	}
-	err = chiaki_base64_encode(rand_bytes, sizeof(rand_bytes), fallback_session_id + len, 65);
-	if(err != CHIAKI_ERR_SUCCESS)
-	{
-		CHIAKI_LOGE(ctrl->session->log, "Couldn't base64 encode rand_bytes for fallback session Id with error: %s", chiaki_error_string(err));
-		return err;
-	}
+	for(size_t i = 0; i < sizeof(rand_bytes); i++)
+		fallback_session_id[len + (int)i] = alphabet[rand_bytes[i] % 36];
+	fallback_session_id[len + 64] = '\0';
 	chiaki_mutex_lock(&ctrl->session->state_mutex);
 	if(ctrl->session->ctrl_session_id_received)
 	{
@@ -895,10 +912,10 @@ static void ctrl_message_received_session_id(ChiakiCtrl *ctrl, uint8_t *payload,
 		return;
 	}
 
-	if(payload[0] != 0x4a)
+	// DUALPLAY: the first byte is the session-id length. Accept it when it matches the payload.
+	if(payload[0] != 0x4a && payload_size != (size_t)payload[0] + 1)
 	{
 		CHIAKI_LOGW(ctrl->session->log, "Received presumably invalid Session Id:");
-		// DUALPLAY: payload is (presumably) the session id; dump only at VERBOSE.
 		chiaki_log_hexdump(ctrl->session->log, CHIAKI_LOG_VERBOSE, payload, payload_size);
 	}
 

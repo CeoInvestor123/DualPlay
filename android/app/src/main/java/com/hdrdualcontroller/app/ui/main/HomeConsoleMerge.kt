@@ -86,7 +86,7 @@ internal object HomeConsoleMerge
 			val remote = remoteIndex?.let { usedRemote[it] = true; remotes[it] }
 			cards += Card(
 				id = local.id,
-				name = local.name.ifBlank { remote?.name ?: "Console" },
+				name = ConsoleDisplayName.prefer(local.name, remote?.name),
 				ps5 = local.ps5,
 				localRegistered = local.registered,
 				localDiscovered = local.discovered,
@@ -100,9 +100,13 @@ internal object HomeConsoleMerge
 		}
 		remotes.forEachIndexed { index, remote ->
 			if(usedRemote[index] || !remote.remotePlayEnabled) return@forEachIndexed
+			val knownPs4 = uniqueLocals.filter { !it.ps5 && ConsoleDisplayName.isReal(it.name) }
+			val displayName = if(remote.synthetic && knownPs4.size == 1)
+				ConsoleDisplayName.prefer(knownPs4.single().name, remote.name)
+			else ConsoleDisplayName.prefer(null, remote.name)
 			cards += Card(
 				id = "psn:" + remote.duid,
-				name = remote.name.ifBlank { "Console" },
+				name = displayName,
 				ps5 = remote.ps5,
 				localRegistered = false,
 				localDiscovered = false,

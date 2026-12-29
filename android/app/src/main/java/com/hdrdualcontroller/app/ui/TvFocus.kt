@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -54,9 +55,9 @@ internal val TvFocusFill = Color(0x665CFFFF)
 internal fun tvFocusRing(): Color {
 	val accent = androidx.compose.material3.MaterialTheme.colorScheme.primary
 	return Color(
-		red = (accent.red * 0.35f + 0.65f).coerceAtMost(1f),
-		green = (accent.green * 0.35f + 0.65f).coerceAtMost(1f),
-		blue = (accent.blue * 0.35f + 0.65f).coerceAtMost(1f),
+		red = (accent.red * 0.25f + 0.75f).coerceAtMost(1f),
+		green = (accent.green * 0.25f + 0.75f).coerceAtMost(1f),
+		blue = (accent.blue * 0.25f + 0.75f).coerceAtMost(1f),
 		alpha = 1f
 	)
 }
@@ -64,6 +65,7 @@ internal fun tvFocusRing(): Color {
 /**
  * Visible D-pad highlight on television. Phones keep the existing touch appearance.
  * [includeChildren] lights the whole card when any inner control is focused.
+ * Beta 49 preview: thick bright ring plus a slight scale-up so rail and cards stay obvious at 10 feet.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -75,13 +77,13 @@ fun Modifier.dpadTarget(
 	val bring = remember { BringIntoViewRequester() }
 	var focused by remember { mutableStateOf(false) }
 	LaunchedEffect(focused) { if(focused) runCatching { bring.bringIntoView() } }
-	// Pocket TV / Amlogic: skip scale, shadow and tween work so D-pad focus stays instant.
 	val ring = tvFocusRing()
-	val fill = ring.copy(alpha = 0.40f)
+	val fill = ring.copy(alpha = 0.38f)
 	return this
 		.bringIntoViewRequester(bring)
 		.onFocusChanged { focused = it.isFocused || (includeChildren && it.hasFocus) }
 		.zIndex(if(focused) 1f else 0f)
+		.scale(if(focused) 1.045f else 1f)
 		.background(if(focused) fill else Color.Transparent, shape)
-		.border(if(focused) 3.dp else 0.dp, if(focused) ring else Color.Transparent, shape)
+		.border(if(focused) 5.dp else 0.dp, if(focused) ring else Color.Transparent, shape)
 }

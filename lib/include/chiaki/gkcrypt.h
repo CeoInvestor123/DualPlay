@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 #define CHIAKI_GKCRYPT_BLOCK_SIZE 0x10
-#define CHIAKI_GKCRYPT_KEY_BUF_BLOCKS_DEFAULT 0x40 // 256KB
+#define CHIAKI_GKCRYPT_KEY_BUF_BLOCKS_DEFAULT 0x100 // 1MB; keeps a 512KB trailing window for late packets
 #define CHIAKI_GKCRYPT_GMAC_SIZE 4
 #define CHIAKI_GKCRYPT_GMAC_KEY_REFRESH_KEY_POS 45000
 #define CHIAKI_GKCRYPT_GMAC_KEY_REFRESH_IV_OFFSET 44910
@@ -34,6 +34,9 @@ typedef struct chiaki_gkcrypt_t {
 	uint64_t key_buf_key_pos_min; // minimal key pos currently in key_buf
 	size_t key_buf_start_offset; // offset in key_buf of the minimal key pos
 	uint64_t last_key_pos;        // last key pos that has been requested
+	uint64_t late_key_decrypted;  // late positions served from the trailing window or generated on demand
+	uint64_t late_key_dropped;    // late positions that could not be generated
+	uint64_t late_key_summary_at_us;
 	bool key_buf_thread_stop;
 	ChiakiMutex key_buf_mutex;
 	ChiakiCond key_buf_cond;

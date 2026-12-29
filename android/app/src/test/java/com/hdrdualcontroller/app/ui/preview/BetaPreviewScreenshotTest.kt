@@ -1,0 +1,492 @@
+package com.hdrdualcontroller.app.ui.preview
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.rules.ActivityScenarioRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.heightIn
+import com.hdrdualcontroller.app.ui.dpadTarget
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor
+import com.hdrdualcontroller.app.input.ControllerLayout
+import com.hdrdualcontroller.app.input.ControllerProfile
+import com.hdrdualcontroller.app.input.LiveSnapshot
+import com.hdrdualcontroller.app.input.MapSource
+import com.hdrdualcontroller.app.session.StreamStateConnected
+import com.hdrdualcontroller.app.stream.TransformMode
+import com.hdrdualcontroller.app.ui.main.ConsoleCarousel
+import com.hdrdualcontroller.app.ui.main.ConsoleActionRow
+import com.hdrdualcontroller.app.ui.main.ConsoleConnectBar
+import com.hdrdualcontroller.app.ui.main.DualSenseDiagnosticsContent
+import com.hdrdualcontroller.app.ui.main.HomeCarouselItem
+import com.hdrdualcontroller.app.ui.main.TvNavRail
+import com.hdrdualcontroller.app.ui.settings.DualSenseLivePad
+import com.hdrdualcontroller.app.ui.settings.LogsScreen
+import com.hdrdualcontroller.app.ui.stream.StreamMappingInfo
+import com.hdrdualcontroller.app.ui.stream.StreamOptions
+import com.hdrdualcontroller.app.ui.stream.StreamOverlay
+import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * JVM Compose screenshots used when Android emulators cannot boot (no KVM).
+ * Mock console names and logs only; no credentials.
+ */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w1920dp-h1080dp-land-television-xhdpi")
+class BetaPreviewScreenshotTvTest
+{
+	@get:Rule val compose = createAndroidComposeRule<PreviewHostActivity>()
+
+	@Test fun homeRailAndConsoleFocus()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+					TvNavRail("home", {}, {}, {}, {})
+					Column(Modifier.weight(1f).padding(24.dp)) {
+						androidx.compose.material3.Text(
+							"DEMO consoles · mock data, no PlayStation connected",
+							color = MaterialTheme.colorScheme.primary)
+						ConsoleCarousel(demoConsoles(), "lan:bluelock", {}, {}, television = true)
+						ConsoleConnectBar(demoConsoles().first(), {}, {})
+						ConsoleActionRow({}, {}, {}, {})
+					}
+				}
+			}
+		}
+		compose.waitForIdle()
+		runCatching { compose.onNodeWithText("Home").requestFocus() }
+		compose.waitForIdle()
+		compose.saveShot("tv-home-rail-focus")
+		runCatching { compose.onNodeWithText("BLUE-LOCK").requestFocus() }
+		compose.waitForIdle()
+		compose.saveShot("tv-home-console-focus")
+	}
+
+	@Test fun sessionReport()
+	{
+		val stats = com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(
+			"BLUE-LOCK", 1_735_430_400_000L, 754_000L,
+			listOf(List(com.hdrdualcontroller.app.stream.PerformanceCsv.header.split(',').size) { "" }.toMutableList().also {
+				it[0] = "1200"; it[1] = "18000"; it[2] = "0.1"; it[3] = "4.2"; it[4] = "59.6"; it[6] = "4.7"; it[7] = "8.1"; it[9] = "72"; it[15] = "2"; it[18] = "24"; it[23] = "220"
+			}.joinToString(",")),
+			1454, 1454)
+		compose.setContent {
+			DualPlayTheme {
+				com.hdrdualcontroller.app.ui.stream.SessionReportScreen(stats, {}, {}, {})
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("tv-session-report")
+	}
+
+	@Test fun xrAndFnSettings()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(Color(0xFF090A14)).padding(24.dp)) {
+					androidx.compose.material3.Text("XR glasses", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+					androidx.compose.material3.Text("Auto-enable XR on an external display", color = Color.White)
+					androidx.compose.material3.Text("Virtual screen size 80%", color = Color.White)
+					androidx.compose.material3.Text("Safe-area margin 24 dp", color = Color.White)
+					androidx.compose.material3.Text("Ultrawide letterbox", color = Color.White)
+					androidx.compose.material3.Text("Head tracking / 3DoF is not available without a glasses vendor SDK.", color = Color.White)
+					androidx.compose.material3.Text("Fn + Options: OVERLAY", color = Color.White)
+					androidx.compose.material3.Text("Fn + Share: SESSION_REPORT", color = Color.White)
+					androidx.compose.material3.Text("Fn shortcuts work only while Fn is held.", color = Color.White)
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("tv-xr-fn-settings")
+	}
+
+	@Test fun settingsRegroup()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+					Column(Modifier.padding(16.dp)) {
+						androidx.compose.material3.Text("Settings", style = MaterialTheme.typography.titleLarge)
+						androidx.compose.material3.FilterChip(selected = false, onClick = {},
+							label = { androidx.compose.material3.Text("Session Logs") },
+							modifier = Modifier.padding(top = 8.dp).dpadTarget())
+						com.hdrdualcontroller.app.ui.settings.SettingsCategory.values()
+							.filter { it != com.hdrdualcontroller.app.ui.settings.SettingsCategory.ACCOUNT }
+							.forEach { item ->
+								androidx.compose.material3.FilterChip(
+									selected = item == com.hdrdualcontroller.app.ui.settings.SettingsCategory.STREAMING,
+									onClick = {},
+									label = { androidx.compose.material3.Text(androidx.compose.ui.res.stringResource(item.title)) },
+									modifier = Modifier.padding(top = 8.dp).dpadTarget())
+							}
+					}
+					Column(Modifier.padding(24.dp)) {
+						androidx.compose.material3.Text("Streaming", style = MaterialTheme.typography.headlineSmall)
+						androidx.compose.material3.Text("Fast connect, latency, overlay, and session options")
+						androidx.compose.material3.Text("Beta 49 Preview · regrouped categories")
+					}
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("tv-settings")
+	}
+
+	@Test fun sessionLogs()
+	{
+		seedLogs()
+		compose.setContent { DualPlayTheme { LogsScreen(onBack = {}) } }
+		compose.waitForIdle()
+		compose.saveShot("tv-session-logs")
+	}
+
+	@Test fun dualSenseLiveViews()
+	{
+		val live = mutableStateOf(LiveSnapshot.EMPTY)
+		compose.setContent {
+			DualPlayTheme {
+				DualSenseLivePad(
+					layout = ControllerLayout.PLAYSTATION,
+					profile = ControllerProfile.parse(""),
+					live = live,
+					edge = true,
+					onChange = { _, _ -> },
+					productId = 0x0df2,
+					controllerName = "DualSense Edge DEMO")
+			}
+		}
+		compose.waitForIdle()
+		runCatching { compose.onNodeWithText("Front").performClick() }
+		compose.waitForIdle()
+		compose.saveShot("tv-dualsense-front")
+		runCatching { compose.onNodeWithText("Shoulders").performClick() }
+		compose.waitForIdle()
+		compose.saveShot("tv-dualsense-shoulders")
+		runCatching { compose.onNodeWithText("Rear").performClick() }
+		compose.waitForIdle()
+		compose.saveShot("tv-dualsense-rear")
+	}
+
+	@Test fun inStreamQuickSettings()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				StreamOverlay(
+					consoleName = "BLUE-LOCK",
+					state = StreamStateConnected,
+					panelOpen = true,
+					onPanelOpenChange = {},
+					options = demoOptions(),
+					onReconnect = {},
+					onQuit = {},
+					onSubmitPin = {},
+					mapping = StreamMappingInfo(false, {}, {}, {}, {}, { LiveSnapshot.EMPTY }, { _, _, _ -> }),
+					controllerStatus = DualSenseCardMonitor.State(connected = false))
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("tv-stream-quick-settings")
+	}
+
+	@Test fun controllerDiagnostics()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(Color(0xFF090A14)).padding(24.dp)) {
+					DualSenseDiagnosticsContent(DualSenseCardMonitor.State(connected = false))
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("tv-controller-diagnostics")
+	}
+
+	@Test fun consoleDetailTv()
+	{
+		seedBalancedMode()
+		compose.setContent {
+			DualPlayTheme {
+				com.hdrdualcontroller.app.ui.main.ConsoleDetailScreen(
+					model = demoConsoleDetail(),
+					onBack = {}, onPlayLocal = {}, onPlayAway = {}, onPlayGame = {})
+			}
+		}
+		compose.waitForIdle()
+		runCatching { compose.onNodeWithText("Competitive").requestFocus() }
+		compose.waitForIdle()
+		compose.saveShot("tv-console-detail")
+	}
+
+	@Test fun connectionSettingsTv()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState())) {
+					androidx.compose.material3.Text("DEMO connection settings · mock data, no PlayStation connected", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp))
+					com.hdrdualcontroller.app.ui.settings.ConnectionSettingsPane(emptyList(), ps5 = true, demo = true)
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("tv-connection-settings")
+	}
+}
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+class BetaPreviewScreenshotPhoneTest
+{
+	@get:Rule val compose = createAndroidComposeRule<PreviewHostActivity>()
+
+	@Test fun homePortrait()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+					androidx.compose.material3.Text(
+						"DEMO consoles · mock data, no PlayStation connected",
+						color = MaterialTheme.colorScheme.primary)
+					ConsoleCarousel(demoConsoles(), "lan:bluelock", {}, {}, television = false)
+					ConsoleConnectBar(demoConsoles().first(), {}, {})
+					ConsoleActionRow({}, {}, {}, {})
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("phone-home")
+	}
+
+	@Test fun sessionReportPortrait()
+	{
+		val stats = com.hdrdualcontroller.app.stream.SessionReportStats(
+			consoleName = "BLUE-LOCK", startedAtMs = 1_735_430_400_000L, durationMs = 754_000L,
+			avgFps = 59.6, low1PctFps = 54.0, low01PctFps = 48.0, stutters = 2, framesSkipped = 1,
+			latencyAvgMs = 4.2, latencyP99Ms = 10.8, latencyWorstMs = 33.0, pingMs = 3.1,
+			bitrateKbps = 18000.0, lossAvgPct = 0.1, lossPeakPct = 0.4, decodeAvgMs = 4.7, decodeP95Ms = 8.1,
+			audioDelayMs = 24.0, controllerActiveHz = 220.0, mtuIn = 1454, mtuOut = 1454,
+			stutterTimesMs = listOf(1200L))
+		compose.setContent {
+			DualPlayTheme {
+				com.hdrdualcontroller.app.ui.stream.SessionReportScreen(stats, {}, {}, {})
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("phone-session-report")
+	}
+
+	@Test fun xrAndFnSettingsPortrait()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(Color(0xFF090A14)).padding(16.dp)) {
+					androidx.compose.material3.Text("XR glasses", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+					androidx.compose.material3.Text("Auto-enable XR on an external display", color = Color.White)
+					androidx.compose.material3.Text("Virtual screen size 80%", color = Color.White)
+					androidx.compose.material3.Text("Position X 0 / Y 0", color = Color.White)
+					androidx.compose.material3.Text("Fn + Options: OVERLAY", color = Color.White)
+					androidx.compose.material3.Text("Fn shortcuts work only while Fn is held.", color = Color.White)
+					androidx.compose.material3.Text("Head tracking / 3DoF is not available without a glasses vendor SDK.", color = Color.White)
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("phone-xr-fn-settings")
+	}
+
+	@Test fun settingsPortrait()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+					androidx.compose.material3.Text("Settings", style = MaterialTheme.typography.headlineSmall)
+					val tiles = listOf("Session Logs") + com.hdrdualcontroller.app.ui.settings.SettingsCategory.values()
+						.filter { it != com.hdrdualcontroller.app.ui.settings.SettingsCategory.ACCOUNT }
+						.map { androidx.compose.ui.res.stringResource(it.title) }
+					tiles.chunked(2).forEach { row ->
+						Row(Modifier.padding(top = 12.dp)) {
+							row.forEach { label ->
+								androidx.compose.material3.Card(Modifier.weight(1f).padding(6.dp).heightIn(min = 88.dp)) {
+									androidx.compose.material3.Text(label, Modifier.padding(16.dp))
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("phone-settings")
+	}
+
+	@Test fun sessionLogsPortrait()
+	{
+		seedLogs()
+		compose.setContent { DualPlayTheme { LogsScreen(onBack = {}) } }
+		compose.waitForIdle()
+		compose.saveShot("phone-session-logs")
+	}
+
+	@Test fun dualSenseLivePortrait()
+	{
+		val live = mutableStateOf(LiveSnapshot(pressed = setOf(MapSource.L2)))
+		compose.setContent {
+			DualPlayTheme {
+				DualSenseLivePad(
+					layout = ControllerLayout.PLAYSTATION,
+					profile = ControllerProfile.parse(""),
+					live = live,
+					edge = true,
+					onChange = { _, _ -> },
+					productId = 0x0df2,
+					controllerName = "DualSense Edge DEMO")
+			}
+		}
+		compose.waitForIdle()
+		runCatching { compose.onNodeWithText("Front").performClick() }
+		compose.waitForIdle()
+		compose.saveShot("phone-dualsense-front")
+		runCatching { compose.onNodeWithText("Shoulders").performClick() }
+		compose.waitForIdle()
+		compose.saveShot("phone-dualsense-shoulders")
+		runCatching { compose.onNodeWithText("Rear").performClick() }
+		compose.waitForIdle()
+		compose.saveShot("phone-dualsense-rear")
+	}
+
+	@Test fun consoleDetailPortrait()
+	{
+		seedBalancedMode()
+		compose.setContent {
+			DualPlayTheme {
+				com.hdrdualcontroller.app.ui.main.ConsoleDetailScreen(
+					model = demoConsoleDetail(),
+					onBack = {}, onPlayLocal = {}, onPlayAway = {}, onPlayGame = {})
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("phone-console-detail")
+		compose.onNodeWithText("Play local").performScrollTo()
+		compose.waitForIdle()
+		compose.saveShot("phone-console-detail-games")
+	}
+
+	@Test fun connectionSettingsPortrait()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState())) {
+					androidx.compose.material3.Text("DEMO connection settings · mock data, no PlayStation connected", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp))
+					com.hdrdualcontroller.app.ui.settings.ConnectionSettingsPane(emptyList(), ps5 = true, demo = true)
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("phone-connection-settings")
+		compose.onNodeWithText("Hold bitrate").performScrollTo()
+		compose.waitForIdle()
+		compose.onNodeWithText("Try home first").performScrollTo()
+		compose.waitForIdle()
+		compose.saveShot("phone-connection-settings-advanced")
+	}
+}
+
+private fun seedBalancedMode()
+{
+	val context = RuntimeEnvironment.getApplication()
+	androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit()
+		.putString(context.getString(com.hdrdualcontroller.app.R.string.preferences_resolution_key), "1080p")
+		.putString(context.getString(com.hdrdualcontroller.app.R.string.preferences_fps_key), "60")
+		.putBoolean(context.getString(com.hdrdualcontroller.app.R.string.preferences_low_latency_key), true)
+		.putBoolean("bitrate_quality_priority", false)
+		.apply()
+	context.getSharedPreferences("streamTools", 0).edit().putInt("pacing", 0).apply()
+	context.getSharedPreferences("fsr1", 0).edit().putBoolean("enabled", false).putInt("sharp", 20).apply()
+	context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).edit().putInt("buffer_ms", 20).apply()
+}
+
+private fun demoConsoleDetail(): com.hdrdualcontroller.app.ui.main.ConsoleDetailModel
+{
+	val context = RuntimeEnvironment.getApplication()
+	val snapshot = com.hdrdualcontroller.app.stream.StreamModePresets.read(context)
+	val prefs = com.hdrdualcontroller.app.common.Preferences(context)
+	val bitrate = prefs.bitrate?.let { "$it kbps" } ?: "Auto"
+	return com.hdrdualcontroller.app.ui.main.ConsoleDetailModel(
+	name = "BLUE-LOCK",
+	online = true,
+	model = "PS4",
+	lanIp = "192.168.4.22",
+	modeLine = com.hdrdualcontroller.app.stream.StreamModePresets.modeLine(snapshot, bitrate, prefs.codec.value),
+	controllerName = "DualSense",
+	controllerLink = "Bluetooth",
+	controllerHz = "active Hz not measured yet",
+	networkLine = "Wi-Fi 5 GHz -43 dBm",
+	networkHint = "Ethernet is steadier",
+	displayLine = "60 Hz · HDR off",
+	games = listOf(com.hdrdualcontroller.app.ui.main.RecentGame("DEMO title, no artwork", "", false, "")),
+	demo = true)
+}
+
+private fun demoConsoles() = listOf(
+	HomeCarouselItem("lan:bluelock", "BLUE-LOCK", ps5 = false, localAvailable = true, awayAvailable = false,
+		accent = Color(0xFF5CFFFF), status = "Ready · DEMO"),
+	HomeCarouselItem("lan:catden", "Cat-Den", ps5 = true, localAvailable = true, awayAvailable = true,
+		accent = Color(0xFFFFC857), status = "Standby · DEMO")
+)
+
+private fun demoOptions() = StreamOptions(
+	onScreenControls = true, touchpadOnly = false, microphone = false,
+	displayMode = TransformMode.FIT, controlsOpacityPercent = 100,
+	onOnScreenControls = {}, onTouchpadOnly = {}, onMicrophone = {},
+	onDisplayMode = {}, onControlsOpacity = {})
+
+private fun seedLogs()
+{
+	val context = RuntimeEnvironment.getApplication()
+	val dir = File(context.filesDir, "session_logs").also { it.mkdirs() }
+	dir.listFiles()?.forEach { it.delete() }
+	File(dir, "chiaki_session_2026-12-28_21-15-02-000.log").writeText(
+		"DEMO session log for BLUE-LOCK\nperformance csv placeholder\n")
+	File(dir, "chiaki_session_2026-12-27_18-02-44-000.log").writeText(
+		"DEMO earlier session\n")
+}
+
+private fun AndroidComposeTestRule<ActivityScenarioRule<PreviewHostActivity>, PreviewHostActivity>.saveShot(name: String)
+{
+	val prefix = System.getenv("PREVIEW_PREFIX") ?: "beta48-preview"
+	val outDir = File(System.getenv("PREVIEW_OUT") ?: "/opt/cursor/artifacts").also { it.mkdirs() }
+	waitForIdle()
+	val view = activity.window.decorView
+	val width = view.width.coerceAtLeast(1)
+	val height = view.height.coerceAtLeast(1)
+	val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+	view.draw(android.graphics.Canvas(image))
+	File(outDir, "$prefix-$name.png").outputStream().use { out ->
+		image.compress(Bitmap.CompressFormat.PNG, 100, out)
+	}
+}

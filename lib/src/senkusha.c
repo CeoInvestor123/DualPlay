@@ -89,6 +89,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_senkusha_init(ChiakiSenkusha *senkusha, Chi
 	senkusha->data_ack_seq_num_expected = 0;
 	senkusha->ping_tag = 0;
 	senkusha->pong_time_us = 0;
+	senkusha->probe_packet_index = 1;
 
 	chiaki_key_state_init(&senkusha->takion.key_state);
 
@@ -250,8 +251,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_senkusha_run(ChiakiSenkusha *senkusha, uint
 
 	CHIAKI_LOGI(session->log, "Senkusha successfully received bang");
 
-	// NIXANI: Fast connect: 5 pings give the same average RTT within a few ms and save about half of the ping test.
-	err = senkusha_run_rtt_test(senkusha, 0, chiaki_get_fast_connect() ? 5 : SENKUSHA_PING_COUNT_DEFAULT, rtt_us);
+	// DUALPLAY: match the 10-ping Senkusha probe. Fast connect no longer cuts the ping count.
+	err = senkusha_run_rtt_test(senkusha, 0, SENKUSHA_PING_COUNT_DEFAULT, rtt_us);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(senkusha->log, "Senkusha Ping Test failed");
@@ -316,6 +317,7 @@ static ChiakiErrorCode senkusha_run_rtt_test(ChiakiSenkusha *senkusha, uint16_t 
 		av_packet.frame_index = ping_test_index;
 		av_packet.unit_index = ping_index;
 		av_packet.units_in_frame_total = 0x800; // or 0
+		av_packet.packet_index = senkusha->probe_packet_index++;
 
 		uint8_t data[0x224];
 		memset(data, 0, sizeof(data));
@@ -535,6 +537,7 @@ static ChiakiErrorCode senkusha_run_mtu_out_test(ChiakiSenkusha *senkusha, uint3
 			av_packet.frame_index = senkusha->ping_test_index;
 			av_packet.unit_index = senkusha->ping_index;
 			av_packet.units_in_frame_total = 0x800;
+			av_packet.packet_index = senkusha->probe_packet_index++;
 
 			size_t header_size;
 			err = chiaki_takion_v7_av_packet_format_header(packet_buf, packet_buf_size, &header_size, &av_packet);
@@ -592,6 +595,13 @@ static ChiakiErrorCode senkusha_run_mtu_out_test(ChiakiSenkusha *senkusha, uint3
 		cur = min + (max - min) / 2;
 	}
 
+	if(min <= 576 && mtu_in >= 1454)
+	{
+		// DUALPLAY: a failed outbound probe must not collapse MTU to 576. That triples
+		// packet count and makes loss worse. Keep the inbound MTU for this path.
+		CHIAKI_LOGW(senkusha->log, "Senkusha outbound MTU probe failed; keeping %u instead of 576", (unsigned int)mtu_in);
+		min = mtu_in;
+	}
 	CHIAKI_LOGI(senkusha->log, "Senkusha determined outbound MTU %u", (unsigned int)min);
 	*mtu = min;
 

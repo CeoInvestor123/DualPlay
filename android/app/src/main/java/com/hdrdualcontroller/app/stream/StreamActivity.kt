@@ -76,8 +76,11 @@ import com.hdrdualcontroller.app.ui.stream.StreamStatusInfo
 import com.hdrdualcontroller.app.ui.stream.StreamXrInfo
 import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import androidx.lifecycle.lifecycleScope
 import kotlin.math.min
 
 class StreamActivity : AppCompatActivity()
@@ -110,6 +113,7 @@ class StreamActivity : AppCompatActivity()
 
 	// Estado del overlay en Compose.
 	private var panelOpen by mutableStateOf(false)
+	private var sessionReport by mutableStateOf<com.hdrdualcontroller.app.stream.SessionReportStats?>(null)
 	private var controllerRecoverStatus by mutableStateOf<String?>(null)
 	private var controllerCardState by mutableStateOf(DualSenseCardMonitor.State())
 	private var controllerRouteState by mutableStateOf("android")
@@ -142,6 +146,30 @@ class StreamActivity : AppCompatActivity()
 	private var statusCorner by mutableIntStateOf(0)
 	private var statusPrevSample: StreamStatsSample? = null
 	private var statusRates: StreamRates? = null
+	private var autoTuneStatus by mutableStateOf("")
+	private var autoTuneSuggested by mutableStateOf<Int?>(null)
+	private var autoTuneJob: kotlinx.coroutines.Job? = null
+
+	private fun startAutoTune()
+	{
+		autoTuneJob?.cancel()
+		autoTuneSuggested = null
+		autoTuneStatus = "Measuring the live connection for 12 seconds…"
+		autoTuneJob = lifecycleScope.launch {
+			val samples = ArrayList<com.hdrdualcontroller.app.stream.AutoTune.Sample>()
+			val started = android.os.SystemClock.elapsedRealtime()
+			repeat(12) {
+				kotlinx.coroutines.delay(1000)
+				val rates = statusRates
+				samples += com.hdrdualcontroller.app.stream.AutoTune.Sample(rates?.bitrateKbps, rates?.lossPercent?.takeIf { statusLossMeasured }, rates?.rttMs)
+			}
+			val away = viewModel.session.connectInfo.psnDuid != null
+			val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else viewModel.preferences.bitrateHomeCapKbps
+			val result = com.hdrdualcontroller.app.stream.AutoTune.suggest(samples, viewModel.session.connectInfo.videoProfile.bitrate, cap, android.os.SystemClock.elapsedRealtime() - started)
+			autoTuneSuggested = result.suggestedKbps
+			autoTuneStatus = result.message
+		}
+	}
     private var statusLossMeasured = false
 	private var statusRaw: LongArray? = null // NIXANI v36: last native counters, for the performance stats
 	private var statusSurfaceFps: Double? = null
@@ -226,8 +254,11 @@ class StreamActivity : AppCompatActivity()
 			insets
 		}
 
+		com.hdrdualcontroller.app.lib.PsnHolepunch.setSwapStereo(
+			getSharedPreferences("first_sin_audio", MODE_PRIVATE).getBoolean("swap_stereo", false))
 		reloadXrPreferences()
 		applyXrPresentation("stream screen created")
+		updateMonitor()
 		if(!xrGlassesOn && Preferences(this).lowLatency)
 		{
 			val choice = runCatching { LatencyDisplay.choose(this, connectInfo.videoProfile.maxFPS) }.getOrNull()
@@ -245,6 +276,7 @@ class StreamActivity : AppCompatActivity()
 		}
 		else if(!xrGlassesOn)
 			logStatus("Latency: Low latency mode is off")
+		viewModel.input.onFnShortcut = { action -> handleFnShortcut(action) }
 		viewModel.session.attachToSurfaceView(binding.surfaceView)
 
 		// DUALPLAY: el touchpad del DualSense llega como puntero; con la captura no sale el cursor y entrega los dedos.
@@ -271,7 +303,7 @@ class StreamActivity : AppCompatActivity()
 		viewModel.session.state.observe(this, Observer {
 			// Una salida normal (no error) cierra la pantalla; los errores los muestra el overlay.
 			if(it is StreamStateQuit && !it.reason.isError)
-				finish()
+				showSessionReport()
 			onSessionStateChanged(it)
 		})
 		applyDisplayMode(TransformMode.values().firstOrNull { it.name == streamPrefs.getString("picture", null) } ?: TransformMode.FIT)
@@ -288,6 +320,20 @@ class StreamActivity : AppCompatActivity()
 				val state by viewModel.session.state.observeAsState(StreamStateIdle)
 				val onScreenControls by viewModel.onScreenControlsEnabled.observeAsState(true)
 				val touchpadOnly by viewModel.touchpadOnlyEnabled.observeAsState(false)
+				sessionReport?.let { report ->
+					com.hdrdualcontroller.app.ui.stream.SessionReportScreen(
+						stats = report,
+						onOpenLog = { startActivity(android.content.Intent(this@StreamActivity, com.hdrdualcontroller.app.main.MainActivity::class.java).putExtra("open_logs", true)) },
+						onShare = {
+							runCatching {
+								val logs = com.hdrdualcontroller.app.common.LogManager(this@StreamActivity).files.take(1)
+								com.hdrdualcontroller.app.ui.settings.SessionReport.share(this@StreamActivity,
+									com.hdrdualcontroller.app.ui.settings.SessionReport.build(this@StreamActivity, logs), "Session Report")
+							}
+						},
+						onClose = { finish() })
+					return@DualPlayTheme
+				}
 				if(!inPip) StreamOverlay(
 					consoleName = consoleName,
 					state = state,
@@ -338,7 +384,16 @@ class StreamActivity : AppCompatActivity()
 							viewModel.preferences.xrPocketBlackout = enabled
 							xrPocketWoken = false
 							applyXrPocketBlackout(if(enabled) "options toggle on" else "options toggle off")
-						}),
+						},
+						autoTuneStatus = autoTuneStatus,
+						onAutoTune = { startAutoTune() },
+						onApplyAutoTune = autoTuneSuggested?.let { suggested -> {
+							val away = viewModel.session.connectInfo.psnDuid != null
+							val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else viewModel.preferences.bitrateHomeCapKbps
+							viewModel.preferences.autoTuneNextKbps = suggested.coerceAtMost(cap)
+							autoTuneStatus = "Saved $suggested kbps for the next session. This stream keeps its starting bitrate."
+							autoTuneSuggested = null
+						} }),
 					onReconnect = ::reconnect,
 					onQuit = { finish() },
 					onSubmitPin = { viewModel.session.setLoginPin(it) },
@@ -1713,6 +1768,9 @@ class StreamActivity : AppCompatActivity()
 				f1(ext(29)?.takeIf { it > 0 }?.div(1000.0)) + " ms")
 			val detailed = StatusPerformance.largeLines(perf, labels)
             statusLines = old + detailed
+            viewModel.session.fsrTimingLine.takeIf { viewModel.session.fsrActive() && it.isNotBlank() }?.let {
+                statusLines = statusLines + it
+            }
             // Keep compact metrics individually colored instead of painting one mixed-quality summary.
             rateLine(detailed[1], "detail-fps", fpsHealth)
             rateLine(detailed[2], "detail-bitrate", bitrateHealth)
@@ -1730,6 +1788,10 @@ class StreamActivity : AppCompatActivity()
 					"); RTT live control ACK (unavailable after 3 s without sample); startup probe separate; packet loss + FEC recovered/failed + lost frames; decode time avg/p95 (last 5 s window); display Hz; audio buffer ms")
 			}
 		}
+		if(viewModel.session.fsrActive())
+			viewModel.session.fsrTimingLine.takeIf { it.isNotBlank() && it !in statusLines }?.let {
+				statusLines = statusLines + it
+			}
 		if(controllerCardState.connected && controllerCardState.batteryPercent != null)
 			lastBatteryPercent = controllerCardState.batteryPercent
 		val batteryText = MiniOverlayFormat.batteryValue(controllerCardState.connected, controllerCardState.batteryPercent, lastBatteryPercent)
@@ -2289,7 +2351,8 @@ class StreamActivity : AppCompatActivity()
 				.filter { it.state != Display.STATE_OFF }.map { it.name }
 		}.getOrDefault(emptyList())
 		xrGlassesOn = XrGlassesPolicy.enabled(prefs.xrGlassesMode, prefs.xrAutoDetect,
-			runCatching { display?.name }.getOrNull(), isTvDevice, names)
+			runCatching { display?.name }.getOrNull(), isTvDevice, names,
+			prefs.xrAutoExternal, hasExternalDisplay())
 		xrScalePercent = XrGlassesPolicy.effectiveScalePercent(xrGlassesOn, viewModel.preferences.xrScreenScalePercent)
 		xrPocketOption = viewModel.preferences.xrPocketBlackout
 	}
@@ -2364,8 +2427,13 @@ class StreamActivity : AppCompatActivity()
 			return
 		reloadXrPreferences()
 		applyXrRefreshPolicy(why == "stream screen resumed" || why == "XR quick settings")
-		val scale = XrGlassesPolicy.scaleFraction(xrGlassesOn, viewModel.preferences.xrScreenScalePercent)
+		val xrDevice = XrDeviceProfile(this, runCatching { display?.name }.getOrNull() ?: android.os.Build.MODEL)
+		val scale = if(xrGlassesOn) xrDevice.sizePercent / 100f else XrGlassesPolicy.scaleFraction(false, viewModel.preferences.xrScreenScalePercent)
 		binding.aspectRatioLayout.contentScale = scale
+		binding.aspectRatioLayout.translationX = if(xrGlassesOn) xrDevice.offsetX * resources.displayMetrics.density * 4f else 0f
+		binding.aspectRatioLayout.translationY = if(xrGlassesOn) xrDevice.offsetY * resources.displayMetrics.density * 4f else 0f
+		if(xrGlassesOn)
+			binding.aspectRatioLayout.setPadding(xrDevice.safeMarginDp, xrDevice.safeMarginDp, xrDevice.safeMarginDp, xrDevice.safeMarginDp)
 		if(XrGlassesPolicy.useTrueBlackBackground(xrGlassesOn))
 		{
 			binding.mainStreamLayout.setBackgroundColor(XrGlassesPolicy.TRUE_BLACK)
@@ -2608,6 +2676,8 @@ class StreamActivity : AppCompatActivity()
 					lightbarOpen -> { lightbarOpen = false; restorePanelAfterSheet("TV remote closed lightbar") }
 					panelOpen ->
 					{
+						if(com.hdrdualcontroller.app.ui.stream.StreamOptionsNav.stepBack())
+							return
 						panelOpen = false
 						updatePointerCapture("TV remote closed options")
 					}
@@ -2702,6 +2772,31 @@ class StreamActivity : AppCompatActivity()
 	}
 	override fun onGenericMotionEvent(event: MotionEvent) =
 		(::viewModel.isInitialized && ownsGameplayWindow() && viewModel.input.onGenericMotionEvent(event)) || super.onGenericMotionEvent(event)
+
+	private fun handleFnShortcut(action: com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action)
+	{
+		when(action)
+		{
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.OVERLAY -> panelOpen = !panelOpen
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.SESSION_REPORT -> showSessionReport()
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.TOGGLE_OVERLAY_STATS -> statusOverlayOn = !statusOverlayOn
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.BITRATE_UP,
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.BITRATE_DOWN ->
+				logStatus("Fn shortcut: bitrate change applies on the next session; live bitrate stays with Auto")
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.NONE -> {}
+		}
+	}
+
+	private fun showSessionReport()
+	{
+		if(sessionReport != null) return
+		val logFile = runCatching { com.hdrdualcontroller.app.common.LogManager(this).files.firstOrNull()?.file }.getOrNull()
+		val logText = logFile?.takeIf { it.isFile }?.readText().orEmpty()
+		val rows = com.hdrdualcontroller.app.stream.PerformanceCsv.extract(logText.lineSequence()).toList()
+		val started = logFile?.lastModified()?.minus(1) ?: System.currentTimeMillis()
+		sessionReport = com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(
+			consoleLabel(), started, System.currentTimeMillis() - started, rows, null, null, logText)
+	}
 }
 
 enum class TransformMode

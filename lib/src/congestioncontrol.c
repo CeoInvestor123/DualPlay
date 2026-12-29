@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include <chiaki/congestioncontrol.h>
+#include <chiaki/congestionpolicy.h>
 
 #define CONGESTION_CONTROL_INTERVAL_MS 200
 
@@ -17,9 +18,12 @@ static void *congestion_control_thread_func(void *user)
 	uint64_t report_received = 0, report_lost = 0;
 	unsigned successful = 0, failed = 0, intervals = 0, stale_intervals = 0;
 	uint64_t wire_received = 0, wire_lost = 0;
+	uint64_t last_client_skips = 0;
 	unsigned expired = 0;
 	bool severe_loss = false;
 	unsigned clean_intervals = 0;
+	uint64_t baseline_rtt_us = 0;
+	bool logged_flat_loss = false;
 	while(true)
 	{
 		err = chiaki_bool_pred_cond_timedwait(&control->stop_cond, CONGESTION_CONTROL_INTERVAL_MS);
@@ -29,6 +33,14 @@ static void *congestion_control_thread_func(void *user)
 		uint64_t received;
 		uint64_t lost;
 		chiaki_packet_stats_get(control->stats, true, &received, &lost);
+		// DUALPLAY: reorder timeouts are client-side drops. Do not report them to the console as network loss.
+		uint64_t skips = control->takion->av_reorder_skips;
+		uint64_t client_skips = skips >= last_client_skips ? skips - last_client_skips : 0;
+		last_client_skips = skips;
+		if(lost > client_skips)
+			lost -= client_skips;
+		else
+			lost = 0;
 		// Preserve real counts across failed sends; leave local interval loss unchanged.
 		report_received += received;
 		report_lost += lost;
@@ -61,6 +73,25 @@ static void *congestion_control_thread_func(void *user)
 		lost = measured_lost;
 		total = received + lost;
 		double report_loss = total > 0 ? (double)lost / total : 0;
+		uint64_t rtt_us = __atomic_load_n(&control->takion->control_rtt_us, __ATOMIC_RELAXED);
+		if(rtt_us && (!baseline_rtt_us || rtt_us < baseline_rtt_us))
+			baseline_rtt_us = rtt_us;
+		bool rtt_known = rtt_us && baseline_rtt_us;
+		bool rtt_rising = chiaki_congestion_rtt_rising(rtt_us, baseline_rtt_us);
+		if(lost && !chiaki_congestion_should_report_loss(rtt_known, rtt_rising))
+		{
+			if(!logged_flat_loss)
+			{
+				CHIAKI_LOGI(control->takion->log, "Congestion: network loss %.1f%% with flat RTT %llu us; not reported as congestion",
+					report_loss * 100.0, (unsigned long long)rtt_us);
+				logged_flat_loss = true;
+			}
+			received = total;
+			lost = 0;
+			report_loss = 0;
+		}
+		else if(rtt_rising)
+			logged_flat_loss = false;
 		if(report_loss > control->packet_loss_max)
 		{
 			CHIAKI_LOGD(control->takion->log, "Clamping reported packet loss: measured=%.1f%% reported_max=%.1f%%",

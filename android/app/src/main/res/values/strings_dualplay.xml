@@ -119,10 +119,15 @@
     <string name="main_empty_discovery_off">Automatic discovery is off. Turn it on with the top-right button to find consoles on your network.</string>
 
     <!-- Settings sections -->
-    <string name="settings_section_video">Streaming</string>
+    <string name="settings_section_video">Video</string>
+    <string name="settings_section_streaming">Streaming</string>
     <string name="settings_section_controller">Controller</string>
-    <string name="settings_section_audio">Audio and microphone</string>
+    <string name="settings_section_audio">Audio</string>
     <string name="settings_section_advanced">Advanced</string>
+    <string name="first_sin_send_report">Send Report</string>
+    <string name="first_sin_copy_report">Copy to clipboard</string>
+    <string name="first_sin_select_logs">Select logs</string>
+    <string name="first_sin_report_copied">Redacted report copied</string>
 
     <!-- Stream -->
     <string name="stream_options_title">Stream options</string>

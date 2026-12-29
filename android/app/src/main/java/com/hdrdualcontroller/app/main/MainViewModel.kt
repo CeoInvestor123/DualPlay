@@ -55,6 +55,15 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences): Vi
 		}
 	}
 
+	fun deleteRegisteredHost(host: RegisteredHost)
+	{
+		viewModelScope.launch(Dispatchers.IO) {
+			try {
+				database.registeredHostDao().delete(host)
+			} catch(_: Exception) {}
+		}
+	}
+
 	override fun onCleared()
 	{
 		super.onCleared()

@@ -25,6 +25,7 @@ import com.hdrdualcontroller.app.touchcontrols.DPadMath
 class StreamInput(val context: Context, val preferences: Preferences)
 {
 	var controllerStateChangedCallback: ((ControllerState) -> Unit)? = null
+	var onFnShortcut: ((com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action) -> Unit)? = null
 	private var lastSensorSubmissionNs = 0L
 	private var analogThread: android.os.HandlerThread? = null
 	private var analogHandler: android.os.Handler? = null
@@ -101,6 +102,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			thermalCheckedAt = now
 			thermalStatus = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
 		}
+		if(preferences.controllerInputFirst)
+			android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
 		val requested = if(recoveryProbe.analogConservative(android.os.SystemClock.elapsedRealtime())) minOf(preferences.controllerProcessingHz.takeIf { it > 0 } ?: 250, 250) else preferences.controllerProcessingHz
 		if (processingCostMs >= 1.0) processingBackoffUntil = now + 5000L
 		effectiveProcessingHz = ControllerProcessingPolicy.ceiling(requested, thermalStatus,
@@ -1129,6 +1132,16 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		// DUALPLAY: la tecla se traduce con la tabla de remapeo (ver input/ButtonMapping.kt) en vez de un `when` fijo.
 		val target = buttonMapping.resolve(event.keyCode) ?: return false
 		val down = event.action == KeyEvent.ACTION_DOWN
+		if(com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.fnHeld(polledBits))
+		{
+			val action = com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.actionFor(
+				event.keyCode, com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.load(context))
+			if(action != null)
+			{
+				if(down && event.repeatCount == 0) onFnShortcut?.invoke(action)
+				return true
+			}
+		}
 		// NIXANI v31: an auto-repeat never presses: after the state was cleared (focus lost, mapping sheet closed) a button that is
 		// still held stays released until it is let go and pressed again.
 		if(down && event.repeatCount > 0)

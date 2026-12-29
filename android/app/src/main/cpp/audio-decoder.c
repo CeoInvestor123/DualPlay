@@ -217,8 +217,16 @@ static void android_chiaki_audio_decoder_frame(uint8_t *buf, size_t buf_size, vo
 		ssize_t codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, INPUT_BUFFER_TIMEOUT_MS * 1000);
 		if(codec_buf_index < 0)
 		{
-			CHIAKI_LOGE(decoder->log, "Failed to get input audio buffer");
-			goto beach; // NIXANI: was a bare return that left codec_mutex locked forever, so shutting the decoder down (closing the app) hung
+			// DUALPLAY: retry briefly before dropping. Repeated misses are backpressure, not a fatal mic error.
+			codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, 12 * 1000);
+			if(codec_buf_index < 0)
+			{
+				static unsigned audio_input_misses = 0;
+				audio_input_misses++;
+				if(audio_input_misses <= 3 || (audio_input_misses % 50) == 0)
+					CHIAKI_LOGW(decoder->log, "Audio decoder input buffer busy (%u); dropping this packet", audio_input_misses);
+				goto beach;
+			}
 		}
 
 		size_t codec_buf_size;

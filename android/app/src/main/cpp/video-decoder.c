@@ -2,6 +2,7 @@
 
 #include "video-decoder.h"
 #include "video-pacing-policy.h"
+#include <chiaki/awayjitter.h>
 #include <sched.h>
 #ifdef __ANDROID__
 #include <sys/resource.h>
@@ -20,6 +21,12 @@
 #include <chiaki/time.h>
 
 static bool nixani_low_latency = true;
+static unsigned away_jitter_frames = 0;
+
+void android_chiaki_video_decoder_set_away_jitter(unsigned frames)
+{
+	__atomic_store_n(&away_jitter_frames, frames > 2 ? 2u : frames, __ATOMIC_RELAXED);
+}
 #ifdef __ANDROID__
 static unsigned pacing_mode = 0;
 
@@ -110,7 +117,7 @@ static void lat_report(AndroidChiakiVideoDecoder *decoder, uint64_t now_us, bool
 
 #define INPUT_BUFFER_TIMEOUT_US 0
 #define INPUT_RETRY_SLEEP_US 0
-#define PENDING_INPUT_MAX 3
+#define PENDING_INPUT_MAX 8
 #define OUTPUT_POLL_SLEEP_US 1000 // Poll without blocking input or surface changes under codec_mutex.
 
 #ifndef AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG
@@ -450,15 +457,22 @@ static void set_surface_locked(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, 
 	// v50: prefer the dedicated Qualcomm component only in low-latency mode.
 	// Every creation/configure/start failure falls back to platform selection.
 	const bool low_latency = android_chiaki_low_latency();
+	// DUALPLAY: pick a vendor component that exists on this SoC. Attempt 0 used a
+	// Qualcomm-only name, so Exynos/Amlogic always failed the first create on resume.
 	const char *preferred_name = chiaki_codec_is_h265(decoder->target_codec)
 		? "c2.qti.hevc.decoder.low_latency" : "c2.qti.avc.decoder.low_latency";
-	unsigned attempt = low_latency ? 0 : 3;
+	AMediaCodec *probe = AMediaCodec_createCodecByName(preferred_name);
+	if(probe)
+		AMediaCodec_delete(probe);
+	else
+		preferred_name = NULL; // named vendor codec is absent; attempt 0 uses the platform decoder
+	unsigned attempt = (low_latency && preferred_name) ? 0 : 1;
 	bool vendor_extras;
 	char codec_name_buf[96] = { 0 };
 create_codec:
 	vendor_extras = attempt < 2;
 	codec_name_buf[0] = '\0';
-	decoder->codec = attempt == 0 ? AMediaCodec_createCodecByName(preferred_name) : AMediaCodec_createDecoderByType(mime);
+	decoder->codec = (attempt == 0 && preferred_name) ? AMediaCodec_createCodecByName(preferred_name) : AMediaCodec_createDecoderByType(mime);
 	if(!decoder->codec)
 	{
 		CHIAKI_LOGW(decoder->log, "Decoder creation failed (attempt %u, mime %s)", attempt, mime);
@@ -493,6 +507,8 @@ create_codec:
 	{
 		AMediaFormat_setInt32(format, "low-latency", 1);
 		AMediaFormat_setInt32(format, "priority", 0);
+		if(strstr(codec_name_buf, "amlogic") == NULL && strstr(codec_name_buf, "Amlogic") == NULL)
+			AMediaFormat_setInt32(format, "max-output-buffers", 2);
 	}
 	if(vendor_extras)
 	{
@@ -502,17 +518,26 @@ create_codec:
 		// instead of pacing itself to the nominal frame rate.
 		bool qti = strstr(codec_name_buf, ".qti.") != NULL || strncmp(codec_name_buf, "OMX.qcom", 8) == 0;
 		bool exynos = strstr(codec_name_buf, "exynos") != NULL || strstr(codec_name_buf, "Exynos") != NULL;
+		bool amlogic = strstr(codec_name_buf, "amlogic") != NULL || strstr(codec_name_buf, "Amlogic") != NULL;
 		if(qti)
 		{
 			AMediaFormat_setInt32(format, "vendor.qti-ext-dec-low-latency.enable", 1);
 			AMediaFormat_setInt32(format, "operating-rate", 32767);
 		}
 		else if(exynos)
+		{
 			AMediaFormat_setInt32(format, "vendor.rtc-ext-dec-low-latency.enable", 1);
-		else
+			AMediaFormat_setInt32(format, "operating-rate", 32767);
+		}
+		else if(!amlogic)
 			AMediaFormat_setInt32(format, "operating-rate", 120);
-		CHIAKI_LOGI(decoder->log, "Latency: decoder %s configured with low-latency, priority 0 and %s vendor keys",
-			codec_name_buf[0] ? codec_name_buf : "?", qti ? "Qualcomm" : (exynos ? "Exynos" : "generic operating-rate"));
+		// DUALPLAY: Amlogic rejects configure-time operating-rate and max-output-buffers.
+		// Keep low-latency and apply the runtime parameter after start, matching a successful try 0.
+		if(amlogic)
+			CHIAKI_LOGI(decoder->log, "Latency: Amlogic decoder %s; configure without operating-rate or max-output-buffers", codec_name_buf);
+		else
+			CHIAKI_LOGI(decoder->log, "Latency: decoder %s configured with low-latency, priority 0 and %s vendor keys",
+				codec_name_buf[0] ? codec_name_buf : "?", qti ? "Qualcomm" : (exynos ? "Exynos" : "generic operating-rate"));
 	}
 	if(chiaki_codec_is_hdr(decoder->target_codec))
 	{
@@ -762,6 +787,9 @@ static void release_picture(AndroidChiakiVideoDecoder *decoder, AMediaCodec *cod
 	uint64_t present = request_render && android_chiaki_low_latency()
 		? video_present_us(now, decoder->last_present_us, decoder->last_release_us,
             decoder->target_fps, __atomic_load_n(&pacing_mode, __ATOMIC_RELAXED)) : now;
+	unsigned hold = __atomic_load_n(&away_jitter_frames, __ATOMIC_RELAXED);
+	if(request_render && hold)
+		present += chiaki_away_jitter_wait_us(hold, decoder->target_fps ? decoder->target_fps : 60);
 	if(request_render && present > now)
 		released = AMediaCodec_releaseOutputBufferAtTime(codec, (size_t)status, (int64_t)present * 1000);
 	else

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+
+package com.hdrdualcontroller.app.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.hdrdualcontroller.app.common.Preferences
+import com.hdrdualcontroller.app.common.getDatabase
+import com.hdrdualcontroller.app.stream.HomeAddressStore
+import com.hdrdualcontroller.app.stream.NetworkCheck
+import kotlinx.coroutines.flow.first
+import com.hdrdualcontroller.app.ui.dpadTarget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo: Boolean = false)
+{
+	val context = LocalContext.current
+	val prefs = remember { Preferences(context) }
+	val scope = rememberCoroutineScope()
+	var checking by remember { mutableStateOf(false) }
+	var result by remember { mutableStateOf(if(demo) "DEMO · not checked. A real check sends discovery probes and waits for the console reply." else "Not checked yet.") }
+	var details by remember { mutableStateOf(emptyList<String>()) }
+	var homeCap by remember { mutableStateOf(prefs.bitrateHomeCapKbps) }
+	var awayCap by remember { mutableStateOf(prefs.bitrateAwayCapKbps) }
+	var minimumOn by remember { mutableStateOf(prefs.minimumBitrateEnabled) }
+	var minimum by remember { mutableStateOf(prefs.minimumBitrateKbps) }
+	var hold by remember { mutableStateOf(prefs.holdBitrate) }
+	var tryHome by remember { mutableStateOf(prefs.tryHomeFirst) }
+	val ink = MaterialTheme.colorScheme.onBackground
+	Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+		Card(Modifier.fillMaxWidth()) {
+			Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+				Text("Network check", style = MaterialTheme.typography.titleMedium)
+				Text("Checks that the console's replies reach First Sin on this network, including session and stream ports on 192.168.1.x and 192.168.4.x.", style = MaterialTheme.typography.bodySmall)
+				Text(result)
+				details.take(8).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+				Button(onClick = {
+					if(demo || checking) return@Button
+					checking = true
+					scope.launch {
+						val report = withContext(Dispatchers.IO) {
+							val stored = runCatching {
+								getDatabase(context).manualHostDao().getAll().first().map { it.host }
+							}.getOrDefault(emptyList())
+							val remembered = HomeAddressStore(context).let { store ->
+								runCatching { getDatabase(context).registeredHostDao().getAll().first().mapNotNull { store.last(it.serverMac.toString()) } }.getOrDefault(emptyList())
+							}
+							NetworkCheck.check((addresses + stored + remembered).distinct(), ps5)
+						}
+						result = report.summary
+						details = report.lines
+						checking = false
+					}
+				}, enabled = !checking, modifier = Modifier.dpadTarget()) { Text(if(checking) "Checking…" else "Check again") }
+			}
+		}
+		SettingSlider("Bitrate at home", "Ceiling for local Auto. Above 50 Mbps, prefer Ethernet. The console may not send more than it can encode.", homeCap, 2000f..100000f) {
+			homeCap = it
+			prefs.bitrateHomeCapKbps = it
+		}
+		if(homeCap > 50000) Text("Above 50 Mbps, prefer Ethernet. The console may not send more.", style = MaterialTheme.typography.bodySmall, color = ink)
+		SettingSlider("Bitrate over the internet", "Ceiling for Away Auto. Keep this below the console's upload speed.", awayCap, 2000f..50000f) {
+			awayCap = it
+			prefs.bitrateAwayCapKbps = it
+		}
+		Text("Advanced", style = MaterialTheme.typography.titleSmall, color = ink)
+		ToggleRow("Minimum bitrate", "Off by default. When on, Auto asks the console not to drop below the chosen floor. A floor the link cannot carry causes stutter.", minimumOn) {
+			minimumOn = it
+			prefs.minimumBitrateEnabled = it
+		}
+		if(minimumOn) SettingSlider("Minimum bitrate value", "Used only while Minimum bitrate is on.", minimum, 2000f..20000f) {
+			minimum = it
+			prefs.minimumBitrateKbps = it
+		}
+		ToggleRow("Hold bitrate", "Off by default. When on, Auto keeps the previous bitrate and does not lower it after loss. A held bitrate can overload a weaker link.", hold) {
+			hold = it
+			prefs.holdBitrate = it
+		}
+		ToggleRow("Try home first", "When the console is not found locally, try its last home address before going over the internet.", tryHome) {
+			tryHome = it
+			prefs.tryHomeFirst = it
+		}
+	}
+}
+
+@Composable
+private fun SettingSlider(title: String, explanation: String, value: Int, range: ClosedFloatingPointRange<Float>, onChange: (Int) -> Unit)
+{
+	Column(Modifier.fillMaxWidth().dpadTarget()) {
+		Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
+		Text(explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+		Text("${value / 1000} Mbps", color = MaterialTheme.colorScheme.onBackground)
+		Slider(value = value.toFloat(), onValueChange = { onChange(it.toInt()) }, valueRange = range, modifier = Modifier.fillMaxWidth().dpadTarget())
+	}
+}
+
+@Composable
+private fun ToggleRow(title: String, explanation: String, checked: Boolean, onChange: (Boolean) -> Unit)
+{
+	Row(Modifier.fillMaxWidth().dpadTarget(), verticalAlignment = Alignment.CenterVertically) {
+		Column(Modifier.weight(1f)) {
+			Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
+			Text(explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+		}
+		Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.dpadTarget())
+	}
+}

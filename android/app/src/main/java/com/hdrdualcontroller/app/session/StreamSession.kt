@@ -112,7 +112,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		val hdr = profile.codec.toString().contains("HDR", true)
 		val x = profile.width.toInt()
 		val y = profile.height.toInt()
-		if (!FsrSessionPolicy.useFsr(prefs.getBoolean("enabled", false), fsrDirectForSession, hdr, x, y, w, h)) {
+		val sharp = prefs.getInt("sharp", 40).coerceIn(0, 100)
+		if (!FsrSessionPolicy.useFsr(prefs.getBoolean("enabled", false), fsrDirectForSession, hdr, x, y, w, h, sharp)) {
 			waitingForLargerOutput = !fsrDirectForSession && prefs.getBoolean("enabled", false) &&
 				x > 0 && y > 0 && !hdr && (w < x || h < y)
 			if (fsrDirectForSession)
@@ -122,12 +123,13 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			attach(window)
 			return
 		}
-		backgroundLog("FSR requested input=${x}x$y output=${w}x$h sharpening=" + prefs.getInt("sharp", 40).coerceIn(0,100))
+		backgroundLog("FSR requested input=${x}x$y output=${w}x$h sharpening=$sharp")
+		val amlogic32 = FsrDevicePolicy.amlogic32(android.os.Build.SUPPORTED_64_BIT_ABIS, android.os.Build.HARDWARE, android.os.Build.BOARD, android.os.Build.MANUFACTURER)
         scaler = FsrOutput(context, window, x, y, profile.maxFPS.toInt().coerceIn(1, 120),
-			prefs.getInt("sharp", 40).coerceIn(0, 100), ::backgroundLog, { ready ->
+			sharp, amlogic32, ::backgroundLog, { ready ->
                 attach(ready)
                 if (retry && current()) requestKeyframes("FSR resize ready")
-            }) { reason ->
+            }, fallback = { reason ->
 			if (token == outputGeneration) {
 				fsrDirectForSession = true
 				backgroundLog("FSR direct fallback: " + reason + "; decoder will be recreated and primed with the cached codec config")
@@ -142,7 +144,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					}
 				}
 			}
-		}.also { it.start(w, h) }
+		}, timing = { line -> fsrTimingLine = line }).also { it.start(w, h) }
 	}
 
 	// Native feedback sender already handles periodic keepalive and history packets.
@@ -485,6 +487,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val wifi = runCatching { BitrateAuto.readLink(context) }.getOrNull()?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
 			val localAutoWifi = connectInfo.psnDuid == null && autoClassKey != null && autoLaunchLink?.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI
 			val wifiNote = if(wifi || tuning || localAutoWifi || Preferences(context).lowLatency) acquireWifiLock() else "Wi-Fi low-latency lock off"
+			val inputFirst = com.hdrdualcontroller.app.stream.InputDscpPolicy.enabled(Preferences(context).controllerInputFirst, wifi)
+			PsnHolepunch.setInputDscp(inputFirst)
 			val session = Session(connectInfo, (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
 			for(line in BitrateAuto.pendingLog)
@@ -499,6 +503,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			session.log(0, "Connect: stream tuning: requested " + connectInfo.videoProfile.width + "x" + connectInfo.videoProfile.height + "@" + connectInfo.videoProfile.maxFPS +
 				" " + connectInfo.videoProfile.bitrate + " kbps " + connectInfo.videoProfile.codec + ", negotiated launch bitrate " + connectInfo.videoProfile.bitrate +
 				" kbps, reported packet loss ceiling " + Math.round(lossMax * 100) + "%, " + wifiNote)
+			session.log(0, when {
+				!Preferences(context).controllerInputFirst -> "Controller input first on Wi-Fi: off"
+				!wifi -> "Controller input first on Wi-Fi: skipped, current link is not Wi-Fi"
+				else -> "Controller input first on Wi-Fi: marking control and input packets DSCP EF. Video packets unmarked. The session log records whether the OS accepted the marking. No latency gain is claimed."
+			})
 			_state.value = StreamStateConnecting
 			// events of a session that was already shut down (e.g. its QUIT after reconnect) must not touch the new state
 			session.eventCallback = { if(this.session === session) eventCallback(session, it) }
@@ -679,6 +688,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	 */
 	fun decoderAttached(): Boolean = decoderSurface != null && session?.hasVideoDecoder() == true
 	fun fsrActive(): Boolean = scaler != null
+	@Volatile var fsrTimingLine: String = ""
+		private set
 
 	fun pictureLost(): Boolean
 	{

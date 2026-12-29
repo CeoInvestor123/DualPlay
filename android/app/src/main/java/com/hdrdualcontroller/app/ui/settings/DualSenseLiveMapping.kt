@@ -6,7 +6,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -134,8 +139,29 @@ fun DualSenseLivePad(
 	var shell by remember(shellKey, productId, edge) {
 		mutableStateOf(ControllerShellStore.get(context, shellKey, productId, edge || productId == DualSenseEdge.PRODUCT_EDGE))
 	}
-	LaunchedEffect(snap.pressed) {
+	var padView by remember(edge, productId) { mutableStateOf(PadView.FRONT) }
+	var lastTurnAt by remember { mutableStateOf(0L) }
+	var viewPrimed by remember(edge, productId) { mutableStateOf(false) }
+	LaunchedEffect(snap.pressed, selected) {
 		snap.pressed.firstOrNull { edge || !it.name.startsWith("EDGE_") }?.let { selected = it }
+		if(!viewPrimed) {
+			viewPrimed = true
+			return@LaunchedEffect
+		}
+		val next = if(snap.pressed.isNotEmpty()) PadViewPolicy.viewForPressed(snap.pressed) else PadViewPolicy.viewFor(selected)
+		if(next != PadView.FRONT || snap.pressed.isNotEmpty()) {
+			padView = next
+			rear = next == PadView.REAR
+			lastTurnAt = android.os.SystemClock.uptimeMillis()
+		}
+	}
+	LaunchedEffect(lastTurnAt, padView) {
+		if(padView == PadView.FRONT) return@LaunchedEffect
+		kotlinx.coroutines.delay(PadViewPolicy.IDLE_RETURN_MS)
+		if(android.os.SystemClock.uptimeMillis() - lastTurnAt >= PadViewPolicy.IDLE_RETURN_MS && live.value.pressed.isEmpty()) {
+			padView = PadView.FRONT
+			rear = false
+		}
 	}
 
 	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -143,12 +169,19 @@ fun DualSenseLivePad(
 			Text("DualSense Live", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
 			Text(if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name, color = accent)
 		}
-        if(!tv || !edge) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !rear, onClick = { rear = false }, label = { Text("Front", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
-                FilterChip(selected = rear, onClick = { rear = true }, label = { Text("Rear", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = padView == PadView.FRONT, onClick = { padView = PadView.FRONT; rear = false; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Front", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
+            FilterChip(selected = padView == PadView.SHOULDERS, onClick = { padView = PadView.SHOULDERS; rear = false; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Shoulders", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
+            FilterChip(selected = padView == PadView.REAR, onClick = { padView = PadView.REAR; rear = true; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Rear", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
         }
+        Text(
+            when(padView) {
+                PadView.FRONT -> "View: front"
+                PadView.SHOULDERS -> "View: shoulders / triggers"
+                PadView.REAR -> "View: rear paddles and Fn"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Shell:", style = MaterialTheme.typography.labelLarge)
             FilterChip(selected = shell == ControllerShellStore.WHITE, onClick = {
@@ -182,13 +215,15 @@ fun DualSenseLivePad(
             if(tv) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        StandardControllerArt(rear, shell == ControllerShellStore.BLACK, snap, selected) { selected = it }
+                        TurningPadArt(edge = false, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
+                            onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
                         LiveAnalogBars(snap, accent)
                     }
                     Column(Modifier.weight(1f)) { controls() }
                 }
             } else {
-                StandardControllerArt(rear, shell == ControllerShellStore.BLACK, snap, selected) { selected = it }
+                TurningPadArt(edge = false, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
+                    onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
                 LiveAnalogBars(snap, accent)
                 controls()
             }
@@ -200,10 +235,9 @@ fun DualSenseLivePad(
 				horizontalArrangement = Arrangement.spacedBy(12.dp),
 				verticalAlignment = Alignment.CenterVertically
 			) {
-				ControllerArt(rear = false, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, accent = accent,
-					modifier = Modifier.weight(1.15f)) { selected = it }
-				ControllerArt(rear = true, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, accent = accent,
-					modifier = Modifier.weight(0.82f)) { selected = it }
+				TurningPadArt(edge = true, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
+					modifier = Modifier.weight(1.2f),
+					onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
 				MappingCallout(
 					source = selected,
 					target = profile.target(selected),
@@ -219,8 +253,9 @@ fun DualSenseLivePad(
 		}
 		else
 		{
-			ControllerArt(rear = rear, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, accent = accent,
-				modifier = Modifier.fillMaxWidth()) { selected = it }
+			TurningPadArt(edge = true, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
+				modifier = Modifier.fillMaxWidth(),
+				onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
 			LiveAnalogBars(snap, accent)
 			MappingCallout(
 				source = selected,
@@ -308,6 +343,53 @@ private fun AnalogBar(label: String, percent: Int, accent: Color, modifier: Modi
 		Box(Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))) {
 			Box(Modifier.fillMaxWidth((percent / 100f).coerceIn(0f, 1f)).height(8.dp).background(accent, RoundedCornerShape(4.dp)))
 		}
+	}
+}
+
+@Composable
+private fun TurningPadArt(
+	edge: Boolean,
+	padView: PadView,
+	black: Boolean,
+	snap: LiveSnapshot,
+	selected: MapSource,
+	tv: Boolean,
+	modifier: Modifier = Modifier,
+	onSelect: (MapSource) -> Unit,
+	onSwipe: (PadView) -> Unit
+)
+{
+	val accent = MaterialTheme.colorScheme.primary
+	Crossfade(targetState = padView, animationSpec = tween(280), modifier = modifier.pointerInput(tv) {
+		if(tv) return@pointerInput
+		var total = 0f
+		detectHorizontalDragGestures(
+			onDragEnd = {
+				val order = listOf(PadView.FRONT, PadView.SHOULDERS, PadView.REAR)
+				val index = order.indexOf(padView)
+				when {
+					total < -48f -> onSwipe(order[(index + 1).coerceAtMost(order.lastIndex)])
+					total > 48f -> onSwipe(order[(index - 1).coerceAtLeast(0)])
+				}
+				total = 0f
+			},
+			onHorizontalDrag = { _, drag -> total += drag }
+		)
+	}, label = "pad-view") { view ->
+		val rear = view == PadView.REAR
+		val artMod = Modifier
+			.fillMaxWidth()
+			.graphicsLayer {
+				if(view == PadView.SHOULDERS) {
+					scaleX = 1.16f
+					scaleY = 1.16f
+					translationY = size.height * 0.10f
+				}
+			}
+		if(edge)
+			ControllerArt(rear = rear, black = black, snap = snap, selected = selected, accent = accent, modifier = artMod, onSelect = onSelect)
+		else
+			StandardControllerArt(rear = rear, black = black, snap = snap, selected = selected, onSelect = onSelect)
 	}
 }
 

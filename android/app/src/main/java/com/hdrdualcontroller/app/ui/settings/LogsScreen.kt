@@ -35,6 +35,7 @@ import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -74,9 +75,49 @@ fun LogsScreen(onBack: () -> Unit)
 		crash?.let { report ->
 			CrashCard(report, onShare = { shareCrash(context, report) }, onClear = { CrashLogger.clearLast(context); crash = null })
 		}
+		var selecting by remember { mutableStateOf(false) }
+		var selected by remember { mutableStateOf(setOf<String>()) }
 		if(logs.isNotEmpty()) {
-			TextButton(onClick = { shareSessionBundle(context, logs.first()) }, modifier = Modifier.fillMaxWidth().dpadTarget()) {
-				Text(stringResource(R.string.first_sin_share_latest))
+			Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+				Text("Send Report bundles the latest session log, performance CSV, and controller diagnostics. Private values are redacted.",
+					style = MaterialTheme.typography.bodySmall)
+				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					TextButton(onClick = {
+						val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
+						try {
+							SessionReport.share(context, SessionReport.build(context, chosen), "Send Report")
+						} catch(_: Exception) {
+							Toast.makeText(context, "Could not export session diagnostics", Toast.LENGTH_SHORT).show()
+						}
+					}, modifier = Modifier.weight(1f).dpadTarget()) { Text(stringResource(R.string.first_sin_send_report)) }
+					TextButton(onClick = {
+						val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
+						try { SessionReport.copy(context, SessionReport.build(context, chosen)) }
+						catch(_: Exception) { Toast.makeText(context, "Could not copy report", Toast.LENGTH_SHORT).show() }
+					}, modifier = Modifier.weight(1f).dpadTarget()) { Text(stringResource(R.string.first_sin_copy_report)) }
+				}
+				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.dpadTarget()) {
+					Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
+				}
+				if(com.hdrdualcontroller.app.ui.rememberTelevision()) {
+					var qr by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+					var qrUrl by remember { mutableStateOf<String?>(null) }
+					TextButton(onClick = {
+						val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
+						val text = SessionReport.build(context, chosen).joinToString("\n\n") { file ->
+							runCatching { file.readText() }.getOrDefault("")
+						}
+						qrUrl = LogShareServer.start(context, text)
+						qr = qrUrl?.let { com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(it, 512) }
+					}, modifier = Modifier.dpadTarget()) { Text("Show QR for phone") }
+					qrUrl?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+					qr?.let { bitmap ->
+						androidx.compose.foundation.Image(
+							bitmap = bitmap.asImageBitmap(),
+							contentDescription = "Session log QR code",
+							modifier = Modifier.padding(8.dp))
+					}
+				}
 			}
 		}
 		Box(Modifier.weight(1f).fillMaxWidth())
@@ -91,6 +132,15 @@ fun LogsScreen(onBack: () -> Unit)
 					items(logs, key = { it.filename }) { logFile ->
 						ListItem(
 							headlineContent = { Text("${dateFormat.format(logFile.date)} ${timeFormat.format(logFile.date)}") },
+							leadingContent = if(!selecting) null else {
+								{
+									androidx.compose.material3.Checkbox(
+										checked = logFile.filename in selected,
+										onCheckedChange = { on ->
+											selected = if(on) selected + logFile.filename else selected - logFile.filename
+										})
+								}
+							},
 							supportingContent = {
 								Column {
 									Text(logFile.filename)

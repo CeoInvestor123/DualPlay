@@ -53,8 +53,10 @@ set(SOURCE_FILES
 		src/http.c
 		src/log.c
 		src/ctrl.c
+		src/ctrl_pin_counter.c
 		src/rpcrypt.c
 		src/takion.c
+		src/dualplay_qos.c
 		src/senkusha.c
 		src/utils.h
 		src/pb_utils.h

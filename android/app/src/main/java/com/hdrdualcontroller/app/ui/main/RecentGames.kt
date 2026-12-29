@@ -155,7 +155,10 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .dpadTarget(RoundedCornerShape(16.dp))
-            .tvActivate(enabled = selected != null) { selected?.connect?.invoke() }
+            .tvActivate(enabled = selected != null) {
+                com.hdrdualcontroller.app.stream.PendingGameLaunch.key = game.key
+                selected?.connect?.invoke()
+            }
             .semantics { contentDescription = selected?.let { "Play " + game.name + " on " + it.name } ?: game.name },
             contentAlignment = Alignment.Center) {
             val cover = art

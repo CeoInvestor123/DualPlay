@@ -32,7 +32,9 @@ data class AutoInputs(
 	/** Identified radio family; never infer capacity just from the 5G label. */
 	val radioFamily: String? = null,
 	/** Optional higher startup probe; never bypasses path or configured upload limits. */
-	val qualityPriority: Boolean = false
+	val qualityPriority: Boolean = false,
+	/** User ceiling for this path. Auto never requests more than this. */
+	val userCapKbps: Int = 0
 )
 
 /** What the previous session on this kind of network used and measured. */
@@ -52,7 +54,7 @@ enum class AutoVerdict { GOOD, BAD, NEUTRAL, TOO_SHORT }
 object BitrateAutoLogic
 {
 	const val MIN_KBPS = 2000
-	const val MAX_KBPS = 50000
+	const val MAX_KBPS = 100000
 
 	/** Highest sensible bitrate for the resolution and frame rate (local network, strong link). */
 	fun ceilingKbps(width: Int, height: Int, fps: Int): Int
@@ -69,6 +71,13 @@ object BitrateAutoLogic
 	}
 
 	fun floorKbps(width: Int, height: Int, fps: Int) = max(MIN_KBPS, round500(ceilingKbps(width, height, fps) / 5))
+
+	/** Local 5 GHz / ethernet can probe above the 30 Mbps baseline when the link is strong and loss stays at zero. */
+	fun localCeilingKbps(width: Int, height: Int, fps: Int): Int
+	{
+		val base = ceilingKbps(width, height, fps)
+		return if(height >= 1080 && fps >= 50) 45000 else base
+	}
 
 	/**
 	 * Android TV boxes sometimes report a 6 Mbps Wi-Fi PHY beside a strong RSSI.
@@ -270,9 +279,17 @@ object BitrateAutoLogic
 			}
 		}
 		// Historical encoder targets reflect scene demand, not a persistent path limit.
-		val pathCap = min(AWAY_MAX_KBPS, min(ceilingKbps(i.width, i.height, i.fps), linkCapKbps(i, ceilingKbps(i.width, i.height, i.fps)).first))
+		val awayMax = if(i.userCapKbps > 0) min(AWAY_MAX_KBPS, i.userCapKbps) else AWAY_MAX_KBPS
+		val pathCap = min(awayMax, min(ceilingKbps(i.width, i.height, i.fps), linkCapKbps(i, ceilingKbps(i.width, i.height, i.fps)).first))
 		val effectiveCap = if(uploadCap > 0) min(pathCap, uploadCap) else pathCap
 		kbps = kbps.coerceIn(min(AWAY_MIN_KBPS, effectiveCap), effectiveCap)
+		val lossHistory = h != null && (h.avgLossPercent >= 1.0 || h.lostFramesPerMin >= 10.0)
+		val lossTracksBitrate = h != null && h.avgLossPercent >= 1.0 && h.rttMs >= 40
+		if(i.height >= 1080 && lossHistory && kbps < 5000 && effectiveCap >= 5000 && !lossTracksBitrate)
+		{
+			kbps = 5000
+			why += "; 1080p floor 5000 kbps because loss did not track a lower bitrate"
+		}
 		why += "; current path cap " + effectiveCap + " kbps"
 		return AutoDecision(kbps, why + " [away, home upload " + (if(uploadCap > 0) String.format(java.util.Locale.US, "%.1f", i.homeUploadMbps) + " Mbps -> cap " + uploadCap + " kbps" else "not set") + "]")
 	}
@@ -331,11 +348,18 @@ object BitrateAutoLogic
 	{
 		if(i.away)
 			return decideAway(i)
-		val ceiling = ceilingKbps(i.width, i.height, i.fps)
+		val baseCeiling = ceilingKbps(i.width, i.height, i.fps)
 		val floor = floorKbps(i.width, i.height, i.fps)
-		val (linkCap, linkText) = linkCapKbps(i, ceiling)
-		val maxAllowed = linkCap
-        val first = min(linkCap, round500(ceiling * 5 / 6))
+		val (linkCap, linkText) = linkCapKbps(i, baseCeiling)
+		// Only a link that already reaches the normal ceiling may probe higher.
+		val strongCeiling = localCeilingKbps(i.width, i.height, i.fps).let { base ->
+			if(i.userCapKbps > 50000 && i.height >= 1080 && i.fps >= 50) i.userCapKbps else base
+		}
+		val ceiling = if(linkCap >= baseCeiling) strongCeiling else baseCeiling
+		val maxAllowed = (if(linkCap >= baseCeiling) ceiling else linkCap).let { allowed ->
+			if(i.userCapKbps > 0) min(allowed, i.userCapKbps) else allowed
+		}
+        val first = min(maxAllowed, round500(ceiling * 5 / 6))
         val step = max(2000, round500(ceiling / 6))
         val h = i.history
 		var kbps: Int
@@ -530,8 +554,16 @@ class LivePathEstimate(private val launchKbps: Int) {
 		} else if(baselineRttMs != null) {
 			missingAckIntervals++
 		} // A missing ACK is never an RTT measurement.
-		val congested = loss >= 1.0 || lostFps >= 1.0 || fecFailed
-		if(congested) {
+		val rttFlat = liveRttMs != null && baselineRttMs != null &&
+			liveRttMs <= max(baselineRttMs!! * 1.25, baselineRttMs!! + 8.0)
+		val lossSeen = loss >= 1.0 || lostFps >= 1.0 || fecFailed
+		// Burst loss with a flat RTT is network loss. Do not keep cutting the advisory.
+		val congested = lossSeen && !rttFlat
+		if(lossSeen && rttFlat) {
+			clean = 0
+			quietClean = 0
+			lossyStreak = 0
+		} else if(congested) {
 			clean = 0
 			quietClean = 0
 			lossyStreak++
@@ -544,7 +576,8 @@ class LivePathEstimate(private val launchKbps: Int) {
 				severe || lossyStreak >= 3 -> 0.80
 				else -> 0.85
 			}
-			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(floorKbps)
+			val floor = if(launchKbps >= 5000) max(floorKbps, 5000) else floorKbps
+			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(floor)
 		} else if(rttHoldIntervals > 0 && inflatedRttSamples > 0) {
 			// Fresh inflated RTT still gates fast recovery. Missing ACK is not loss.
 			if(liveRttMs == null && loss < 0.5 && lostFps < 0.5)
