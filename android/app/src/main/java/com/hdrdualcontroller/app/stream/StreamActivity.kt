@@ -1732,6 +1732,9 @@ class StreamActivity : AppCompatActivity()
 				f1(ext(29)?.takeIf { it > 0 }?.div(1000.0)) + " ms")
 			val detailed = StatusPerformance.largeLines(perf, labels)
             statusLines = old + detailed
+            viewModel.session.fsrTimingLine.takeIf { viewModel.session.fsrActive() && it.isNotBlank() }?.let {
+                statusLines = statusLines + it
+            }
             // Keep compact metrics individually colored instead of painting one mixed-quality summary.
             rateLine(detailed[1], "detail-fps", fpsHealth)
             rateLine(detailed[2], "detail-bitrate", bitrateHealth)
@@ -1749,6 +1752,10 @@ class StreamActivity : AppCompatActivity()
 					"); RTT live control ACK (unavailable after 3 s without sample); startup probe separate; packet loss + FEC recovered/failed + lost frames; decode time avg/p95 (last 5 s window); display Hz; audio buffer ms")
 			}
 		}
+		if(viewModel.session.fsrActive())
+			viewModel.session.fsrTimingLine.takeIf { it.isNotBlank() && it !in statusLines }?.let {
+				statusLines = statusLines + it
+			}
 		if(controllerCardState.connected && controllerCardState.batteryPercent != null)
 			lastBatteryPercent = controllerCardState.batteryPercent
 		val batteryText = MiniOverlayFormat.batteryValue(controllerCardState.connected, controllerCardState.batteryPercent, lastBatteryPercent)

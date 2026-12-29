@@ -29,6 +29,9 @@ data class SessionReportStats(
 	val bluetoothReadMaxMs: Double? = null,
 	val lateKeyDecrypted: Int? = null,
 	val lateKeyDropped: Int? = null,
+	val fsrGpuAvgMs: Double? = null,
+	val fsrGpuMaxMs: Double? = null,
+	val fsrTimingKind: String? = null,
 	val stutterTimesMs: List<Long> = emptyList()
 )
 {
@@ -80,6 +83,9 @@ data class SessionReportStats(
 				if(gap != null && gap > 50.0 && elapsed != null) elapsed else null
 			}
 			val keyWindow = Regex("late packets decrypted / dropped by key window: (\\d+) / (\\d+)").findAll(logText).lastOrNull()
+			val fsrGpu = Regex("FSR GPU time avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
+			val fsrWall = Regex("FSR pass wall avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
+			val fsrTiming = fsrGpu ?: fsrWall
 			return SessionReportStats(
 				consoleName = consoleName,
 				startedAtMs = startedAtMs,
@@ -106,6 +112,13 @@ data class SessionReportStats(
 				bluetoothReadMaxMs = bluetoothLatency(logText).second,
 				lateKeyDecrypted = keyWindow?.groupValues?.get(1)?.toIntOrNull(),
 				lateKeyDropped = keyWindow?.groupValues?.get(2)?.toIntOrNull(),
+				fsrGpuAvgMs = fsrTiming?.groupValues?.get(1)?.toDoubleOrNull(),
+				fsrGpuMaxMs = fsrTiming?.groupValues?.get(2)?.toDoubleOrNull(),
+				fsrTimingKind = when {
+					fsrGpu != null -> "GPU"
+					fsrWall != null -> "pass wall"
+					else -> null
+				},
 				stutterTimesMs = stutterGaps
 			)
 		}

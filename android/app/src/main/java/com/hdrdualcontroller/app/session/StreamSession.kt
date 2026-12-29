@@ -112,7 +112,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		val hdr = profile.codec.toString().contains("HDR", true)
 		val x = profile.width.toInt()
 		val y = profile.height.toInt()
-		if (!FsrSessionPolicy.useFsr(prefs.getBoolean("enabled", false), fsrDirectForSession, hdr, x, y, w, h)) {
+		val sharp = prefs.getInt("sharp", 40).coerceIn(0, 100)
+		if (!FsrSessionPolicy.useFsr(prefs.getBoolean("enabled", false), fsrDirectForSession, hdr, x, y, w, h, sharp)) {
 			waitingForLargerOutput = !fsrDirectForSession && prefs.getBoolean("enabled", false) &&
 				x > 0 && y > 0 && !hdr && (w < x || h < y)
 			if (fsrDirectForSession)
@@ -122,12 +123,13 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			attach(window)
 			return
 		}
-		backgroundLog("FSR requested input=${x}x$y output=${w}x$h sharpening=" + prefs.getInt("sharp", 40).coerceIn(0,100))
+		backgroundLog("FSR requested input=${x}x$y output=${w}x$h sharpening=$sharp")
+		val amlogic32 = FsrDevicePolicy.amlogic32(android.os.Build.SUPPORTED_64_BIT_ABIS, android.os.Build.HARDWARE, android.os.Build.BOARD, android.os.Build.MANUFACTURER)
         scaler = FsrOutput(context, window, x, y, profile.maxFPS.toInt().coerceIn(1, 120),
-			prefs.getInt("sharp", 40).coerceIn(0, 100), ::backgroundLog, { ready ->
+			sharp, amlogic32, ::backgroundLog, { ready ->
                 attach(ready)
                 if (retry && current()) requestKeyframes("FSR resize ready")
-            }) { reason ->
+            }, fallback = { reason ->
 			if (token == outputGeneration) {
 				fsrDirectForSession = true
 				backgroundLog("FSR direct fallback: " + reason + "; decoder will be recreated and primed with the cached codec config")
@@ -142,7 +144,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					}
 				}
 			}
-		}.also { it.start(w, h) }
+		}, timing = { line -> fsrTimingLine = line }).also { it.start(w, h) }
 	}
 
 	// Native feedback sender already handles periodic keepalive and history packets.
@@ -679,6 +681,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	 */
 	fun decoderAttached(): Boolean = decoderSurface != null && session?.hasVideoDecoder() == true
 	fun fsrActive(): Boolean = scaler != null
+	@Volatile var fsrTimingLine: String = ""
+		private set
 
 	fun pictureLost(): Boolean
 	{

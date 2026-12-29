@@ -57,6 +57,11 @@ fun SessionReportScreen(
 		MetricTile("Bluetooth HID read latency avg / max", fmt(stats.bluetoothReadAvgMs) + " / " + fmt(stats.bluetoothReadMaxMs) + " ms",
 			stats.gradeLower(stats.bluetoothReadAvgMs, 40.0, 80.0))
 		Text("Bluetooth latency is the HID GET_REPORT round trip, not the controller polling rate.", style = MaterialTheme.typography.bodySmall)
+		MetricTile(
+			if(stats.fsrTimingKind == "GPU") "FSR GPU time avg / max" else "FSR added time avg / max",
+			if(stats.fsrGpuAvgMs == null) "off or n/a" else fmt(stats.fsrGpuAvgMs) + " / " + fmt(stats.fsrGpuMaxMs) + " ms" +
+				(stats.fsrTimingKind?.let { " ($it)" } ?: ""),
+			SessionReportStats.Grade.NA)
 		MetricTile("Late packets decrypted / dropped by key window",
 			(stats.lateKeyDecrypted?.toString() ?: "n/a") + " / " + (stats.lateKeyDropped?.toString() ?: "n/a"),
 			SessionReportStats.Grade.NA)

@@ -282,6 +282,11 @@ fun SettingsScreen(
                 var sharp by remember { mutableStateOf(fsr.getInt("sharp", 40)) }
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("AMD FSR 1.0 (experimental)", Modifier.weight(1f))
+                }
+                Text("AMD FidelityFX Super Resolution 1.0, MIT license. Copyright (c) 2021 Advanced Micro Devices, Inc. Off keeps the decoder on the direct surface.",
+                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Enable FSR", Modifier.weight(1f))
                     androidx.compose.material3.Switch(checked = enabled, onCheckedChange = {
                         enabled = it
                         fsr.edit().putBoolean("enabled", it).apply()

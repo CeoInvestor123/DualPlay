@@ -7,6 +7,7 @@ import android.opengl.EGL14.*
 import android.opengl.EGLConfig
 import android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES
 import android.opengl.GLES20.*
+import android.opengl.GLES30
 import android.opengl.GLES30.GL_RGBA8
 import android.os.Handler
 import android.os.HandlerThread
@@ -18,8 +19,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class FsrOutput(
     private val context: Context, private val window: Surface,
     private val width: Int, private val height: Int, private val fps: Int,
-    private val sharp: Int, private val log: (String) -> Unit,
-    private val ready: (Surface) -> Unit, private val fallback: (String) -> Unit
+    private val sharp: Int, private val strictSixty: Boolean, private val log: (String) -> Unit,
+    private val ready: (Surface) -> Unit, private val fallback: (String) -> Unit,
+    private val timing: (String) -> Unit
 ) {
     private val thread = HandlerThread("FirstSinFSR").apply { start() }
     private val gl = Handler(thread.looper)
@@ -34,7 +36,13 @@ internal class FsrOutput(
     private val fbo = IntArray(1)
     private val matrix = FloatArray(16)
     private var easu = 0
+    private var copy = 0
     private var rcas = 0
+    private var timerQuery = 0
+    private var timerSupported = false
+    private var gpuTotalNs = 0L
+    private var gpuSamples = 0
+    private var gpuWorstNs = 0L
     private var w = 0
     private var h = 0
     private var frames = 0
@@ -44,6 +52,11 @@ internal class FsrOutput(
     private var windowStart = 0L
     private var announced = false
     private var failed = false
+
+    companion object {
+        private const val GL_TIME_ELAPSED_EXT = 0x88BF
+        private const val GL_GPU_DISJOINT_EXT = 0x8FBB
+    }
 
     private fun guarded(block: () -> Unit) {
         if (closed.get() || failed) return
@@ -68,7 +81,14 @@ internal class FsrOutput(
             target = eglCreateWindowSurface(display, configs[0], window, intArrayOf(EGL_NONE), 0)
             check(target != EGL_NO_SURFACE && eglMakeCurrent(display, target, target, egl))
             easu = program("easu")
+            copy = program("copy")
             if (sharp > 0) rcas = program("rcas")
+            timerSupported = (glGetString(GL_EXTENSIONS) ?: "").contains("GL_EXT_disjoint_timer_query")
+            if (timerSupported) {
+                val queries = IntArray(1)
+                GLES30.glGenQueries(1, queries, 0)
+                timerQuery = queries[0]
+            }
             glGenTextures(2, ids, 0)
             glGenFramebuffers(1, fbo, 0)
             glBindTexture(GL_TEXTURE_EXTERNAL_OES, ids[0])
@@ -117,7 +137,7 @@ internal class FsrOutput(
         check(x >= width && y >= height) { "output smaller than stream" }
         w = x
         h = y
-        if (sharp > 0) {
+        if (sharp > 0 || w != width || h != height) {
             glBindTexture(GL_TEXTURE_2D, ids[1])
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
@@ -135,12 +155,21 @@ internal class FsrOutput(
         if (windowStart == 0L) windowStart = before
         st.updateTexImage()
         st.getTransformMatrix(matrix)
+        if (timerSupported) GLES30.glBeginQuery(GL_TIME_ELAPSED_EXT, timerQuery)
         glViewport(0, 0, w, h)
-        glBindFramebuffer(GL_FRAMEBUFFER, if (sharp > 0) fbo[0] else 0)
-        glUseProgram(easu)
-        glUniformMatrix4fv(glGetUniformLocation(easu, "transform"), 1, false, matrix, 0)
-        glUniform2f(glGetUniformLocation(easu, "inputSize"), width.toFloat(), height.toFloat())
-        glUniform2f(glGetUniformLocation(easu, "outputSize"), w.toFloat(), h.toFloat())
+        val sameSize = w == width && h == height
+        val needsPass = sharp > 0
+        glBindFramebuffer(GL_FRAMEBUFFER, if (needsPass) fbo[0] else 0)
+        if (sameSize) {
+            glUseProgram(copy)
+            glUniformMatrix4fv(glGetUniformLocation(copy, "transform"), 1, false, matrix, 0)
+            glUniform2f(glGetUniformLocation(copy, "inputSize"), width.toFloat(), height.toFloat())
+        } else {
+            glUseProgram(easu)
+            glUniformMatrix4fv(glGetUniformLocation(easu, "transform"), 1, false, matrix, 0)
+            glUniform2f(glGetUniformLocation(easu, "inputSize"), width.toFloat(), height.toFloat())
+            glUniform2f(glGetUniformLocation(easu, "outputSize"), w.toFloat(), h.toFloat())
+        }
         glDrawArrays(GL_TRIANGLES, 0, 3)
         if (sharp > 0) {
             glBindFramebuffer(GL_FRAMEBUFFER, 0)
@@ -148,26 +177,65 @@ internal class FsrOutput(
             glUniform1f(glGetUniformLocation(rcas, "strength"), sharp / 100f)
             glDrawArrays(GL_TRIANGLES, 0, 3)
         }
+        if (timerSupported) GLES30.glEndQuery(GL_TIME_ELAPSED_EXT)
         check(glGetError() == GL_NO_ERROR && eglSwapBuffers(display, target)) { "draw or swap failed" }
+        val gpuNs = readGpuNs()
         val now = System.nanoTime()
-        val cost = now - before
+        val cost = gpuNs ?: (now - before)
         total += cost
         worst = maxOf(worst, cost)
+        if (gpuNs != null) {
+            gpuTotalNs += gpuNs
+            gpuWorstNs = maxOf(gpuWorstNs, gpuNs)
+            gpuSamples++
+        }
         if (cost > 1_000_000_000L / fps) slow++
         frames++
         if (!announced) main.post { if (!closed.get()) log("FSR 1.0 EASU ${width}x$height -> ${w}x$h RCAS $sharp%") }
         announced = true
+        val line = timingLine(cost)
+        main.post { if (!closed.get()) timing(line) }
         if (frames >= fps * 2) {
-            val stats = "FSR swaps/s=" + frames * 1e9 / (now-windowStart).coerceAtLeast(1L) +
-                " draw+swap wall ms avg=" + total / frames / 1e6 + " max=" + worst / 1e6 + " over budget=$slow"
+            val swaps = frames * 1e9 / (now-windowStart).coerceAtLeast(1L)
+            val stats = "FSR swaps/s=$swaps " + summaryLine()
             main.post { if (!closed.get()) log(stats) }
-            check(slow * 3 < frames) { "sustained rendering overruns" }
+            val missed = FsrDevicePolicy.missedSixty(swaps, fps, strictSixty)
+            check(!missed && slow * 3 < frames) { if (missed) "32-bit Amlogic could not hold 60 fps" else "sustained rendering overruns" }
             frames = 0
             windowStart = now
             total = 0
             worst = 0
             slow = 0
+            gpuTotalNs = 0
+            gpuSamples = 0
+            gpuWorstNs = 0
         }
+    }
+
+    private fun readGpuNs(): Long? {
+        if (!timerSupported || timerQuery == 0) return null
+        val available = IntArray(1)
+        GLES30.glGetQueryObjectuiv(timerQuery, GLES30.GL_QUERY_RESULT_AVAILABLE, available, 0)
+        if (available[0] == 0) return null
+        val disjoint = IntArray(1)
+        glGetIntegerv(GL_GPU_DISJOINT_EXT, disjoint, 0)
+        if (disjoint[0] != 0) return null
+        val result = IntArray(1)
+        GLES30.glGetQueryObjectuiv(timerQuery, GLES30.GL_QUERY_RESULT, result, 0)
+        return result[0].toLong() and 0xffffffffL
+    }
+
+    private fun timingLine(costNs: Long): String {
+        val ms = costNs / 1e6
+        return if (timerSupported && gpuSamples > 0) "FSR GPU %.2f ms".format(java.util.Locale.US, ms)
+        else "FSR pass wall %.2f ms".format(java.util.Locale.US, ms)
+    }
+
+    private fun summaryLine(): String {
+        return if (gpuSamples > 0)
+            "FSR GPU time avg ${gpuTotalNs / gpuSamples / 1e6} ms, max ${gpuWorstNs / 1e6} ms"
+        else
+            "FSR pass wall avg ${total / frames.coerceAtLeast(1) / 1e6} ms, max ${worst / 1e6} ms"
     }
 
     fun close(done: () -> Unit = {}) {

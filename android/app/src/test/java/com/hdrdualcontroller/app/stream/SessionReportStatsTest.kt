@@ -24,4 +24,12 @@ class SessionReportStatsTest
 		assertEquals(listOf(1000L), stats.stutterTimesMs)
 		assertEquals(1454, stats.mtuOut)
 	}
+
+	@Test fun readsFsrGpuTimeFromTheSessionLog()
+	{
+		val stats = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 1000L, emptyList(), null, null,
+			"FSR GPU time avg 1.25 ms, max 2.50 ms")
+		assertEquals(1.25, stats.fsrGpuAvgMs!!, 0.001)
+		assertEquals("GPU", stats.fsrTimingKind)
+	}
 }
