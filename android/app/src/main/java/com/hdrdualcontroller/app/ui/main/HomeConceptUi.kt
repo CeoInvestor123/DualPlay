@@ -43,6 +43,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -99,16 +104,19 @@ internal fun TvNavRail(
 private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit, focus: FocusRequester? = null)
 {
 	val shape = RoundedCornerShape(12.dp)
+	var focused by remember { mutableStateOf(false) }
 	Box(
 		Modifier.fillMaxWidth().heightIn(min = 56.dp)
 			.then(if(focus != null) Modifier.focusRequester(focus) else Modifier)
 			.clip(shape)
-			.background(if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+			.onFocusChanged { focused = it.hasFocus }
+			.background(if(focused) Color(0x33E8C547) else if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+			.border(if(focused) 3.dp else 0.dp, if(focused) Color(0xFFE8C547) else Color.Transparent, shape)
 			.tvActivate(onClick = onClick)
 			.dpadTarget(shape)
 			.padding(horizontal = 12.dp, vertical = 12.dp),
 		contentAlignment = Alignment.CenterStart
-	) { Text(label, color = if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
+	) { Text(label, color = if(focused || selected) Color(0xFFE8C547) else MaterialTheme.colorScheme.onSurface) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

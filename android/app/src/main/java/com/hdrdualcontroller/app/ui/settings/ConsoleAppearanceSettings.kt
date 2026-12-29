@@ -145,18 +145,31 @@ fun ConsoleAppearanceSettingsPane()
 			if(saved) Text("Saved on this device.", color = MaterialTheme.colorScheme.primary)
 			val choice = selected
 			if(choice != null) {
+				fun hideIds(): Set<String>
+				{
+					val ids = mutableSetOf(choice.key)
+					if(choice.key.startsWith("local:")) ids += "lan:" + choice.key.removePrefix("local:")
+					return ids
+				}
 				OutlinedButton(onClick = {
 					val prefs = context.getSharedPreferences("homeUi", 0)
 					val hidden = prefs.getStringSet("hiddenConsoles", emptySet())?.toMutableSet() ?: mutableSetOf()
-					hidden += choice.key
-					if(choice.key.startsWith("local:")) hidden += "lan:" + choice.key.removePrefix("local:")
+					hidden += hideIds()
 					prefs.edit().putStringSet("hiddenConsoles", hidden).apply()
 				}, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Hide console") }
 				OutlinedButton(onClick = {
 					val prefs = context.getSharedPreferences("homeUi", 0)
 					val hidden = prefs.getStringSet("hiddenConsoles", emptySet())?.toMutableSet() ?: mutableSetOf()
-					hidden += choice.key
+					hidden += hideIds()
 					prefs.edit().putStringSet("hiddenConsoles", hidden).apply()
+					if(choice.key.startsWith("local:")) {
+						val mac = runCatching { com.hdrdualcontroller.app.common.MacAddress(choice.key.removePrefix("local:")) }.getOrNull()
+						if(mac != null) kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+							runCatching { getDatabase(context).registeredHostDao().deleteByMac(mac) }
+						}
+					}
+					choices = choices.filterNot { it.key == choice.key }
+					selected = null
 				}, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Delete console") }
 			}
 		}

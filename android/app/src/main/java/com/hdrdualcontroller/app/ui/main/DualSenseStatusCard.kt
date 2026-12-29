@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -136,11 +137,13 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 		else -> stringResource(R.string.dualsense_card_connected)
 	}
 	val shape = RoundedCornerShape(26.dp)
+	var cardFocused by remember { mutableStateOf(false) }
 	Box(
 		modifier = modifier
 			.clip(shape)
+			.onFocusChanged { cardFocused = it.hasFocus }
 			.background(Color(0xF218181F))
-			.border(1.dp, Color(0x667C5DBA), shape)
+			.border(if(cardFocused) 3.dp else 1.dp, if(cardFocused) Color(0xFFE8C547) else Color(0x667C5DBA), shape)
 			.tvActivate { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
 			.dpadTarget(shape)
 	) {

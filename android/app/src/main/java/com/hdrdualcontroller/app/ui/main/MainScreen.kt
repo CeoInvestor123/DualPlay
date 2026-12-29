@@ -532,6 +532,10 @@ fun MainScreen(
             false, true, false, null, false, false)
     }
     var hiddenConsoles by remember { mutableStateOf(context.getSharedPreferences("homeUi", 0).getStringSet("hiddenConsoles", emptySet())?.toSet() ?: emptySet()) }
+    LifecycleResumeEffect(Unit) {
+        hiddenConsoles = context.getSharedPreferences("homeUi", 0).getStringSet("hiddenConsoles", emptySet())?.toSet() ?: emptySet()
+        onPauseOrDispose { }
+    }
     var showHidden by rememberSaveable { mutableStateOf(false) }
     var renameConsoleId by remember { mutableStateOf<String?>(null) }
     var deleteConsoleId by remember { mutableStateOf<String?>(null) }

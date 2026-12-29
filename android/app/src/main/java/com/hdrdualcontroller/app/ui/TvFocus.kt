@@ -82,7 +82,7 @@ fun Modifier.dpadTarget(
 	val fill = Color(0x33E8C547)
 	return this
 		.bringIntoViewRequester(bring)
-		.onFocusChanged { focused = it.isFocused || (includeChildren && it.hasFocus) }
+		.onFocusChanged { focused = it.hasFocus || it.isFocused || includeChildren && it.hasFocus }
 		.zIndex(if(focused) 1f else 0f)
 		.scale(if(focused) 1.03f else 1f)
 		.background(if(focused) fill else Color.Transparent, shape)

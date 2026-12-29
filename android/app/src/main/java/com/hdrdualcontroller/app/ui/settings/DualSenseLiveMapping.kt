@@ -219,12 +219,14 @@ fun DualSenseLivePad(
             }
             if(tv) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        TurningPadArt(edge = false, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
-                            onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
+                    TurningPadArt(edge = false, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
+                        modifier = Modifier.weight(1f),
+                        onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(controllerName ?: "DualSense", style = MaterialTheme.typography.titleMedium)
                         LiveAnalogBars(snap, accent)
+                        controls()
                     }
-                    Column(Modifier.weight(1f)) { controls() }
                 }
             } else {
                 TurningPadArt(edge = false, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
@@ -243,17 +245,21 @@ fun DualSenseLivePad(
 				TurningPadArt(edge = true, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
 					modifier = Modifier.weight(1.2f),
 					onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
-				MappingCallout(
-					source = selected,
-					target = profile.target(selected),
-					isDefault = profile.target(selected) == selected.defaultTarget,
-					pick = pick,
-					onPickOpen = { pick = true },
-					onPickClose = { pick = false },
-					onPick = { pick = false; onChange(selected, it) },
-					onReset = { onChange(selected, selected.defaultTarget) },
-					modifier = Modifier.weight(1.05f).widthIn(min = 220.dp)
-				)
+				Column(Modifier.weight(1.05f).widthIn(min = 220.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+					Text(controllerName ?: "DualSense Edge", style = MaterialTheme.typography.titleMedium)
+					LiveAnalogBars(snap, accent)
+					MappingCallout(
+						source = selected,
+						target = profile.target(selected),
+						isDefault = profile.target(selected) == selected.defaultTarget,
+						pick = pick,
+						onPickOpen = { pick = true },
+						onPickClose = { pick = false },
+						onPick = { pick = false; onChange(selected, it) },
+						onReset = { onChange(selected, selected.defaultTarget) },
+						modifier = Modifier.fillMaxWidth()
+					)
+				}
 			}
 		}
 		else
@@ -364,7 +370,7 @@ private fun TurningPadArt(
 	onSwipe: (PadView) -> Unit
 )
 {
-	val accent = MaterialTheme.colorScheme.primary
+	val accent = Color(0xFFE8E8E8)
 	Crossfade(targetState = padView, animationSpec = tween(280), modifier = modifier.pointerInput(tv) {
 		if(tv) return@pointerInput
 		var total = 0f
