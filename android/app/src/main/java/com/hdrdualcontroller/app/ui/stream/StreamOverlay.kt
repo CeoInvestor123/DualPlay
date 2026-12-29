@@ -144,7 +144,10 @@ class StreamOptions(
 	val onPocketBlackout: (Boolean) -> Unit = {},
 	val xrEnabled: Boolean = false,
 	val xrOutputStatus: String = "",
-	val onXrMode: (Boolean) -> Unit = {}
+	val onXrMode: (Boolean) -> Unit = {},
+	val autoTuneStatus: String = "",
+	val onAutoTune: (() -> Unit)? = null,
+	val onApplyAutoTune: (() -> Unit)? = null
 )
 
 class StreamXrInfo(
@@ -617,6 +620,12 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 					onClick = pip.onEnter,
 					label = { Text(stringResource(R.string.stream_pip_toggle).uppercase()) },
 					modifier = toolMod) }
+                "autotune" -> { if(options.onAutoTune != null)
+				FilterChip(
+					selected = options.autoTuneStatus.isNotBlank(),
+					onClick = options.onAutoTune,
+					label = { Text("AUTO-TUNE") },
+					modifier = toolMod) }
                 else -> Unit
             }
         } }
@@ -640,6 +649,11 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
                 }, modifier = Modifier.dpadTarget()) { Text("Right") }
             }
         }
+    }
+    if(options.autoTuneStatus.isNotBlank()) {
+        Text(options.autoTuneStatus, style = MaterialTheme.typography.bodySmall)
+        if(options.onApplyAutoTune != null)
+            TextButton(onClick = options.onApplyAutoTune, modifier = Modifier.dpadTarget()) { Text("Apply for next session") }
     }
     if (order != defaults) {
         androidx.compose.material3.TextButton(onClick = {

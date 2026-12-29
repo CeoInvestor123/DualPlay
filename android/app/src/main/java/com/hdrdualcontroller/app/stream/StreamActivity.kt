@@ -76,8 +76,11 @@ import com.hdrdualcontroller.app.ui.stream.StreamStatusInfo
 import com.hdrdualcontroller.app.ui.stream.StreamXrInfo
 import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import androidx.lifecycle.lifecycleScope
 import kotlin.math.min
 
 class StreamActivity : AppCompatActivity()
@@ -143,6 +146,30 @@ class StreamActivity : AppCompatActivity()
 	private var statusCorner by mutableIntStateOf(0)
 	private var statusPrevSample: StreamStatsSample? = null
 	private var statusRates: StreamRates? = null
+	private var autoTuneStatus by mutableStateOf("")
+	private var autoTuneSuggested by mutableStateOf<Int?>(null)
+	private var autoTuneJob: kotlinx.coroutines.Job? = null
+
+	private fun startAutoTune()
+	{
+		autoTuneJob?.cancel()
+		autoTuneSuggested = null
+		autoTuneStatus = "Measuring the live connection for 12 seconds…"
+		autoTuneJob = lifecycleScope.launch {
+			val samples = ArrayList<com.hdrdualcontroller.app.stream.AutoTune.Sample>()
+			val started = android.os.SystemClock.elapsedRealtime()
+			repeat(12) {
+				kotlinx.coroutines.delay(1000)
+				val rates = statusRates
+				samples += com.hdrdualcontroller.app.stream.AutoTune.Sample(rates?.bitrateKbps, rates?.lossPercent?.takeIf { statusLossMeasured }, rates?.rttMs)
+			}
+			val away = viewModel.session.connectInfo.psnDuid != null
+			val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else viewModel.preferences.bitrateHomeCapKbps
+			val result = com.hdrdualcontroller.app.stream.AutoTune.suggest(samples, viewModel.session.connectInfo.videoProfile.bitrate, cap, android.os.SystemClock.elapsedRealtime() - started)
+			autoTuneSuggested = result.suggestedKbps
+			autoTuneStatus = result.message
+		}
+	}
     private var statusLossMeasured = false
 	private var statusRaw: LongArray? = null // NIXANI v36: last native counters, for the performance stats
 	private var statusSurfaceFps: Double? = null
@@ -357,7 +384,16 @@ class StreamActivity : AppCompatActivity()
 							viewModel.preferences.xrPocketBlackout = enabled
 							xrPocketWoken = false
 							applyXrPocketBlackout(if(enabled) "options toggle on" else "options toggle off")
-						}),
+						},
+						autoTuneStatus = autoTuneStatus,
+						onAutoTune = { startAutoTune() },
+						onApplyAutoTune = autoTuneSuggested?.let { suggested -> {
+							val away = viewModel.session.connectInfo.psnDuid != null
+							val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else viewModel.preferences.bitrateHomeCapKbps
+							viewModel.preferences.autoTuneNextKbps = suggested.coerceAtMost(cap)
+							autoTuneStatus = "Saved $suggested kbps for the next session. This stream keeps its starting bitrate."
+							autoTuneSuggested = null
+						} }),
 					onReconnect = ::reconnect,
 					onQuit = { finish() },
 					onSubmitPin = { viewModel.session.setLoginPin(it) },

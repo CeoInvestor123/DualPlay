@@ -93,6 +93,7 @@ private tailrec fun Context.findActivity(): Activity? = when(this)
 
 enum class SettingsCategory(@StringRes val title: Int, @DrawableRes val icon: Int) {
     STREAMING(R.string.settings_section_streaming, R.drawable.ic_discover_on),
+    CONNECTION(R.string.settings_section_connection, R.drawable.ic_discover_on),
     VIDEO(R.string.settings_section_video, R.drawable.ic_resolution),
     AUDIO(R.string.settings_section_audio, R.drawable.ic_headphones),
     CONTROLLER(R.string.settings_section_controller, R.drawable.ic_gamepad),
@@ -276,6 +277,7 @@ fun SettingsScreen(
             if(shownCategory == SettingsCategory.APPEARANCE) AppearanceSettingsPane()
             if(shownCategory == SettingsCategory.CONSOLE) ConsoleAppearanceSettingsPane()
             if(shownCategory == SettingsCategory.SYNC) UniversalSyncSettingsPane()
+            if(shownCategory == SettingsCategory.CONNECTION) ConnectionSettingsPane(emptyList(), ps5 = true)
             if(shownCategory == SettingsCategory.VIDEO) {
                 val fsr = remember { context.getSharedPreferences("fsr1", 0) }
                 var enabled by remember { mutableStateOf(fsr.getBoolean("enabled", false)) }
@@ -304,8 +306,8 @@ fun SettingsScreen(
 			ClickItem(R.drawable.ic_fps, R.string.performance_preset_title, stringResource(performancePreset)) {
 				showPerformancePreset = true
 			}
-			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title)) { showResolution = true }
-			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title)) { showFps = true }
+			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title) + " · Restarts on the next stream") { showResolution = true }
+			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title) + " · Restarts on the next stream") { showFps = true }
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_bitrate_title,
 				bitrate?.let { stringResource(R.string.preferences_bitrate_manual, it) }
@@ -315,19 +317,8 @@ fun SettingsScreen(
 			SwitchItem(R.drawable.ic_bitrate, R.string.preferences_bitrate_quality_title, R.string.preferences_bitrate_quality_summary, qualityPriority) {
 				qualityPriority = it; prefs.bitrateQualityPriority = it
 			}
-			var minimumBitrate by remember { mutableStateOf(prefs.minimumBitrateKbps) }
-			var holdBitrate by remember { mutableStateOf(prefs.holdBitrate) }
-			Text("Minimum bitrate $minimumBitrate kbps", Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-			androidx.compose.material3.Slider(value = minimumBitrate.toFloat(), onValueChange = {
-				minimumBitrate = it.toInt().coerceIn(2000, 50000)
-				prefs.minimumBitrateKbps = minimumBitrate
-			}, valueRange = 2000f..20000f, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).dpadTarget())
-			Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-				Text("Hold bitrate", Modifier.weight(1f))
-				androidx.compose.material3.Switch(checked = holdBitrate, onCheckedChange = { holdBitrate = it; prefs.holdBitrate = it }, modifier = Modifier.dpadTarget())
-			}
 			ClickItem(R.drawable.ic_bitrate, R.string.first_sin_reset_bandwidth, stringResource(R.string.first_sin_reset_bandwidth_summary)) { showResetBandwidth = true }
-			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title)) { showCodec = true }
+			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title) + " · Restarts on the next stream") { showCodec = true }
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_home_upload_title,
 				homeUpload.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }?.let {
@@ -577,6 +568,7 @@ fun SettingsScreen(
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_low_latency_title, R.string.preferences_low_latency_summary, lowLatency) {
 				lowLatency = it; prefs.lowLatency = it
 			}
+			Text("Decoder low latency applies when the next stream starts.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
 			if (lowLatency) {
                 val timing = remember { context.getSharedPreferences("streamTools", 0) }
                 var chosen by remember { mutableStateOf(timing.getInt("pacing", 0).coerceIn(0, 2)) }

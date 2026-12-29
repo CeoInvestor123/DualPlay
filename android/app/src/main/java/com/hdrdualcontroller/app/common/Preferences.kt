@@ -327,7 +327,7 @@ class Preferences(context: Context)
 		}  ?: fpsDefault
 		set(value) { sharedPreferences.edit().putString(fpsKey, value.value).apply() }
 
-	fun validateBitrate(bitrate: Int) = max(2000, min(50000, bitrate))
+	fun validateBitrate(bitrate: Int) = max(2000, min(100000, bitrate))
 	val bitrateKey get() = resources.getString(R.string.preferences_bitrate_key)
 	var bitrate
 		get() = sharedPreferences.getInt(bitrateKey, 0).let { if(it == 0) null else validateBitrate(it) }
@@ -338,9 +338,24 @@ class Preferences(context: Context)
 	var minimumBitrateKbps: Int
 		get() = sharedPreferences.getInt("nixani_minimum_bitrate", 2000).coerceIn(2000, 50000)
 		set(value) { sharedPreferences.edit().putInt("nixani_minimum_bitrate", value.coerceIn(2000, 50000)).apply() }
+	var minimumBitrateEnabled: Boolean
+		get() = sharedPreferences.getBoolean("nixani_minimum_bitrate_enabled", false)
+		set(value) { sharedPreferences.edit().putBoolean("nixani_minimum_bitrate_enabled", value).apply() }
 	var holdBitrate: Boolean
 		get() = sharedPreferences.getBoolean("nixani_hold_bitrate", false)
 		set(value) { sharedPreferences.edit().putBoolean("nixani_hold_bitrate", value).apply() }
+	var bitrateHomeCapKbps: Int
+		get() = sharedPreferences.getInt("bitrate_home_cap_kbps", 50000).coerceIn(2000, 100000)
+		set(value) { sharedPreferences.edit().putInt("bitrate_home_cap_kbps", value.coerceIn(2000, 100000)).apply() }
+	var bitrateAwayCapKbps: Int
+		get() = sharedPreferences.getInt("bitrate_away_cap_kbps", 15000).coerceIn(2000, 50000)
+		set(value) { sharedPreferences.edit().putInt("bitrate_away_cap_kbps", value.coerceIn(2000, 50000)).apply() }
+	var tryHomeFirst: Boolean
+		get() = sharedPreferences.getBoolean("try_home_first", true)
+		set(value) { sharedPreferences.edit().putBoolean("try_home_first", value).apply() }
+	var autoTuneNextKbps: Int
+		get() = sharedPreferences.getInt("auto_tune_next_kbps", 0)
+		set(value) { sharedPreferences.edit().putInt("auto_tune_next_kbps", value.coerceAtLeast(0)).apply() }
 	var controllerInputFirst: Boolean
 		get() = sharedPreferences.getBoolean("nixani_controller_input_first", false)
 		set(value) { sharedPreferences.edit().putBoolean("nixani_controller_input_first", value).apply() }

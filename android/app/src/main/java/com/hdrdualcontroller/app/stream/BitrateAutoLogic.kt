@@ -32,7 +32,9 @@ data class AutoInputs(
 	/** Identified radio family; never infer capacity just from the 5G label. */
 	val radioFamily: String? = null,
 	/** Optional higher startup probe; never bypasses path or configured upload limits. */
-	val qualityPriority: Boolean = false
+	val qualityPriority: Boolean = false,
+	/** User ceiling for this path. Auto never requests more than this. */
+	val userCapKbps: Int = 0
 )
 
 /** What the previous session on this kind of network used and measured. */
@@ -52,7 +54,7 @@ enum class AutoVerdict { GOOD, BAD, NEUTRAL, TOO_SHORT }
 object BitrateAutoLogic
 {
 	const val MIN_KBPS = 2000
-	const val MAX_KBPS = 50000
+	const val MAX_KBPS = 100000
 
 	/** Highest sensible bitrate for the resolution and frame rate (local network, strong link). */
 	fun ceilingKbps(width: Int, height: Int, fps: Int): Int
@@ -277,7 +279,8 @@ object BitrateAutoLogic
 			}
 		}
 		// Historical encoder targets reflect scene demand, not a persistent path limit.
-		val pathCap = min(AWAY_MAX_KBPS, min(ceilingKbps(i.width, i.height, i.fps), linkCapKbps(i, ceilingKbps(i.width, i.height, i.fps)).first))
+		val awayMax = if(i.userCapKbps > 0) min(AWAY_MAX_KBPS, i.userCapKbps) else AWAY_MAX_KBPS
+		val pathCap = min(awayMax, min(ceilingKbps(i.width, i.height, i.fps), linkCapKbps(i, ceilingKbps(i.width, i.height, i.fps)).first))
 		val effectiveCap = if(uploadCap > 0) min(pathCap, uploadCap) else pathCap
 		kbps = kbps.coerceIn(min(AWAY_MIN_KBPS, effectiveCap), effectiveCap)
 		why += "; current path cap " + effectiveCap + " kbps"
@@ -342,8 +345,13 @@ object BitrateAutoLogic
 		val floor = floorKbps(i.width, i.height, i.fps)
 		val (linkCap, linkText) = linkCapKbps(i, baseCeiling)
 		// Only a link that already reaches the normal ceiling may probe higher.
-		val ceiling = if(linkCap >= baseCeiling) localCeilingKbps(i.width, i.height, i.fps) else baseCeiling
-		val maxAllowed = if(linkCap >= baseCeiling) ceiling else linkCap
+		val strongCeiling = localCeilingKbps(i.width, i.height, i.fps).let { base ->
+			if(i.userCapKbps > 50000 && i.height >= 1080 && i.fps >= 50) i.userCapKbps else base
+		}
+		val ceiling = if(linkCap >= baseCeiling) strongCeiling else baseCeiling
+		val maxAllowed = (if(linkCap >= baseCeiling) ceiling else linkCap).let { allowed ->
+			if(i.userCapKbps > 0) min(allowed, i.userCapKbps) else allowed
+		}
         val first = min(maxAllowed, round500(ceiling * 5 / 6))
         val step = max(2000, round500(ceiling / 6))
         val h = i.history

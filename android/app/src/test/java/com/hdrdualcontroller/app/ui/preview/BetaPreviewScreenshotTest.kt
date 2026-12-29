@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -237,6 +239,20 @@ class BetaPreviewScreenshotTvTest
 		compose.waitForIdle()
 		compose.saveShot("tv-console-detail")
 	}
+
+	@Test fun connectionSettingsTv()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState())) {
+					androidx.compose.material3.Text("DEMO connection settings · mock data, no PlayStation connected", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp))
+					com.hdrdualcontroller.app.ui.settings.ConnectionSettingsPane(emptyList(), ps5 = true, demo = true)
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("tv-connection-settings")
+	}
 }
 
 @RunWith(AndroidJUnit4::class)
@@ -375,6 +391,25 @@ class BetaPreviewScreenshotPhoneTest
 		compose.onNodeWithText("Play local").performScrollTo()
 		compose.waitForIdle()
 		compose.saveShot("phone-console-detail-games")
+	}
+
+	@Test fun connectionSettingsPortrait()
+	{
+		compose.setContent {
+			DualPlayTheme {
+				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState())) {
+					androidx.compose.material3.Text("DEMO connection settings · mock data, no PlayStation connected", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp))
+					com.hdrdualcontroller.app.ui.settings.ConnectionSettingsPane(emptyList(), ps5 = true, demo = true)
+				}
+			}
+		}
+		compose.waitForIdle()
+		compose.saveShot("phone-connection-settings")
+		compose.onNodeWithText("Hold bitrate").performScrollTo()
+		compose.waitForIdle()
+		compose.onNodeWithText("Try home first").performScrollTo()
+		compose.waitForIdle()
+		compose.saveShot("phone-connection-settings-advanced")
 	}
 }
 
