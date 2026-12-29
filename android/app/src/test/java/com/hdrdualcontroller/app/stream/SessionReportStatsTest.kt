@@ -25,6 +25,16 @@ class SessionReportStatsTest
 		assertEquals(1454, stats.mtuOut)
 	}
 
+	@Test fun flagsNetworkLossPeriodsFromCsv()
+	{
+		val headerCols = PerformanceCsv.header.split(',').size
+		fun row(elapsed: String, loss: String) = List(headerCols) { "" }.toMutableList().also {
+			it[0] = elapsed; it[2] = loss
+		}.joinToString(",")
+		val stats = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 4000L, listOf(row("1000", "0.2"), row("2000", "12.0"), row("3000", "8.0"), row("4000", "0.1")), null, null)
+		assertEquals(listOf("network loss 2000-3000 ms"), stats.networkLossPeriods)
+	}
+
 	@Test fun readsFsrGpuTimeFromTheSessionLog()
 	{
 		val stats = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 1000L, emptyList(), null, null,

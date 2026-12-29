@@ -2,6 +2,7 @@
 
 #include "video-decoder.h"
 #include "video-pacing-policy.h"
+#include <chiaki/awayjitter.h>
 #include <sched.h>
 #ifdef __ANDROID__
 #include <sys/resource.h>
@@ -20,6 +21,12 @@
 #include <chiaki/time.h>
 
 static bool nixani_low_latency = true;
+static unsigned away_jitter_frames = 0;
+
+void android_chiaki_video_decoder_set_away_jitter(unsigned frames)
+{
+	__atomic_store_n(&away_jitter_frames, frames > 2 ? 2u : frames, __ATOMIC_RELAXED);
+}
 #ifdef __ANDROID__
 static unsigned pacing_mode = 0;
 
@@ -780,6 +787,9 @@ static void release_picture(AndroidChiakiVideoDecoder *decoder, AMediaCodec *cod
 	uint64_t present = request_render && android_chiaki_low_latency()
 		? video_present_us(now, decoder->last_present_us, decoder->last_release_us,
             decoder->target_fps, __atomic_load_n(&pacing_mode, __ATOMIC_RELAXED)) : now;
+	unsigned hold = __atomic_load_n(&away_jitter_frames, __ATOMIC_RELAXED);
+	if(request_render && hold)
+		present += chiaki_away_jitter_wait_us(hold, decoder->target_fps ? decoder->target_fps : 60);
 	if(request_render && present > now)
 		released = AMediaCodec_releaseOutputBufferAtTime(codec, (size_t)status, (int64_t)present * 1000);
 	else

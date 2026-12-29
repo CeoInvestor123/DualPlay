@@ -35,6 +35,8 @@ int main()
     assert(audio_latency_should_raise_target_after_underflow(800000));
     assert(audio_latency_high_water(22) == 130);
     assert(audio_latency_high_water(80) == 150);
+    assert(audio_latency_high_water_for_path(50, true) == 70);
+    assert(audio_latency_high_water_for_path(50, false) == 130);
     assert(audio_latency_keep_after_trim(22) == 28);
     assert(audio_latency_keep_after_trim(80) == 86);
     assert(audio_latency_target_after_stability(80) == 72);

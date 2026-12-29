@@ -32,7 +32,8 @@ data class SessionReportStats(
 	val fsrGpuAvgMs: Double? = null,
 	val fsrGpuMaxMs: Double? = null,
 	val fsrTimingKind: String? = null,
-	val stutterTimesMs: List<Long> = emptyList()
+	val stutterTimesMs: List<Long> = emptyList(),
+	val networkLossPeriods: List<String> = emptyList()
 )
 {
 	fun gradeFps(value: Double?, target: Double = 60.0) = when
@@ -82,6 +83,26 @@ data class SessionReportStats(
 				val elapsed = fields.getOrNull(0)?.toLongOrNull()
 				if(gap != null && gap > 50.0 && elapsed != null) elapsed else null
 			}
+			val lossPeriods = ArrayList<String>()
+			var lossStart: Long? = null
+			var lossEnd: Long? = null
+			fun closeLoss() {
+				val start = lossStart
+				val end = lossEnd
+				if(start != null && end != null)
+					lossPeriods += "network loss ${start}-${end} ms"
+				lossStart = null
+				lossEnd = null
+			}
+			for(fields in parsed) {
+				val elapsed = fields.getOrNull(0)?.toLongOrNull() ?: continue
+				val pct = fields.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+				if(pct >= 3.0) {
+					if(lossStart == null) lossStart = elapsed
+					lossEnd = elapsed
+				} else closeLoss()
+			}
+			closeLoss()
 			val keyWindow = Regex("late packets decrypted / dropped by key window: (\\d+) / (\\d+)").findAll(logText).lastOrNull()
 			val fsrGpu = Regex("FSR GPU time avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
 			val fsrWall = Regex("FSR pass wall avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
@@ -119,7 +140,8 @@ data class SessionReportStats(
 					fsrWall != null -> "pass wall"
 					else -> null
 				},
-				stutterTimesMs = stutterGaps
+				stutterTimesMs = stutterGaps,
+				networkLossPeriods = lossPeriods
 			)
 		}
 	}

@@ -271,7 +271,6 @@ static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *
 		video_receiver->nixani_idr_wait_retries++;
 	else if(!waiting)
 		video_receiver->nixani_idr_wait_retries = 0;
-	chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 	chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
 	video_receiver->nixani_idr_requests++;
 	uint32_t n = video_receiver->nixani_idr_requests;
@@ -331,7 +330,15 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			video_receiver->nixani_fec_recovered_total++;
 		else
 			video_receiver->nixani_fec_failed_total++;
+		uint32_t recovered_n = video_receiver->nixani_fec_recovered_total;
+		uint32_t failed_n = video_receiver->nixani_fec_failed_total;
 		chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
+		if(flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_SUCCESS)
+			CHIAKI_LOGI(video_receiver->log, "FEC recovered frame %d (recovered %u, failed %u)",
+					(int)video_receiver->frame_index_cur, (unsigned)recovered_n, (unsigned)failed_n);
+		else
+			CHIAKI_LOGW(video_receiver->log, "FEC failed frame %d (recovered %u, failed %u)",
+					(int)video_receiver->frame_index_cur, (unsigned)recovered_n, (unsigned)failed_n);
 	}
 
 	if(flush_result == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FAILED
@@ -343,19 +350,11 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				stream_connection_send_corrupt_frame(&video_receiver->session->stream_connection, video_receiver->frame_index_cur, video_receiver->frame_index_cur);
 			if(video_receiver->session->connect_info.enable_idr_on_fec_failure)
 			{
-				bool waiting_for_idr = chiaki_video_receiver_get_waiting_for_idr(video_receiver);
-				bool idr_request_sent = waiting_for_idr;
-				if(!waiting_for_idr)
-				{
-					idr_request_sent = nixani_request_idr(video_receiver, "frame lost, FEC could not recover it");
-					if(idr_request_sent)
-						CHIAKI_LOGI(video_receiver->log, "FEC failed, waiting for IDR frame");
-				}
-				else
-				{
-					CHIAKI_LOGW(video_receiver->log, "Video FEC failure, already waiting for requested IDR");
-					nixani_request_idr(video_receiver, "FEC failed again, keyframe still missing"); // bounded retry backoff
-				}
+				// Keep the next P-frames. Reference recovery can continue the picture
+				// while a keyframe request is outstanding.
+				bool idr_request_sent = nixani_request_idr(video_receiver, "frame lost, FEC could not recover it");
+				if(idr_request_sent)
+					CHIAKI_LOGI(video_receiver->log, "FEC failed, continuing with reference-frame recovery");
 				ChiakiEvent event = { 0 };
 				event.type = CHIAKI_EVENT_VIDEO_FEC_FAILURE;
 				event.video_fec_failure.frame_index = video_receiver->frame_index_cur;
@@ -377,23 +376,6 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 	ChiakiBitstreamSlice slice = { 0 };
 	if(chiaki_bitstream_slice(&video_receiver->bitstream, frame, frame_size, &slice))
 	{
-		if(chiaki_video_receiver_get_waiting_for_idr(video_receiver))
-		{
-			if(slice.slice_type == CHIAKI_BITSTREAM_SLICE_I)
-			{
-				// Do not resume until the decoder accepts the intra frame.
-			}
-			else
-			{
-				CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
-				nixani_request_idr(video_receiver, "keyframe still missing"); // bounded retry backoff
-				__atomic_add_fetch(&video_receiver->recovery_skipped_total, 1, __ATOMIC_RELAXED);
-				count_lost_frames(video_receiver, 1);
-				video_receiver->frame_index_prev = video_receiver->frame_index_cur;
-				return CHIAKI_ERR_SUCCESS;
-			}
-		}
-
 		if(slice.slice_type == CHIAKI_BITSTREAM_SLICE_P)
 		{
 			ChiakiSeqNum16 ref_frame_index = video_receiver->frame_index_cur - slice.reference_frame - 1;
@@ -436,10 +418,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			succ = false;
 			// Decoder rejection is not network frame loss; decoder counters track it separately.
 			if(video_receiver->session->connect_info.enable_idr_on_fec_failure)
-			{
-				chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 				nixani_request_idr(video_receiver, "decoder rejected frame");
-			}
 			CHIAKI_LOGW(video_receiver->log, "Video callback did not process frame successfully.");
 		}
 		else

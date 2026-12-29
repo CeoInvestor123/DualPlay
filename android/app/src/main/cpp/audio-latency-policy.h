@@ -32,6 +32,12 @@ static inline double audio_latency_high_water(double target)
 {
     return target + 70.0 < 130.0 ? 130.0 : target + 70.0;
 }
+// Away queues reached 81-139 ms. Cap the away staging queue at 70 ms.
+static inline double audio_latency_high_water_for_path(double target, bool away)
+{
+    double water = audio_latency_high_water(target);
+    return away && water > 70.0 ? 70.0 : water;
+}
 static inline double audio_latency_keep_after_trim(double target)
 {
     return target + 6.0 < 28.0 ? 28.0 : target + 6.0;

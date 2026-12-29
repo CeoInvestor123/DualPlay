@@ -283,6 +283,13 @@ object BitrateAutoLogic
 		val pathCap = min(awayMax, min(ceilingKbps(i.width, i.height, i.fps), linkCapKbps(i, ceilingKbps(i.width, i.height, i.fps)).first))
 		val effectiveCap = if(uploadCap > 0) min(pathCap, uploadCap) else pathCap
 		kbps = kbps.coerceIn(min(AWAY_MIN_KBPS, effectiveCap), effectiveCap)
+		val lossHistory = h != null && (h.avgLossPercent >= 1.0 || h.lostFramesPerMin >= 10.0)
+		val lossTracksBitrate = h != null && h.avgLossPercent >= 1.0 && h.rttMs >= 40
+		if(i.height >= 1080 && lossHistory && kbps < 5000 && effectiveCap >= 5000 && !lossTracksBitrate)
+		{
+			kbps = 5000
+			why += "; 1080p floor 5000 kbps because loss did not track a lower bitrate"
+		}
 		why += "; current path cap " + effectiveCap + " kbps"
 		return AutoDecision(kbps, why + " [away, home upload " + (if(uploadCap > 0) String.format(java.util.Locale.US, "%.1f", i.homeUploadMbps) + " Mbps -> cap " + uploadCap + " kbps" else "not set") + "]")
 	}
@@ -547,8 +554,16 @@ class LivePathEstimate(private val launchKbps: Int) {
 		} else if(baselineRttMs != null) {
 			missingAckIntervals++
 		} // A missing ACK is never an RTT measurement.
-		val congested = loss >= 1.0 || lostFps >= 1.0 || fecFailed
-		if(congested) {
+		val rttFlat = liveRttMs != null && baselineRttMs != null &&
+			liveRttMs <= max(baselineRttMs!! * 1.25, baselineRttMs!! + 8.0)
+		val lossSeen = loss >= 1.0 || lostFps >= 1.0 || fecFailed
+		// Burst loss with a flat RTT is network loss. Do not keep cutting the advisory.
+		val congested = lossSeen && !rttFlat
+		if(lossSeen && rttFlat) {
+			clean = 0
+			quietClean = 0
+			lossyStreak = 0
+		} else if(congested) {
 			clean = 0
 			quietClean = 0
 			lossyStreak++
@@ -561,7 +576,8 @@ class LivePathEstimate(private val launchKbps: Int) {
 				severe || lossyStreak >= 3 -> 0.80
 				else -> 0.85
 			}
-			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(floorKbps)
+			val floor = if(launchKbps >= 5000) max(floorKbps, 5000) else floorKbps
+			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(floor)
 		} else if(rttHoldIntervals > 0 && inflatedRttSamples > 0) {
 			// Fresh inflated RTT still gates fast recovery. Missing ACK is not loss.
 			if(liveRttMs == null && loss < 0.5 && lostFps < 0.5)

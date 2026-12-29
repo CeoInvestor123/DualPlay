@@ -80,6 +80,7 @@ struct AudioOutput
 	double stage_pos = 0.0; // read position in frames (fractional)
 	bool catching_up = false;
 	double target_ms = 35.0; // callback-owned adaptive queue target
+	bool away = false;
 	uint64_t last_underflow_us = 0;
 	uint64_t last_target_increase_us = 0;
 	uint64_t last_target_decay_us = 0;
@@ -262,6 +263,13 @@ extern "C" void android_chiaki_audio_output_free(void *audio_output)
 	while(ao->reopen_running.load()) // a reopen thread may still be using ao
 		std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	delete ao;
+}
+
+extern "C" void android_chiaki_audio_output_set_away(void *audio_output, bool away)
+{
+	if(!audio_output)
+		return;
+	reinterpret_cast<AudioOutput *>(audio_output)->away = away;
 }
 
 extern "C" void android_chiaki_audio_output_set_path_rtt_ms(void *audio_output, uint32_t rtt_ms)
@@ -469,7 +477,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		ao->catching_up = false;
 
 	// Bound severe audio backlog with adaptive jitter headroom and a crossfade.
-	if(low && (fill_ms >= audio_latency_high_water(ao->target_ms) || ao->stage_len >= AudioOutput::STAGE_CAP))
+	if(low && (fill_ms >= audio_latency_high_water_for_path(ao->target_ms, ao->away) || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
 		size_t keep = (size_t)(audio_latency_keep_after_trim(ao->target_ms) * rate / 1000.0);

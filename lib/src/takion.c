@@ -2,6 +2,7 @@
 
 #include "chiaki/feedback.h"
 #include <chiaki/takion.h>
+#include <chiaki/awayjitter.h>
 #include <chiaki/dualplay_qos.h>
 #include <chiaki/takionack.h>
 #include <chiaki/congestioncontrol.h>
@@ -1074,9 +1075,12 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 		if(takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US)
 		{
 			uint64_t rtt = __atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED);
-			uint64_t jitter = rtt > takion->path_rtt_us ? rtt - takion->path_rtt_us : takion->path_rtt_us / 2;
-			uint32_t away_wait = chiaki_video_reorder_away_wait_us(jitter);
-			if(budget_us < away_wait)
+			uint64_t jitter = rtt > takion->path_rtt_us ? rtt - takion->path_rtt_us : 0;
+			bool loss_or_jitter = takion->av_reorder_skips > 0 || jitter >= 4000;
+			bool severe = jitter >= 12000 || takion->av_reorder_skips >= 8;
+			uint32_t frames = chiaki_away_jitter_frames(true, loss_or_jitter, severe);
+			uint32_t away_wait = chiaki_away_jitter_wait_us(frames, 60);
+			if(away_wait && budget_us < away_wait)
 				budget_us = away_wait;
 		}
 		if(now - *head_wait_start_us < budget_us)

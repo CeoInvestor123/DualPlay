@@ -65,6 +65,12 @@ fun SessionReportScreen(
 		MetricTile("Late packets decrypted / dropped by key window",
 			(stats.lateKeyDecrypted?.toString() ?: "n/a") + " / " + (stats.lateKeyDropped?.toString() ?: "n/a"),
 			SessionReportStats.Grade.NA)
+		if(stats.networkLossPeriods.isNotEmpty()) {
+			Text("Network loss", style = MaterialTheme.typography.titleMedium)
+			stats.networkLossPeriods.take(24).forEach { period ->
+				Text(period, modifier = Modifier.dpadTarget().padding(vertical = 4.dp))
+			}
+		}
 		if(stats.stutterTimesMs.isNotEmpty()) {
 			Text("Stutter gaps over 50 ms", style = MaterialTheme.typography.titleMedium)
 			stats.stutterTimesMs.take(24).forEach { ms ->

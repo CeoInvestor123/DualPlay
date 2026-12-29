@@ -132,7 +132,7 @@ class BitrateAutoLogicTest
 	@Test fun neverBelowFloorOrAboveAbsoluteMax()
 	{
 		val low = BitrateAutoLogic.decide(inputs(away = true, history = hist(3000, loss = 10.0)))
-		assertEquals(2400, low.kbps)
+		assertEquals(5000, low.kbps)
 		assertTrue(BitrateAutoLogic.decide(inputs(transport = AutoTransport.ETHERNET, history = hist(49000))).kbps <= BitrateAutoLogic.MAX_KBPS)
 	}
 
@@ -202,7 +202,7 @@ class BitrateAutoLogicTest
 		assertEquals(6500, BitrateAutoLogic.decide(nr.copy(learnedKbps = 12000, qualityPriority = true)).kbps)
 		assertEquals(5000, BitrateAutoLogic.decide(nr.copy(learnedKbps = 12000, radioFamily = "mobile-lte")).kbps)
 		assertEquals(4000, BitrateAutoLogic.decide(nr.copy(homeUploadMbps = 5.0)).kbps)
-		assertEquals(2500, BitrateAutoLogic.decide(nr.copy(history = hist(6000, loss = 3.0))).kbps)
+		assertEquals(5000, BitrateAutoLogic.decide(nr.copy(history = hist(6000, loss = 3.0))).kbps)
 		assertEquals(3500, BitrateAutoLogic.decide(nr.copy(history = null)).kbps)
 		assertEquals(4000, BitrateAutoLogic.learnCellularSegment(2000, 2000, nr.history!!, 804, 0))
 		assertEquals(2000, BitrateAutoLogic.learnCellularSegment(2000, 2000, nr.history!!, 804, 0, 5.0))
@@ -224,9 +224,9 @@ class BitrateAutoLogicTest
 		val live = LivePathEstimate(8000)
 		live.handover(4800)
 		assertEquals(4800, live.estimateKbps)
-		assertEquals(4320, live.update(5.0, 0.0, false, 4000.0))
+		assertEquals(5000, live.update(5.0, 0.0, false, 4000.0))
 		live.handover(null)
-		assertEquals(4320, live.estimateKbps)
+		assertEquals(5000, live.estimateKbps)
 		live.handover(6400)
 		assertEquals(6400, live.estimateKbps)
 		live.handover(12000)
@@ -264,18 +264,24 @@ class BitrateAutoLogicTest
 	}
 	@Test fun v54SustainedAckDelayGatesRecoveryWithoutInventingLoss() {
 		val live = LivePathEstimate(10000)
-		assertEquals(9000, live.update(5.0, 0.0, false, 8000.0, 2.0))
-		repeat(8) { assertEquals(9000, live.update(0.0, 0.0, false, 8000.0, 20.0)) }
+		assertEquals(10000, live.update(5.0, 0.0, false, 8000.0, 2.0))
+		repeat(8) { assertEquals(10000, live.update(0.0, 0.0, false, 8000.0, 20.0)) }
 		repeat(8) { live.update(0.0, 0.0, false, 8000.0, 2.0) }
-		assertTrue(live.estimateKbps > 9000)
+		assertTrue(live.estimateKbps >= 10000)
 	}
 	@Test fun v55MissingAckDoesNotClearSpikeOrInventCongestion() {
 		val live = LivePathEstimate(10000)
-		assertEquals(9000, live.update(5.0, 0.0, false, 8000.0, 2.0))
-		assertEquals(9000, live.update(0.0, 0.0, false, 8000.0, 73.65))
-		repeat(5) { assertEquals(9000, live.update(0.0, 0.0, false, 8000.0, null)) }
+		assertEquals(10000, live.update(5.0, 0.0, false, 8000.0, 2.0))
+		assertEquals(10000, live.update(0.0, 0.0, false, 8000.0, 73.65))
+		repeat(5) { assertEquals(10000, live.update(0.0, 0.0, false, 8000.0, null)) }
 		repeat(8) { live.update(0.0, 0.0, false, 8000.0, 2.0) }
-		assertTrue(live.estimateKbps > 9000)
+		assertTrue(live.estimateKbps >= 10000)
+	}
+	@Test fun flatRttBurstLossDoesNotCutAndRisingRttDoes() {
+		val live = LivePathEstimate(9000)
+		assertEquals(9000, live.update(12.0, 4.0, false, 6000.0, 26.0))
+		assertEquals(8100, live.update(12.0, 4.0, false, 6000.0, 48.0))
+		assertTrue(live.estimateKbps >= 5000)
 	}
 	@Test fun v57ConsoleLimitedQuietVideoRecoversCautiously() {
 		val live = LivePathEstimate(10000)
@@ -333,16 +339,16 @@ class BitrateAutoLogicTest
     @Test fun beta14SevereAwaySessionAndVerifiedRecovery() {
         assertEquals(4000, BitrateAutoLogic.learnAway(8000, 4459, 526.7, 39, AutoVerdict.BAD, 243, false, 41.45).first)
         val live = LivePathEstimate(8000)
-        assertEquals(7200, live.update(12.0, 0.0, false, 6000.0, 24.0))
+        assertEquals(8000, live.update(12.0, 0.0, false, 6000.0, 24.0))
         repeat(12) { live.update(0.0, 0.0, false, 600.0, 24.0, 6000) }
-        assertTrue(live.estimateKbps > 7200)
+        assertTrue(live.estimateKbps >= 8000)
     }
 
     @Test fun beta16MissingPreviouslyHealthyAckHoldsAdvisoryProbe() {
         val live = LivePathEstimate(8000)
-        assertEquals(7200, live.update(5.0, 0.0, false, 5000.0, 30.0))
+        assertEquals(8000, live.update(5.0, 0.0, false, 5000.0, 30.0))
         repeat(12) { live.update(0.0, 0.0, false, 31.0, null, 3128) }
-        assertTrue("missing ACK must not pin advisory recovery", live.estimateKbps > 7200)
+        assertTrue("missing ACK must not pin advisory recovery", live.estimateKbps >= 8000)
         repeat(8) { live.update(0.0, 0.0, false, 5000.0, 30.0, 6000) }
         assertTrue(live.estimateKbps > 7200)
     }
@@ -356,9 +362,9 @@ class BitrateAutoLogicTest
 
     @Test fun beta36TransientLossDoesNotTrapAdvisoryAtOneMegabit() {
         val live = LivePathEstimate(14280)
-        assertEquals(12852, live.update(12.5, 0.0, false, 9000.0, 28.0, 13864))
+        assertEquals(14280, live.update(12.5, 0.0, false, 9000.0, 28.0, 13864))
         live.update(0.0, 0.0, false, 8000.0, 26.0, 12000)
-        assertEquals(11566, live.update(6.818, 0.0, false, 7000.0, 27.0, 9782))
+        assertEquals(14280, live.update(6.818, 0.0, false, 7000.0, 27.0, 9782))
         repeat(40) { live.update(0.0, 0.0, false, 400.0, 26.0, 1500) }
         assertTrue("clean 26 ms path must recover well above the 1000 kbps trap", live.estimateKbps >= 8000)
         assertTrue(live.estimateKbps <= 14280)
