@@ -271,6 +271,8 @@ static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *
 		video_receiver->nixani_idr_wait_retries++;
 	else if(!waiting)
 		video_receiver->nixani_idr_wait_retries = 0;
+	if(!chiaki_beta49_recovery_enabled())
+		chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 	chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
 	video_receiver->nixani_idr_requests++;
 	uint32_t n = video_receiver->nixani_idr_requests;
@@ -376,6 +378,16 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 	ChiakiBitstreamSlice slice = { 0 };
 	if(chiaki_bitstream_slice(&video_receiver->bitstream, frame, frame_size, &slice))
 	{
+		if(!chiaki_beta49_recovery_enabled() && chiaki_video_receiver_get_waiting_for_idr(video_receiver) && slice.slice_type != CHIAKI_BITSTREAM_SLICE_I)
+		{
+			CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
+			nixani_request_idr(video_receiver, "keyframe still missing");
+			__atomic_add_fetch(&video_receiver->recovery_skipped_total, 1, __ATOMIC_RELAXED);
+			count_lost_frames(video_receiver, 1);
+			video_receiver->frame_index_prev = video_receiver->frame_index_cur;
+			return CHIAKI_ERR_SUCCESS;
+		}
+
 		if(slice.slice_type == CHIAKI_BITSTREAM_SLICE_P)
 		{
 			ChiakiSeqNum16 ref_frame_index = video_receiver->frame_index_cur - slice.reference_frame - 1;
@@ -418,7 +430,11 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			succ = false;
 			// Decoder rejection is not network frame loss; decoder counters track it separately.
 			if(video_receiver->session->connect_info.enable_idr_on_fec_failure)
+			{
+				if(!chiaki_beta49_recovery_enabled())
+					chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 				nixani_request_idr(video_receiver, "decoder rejected frame");
+			}
 			CHIAKI_LOGW(video_receiver->log, "Video callback did not process frame successfully.");
 		}
 		else

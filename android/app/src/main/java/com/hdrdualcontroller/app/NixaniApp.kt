@@ -14,6 +14,10 @@ class NixaniApp : Application()
 		super.onCreate()
 		CrashLogger.install(this)
 		CrashLogger.startupTasks(this)
+		runCatching { com.hdrdualcontroller.app.psn.PsnCrashCleanup.install(this) }
+		Thread({
+			runCatching { com.hdrdualcontroller.app.psn.PsnCrashCleanup.closeLeftover(this) }
+		}, "PsnCrashCleanup").start()
 		runCatching { BitrateAuto.beginRadioObservation(this) }
 		com.hdrdualcontroller.app.common.MainThreadWatchdog.start()
 	}

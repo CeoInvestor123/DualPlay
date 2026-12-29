@@ -54,6 +54,7 @@ set(SOURCE_FILES
 		src/log.c
 		src/ctrl.c
 		src/ctrl_pin_counter.c
+		src/beta49_recovery.c
 		src/rpcrypt.c
 		src/takion.c
 		src/dualplay_qos.c

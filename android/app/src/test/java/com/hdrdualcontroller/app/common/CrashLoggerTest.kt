@@ -54,6 +54,12 @@ class CrashLoggerTest
 		val bytes = byteArrayOf(0, 1, 2) + "#00 pc 0001234 libchiaki-jni.so".toByteArray() + byteArrayOf(0, 0x7F, 5) + "ab".toByteArray() + byteArrayOf(0)
 		val s = CrashLogger.printableStrings(bytes)
 		assertEquals("#00 pc 0001234 libchiaki-jni.so", s)
+		val tomb = "signal 11 (SIGSEGV), code 2 (SEGV_ACCERR), fault addr 0x0\nAbort message: none\npid: 12, tid: 37, name: Thread-37\n  #00 pc 0001abcd libchiaki-jni.so (chiaki_gkcrypt_get_key_stream+0x40)\n"
+		val kept = CrashLogger.nativeExcerpt(tomb.toByteArray())
+		assertTrue(kept.contains("fault addr 0x0"))
+		assertTrue(kept.contains("tid: 37"))
+		assertTrue(kept.contains("chiaki_gkcrypt_get_key_stream+0x40"))
+		assertTrue(kept.contains("libchiaki-jni.so"))
 	}
 
 	@Test

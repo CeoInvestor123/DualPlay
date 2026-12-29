@@ -93,6 +93,8 @@
     <string name="stream_microphone_failed">Could not start the microphone</string>
 
     <string name="developer_category_title">Developer</string>
+    <string name="developer_beta49_recovery_title">Beta 49 recovery paths</string>
+    <string name="developer_beta49_recovery_summary">Off by default. On enables the Beta 49 key window, reorder wait, and reference-frame recovery.</string>
     <string name="developer_dualsense_spike_title">DualSense USB spike</string>
     <string name="developer_bluetooth_spike_title">DualSense Bluetooth spike</string>
     <string name="developer_bluetooth_spike_summary">BluetoothHidHost.sendData via hidden API (debug builds only)</string>

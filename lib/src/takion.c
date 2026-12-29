@@ -3,6 +3,7 @@
 #include "chiaki/feedback.h"
 #include <chiaki/takion.h>
 #include <chiaki/awayjitter.h>
+#include <chiaki/beta49_recovery.h>
 #include <chiaki/dualplay_qos.h>
 #include <chiaki/takionack.h>
 #include <chiaki/congestioncontrol.h>
@@ -1072,7 +1073,7 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 		}
 
 		uint32_t budget_us = chiaki_video_reorder_budget_for_path(takion->video_reorder_timeout_us, queue->count, takion->path_rtt_us);
-		if(takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US)
+		if(chiaki_beta49_recovery_enabled() && takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US)
 		{
 			uint64_t rtt = __atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED);
 			uint64_t jitter = rtt > takion->path_rtt_us ? rtt - takion->path_rtt_us : 0;

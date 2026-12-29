@@ -2,12 +2,16 @@
 #include <chiaki/awayjitter.h>
 #include <chiaki/congestionpolicy.h>
 #include <chiaki/recoverypolicy.h>
+#include <chiaki/beta49_recovery.h>
 
 int main(void)
 {
+	assert(!chiaki_recovery_request_due(199, 100, true, 0));
+	chiaki_set_beta49_recovery(true);
 	assert(chiaki_recovery_request_due(1000, 0, false, 0));
 	assert(!chiaki_recovery_request_due(1999, 1000, false, 0));
 	assert(chiaki_recovery_request_due(2000, 1000, true, 2));
+	chiaki_set_beta49_recovery(false);
 
 	assert(!chiaki_congestion_rtt_rising(26000, 26000));
 	assert(!chiaki_congestion_rtt_rising(30000, 26000));

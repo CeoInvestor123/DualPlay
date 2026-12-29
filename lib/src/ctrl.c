@@ -779,7 +779,7 @@ CHIAKI_EXPORT ChiakiErrorCode ctrl_message_set_fallback_session_id(ChiakiCtrl *c
 	// A monotonic prefix or Base64 tail (+, /, lowercase) is rejected as InvalidSessionId.
 	int64_t time_seconds = (int64_t)time(NULL);
 	int len = snprintf(fallback_session_id, 16, "%010" PRId64, time_seconds);
-	if(len < 0)
+	if(len < 0 || len > 15)
 	{
 		CHIAKI_LOGI(ctrl->session->log, "Error writing time to fallback session id");
 		return CHIAKI_ERR_UNKNOWN;
@@ -794,6 +794,8 @@ CHIAKI_EXPORT ChiakiErrorCode ctrl_message_set_fallback_session_id(ChiakiCtrl *c
 	}
 	for(size_t i = 0; i < sizeof(rand_bytes); i++)
 		fallback_session_id[len + (int)i] = alphabet[rand_bytes[i] % 36];
+	if(len + 64 >= (int)sizeof(fallback_session_id))
+		return CHIAKI_ERR_UNKNOWN;
 	fallback_session_id[len + 64] = '\0';
 	chiaki_mutex_lock(&ctrl->session->state_mutex);
 	if(ctrl->session->ctrl_session_id_received)
@@ -802,7 +804,8 @@ CHIAKI_EXPORT ChiakiErrorCode ctrl_message_set_fallback_session_id(ChiakiCtrl *c
 		chiaki_mutex_unlock(&ctrl->session->state_mutex);
 		return err;
 	}
-	memcpy(ctrl->session->session_id, fallback_session_id, sizeof(fallback_session_id));
+	memcpy(ctrl->session->session_id, fallback_session_id, (size_t)len + 65);
+	ctrl->session->session_id[len + 64] = '\0';
 	// DUALPLAY: do not log the full session id (secret); show only the first 4 chars.
 	CHIAKI_LOGI(ctrl->session->log, "Ctrl set fallback session Id %.4s...", ctrl->session->session_id);
 	ctrl->session->ctrl_session_id_received = true;

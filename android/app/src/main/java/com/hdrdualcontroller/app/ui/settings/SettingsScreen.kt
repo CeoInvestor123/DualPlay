@@ -669,6 +669,13 @@ fun SettingsScreen(
 				SwitchItem(R.drawable.ic_log, R.string.preferences_log_verbose_title, R.string.preferences_log_verbose_summary, logVerbose) {
 					logVerbose = it; prefs.logVerbose = it
 				}
+			var beta49Recovery by remember { mutableStateOf(prefs.beta49Recovery) }
+			SwitchItem(R.drawable.ic_log, R.string.developer_beta49_recovery_title, R.string.developer_beta49_recovery_summary, beta49Recovery) {
+				beta49Recovery = it
+				prefs.beta49Recovery = it
+				runCatching { com.hdrdualcontroller.app.lib.PsnHolepunch.setBeta49Recovery(it) }
+			}
+			Text("Beta 49 recovery paths. Off uses the previous key window, reorder wait, and IDR skip. Leave off unless testing.", style = MaterialTheme.typography.bodySmall)
 			var showStickTest by remember { mutableStateOf(false) }
 			var networkTest by remember { mutableStateOf("Reads the latest session log for Senkusha ping and MTU.") }
 			if(showStickTest) ControllerCircleTestDialog { showStickTest = false }

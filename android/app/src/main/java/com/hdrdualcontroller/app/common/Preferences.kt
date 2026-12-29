@@ -242,6 +242,9 @@ class Preferences(context: Context)
 		set(value) { sharedPreferences.edit().putBoolean("notification_permission_asked", value).apply() }
 
 	// NIXANI v37: keyframe request when a frame is lost (clears blocky artifacts faster)
+	var beta49Recovery
+		get() = sharedPreferences.getBoolean("beta49_recovery", false)
+		set(value) { sharedPreferences.edit().putBoolean("beta49_recovery", value).apply() }
 	val keyframeOnLossKey get() = resources.getString(R.string.preferences_keyframe_loss_key)
 	var keyframeOnLoss
 		get() = sharedPreferences.getBoolean(keyframeOnLossKey, true)

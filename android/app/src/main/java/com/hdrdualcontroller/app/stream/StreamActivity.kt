@@ -397,6 +397,7 @@ class StreamActivity : AppCompatActivity()
 					onReconnect = ::reconnect,
 					onQuit = { finish() },
 					onSubmitPin = { viewModel.session.setLoginPin(it) },
+					connectNote = viewModel.session.connectNote,
 					status = StreamStatusInfo(
 						visible = statusOverlayOn,
 						lines = statusLines,

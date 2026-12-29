@@ -5,6 +5,7 @@
 
 #include <string.h>
 #include <assert.h>
+#include <stdint.h>
 
 #ifdef CHIAKI_LIB_ENABLE_MBEDTLS
 #include "mbedtls/aes.h"
@@ -19,6 +20,7 @@
 
 #include "utils.h"
 #include <chiaki/gkcryptwindow.h>
+#include <chiaki/beta49_recovery.h>
 #include <chiaki/time.h>
 
 #define KEY_BUF_CHUNK_SIZE 0x1000
@@ -295,6 +297,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_gkcrypt_get_key_stream(ChiakiGKCrypt *gkcry
 
 	chiaki_mutex_lock(&gkcrypt->key_buf_mutex);
 
+	if(buf_size > UINT64_MAX - key_pos)
+	{
+		chiaki_mutex_unlock(&gkcrypt->key_buf_mutex);
+		return CHIAKI_ERR_INVALID_DATA;
+	}
 	if(key_pos + buf_size > gkcrypt->last_key_pos)
 		gkcrypt->last_key_pos = key_pos + buf_size;
 	bool signal = gkcrypt_key_buf_should_generate(gkcrypt);
@@ -329,8 +336,13 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_gkcrypt_get_key_stream(ChiakiGKCrypt *gkcry
 	}
 	else
 	{
-		size_t offset_in_buf = key_pos - gkcrypt->key_buf_key_pos_min + gkcrypt->key_buf_start_offset;
-		offset_in_buf %= gkcrypt->key_buf_size;
+		uint64_t offset64 = key_pos - gkcrypt->key_buf_key_pos_min + gkcrypt->key_buf_start_offset;
+		if(!gkcrypt->key_buf_size || offset64 > SIZE_MAX)
+		{
+			chiaki_mutex_unlock(&gkcrypt->key_buf_mutex);
+			return CHIAKI_ERR_INVALID_DATA;
+		}
+		size_t offset_in_buf = (size_t)offset64 % gkcrypt->key_buf_size;
 		size_t end = offset_in_buf + buf_size;
 		if(end > gkcrypt->key_buf_size)
 		{
@@ -542,23 +554,33 @@ static void *gkcrypt_thread_func(void *user)
 
 		if(gkcrypt->last_key_pos > gkcrypt->key_buf_key_pos_min + gkcrypt->key_buf_populated)
 		{
-			// DUALPLAY: skip ahead only past the retained trailing window, so late packets
-			// behind the newest position can still be decrypted from the buffer.
-			uint64_t key_pos = chiaki_gkcrypt_skip_min(gkcrypt->last_key_pos, CHIAKI_GKCRYPT_KEY_RETAIN_BYTES, KEY_BUF_CHUNK_SIZE);
-			if(key_pos < gkcrypt->key_buf_key_pos_min)
-				key_pos = gkcrypt->key_buf_key_pos_min;
+			uint64_t key_pos;
+			if(chiaki_beta49_recovery_enabled())
+			{
+				// DUALPLAY: skip ahead only past the retained trailing window.
+				key_pos = chiaki_gkcrypt_skip_min(gkcrypt->last_key_pos, CHIAKI_GKCRYPT_KEY_RETAIN_BYTES, KEY_BUF_CHUNK_SIZE);
+				if(key_pos < gkcrypt->key_buf_key_pos_min)
+					key_pos = gkcrypt->key_buf_key_pos_min;
+			}
+			else
+				key_pos = (gkcrypt->last_key_pos / KEY_BUF_CHUNK_SIZE) * KEY_BUF_CHUNK_SIZE;
 			gkcrypt->key_buf_key_pos_min = key_pos;
 			gkcrypt->key_buf_start_offset = 0;
 			gkcrypt->key_buf_populated = 0;
 		}
 		else if(gkcrypt->key_buf_populated == gkcrypt->key_buf_size)
 		{
-			uint64_t next_min = gkcrypt->key_buf_key_pos_min + KEY_BUF_CHUNK_SIZE;
-			uint64_t floor = chiaki_gkcrypt_retain_floor(gkcrypt->last_key_pos, CHIAKI_GKCRYPT_KEY_RETAIN_BYTES);
-			if(next_min <= floor || gkcrypt->key_buf_size > CHIAKI_GKCRYPT_KEY_RETAIN_BYTES)
+			bool advance = true;
+			if(chiaki_beta49_recovery_enabled())
+			{
+				uint64_t next_min = gkcrypt->key_buf_key_pos_min + KEY_BUF_CHUNK_SIZE;
+				uint64_t floor = chiaki_gkcrypt_retain_floor(gkcrypt->last_key_pos, CHIAKI_GKCRYPT_KEY_RETAIN_BYTES);
+				advance = next_min <= floor || gkcrypt->key_buf_size > CHIAKI_GKCRYPT_KEY_RETAIN_BYTES;
+			}
+			if(advance)
 			{
 				gkcrypt->key_buf_start_offset = (gkcrypt->key_buf_start_offset + KEY_BUF_CHUNK_SIZE) % gkcrypt->key_buf_size;
-				gkcrypt->key_buf_key_pos_min = next_min;
+				gkcrypt->key_buf_key_pos_min += KEY_BUF_CHUNK_SIZE;
 				gkcrypt->key_buf_populated -= KEY_BUF_CHUNK_SIZE;
 			}
 		}

@@ -99,6 +99,8 @@ CHIAKI_EXPORT int chiaki_dualplay_send_marked(chiaki_socket_t sock, const uint8_
 	msg.msg_control = control;
 	msg.msg_controllen = sizeof(control);
 	struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+	if(!cmsg)
+		return (int)send(sock, buf, buf_size, 0);
 	cmsg->cmsg_level = IPPROTO_IP;
 	cmsg->cmsg_type = IP_TOS;
 	cmsg->cmsg_len = CMSG_LEN(sizeof(int));

@@ -65,6 +65,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -169,6 +170,7 @@ fun StreamOverlay(
 	onReconnect: () -> Unit,
 	onQuit: () -> Unit,
 	onSubmitPin: (String) -> Unit,
+	connectNote: String? = null,
 	status: StreamStatusInfo? = null, // NIXANI: status overlay
 	mapping: StreamMappingInfo? = null, // NIXANI v29: button mapping sheet
 	pip: StreamPipInfo? = null, // NIXANI v34: picture-in-picture button
@@ -274,7 +276,7 @@ fun StreamOverlay(
 		}
 
 		if(state is StreamStateConnecting || state is StreamStateIdle)
-			ConnectingScreen(consoleName, onCancel = onQuit)
+			ConnectingScreen(consoleName, onCancel = onQuit, note = connectNote)
 
 		if(panelOpen)
 			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr)
@@ -321,7 +323,7 @@ private fun errorDetail(reason: QuitReason, reasonString: String?)
 	= reason.toString() + (if(reasonString != null) " — $reasonString" else "")
 
 @Composable
-private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit)
+private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit, note: String? = null)
 {
 	Column(
 		Modifier
@@ -338,6 +340,9 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit)
 			stringResource(R.string.stream_connecting_to, consoleName),
 			style = MaterialTheme.typography.titleMedium, color = Color.White,
 			textAlign = TextAlign.Center, modifier = Modifier.padding(top = 24.dp))
+		if(!note.isNullOrBlank())
+			Text(note, style = MaterialTheme.typography.bodyMedium, color = Color.White,
+				textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp, start = 32.dp, end = 32.dp))
 		Text(
 			stringResource(R.string.stream_connecting_hint),
 			style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB4C2D6),
@@ -767,13 +772,21 @@ private fun ErrorDialog(kind: StreamErrorKind, detail: String, onReconnect: (() 
 		},
 		confirmButton = {
 			if(onReconnect != null)
-				Button(onClick = onReconnect, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_reconnect)) }
+				Button(
+					onClick = onReconnect,
+					colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B4F9C), contentColor = Color.White),
+					modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text("Reconnect", color = Color.White) }
 			else
-				Button(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_quit_session)) }
+				Button(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text("Close", color = Color.White) }
 		},
 		dismissButton = {
 			if(onReconnect != null)
-				TextButton(onClick = onQuit, modifier = Modifier.heightIn(min = 48.dp).dpadTarget()) { Text(stringResource(R.string.action_quit_session)) }
+				OutlinedButton(
+					onClick = onQuit,
+					colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF102033)),
+					modifier = Modifier.heightIn(min = 48.dp).border(2.dp, Color(0xFF1B4F9C), RoundedCornerShape(20.dp)).dpadTarget()) {
+					Text("Close", color = Color(0xFF102033))
+				}
 		})
 }
 

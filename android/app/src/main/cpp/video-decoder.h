@@ -66,10 +66,10 @@ typedef struct android_chiaki_video_decoder_t
 	bool codec_config_pending;
 	// Frames accepted from the Takion thread while MediaCodec had no input buffer.
 	// Drained on the decoder output thread so recv/ACK processing is never stalled.
-	uint8_t *pending_input[3];
-	size_t pending_input_size[3];
-	uint64_t pending_input_arrival_us[3];
-	uint32_t pending_input_flags[3];
+	uint8_t *pending_input[8];
+	size_t pending_input_size[8];
+	uint64_t pending_input_arrival_us[8];
+	uint32_t pending_input_flags[8];
 	bool pending_input_failed;
 	unsigned pending_input_count;
 } AndroidChiakiVideoDecoder;

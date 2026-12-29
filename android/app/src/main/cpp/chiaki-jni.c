@@ -17,8 +17,10 @@
 #include <chiaki/remote/holepunch.h> // NIXANI: away-from-home play over PSN
 #include <chiaki/dualplay_qos.h> // DUALPLAY: Wi-Fi input DSCP
 #include <chiaki/awayjitter.h>
+#include <chiaki/beta49_recovery.h>
 
 #include <stdlib.h>
+#include <stdio.h>
 
 #include <string.h>
 #include <pthread.h>
@@ -35,6 +37,7 @@
 // NIXANI: highest packet loss (0..1) that is reported to the console. 0 = never report loss (old behaviour). Set from the app.
 static volatile double nixani_packet_loss_max = 0.0;
 static volatile bool nixani_idr_on_loss = true; // NIXANI v37: request a keyframe when FEC cannot recover a frame
+static char nixani_psn_session_marker[512];
 
 static char *strdup_jni(const char *str)
 {
@@ -678,6 +681,8 @@ JNIEXPORT void JNICALL JNI_FCN(sessionFree)(JNIEnv *env, jobject obj, jlong ptr)
 	CHIAKI_LOGI(session->log, "Shutting down JNI Session");
 	chiaki_opus_encoder_fini(&session->mic_encoder); // DUALPLAY
 	chiaki_session_fini(&session->session);
+	if(nixani_psn_session_marker[0])
+		remove(nixani_psn_session_marker);
 	android_chiaki_video_decoder_fini(&session->video_decoder);
 	android_chiaki_audio_decoder_fini(&session->audio_decoder);
 	android_chiaki_audio_output_free(session->audio_output);
@@ -1652,6 +1657,19 @@ JNIEXPORT void JNICALL JNI_FCN(holepunchConnect)(JNIEnv *env, jobject obj, jobje
 	}
 	if(err == CHIAKI_ERR_SUCCESS)
 	{
+		const char *sid = chiaki_holepunch_session_id(hp);
+		if(sid && nixani_psn_session_marker[0])
+		{
+			FILE *marker = fopen(nixani_psn_session_marker, "w");
+			if(marker)
+			{
+				fputs(sid, marker);
+				fclose(marker);
+			}
+		}
+	}
+	if(err == CHIAKI_ERR_SUCCESS)
+	{
 		NIXANI_STAGE("5/6 ask the console to join");
 		err = chiaki_holepunch_session_start(hp, duid, ps5 ? CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS5 : CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS4);
 		NIXANI_STAGE_END("5/6 ask the console to join", err);
@@ -1683,6 +1701,8 @@ JNIEXPORT void JNICALL JNI_FCN(holepunchConnect)(JNIEnv *env, jobject obj, jobje
 	{
 		CHIAKI_LOGE(log, "PSN connection failed: %s", chiaki_error_string(err));
 		chiaki_holepunch_session_fini(hp);
+		if(nixani_psn_session_marker[0])
+			remove(nixani_psn_session_marker);
 		hp = NULL;
 	}
 	else
@@ -1783,6 +1803,40 @@ JNIEXPORT void JNICALL JNI_FCN(setFastConnect)(JNIEnv *env, jobject obj, jboolea
 	chiaki_set_fast_connect(enabled ? true : false);
 }
 
+JNIEXPORT void JNICALL JNI_FCN(setPsnSessionMarker)(JNIEnv *env, jobject obj, jstring path)
+{
+	(void)obj;
+	nixani_psn_session_marker[0] = 0;
+	if(!path)
+		return;
+	const char *p = E->GetStringUTFChars(env, path, NULL);
+	if(p)
+	{
+		snprintf(nixani_psn_session_marker, sizeof(nixani_psn_session_marker), "%s", p);
+		E->ReleaseStringUTFChars(env, path, p);
+	}
+}
+
+JNIEXPORT jint JNICALL JNI_FCN(closeSavedPsnSession)(JNIEnv *env, jobject obj, jstring token, jstring session_id)
+{
+	(void)obj;
+	if(!token || !session_id)
+		return CHIAKI_ERR_INVALID_DATA;
+	const char *tok = E->GetStringUTFChars(env, token, NULL);
+	const char *sid = E->GetStringUTFChars(env, session_id, NULL);
+	ChiakiErrorCode err = chiaki_holepunch_close_session_id(tok, sid, NULL);
+	if(tok) E->ReleaseStringUTFChars(env, token, tok);
+	if(sid) E->ReleaseStringUTFChars(env, session_id, sid);
+	return err;
+}
+
+JNIEXPORT void JNICALL JNI_FCN(setBeta49Recovery)(JNIEnv *env, jobject obj, jboolean enabled)
+{
+	(void)env;
+	(void)obj;
+	chiaki_set_beta49_recovery(enabled ? true : false);
+}
+
 JNIEXPORT void JNICALL JNI_FCN(setInputDscp)(JNIEnv *env, jobject obj, jboolean enabled)
 {
 	(void)env;
@@ -1824,5 +1878,7 @@ JNIEXPORT void JNICALL JNI_FCN(holepunchFree)(JNIEnv *env, jobject obj, jlong pt
 {
 	if(ptr)
 		chiaki_holepunch_session_fini((ChiakiHolepunchSession)ptr);
+		if(nixani_psn_session_marker[0])
+			remove(nixani_psn_session_marker);
 }
 
