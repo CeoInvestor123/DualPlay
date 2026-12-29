@@ -139,10 +139,10 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 	Box(
 		modifier = modifier
 			.clip(shape)
-			.dpadTarget(shape)
-			.tvActivate { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
 			.background(Color(0xF218181F))
 			.border(1.dp, Color(0x667C5DBA), shape)
+			.tvActivate { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
+			.dpadTarget(shape)
 	) {
 		if(!tv) {
 			Canvas(Modifier.matchParentSize()) {
@@ -248,14 +248,14 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
     val dispatchRating = MetricHealth.lower(dispatchLatency?.takeIf { state.connected }, 2.0, 5.0)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 				Text("Device: " + (if(!state.connected) "Not connected" else if(state.edge) "DualSense Edge" else state.name ?: "DualSense"),
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
 				Text("Connection: " + (if(state.connected) state.transport else "Not connected"),
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
 				val batteryHealth = MetricHealth.battery(state.batteryPercent.takeIf { state.connected })
 				Text("Battery: " + (state.batteryPercent?.let { "$it%" } ?: "Unavailable") +
 					(if(state.connected && state.charging) " · Charging" else "") +
 					" · " + batteryHealth.label(), color = batteryHealth.color(),
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
 				val headsetHealth = when {
 					!state.connected || state.headphonesPlugged == null -> MetricHealth.UNKNOWN
 					state.headphonesPlugged == true -> MetricHealth.GOOD
@@ -263,9 +263,9 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
 				}
 				Text("Headset: " + (state.headphonesPlugged?.let { if(it) "Connected" else "Disconnected" } ?: "Unknown") +
 					" · " + headsetHealth.label(), color = headsetHealth.color(),
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
 				Text("Controller appearance: " + if(colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.WHITE) "Original White" else "Midnight Black",
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
                 val appearanceFocus = remember { androidx.compose.ui.focus.FocusRequester() }
                 LaunchedEffect(requestInitialFocus) {
                     if(requestInitialFocus) {
@@ -305,9 +305,9 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
                 val health = com.hdrdualcontroller.app.dualsense.ControllerTimingHealth.label(
                     state.connected, timing, android.os.SystemClock.uptimeMillis() * 1_000_000L, timing.lastSampleNs)
                 Text("Sample timing health: " + health, color = when(health) { "Consistent" -> MetricHealth.GOOD; "Variable" -> MetricHealth.FAIR; "Irregular" -> MetricHealth.POOR; "Idle" -> MetricHealth.UNKNOWN; else -> MetricHealth.UNKNOWN }.color(),
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
                 Text("Move the sticks continuously to assess timing. Android events are not raw HID reports.", fontSize = 11.sp,
-					modifier = Modifier.dpadTarget().focusable())
+					modifier = Modifier)
                 TextButton(onClick = {
                     liveControllerTiming.reset()
                     com.hdrdualcontroller.app.dualsense.liveHidResponseTiming.reset()

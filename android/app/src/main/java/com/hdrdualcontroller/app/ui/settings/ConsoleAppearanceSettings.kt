@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -142,6 +143,22 @@ fun ConsoleAppearanceSettingsPane()
 				modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
 			) { Text("Save changes") }
 			if(saved) Text("Saved on this device.", color = MaterialTheme.colorScheme.primary)
+			val choice = selected
+			if(choice != null) {
+				OutlinedButton(onClick = {
+					val prefs = context.getSharedPreferences("homeUi", 0)
+					val hidden = prefs.getStringSet("hiddenConsoles", emptySet())?.toMutableSet() ?: mutableSetOf()
+					hidden += choice.key
+					if(choice.key.startsWith("local:")) hidden += "lan:" + choice.key.removePrefix("local:")
+					prefs.edit().putStringSet("hiddenConsoles", hidden).apply()
+				}, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Hide console") }
+				OutlinedButton(onClick = {
+					val prefs = context.getSharedPreferences("homeUi", 0)
+					val hidden = prefs.getStringSet("hiddenConsoles", emptySet())?.toMutableSet() ?: mutableSetOf()
+					hidden += choice.key
+					prefs.edit().putStringSet("hiddenConsoles", hidden).apply()
+				}, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Delete console") }
+			}
 		}
 	}
 

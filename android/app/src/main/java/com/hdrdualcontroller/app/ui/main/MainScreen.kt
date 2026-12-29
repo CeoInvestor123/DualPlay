@@ -109,6 +109,11 @@ import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.hdrdualcontroller.app.ui.settings.SettingsShortcutTile
 import com.hdrdualcontroller.app.ui.theme.DualPlayColors
@@ -741,7 +746,15 @@ fun MainScreen(
                             }
                         )
                     }
-                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv, railFocus = if(tv) railFocus else null)
+                    val localChoiceFocus = remember { FocusRequester() }
+                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv, railFocus = if(tv) railFocus else null,
+                        onOpenChoice = { item ->
+                            selectedConsoleId = item.id
+                            scope.launch {
+                                kotlinx.coroutines.delay(40)
+                                runCatching { localChoiceFocus.requestFocus() }
+                            }
+                        })
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
                     val selectedCard = mergedCards.find { it.id == selectedRoute.id }
                     if(tv) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -754,28 +767,14 @@ fun MainScreen(
                         OutlinedButton(onClick = { fabExpanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
                             Text("Add console")
                         }
-                        OutlinedButton(onClick = { selectedRoute.connect() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Use this one") }
-                        OutlinedButton(onClick = { renameConsoleId = selectedRoute.id }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Rename") }
-                        OutlinedButton(onClick = {
-                            hiddenConsoles = hiddenConsoles + selectedRoute.id
-                            context.getSharedPreferences("homeUi", 0).edit().putStringSet("hiddenConsoles", hiddenConsoles).apply()
-                            selectedConsoleId = null
-                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Hide") }
-                        OutlinedButton(onClick = { deleteConsoleId = selectedRoute.id }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Delete") }
-                    } else ConsoleActionRow(
-                        onUse = { selectedRoute.connect() },
-                        onRename = { renameConsoleId = selectedRoute.id },
-                        onHide = {
-                            hiddenConsoles = hiddenConsoles + selectedRoute.id
-                            context.getSharedPreferences("homeUi", 0).edit().putStringSet("hiddenConsoles", hiddenConsoles).apply()
-                            selectedConsoleId = null
-                        },
-                        onDelete = { deleteConsoleId = selectedRoute.id })
+                    } else {
+                        // Rename, Hide, and Delete live in Settings > Console setup.
+                    }
                     if(hiddenConsoles.isNotEmpty())
                         TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.dpadTarget()) {
                             Text(if(showHidden) "Hide hidden consoles" else "Show hidden consoles")
                         }
-                    ConsoleConnectBar(selectedItem, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
+                    ConsoleConnectBar(selectedItem, localFocus = localChoiceFocus, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
                         val host = orderedHosts.firstOrNull { h ->
                             (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == selectedRoute.id
                         }
@@ -879,11 +878,19 @@ fun MainScreen(
 			}
         }
         } else {
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)
+                .then(if(tv) Modifier.onPreviewKeyEvent { event ->
+                    if(event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                        event.key == androidx.compose.ui.input.key.Key.DirectionLeft) {
+                        runCatching { railFocus.requestFocus() }
+                        true
+                    } else false
+                } else Modifier),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if(activeTab == 1) {
                     Text(stringResource(R.string.first_sin_controller_details), style = MaterialTheme.typography.headlineSmall)
                     DualSenseStatusCard(dualSenseCard, Modifier.fillMaxWidth().height(DualSenseCardHeight))
+                    com.hdrdualcontroller.app.ui.settings.HomeLiveMappingPanel()
                     DualSenseDiagnosticsContent(dualSenseCard)
                     Button(onClick = onOpenMapping, modifier = Modifier.dpadTarget()) { Text("DualSense Live remapping") }
                     Button(onClick = onOpenControllerSettings, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.settings_section_controller)) }

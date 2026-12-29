@@ -35,7 +35,8 @@ data class SessionReportStats(
 	val stutterTimesMs: List<Long> = emptyList(),
 	val networkLossPeriods: List<String> = emptyList(),
 	val timeToFirstFrameMs: Long? = null,
-	val backgroundPeriods: List<String> = emptyList()
+	val backgroundPeriods: List<String> = emptyList(),
+	val wifiNote: String? = null
 )
 {
 	fun gradeFps(value: Double?, target: Double = 60.0) = when
@@ -58,6 +59,19 @@ data class SessionReportStats(
 
 	companion object
 	{
+		fun wifiFrequencyMhz(logText: String): Int?
+		{
+			val logged = Regex("freq=(\\d+)").findAll(logText).mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it > 0 }.lastOrNull()
+			return logged
+		}
+
+		fun dfsChannelNote(freqMhz: Int?): String?
+		{
+			val freq = freqMhz ?: return null
+			val dfs = freq in 5260..5320 || freq in 5500..5720
+			return if(dfs) "Wi-Fi was on DFS channel $freq MHz; radar detection can stall the radio." else null
+		}
+
 		fun bluetoothLatency(logText: String): Pair<Double?, Double?>
 		{
 			val match = Regex("input report read latency over Bluetooth: avg (\\d+) ms, max (\\d+) ms").find(logText) ?: return null to null
@@ -171,7 +185,8 @@ data class SessionReportStats(
 				stutterTimesMs = stutterGaps,
 				networkLossPeriods = lossPeriods,
 				timeToFirstFrameMs = firstFrameMs,
-				backgroundPeriods = backgroundPeriods
+				backgroundPeriods = backgroundPeriods,
+				wifiNote = dfsChannelNote(wifiFrequencyMhz(logText))
 			)
 		}
 	}

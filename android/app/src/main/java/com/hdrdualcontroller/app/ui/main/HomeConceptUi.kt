@@ -48,6 +48,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -100,8 +103,7 @@ private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit, focu
 		Modifier.fillMaxWidth().heightIn(min = 56.dp)
 			.then(if(focus != null) Modifier.focusRequester(focus) else Modifier)
 			.clip(shape)
-			.background(if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent)
-			.border(if(selected) 2.dp else 0.dp, if(selected) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
+			.background(if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
 			.tvActivate(onClick = onClick)
 			.dpadTarget(shape)
 			.padding(horizontal = 12.dp, vertical = 12.dp),
@@ -117,7 +119,8 @@ internal fun ConsoleCarousel(
 	onSelect: (HomeCarouselItem) -> Unit,
 	onAdd: () -> Unit,
 	television: Boolean,
-	railFocus: FocusRequester? = null
+	railFocus: FocusRequester? = null,
+	onOpenChoice: ((HomeCarouselItem) -> Unit)? = null
 )
 {
     val selectedIndex = items.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
@@ -150,7 +153,10 @@ internal fun ConsoleCarousel(
             HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth(), pageSpacing = 12.dp,
                 key = { index -> items[index].id }) { page ->
                 val item = items[page]
-                ConsoleArtworkCard(item, page, item.id == selectedId, Modifier.fillMaxWidth().height(190.dp)) { onSelect(item) }
+                ConsoleArtworkCard(item, page, item.id == selectedId, Modifier.fillMaxWidth().height(190.dp)) {
+                    onSelect(item)
+                    onOpenChoice?.invoke(item)
+                }
             }
         } else if(items.isNotEmpty()) {
             val listState = rememberLazyListState()
@@ -162,8 +168,20 @@ internal fun ConsoleCarousel(
                         item, index, item.id == selectedId,
                         Modifier.width(220.dp).height(220.dp).then(
                             if(index == 0 && railFocus != null) Modifier.focusProperties { left = railFocus } else Modifier
+                        ).then(
+                            if(onOpenChoice != null) Modifier.onPreviewKeyEvent { event ->
+                                if(event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                                    event.key == androidx.compose.ui.input.key.Key.DirectionLeft && index != 0) {
+                                    onSelect(item)
+                                    onOpenChoice(item)
+                                    true
+                                } else false
+                            } else Modifier
                         )
-                    ) { onSelect(item) }
+                    ) {
+                        onSelect(item)
+                        onOpenChoice?.invoke(item)
+                    }
                 }
             }
         }
@@ -212,7 +230,8 @@ internal fun ConsoleConnectBar(
 	item: HomeCarouselItem?,
 	onLocal: () -> Unit,
 	onAway: () -> Unit,
-	onDetails: (() -> Unit)? = null
+	onDetails: (() -> Unit)? = null,
+	localFocus: FocusRequester? = null
 )
 {
 	if(item == null) return
@@ -225,7 +244,7 @@ internal fun ConsoleConnectBar(
 			Button(
 				onClick = onLocal,
 				enabled = item.localAvailable,
-				modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget(),
+				modifier = Modifier.weight(1f).heightIn(min = 48.dp).then(if(localFocus != null) Modifier.focusRequester(localFocus) else Modifier).dpadTarget(),
 				colors = ButtonDefaults.buttonColors()
 			) { Text("Local") }
 			OutlinedButton(

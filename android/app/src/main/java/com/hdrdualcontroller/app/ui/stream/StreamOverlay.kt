@@ -283,12 +283,11 @@ fun StreamOverlay(
 		if(panelOpen)
 			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr)
 
-		// NIXANI v29: the button mapping opens over the stream (the stream keeps running underneath).
-		if(mapping != null && mapping.visible && state is StreamStateConnected)
+		// Mapping and lightbar open inside the options panel. These sheets remain only if the panel is not showing them.
+		if(mapping != null && mapping.visible && !panelOpen && state is StreamStateConnected)
 			MappingSheet(mapping)
 
-		// NIXANI lightbar: the lightbar colour sheet, over the stream like the mapping sheet.
-		if(lightbar != null && lightbar.visible && state is StreamStateConnected)
+		if(lightbar != null && lightbar.visible && !panelOpen && state is StreamStateConnected)
 			LightbarSheet(lightbar)
 
 		// NIXANI v37: auto-pause screen; over the stream and the panels, under the error dialogs
@@ -355,7 +354,7 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit, note: St
 	}
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null, controllerStatus: DualSenseCardMonitor.State, xr: StreamXrInfo? = null)
 {
@@ -375,10 +374,22 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	var advanced by remember { mutableStateOf(false) }
 	fun stepBack() {
 		when {
+			mapping?.visible == true -> mapping.onClose()
+			lightbar?.visible == true -> lightbar.onClose()
 			controllerDetails -> controllerDetails = false
 			advanced -> advanced = false
 			else -> onClose()
 		}
+	}
+	DisposableEffect(mapping?.visible) {
+		val shown = mapping?.visible == true
+		if(shown) mapping?.onShown?.invoke()
+		onDispose { if(shown) mapping?.onHidden?.invoke() }
+	}
+	DisposableEffect(lightbar?.visible) {
+		val shown = lightbar?.visible == true
+		if(shown) lightbar?.onShown?.invoke()
+		onDispose { if(shown) lightbar?.onHidden?.invoke() }
 	}
 	BackHandler { stepBack() }
 	androidx.compose.runtime.DisposableEffect(controllerDetails, advanced) {
@@ -407,9 +418,10 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	{
 		Surface(
 			modifier = Modifier
-				.then(if(sidePanel) Modifier.fillMaxWidth(0.34f).fillMaxHeight() else Modifier.fillMaxWidth().fillMaxHeight(0.58f))
+				.then(if(sidePanel) Modifier.fillMaxWidth(if(mapping?.visible == true) 0.62f else 0.34f).fillMaxHeight() else Modifier.fillMaxWidth().fillMaxHeight(0.58f))
 				.padding(8.dp)
 				.focusGroup()
+				.focusProperties { exit = { FocusRequester.Cancel } }
 				// El panel consume sus propios toques (no cierran).
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
@@ -423,16 +435,22 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 				Row(verticalAlignment = Alignment.CenterVertically)
 				{
 					Text(
-						if(controllerDetails) stringResource(R.string.first_sin_controller_details) else if(advanced) stringResource(R.string.title_settings) else stringResource(R.string.stream_options_title),
+						if(mapping?.visible == true) "Controller mapping" else if(lightbar?.visible == true) "Lightbar" else if(controllerDetails) stringResource(R.string.first_sin_controller_details) else if(advanced) stringResource(R.string.title_settings) else stringResource(R.string.stream_options_title),
 						style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = { if(controllerDetails) controllerDetails = false else if(advanced) advanced = false else onClose() }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget().then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(controllerDetails || advanced) R.string.action_back else R.string.action_done)) }
+					TextButton(onClick = { stepBack() }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget().then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(mapping?.visible == true || lightbar?.visible == true || controllerDetails || advanced) R.string.action_back else R.string.action_done)) }
 				}
 
-                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, advanced) { rememberScrollState() })) {
-				if(controllerDetails) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, advanced, mapping?.visible, lightbar?.visible) { rememberScrollState() })) {
+				if(mapping?.visible == true) {
+					val mappingFocus = remember { FocusRequester() }
+					LaunchedEffect(Unit) { kotlinx.coroutines.delay(60); runCatching { mappingFocus.requestFocus() } }
+					ControllerMappingContent(Preferences(panelContext), live = mapping.live, onChanged = mapping.onChanged, streamSheet = true, firstRowFocus = mappingFocus, doneFocus = doneFocus)
+				} else if(controllerDetails) {
 					Column(Modifier.fillMaxWidth()) {
 						DualSenseDiagnosticsContent(controllerStatus, requestInitialFocus = isTv)
 					}
+				} else if(lightbar?.visible == true) {
+					LightbarPanelBody()
 				} else if(!advanced) {
                     Text("Quick settings", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                     if(status != null) QuickRow("Performance overlay") { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() }
@@ -1091,6 +1109,7 @@ class StreamMappingInfo(
  * highlights). It is scrollable, wide in landscape, absorbs its own touches so nothing reaches the on-screen controls underneath, and
  * closes with Done or Back. Changes are saved and applied at once.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun MappingSheet(mapping: StreamMappingInfo)
 {
@@ -1125,6 +1144,7 @@ private fun MappingSheet(mapping: StreamMappingInfo)
 				.fillMaxHeight(if(isTv || landscape) 1f else 0.78f)
 				.padding(8.dp)
 				.focusGroup()
+				.focusProperties { exit = { FocusRequester.Cancel } }
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
 			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
@@ -1166,7 +1186,25 @@ private fun LightbarSwatch(rgb: Int, size: androidx.compose.ui.unit.Dp)
  * NIXANI lightbar: shows the current lightbar colour (swatch + hex), the game colour, a "Use game colour" switch, 9 presets and
  * hue / brightness sliders. Applies live. Blocks game input while open, like the mapping sheet (onShown / onHidden).
  */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun LightbarPanelBody()
+{
+	val state by com.hdrdualcontroller.app.dualsense.LightbarController.state.collectAsState()
+	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+		Text(stringResource(R.string.stream_lightbar_current, com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(state.shown)))
+		SwitchRow(stringResource(R.string.stream_lightbar_use_game), state.override == null && !state.randomEnabled) { on ->
+			if(on) com.hdrdualcontroller.app.dualsense.LightbarController.useGameColor()
+			else com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(state.shown)
+		}
+		for(rgb in com.hdrdualcontroller.app.dualsense.LightbarLogic.PRESETS) {
+			TextButton(onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(rgb) }, modifier = Modifier.dpadTarget()) {
+				Text(com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(rgb))
+			}
+		}
+	}
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun LightbarSheet(info: StreamLightbarInfo)
 {
@@ -1202,6 +1240,8 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 				.fillMaxWidth(if(isTv || landscape) 0.40f else 1f)
 				.fillMaxHeight(if(isTv || landscape) 1f else 0.72f)
 				.padding(8.dp)
+				.focusGroup()
+				.focusProperties { exit = { FocusRequester.Cancel } }
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
 			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),

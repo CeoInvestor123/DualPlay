@@ -1206,7 +1206,13 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			return (f * (size.toInt() - 1)).toInt().toUShort()
 		}
 		fun posX(index: Int) = scale(event.getX(index), xRange?.min ?: 0f, xRange?.max ?: ControllerState.TOUCHPAD_WIDTH.toFloat(), ControllerState.TOUCHPAD_WIDTH)
-		fun posY(index: Int) = scale(event.getY(index), yRange?.min ?: 0f, yRange?.max ?: ControllerState.TOUCHPAD_HEIGHT.toFloat(), ControllerState.TOUCHPAD_HEIGHT)
+		fun posY(index: Int): UShort {
+			// DualSense HID Y is 0..1079. Some Android touchpad ranges already stop at 941.
+			// Use the device range when it is present; otherwise use the HID maximum, then map into 0..941.
+			val min = yRange?.min ?: 0f
+			val max = yRange?.max ?: DualSenseEdge.TOUCH_RAW_MAX_Y.toFloat()
+			return scale(event.getY(index), min, max, ControllerState.TOUCHPAD_HEIGHT)
+		}
 
 		when(event.actionMasked)
 		{

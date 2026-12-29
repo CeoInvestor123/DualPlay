@@ -65,6 +65,16 @@ class SessionReportStatsTest
 		assertEquals(59.0, stats.avgFps!!, 0.01)
 	}
 
+	@Test fun namesDfsWifiChannelFromTheSessionLog()
+	{
+		val dfs = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 1000L, emptyList(), null, null,
+			"Bitrate: inputs: link=wifi radio=unknown linkSpeed=400 Mbps rssi=-50 dBm freq=5540 MHz")
+		assertEquals("Wi-Fi was on DFS channel 5540 MHz; radar detection can stall the radio.", dfs.wifiNote)
+		val clear = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 1000L, emptyList(), null, null,
+			"Bitrate: inputs: link=wifi radio=unknown linkSpeed=400 Mbps rssi=-50 dBm freq=5785 MHz")
+		assertNull(clear.wifiNote)
+	}
+
 	@Test fun readsFsrGpuTimeFromTheSessionLog()
 	{
 		val stats = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 1000L, emptyList(), null, null,

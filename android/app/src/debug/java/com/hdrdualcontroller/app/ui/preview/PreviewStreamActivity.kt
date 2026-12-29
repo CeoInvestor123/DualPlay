@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor
 import com.hdrdualcontroller.app.session.StreamStateConnected
 import com.hdrdualcontroller.app.stream.TransformMode
+import com.hdrdualcontroller.app.ui.stream.StreamMappingInfo
 import com.hdrdualcontroller.app.ui.stream.StreamOptions
 import com.hdrdualcontroller.app.ui.stream.StreamOverlay
 import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
@@ -42,6 +43,7 @@ class PreviewStreamActivity : ComponentActivity()
 		setContent {
 			DualPlayTheme {
 				var panelOpen by remember { mutableStateOf(true) }
+				var mappingOpen by remember { mutableStateOf(intent.getBooleanExtra("mapping", false)) }
 				var playbackFailed by remember { mutableStateOf(video.isBlank()) }
 				var phase by remember { mutableFloatStateOf(0f) }
 				LaunchedEffect(playbackFailed) {
@@ -95,7 +97,15 @@ class PreviewStreamActivity : ComponentActivity()
 						onReconnect = {},
 						onQuit = { finish() },
 						onSubmitPin = {},
-						controllerStatus = DualSenseCardMonitor.State(connected = false)
+						controllerStatus = DualSenseCardMonitor.State(connected = false),
+						mapping = StreamMappingInfo(
+							visible = mappingOpen,
+							onOpen = { mappingOpen = true; panelOpen = true },
+							onClose = { mappingOpen = false },
+							onShown = {},
+							onHidden = {},
+							live = { com.hdrdualcontroller.app.input.LiveSnapshot.EMPTY },
+							onChanged = { _, _, _ -> })
 					)
 				}
 			}

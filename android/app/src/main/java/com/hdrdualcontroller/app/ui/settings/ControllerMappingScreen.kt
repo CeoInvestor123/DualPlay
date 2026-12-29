@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -193,7 +194,7 @@ fun ControllerMappingContent(
 			val s = live()
 			if(s != snapshot.value)
 				snapshot.value = s
-			delay(if(tv) 50 else 32)
+			delay(16)
 		}
 	}
 
@@ -255,7 +256,7 @@ fun ControllerMappingContent(
 				if(connected?.let { DualSenseEdge.isEdge(it.vendorId, it.productId, it.name) } == true || connected == null) EDGE else emptyList()
 			StreamMappingColumns(sources, layout, profile, snapshot, change, firstRowFocus, doneFocus)
 		}
-		else if(!tv && !compact)
+		else if(!compact)
 		{
 			Group(R.string.map_group_face, FACE, layout, profile, snapshot, change)
 			Group(R.string.map_group_shoulders, SHOULDERS, layout, profile, snapshot, change)
@@ -265,7 +266,7 @@ fun ControllerMappingContent(
 				Group(R.string.map_group_edge, EDGE, layout, profile, snapshot, change, accent = true, note = R.string.map_edge_note)
 		}
 
-		if(!tv && !compact) {
+		if(!compact) {
 		GroupTitle(R.string.map_group_options)
 		Card(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
 			Column {
@@ -322,15 +323,16 @@ private fun StreamMappingColumns(
 	val requesters = remember(sources) { sources.associateWith { androidx.compose.ui.focus.FocusRequester() } }
 	var focused by remember { mutableStateOf(sources.firstOrNull()) }
 	var openFor by remember { mutableStateOf<MapSource?>(null) }
-	var ignoreConfirmUntil by remember { mutableStateOf(0L) }
+	var previousPressed by remember { mutableStateOf(emptySet<MapSource>()) }
 	LaunchedEffect(live.value.pressed) {
-		val pressed = live.value.pressed.firstOrNull { it in sources } ?: return@LaunchedEffect
-		val now = android.os.SystemClock.uptimeMillis()
+		val nowPressed = live.value.pressed.filter { it in sources }.toSet()
+		val newly = nowPressed - previousPressed
+		previousPressed = nowPressed
+		val pressed = newly.firstOrNull() ?: return@LaunchedEffect
 		if(pressed == MapSource.CROSS) {
-			if(now >= ignoreConfirmUntil) openFor = focused
+			openFor = focused
 		} else {
 			focused = pressed
-			ignoreConfirmUntil = now + 450
 			val index = sources.indexOf(pressed)
 			runCatching { rowRequester(index / 2, index % 2, pressed, sources.chunked(2).getOrElse(index / 2) { listOf(pressed) }, firstRowFocus, requesters).requestFocus() }
 		}
@@ -356,6 +358,8 @@ private fun StreamMappingColumns(
 							onPick = { onChange(source, it) },
 							forceOpen = openFor == source,
 							onOpened = { openFor = null },
+							onFocused = { focused = source },
+							streamSheet = true,
 							modifier = Modifier
 								.focusRequester(requester)
 								.focusProperties {
@@ -414,10 +418,10 @@ private fun Group(title: Int, sources: List<MapSource>, layout: ControllerLayout
 
 /** Accent border and tint around a label or a target while its button is held. */
 private fun Modifier.liveHighlight(on: Boolean): Modifier =
-	if(on) this.background(Accent.copy(alpha = 0.22f), RoundedCornerShape(10.dp)).border(2.dp, Accent, RoundedCornerShape(10.dp)) else this
+	if(on) this.background(Color(0x66E8C547), RoundedCornerShape(10.dp)).border(3.dp, Color(0xFFE8C547), RoundedCornerShape(10.dp)) else this
 
 @Composable
-private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefault: Boolean, live: State<LiveSnapshot>, source: MapSource, onPick: (PsButton?) -> Unit, forceOpen: Boolean = false, onOpened: () -> Unit = {}, modifier: Modifier = Modifier)
+private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefault: Boolean, live: State<LiveSnapshot>, source: MapSource, onPick: (PsButton?) -> Unit, forceOpen: Boolean = false, onOpened: () -> Unit = {}, onFocused: () -> Unit = {}, streamSheet: Boolean = false, modifier: Modifier = Modifier)
 {
 	var open by remember { mutableStateOf(false) }
 	LaunchedEffect(forceOpen) { if(forceOpen) { open = true; onOpened() } }
@@ -426,7 +430,7 @@ private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefa
 	val pressed = source in snap.pressed
 	val analog = when(source) { MapSource.L2 -> snap.l2; MapSource.R2 -> snap.r2; else -> 0 }
 	Row(
-		modifier.fillMaxWidth().heightIn(min = 52.dp).tvActivate { open = true }.dpadTarget().padding(start = 8.dp, end = 8.dp),
+		modifier.fillMaxWidth().heightIn(min = 64.dp).onFocusChanged { if(it.isFocused) onFocused() }.tvActivate { open = true }.dpadTarget().padding(start = 10.dp, end = 10.dp),
 		verticalAlignment = Alignment.CenterVertically
 	) {
 		Text(
@@ -436,7 +440,7 @@ private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefa
 			fontWeight = if(pressed) FontWeight.Bold else null)
 		Box(Modifier.padding(start = 8.dp)) {
 			Box(Modifier.liveHighlight(pressed)) {
-				TextButton(onClick = { open = true }, modifier = Modifier.dpadTarget()) {
+				TextButton(onClick = { open = true }, modifier = Modifier.then(if(streamSheet) Modifier.focusProperties { canFocus = false } else Modifier).dpadTarget()) {
 					Text(
 						stringResource(target?.labelRes() ?: R.string.map_nothing) + " ▾",
 						color = if(pressed) Accent else if(isDefault) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,

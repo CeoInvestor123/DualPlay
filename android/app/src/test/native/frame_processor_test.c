@@ -37,9 +37,13 @@ int main(void)
 
     pkt.units_in_frame_total=3; pkt.units_in_frame_fec=1;
     assert(chiaki_frame_processor_alloc_frame(&fp, &pkt) == CHIAKI_ERR_SUCCESS);
+    assert(fp.units_source_expected == 2 && fp.units_fec_expected == 1);
     assert(chiaki_frame_processor_put_unit(&fp, &pkt) == CHIAKI_ERR_SUCCESS);
+    assert(!chiaki_frame_processor_flush_possible(&fp)); // parity unit 2 has not arrived yet
     pkt.unit_index=2;
     assert(chiaki_frame_processor_put_unit(&fp, &pkt) == CHIAKI_ERR_SUCCESS);
+    assert(fp.units_fec_received == 1);
+    assert(chiaki_frame_processor_flush_possible(&fp));
     assert(chiaki_frame_processor_flush(&fp, &frame, &len) == CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_SUCCESS);
     assert(calls == 1 && len == 4 && frame[0] == 0x11 && frame[2] == 0x42);
     uint8_t saved[4]; memcpy(saved, frame, len);

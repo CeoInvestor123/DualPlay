@@ -82,8 +82,8 @@ class PhysicalInputState(private val keyMap: ButtonMapping)
 		val target = keyMap.resolve(keyCode) ?: return false
 		when(target.analogTrigger)
 		{
-			1 -> keyL2 = if(down) 255 else 0
-			2 -> keyR2 = if(down) 255 else 0
+			1 -> { keyL2 = if(down) 255 else 0; if(!down) axisL2 = 0 }
+			2 -> { keyR2 = if(down) 255 else 0; if(!down) axisR2 = 0 }
 			else -> keyButtons = if(down) keyButtons or target.mask else keyButtons and target.mask.inv()
 		}
 		return true

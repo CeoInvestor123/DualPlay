@@ -130,7 +130,7 @@ fun DualSenseLivePad(
 {
 	val context = LocalContext.current
 	val tv = rememberTelevision()
-	val accent = MaterialTheme.colorScheme.primary
+	val accent = Color(0xFFE8E8E8)
 	var rear by remember(edge, productId) { mutableStateOf(false) }
 	var selected by remember(edge, productId) { mutableStateOf(if(edge) MapSource.EDGE_LEFT_BACK else MapSource.CROSS) }
 	var pick by remember { mutableStateOf(false) }
@@ -168,8 +168,12 @@ fun DualSenseLivePad(
 	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 			Text("DualSense Live", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-			Text(if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name, color = accent)
+			Text(controllerName ?: if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name, color = MaterialTheme.colorScheme.onSurface)
 		}
+		val pressedNow = snap.pressed.firstOrNull { edge || !it.name.startsWith("EDGE_") }
+		if(pressedNow != null)
+			Text(liveSourceLabel(pressedNow) + " → " + liveTargetLabel(profile.target(pressedNow)),
+				style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = padView == PadView.FRONT, onClick = { padView = PadView.FRONT; rear = false; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Front", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
             FilterChip(selected = padView == PadView.SHOULDERS, onClick = { padView = PadView.SHOULDERS; rear = false; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Shoulders", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
@@ -550,7 +554,7 @@ private fun hits(rear: Boolean, art: FittedArt): List<Hit>
 		hit(MapSource.R1, 0.805f, 0.105f, 0.040f),
 		hit(MapSource.SHARE, 0.356f, 0.193f, 0.026f),
 		hit(MapSource.OPTIONS, 0.644f, 0.193f, 0.026f),
-		hit(MapSource.TOUCHPAD, 0.507f, 0.295f, 0.095f),
+		hit(MapSource.TOUCHPAD, 0.507f, 0.320f, 0.070f),
 		hit(MapSource.DPAD_UP, 0.209f, 0.232f, 0.032f),
 		hit(MapSource.DPAD_DOWN, 0.207f, 0.390f, 0.032f),
 		hit(MapSource.DPAD_LEFT, 0.155f, 0.312f, 0.032f),
@@ -581,7 +585,7 @@ private fun standardHits(rear: Boolean): List<StandardHit> {
     ) else listOf(
         p(MapSource.L1, 173, 34, 36), p(MapSource.R1, 598, 34, 36),
         p(MapSource.SHARE, 226, 77, 16), p(MapSource.OPTIONS, 545, 77, 16),
-        p(MapSource.TOUCHPAD, 384, 99, 52),
+        p(MapSource.TOUCHPAD, 384, 112, 34),
         p(MapSource.DPAD_UP, 171, 117, 23), p(MapSource.DPAD_DOWN, 171, 190, 23),
         p(MapSource.DPAD_LEFT, 136, 153, 23), p(MapSource.DPAD_RIGHT, 208, 153, 23),
         p(MapSource.PYRAMID, 600, 104, 23), p(MapSource.CROSS, 600, 203, 23),
@@ -604,7 +608,7 @@ private fun StandardControllerArt(rear: Boolean, black: Boolean, snap: LiveSnaps
         else -> R.drawable.dualsense_standard_front_white
     }
     // Keep the image and overlay fitted to the identical 3:2 source canvas.
-    Box(Modifier.fillMaxWidth().height(if(tv) 280.dp else 205.dp)) {
+    Box(Modifier.fillMaxWidth().height(if(tv) 210.dp else 180.dp)) {
         Image(painterResource(art), contentDescription = if(rear) "DualSense rear" else "DualSense front",
             modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         Canvas(Modifier.fillMaxSize().pointerInput(rear) {
@@ -634,6 +638,18 @@ private fun StandardControllerArt(rear: Boolean, black: Boolean, snap: LiveSnaps
                     val x = if(hit.source == MapSource.L3) snap.leftX else snap.rightX
                     val y = if(hit.source == MapSource.L3) snap.leftY else snap.rightY
                     drawCircle(accent, radius * .16f, center + Offset(x * radius * .75f, y * radius * .75f))
+                }
+                if(hit.source == MapSource.L1 || hit.source == MapSource.R1 || hit.source == MapSource.L2 || hit.source == MapSource.R2) {
+                    drawContext.canvas.nativeCanvas.drawText(
+                        liveSourceLabel(hit.source),
+                        center.x,
+                        center.y - radius - 4f,
+                        android.graphics.Paint().apply {
+                            color = android.graphics.Color.WHITE
+                            textSize = 22f * scale
+                            textAlign = android.graphics.Paint.Align.CENTER
+                            isAntiAlias = true
+                        })
                 }
             }
         }

@@ -197,6 +197,32 @@ int main(void)
 		memcmp(g_queued[before_fifo+1], newer, sizeof(newer))) FAIL("pending FIFO order incorrect");
 	chiaki_mutex_unlock(&dec.codec_mutex);
 
+	// Game relaunch recreates the codec while a previous pending queue may still exist.
+	// Detach must drop that queue, and a full queue must refuse new frames instead of writing past the array.
+	__atomic_store_n(&g_block_input, 1, __ATOMIC_RELAXED);
+	for(int n = 0; n < 12; n++)
+		android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec);
+	chiaki_mutex_lock(&dec.codec_mutex);
+	if(dec.pending_input_count > 3)
+		FAIL("pending queue grew past PENDING_INPUT_MAX (%u)", dec.pending_input_count);
+	chiaki_mutex_unlock(&dec.codec_mutex);
+	android_chiaki_video_decoder_set_surface(&dec, NULL, NULL);
+	chiaki_mutex_lock(&dec.codec_mutex);
+	if(dec.pending_input_count != 0)
+		FAIL("decoder detach left %u pending inputs", dec.pending_input_count);
+	chiaki_mutex_unlock(&dec.codec_mutex);
+	android_chiaki_video_decoder_set_surface(&dec, NULL, (jobject)1);
+	if(!android_chiaki_video_decoder_has_codec(&dec))
+		FAIL("decoder missing after relaunch attach");
+	__atomic_store_n(&g_block_input, 1, __ATOMIC_RELAXED);
+	for(int n = 0; n < 12; n++)
+		android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec);
+	chiaki_mutex_lock(&dec.codec_mutex);
+	if(dec.pending_input_count > 3)
+		FAIL("relaunch pending queue grew past PENDING_INPUT_MAX (%u)", dec.pending_input_count);
+	chiaki_mutex_unlock(&dec.codec_mutex);
+	__atomic_store_n(&g_block_input, 0, __ATOMIC_RELAXED);
+
 	android_chiaki_video_decoder_fini(&dec);
 	if(g_codecs != g_deleted)
 		FAIL("codec leak: created %d deleted %d", g_codecs, g_deleted);

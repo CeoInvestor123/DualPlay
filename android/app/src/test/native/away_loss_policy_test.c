@@ -19,6 +19,12 @@ int main(void)
 	assert(!chiaki_congestion_should_report_loss(true, false));
 	assert(chiaki_congestion_should_report_loss(true, true));
 	assert(chiaki_congestion_should_report_loss(false, false));
+	assert(!chiaki_congestion_rtt_congested(28000, 7500)); // local spike under 40 ms
+	assert(chiaki_congestion_rtt_congested(45000, 7500));
+	assert(chiaki_congestion_rtt_congested(40000, 26000));
+	assert(chiaki_congestion_flat_rtt_recovered(true, true, false));
+	assert(!chiaki_congestion_flat_rtt_recovered(true, true, true));
+	assert(!chiaki_congestion_flat_rtt_recovered(false, true, false));
 
 	assert(chiaki_away_jitter_frames(false, true, true) == 0);
 	assert(chiaki_away_jitter_frames(true, false, false) == 0);
