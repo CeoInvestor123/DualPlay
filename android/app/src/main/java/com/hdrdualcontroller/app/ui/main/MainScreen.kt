@@ -1075,6 +1075,7 @@ internal fun HomeHeaderBar(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun HomeConsoleLegend(routes: List<GameRoute>, onSelect: (GameRoute) -> Unit)
 {
 	FlowRow(
