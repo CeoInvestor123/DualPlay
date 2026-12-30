@@ -291,6 +291,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	{
 		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
 		lifecycleHandler.removeCallbacks(startupIdrWatchdog)
+		pictureProgress.reset()
 		idrHandler.removeCallbacksAndMessages(null)
 		if(!streamOwnership.markStopping(this)) {
 			_state.value = StreamStateIdle
@@ -520,7 +521,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val wifiNote = if(wifi || tuning || localAutoWifi || Preferences(context).lowLatency) acquireWifiLock() else "Wi-Fi low-latency lock off"
 			val inputFirst = com.hdrdualcontroller.app.stream.InputDscpPolicy.enabled(Preferences(context).controllerInputFirst, wifi)
 			PsnHolepunch.setInputDscp(inputFirst)
-			val useTakionV20 = connectInfo.ps5 && !connectInfo.autoRegist && Preferences(context).experimentalTakionV20
+			val useTakionV20 = connectInfo.ps5 && !connectInfo.autoRegist
             val session = Session(connectInfo.copy(enableTakionV20 = useTakionV20), (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
             runCatching {
@@ -529,7 +530,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
                 // A 16-character Git prefix survives the log redactor's long-secret rule.
                 session.log(0, "First Sin build: version=${packageInfo.versionName}, versionCode=${packageInfo.longVersionCode}, commit=${source.take(16)}, revision=$source")
             }.onFailure { session.log(0, "First Sin build: identity unavailable") }
-            session.log(0, "Takion compatibility: experimental PS5 v20 offer=${useTakionV20}; legacy PS5 v12 / PS4 v9 retained; actual version negotiated by console")
+            session.log(0, "Takion compatibility: PS5 v20 offer=${useTakionV20}; legacy PS5 v12 / PS4 v9 retained; actual version negotiated by console")
 			for(line in BitrateAuto.pendingLog)
 				session.log(0, line)
 			BitrateAuto.pendingLog = emptyList()
@@ -619,7 +620,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 						monitor.start()
 					}
 					lifecycleHandler.removeCallbacks(startupIdrWatchdog)
-					lifecycleHandler.postDelayed(startupIdrWatchdog, 2000)
+					pictureProgress.reset()
+					lifecycleHandler.postDelayed(startupIdrWatchdog, 1000)
 				}
 
 			}
@@ -719,14 +721,27 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var activeSurfaceAttachment = 0
 	private var pictureRecoveryArmed = false
 	private val idrHandler = Handler(Looper.getMainLooper())
-	/** If the console connects but sends no decoded picture, ask for an IDR and keep asking until one arrives. */
+	private val pictureProgress = com.hdrdualcontroller.app.stream.PictureProgressWatchdog()
+	/** Monitor ongoing picture progress, including a stall after the first released frame. */
 	private val startupIdrWatchdog = object : Runnable {
 		override fun run() {
-			if(_state.value !is StreamStateConnected) return
-			val released = session?.getStreamStats()?.getOrNull(27) ?: 0L
-			if(released > 0L) return
-			requestKeyframes("no released picture within 2 s of stream connect")
-			lifecycleHandler.postDelayed(this, 2000)
+			if(_state.value !is StreamStateConnected) { pictureProgress.reset(); return }
+			val stats = session?.getStreamStats()
+			val target = surface?.takeIf { it.isValid }
+			val eligible = stats != null && stats.size > 27 && target != null &&
+				!surfaceLost && !pictureRecoveryArmed && decoderAttached()
+			when(pictureProgress.sample(android.os.SystemClock.elapsedRealtime(),
+				stats?.getOrNull(27) ?: 0L, stats?.getOrNull(1) ?: 0L, eligible)) {
+				com.hdrdualcontroller.app.stream.PictureProgressWatchdog.Action.KEYFRAME ->
+					requestKeyframes("picture release stalled")
+				com.hdrdualcontroller.app.stream.PictureProgressWatchdog.Action.REBUILD -> {
+					// Reuse the normal surface recovery path. Do not reconnect or submit synthetic input.
+					pictureRecoveryArmed = true
+					recoverPicture(target, surfaceWidth, surfaceHeight, "video ingress continued without picture release")
+				}
+				else -> Unit
+			}
+			lifecycleHandler.postDelayed(this, 1000)
 		}
 	}
 

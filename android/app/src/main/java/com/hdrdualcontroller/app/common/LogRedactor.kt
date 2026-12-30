@@ -45,41 +45,27 @@ object LogRedactor
 	fun bound(text: String): String =
 		if(text.length <= MAX_INPUT_CHARS) text else text.take(MAX_INPUT_CHARS) + "\n[log excerpt truncated]"
 
-	fun redact(text: String): String
-	{
-		val bounded = bound(text)
-		val out = StringBuilder()
+	fun redact(text: String): String = buildString {
+		redactLines(bound(text).lineSequence(), this)
+	}
+
+	/** Full session exports use bounded work per line, without the crash-preview cap. */
+	fun redactSession(text: String): String = buildString {
+		redactLines(text.lineSequence(), this)
+	}
+
+	private fun redactLines(lines: Sequence<String>, out: Appendable) {
+		var first = true
 		var lastWasHexdump = false
-		val lines = bounded.split("\n")
-		for((i, rawLine) in lines.withIndex())
-		{
-			val line = if(rawLine.length <= MAX_LINE_CHARS) rawLine else rawLine.take(MAX_LINE_CHARS)
-			val isHexdump = hexdumpHeader.containsMatchIn(line) || hexdumpRow.containsMatchIn(line)
-			if(isHexdump)
-			{
-				if(!lastWasHexdump)
-				{
-					if(out.isNotEmpty() || i > 0)
-						out.append('\n')
-					out.append(HEXDUMP_MARK)
-				}
-				lastWasHexdump = true
-				continue
-			}
-			if(line == HEXDUMP_MARK)
-			{
-				if(lastWasHexdump)
-					continue
-				lastWasHexdump = true
-				if(i > 0) out.append('\n')
-				out.append(line)
-				continue
-			}
-			lastWasHexdump = false
-			if(i > 0) out.append('\n')
-			out.append(redactLine(line))
+		for(rawLine in lines) {
+			val line = if(rawLine.length <= MAX_LINE_CHARS) rawLine else "[oversized diagnostic line omitted]"
+			val hex = line == HEXDUMP_MARK || hexdumpHeader.containsMatchIn(line) || hexdumpRow.containsMatchIn(line)
+			if(hex && lastWasHexdump) continue
+			if(!first) out.append('\n')
+			first = false
+			out.append(if(hex) HEXDUMP_MARK else redactLine(line))
+			lastWasHexdump = hex
 		}
-		return out.toString()
 	}
 
 	private fun redactLine(line: String): String
@@ -111,7 +97,9 @@ object LogRedactor
 	fun redactFile(source: File, destination: File): File
 	{
 		destination.parentFile?.mkdirs()
-		destination.writeText(redact(source.readText()))
+		source.bufferedReader().use { reader ->
+			destination.bufferedWriter().use { writer -> redactLines(reader.lineSequence(), writer) }
+		}
 		return destination
 	}
 }

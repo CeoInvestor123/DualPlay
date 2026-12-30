@@ -1043,7 +1043,7 @@ private fun StreamMiniBar(text: String, onTap: () -> Unit, onLongPress: () -> Un
 			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
 				onClick = onTap, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
-			.padding(horizontal = 8.dp, vertical = 3.dp)
+			.padding(horizontal = 6.dp, vertical = if(rememberTelevision()) 1.dp else 3.dp)
 			.horizontalScroll(scroll),
 		verticalAlignment = Alignment.CenterVertically
 	) {
@@ -1220,14 +1220,35 @@ private fun LightbarPanelBody()
 {
 	val state by com.hdrdualcontroller.app.dualsense.LightbarController.state.collectAsState()
 	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-		Text(stringResource(R.string.stream_lightbar_current, com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(state.shown)))
+		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			LightbarSwatch(state.shown, 28.dp)
+			Text(stringResource(R.string.stream_lightbar_current, com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(state.shown)))
+		}
 		SwitchRow(stringResource(R.string.stream_lightbar_use_game), state.override == null && !state.randomEnabled) { on ->
 			if(on) com.hdrdualcontroller.app.dualsense.LightbarController.useGameColor()
 			else com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(state.shown)
 		}
+		SwitchRow(stringResource(R.string.first_sin_rgb_random), state.randomEnabled, enabled = state.sessionActive) {
+			com.hdrdualcontroller.app.dualsense.LightbarController.setRandomEnabled(it)
+		}
+		if(state.randomEnabled) {
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+				for(seconds in com.hdrdualcontroller.app.dualsense.LightbarLogic.RANDOM_INTERVALS) {
+					FilterChip(selected = state.randomInterval == seconds,
+						onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomInterval(seconds) },
+						label = { Text("${seconds}s") }, modifier = Modifier.dpadTarget())
+				}
+			}
+			SwitchRow(stringResource(R.string.first_sin_rgb_smooth), state.randomSmooth) {
+				com.hdrdualcontroller.app.dualsense.LightbarController.setRandomSmooth(it)
+			}
+		}
 		for(rgb in com.hdrdualcontroller.app.dualsense.LightbarLogic.PRESETS) {
-			TextButton(onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(rgb) }, modifier = Modifier.dpadTarget()) {
-				Text(com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(rgb))
+			TextButton(onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(rgb) }, modifier = Modifier.dpadTarget(), enabled = !state.randomEnabled) {
+				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					LightbarSwatch(rgb, 24.dp)
+					Text(com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(rgb))
+				}
 			}
 		}
 	}

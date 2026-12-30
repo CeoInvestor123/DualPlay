@@ -43,6 +43,7 @@ fun SessionReportScreen(
 		Text(stats.consoleName, style = MaterialTheme.typography.headlineSmall)
 		Text(DateFormat.getDateTimeInstance().format(Date(stats.startedAtMs)) + " · " + formatDuration(stats.durationMs),
 			color = MaterialTheme.colorScheme.onSurfaceVariant)
+		val overview: @Composable () -> Unit = {
 		MetricTile("First frame (CSV estimate)", stats.timeToFirstFrameMs?.let { "$it ms" } ?: "n/a", SessionReportStats.Grade.NA)
 		stats.backgroundPeriods.forEach { period ->
 			Text(period, style = MaterialTheme.typography.bodyMedium)
@@ -56,6 +57,8 @@ fun SessionReportScreen(
 		stats.releaseCadenceSamples?.let { Text("Surface release samples: $it (histogram estimate, not display presentation)", style = MaterialTheme.typography.bodySmall) }
 		MetricTile("Stutters", stats.stutters?.toString() ?: "n/a", stats.gradeLower(stats.stutters?.toDouble(), 3.0, 12.0))
 		MetricTile("Frames skipped", stats.framesSkipped?.toString() ?: "n/a", stats.gradeLower(stats.framesSkipped?.toDouble(), 5.0, 30.0))
+		}
+		val details: @Composable () -> Unit = {
 		MetricTile("Latency avg / p99 / worst", listOf(fmt(stats.latencyAvgMs), fmt(stats.latencyP99Ms), fmt(stats.latencyWorstMs)).joinToString(" / ") + " ms",
 			stats.gradeLower(stats.latencyAvgMs, 20.0, 40.0))
 		MetricTile("Ping", fmt(stats.pingMs) + " ms", stats.gradeLower(stats.pingMs, 15.0, 35.0))
@@ -76,6 +79,16 @@ fun SessionReportScreen(
 		MetricTile("Late packets decrypted / dropped by key window",
 			(stats.lateKeyDecrypted?.toString() ?: "n/a") + " / " + (stats.lateKeyDropped?.toString() ?: "n/a"),
 			SessionReportStats.Grade.NA)
+		}
+		if(com.hdrdualcontroller.app.ui.rememberTelevision()) {
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+				Column(Modifier.weight(1f)) { overview() }
+				Column(Modifier.weight(1f)) { details() }
+			}
+		} else {
+			overview()
+			details()
+		}
 		if(stats.networkLossPeriods.isNotEmpty()) {
 			Text("Network loss", style = MaterialTheme.typography.titleMedium)
 			stats.networkLossPeriods.take(24).forEach { period ->

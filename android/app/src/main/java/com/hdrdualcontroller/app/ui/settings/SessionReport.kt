@@ -68,7 +68,7 @@ internal object SessionReport
 	}
 
 	/** Same complete redacted bundle for QR download and a local text export. */
-	fun combinedText(files: List<File>): String = files.joinToString("\n\n") { it.readText() }
+	fun combinedText(files: List<File>): String = files.joinToString("\n\n") { "== ${it.name} ==\n" + it.readText() }
 
 	fun saveToDownloads(context: Context, files: List<File>): String
 	{

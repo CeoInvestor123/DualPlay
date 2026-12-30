@@ -10,8 +10,8 @@ import javax.crypto.spec.SecretKeySpec
 
 /** Separate bounded encrypted wire format; old peers cannot acknowledge it. */
 internal object SessionLogSync {
-    const val MAX_BYTES = 400_000
-    const val MAX_WIRE = 540_000
+    const val MAX_BYTES = 4_000_000
+    const val MAX_WIRE = 5_334_000
     private const val NONCE_BYTES = 12
     private val aad = "FirstSin-session-log-v1".toByteArray(Charsets.UTF_8)
     private fun key(secret: String) = SecretKeySpec(

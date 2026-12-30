@@ -84,4 +84,23 @@ class LogRedactorTest
 		assertFalse(result.contains("secret-startup-token"))
 		assertTrue(result.contains("[log excerpt truncated]"))
 	}
+
+    @Test fun fullSessionExportRetainsTailAndRedactsSecrets() {
+        val input = "[I] ordinary diagnostic\n".repeat(15000) + "PIN: 12345678\n[I] session ended"
+        val full = LogRedactor.redactSession(input)
+        assertTrue(full.length > LogRedactor.MAX_INPUT_CHARS)
+        assertTrue(full.endsWith("[I] session ended"))
+        assertFalse(full.contains("12345678"))
+        assertEquals(full, LogRedactor.redactSession(full))
+        assertTrue(LogRedactor.redact(input).contains("[log excerpt truncated]"))
+        val source = java.io.File.createTempFile("synthetic-session", ".log")
+        val dest = java.io.File.createTempFile("redacted-session", ".log")
+        try {
+            source.writeText(input)
+            assertEquals(full, LogRedactor.redactFile(source, dest).readText())
+        } finally {
+            source.delete()
+            dest.delete()
+        }
+    }
 }

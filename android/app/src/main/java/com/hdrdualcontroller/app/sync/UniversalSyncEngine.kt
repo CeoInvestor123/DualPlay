@@ -173,17 +173,11 @@ internal class UniversalSyncEngine(private val context: Context)
             val manager = com.hdrdualcontroller.app.common.LogManager(context)
             val log = manager.files.firstOrNull { !it.filename.contains("_synced_") }
                 ?: error("No local session log to send")
-            val excerpt = log.file.bufferedReader().use { reader ->
-                val buffer = CharArray(com.hdrdualcontroller.app.common.LogRedactor.MAX_INPUT_CHARS + 1)
-                var count = 0
-                while(count < buffer.size) {
-                    val read = reader.read(buffer, count, buffer.size - count)
-                    if(read <= 0) break
-                    count += read
-                }
-                com.hdrdualcontroller.app.common.LogRedactor.redact(String(buffer, 0, count))
+            check(log.file.length() <= SessionLogSync.MAX_BYTES) {
+                "Session log exceeds the sync limit; use the full QR download or file share."
             }
-            val wire = SessionLogSync.seal(secret, excerpt)
+            val report = com.hdrdualcontroller.app.common.LogRedactor.redactSession(log.file.readText())
+            val wire = SessionLogSync.seal(secret, report)
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(host, prefs.getInt("paired_port", UniversalSyncProtocol.PORT)), 2500)
                 socket.soTimeout = 10_000
@@ -350,7 +344,7 @@ internal class UniversalSyncEngine(private val context: Context)
                             count += n
                         }
                         val wire = String(chars)
-                        val text = com.hdrdualcontroller.app.common.LogRedactor.redact(SessionLogSync.open(secret, wire))
+                        val text = com.hdrdualcontroller.app.common.LogRedactor.redactSession(SessionLogSync.open(secret, wire))
                         check(receiveSessionLogs && _state.value.running && prefs.getString("paired_secret", null) == secret)
                         val manager = com.hdrdualcontroller.app.common.LogManager(context)
                         val digest = java.security.MessageDigest.getInstance("SHA-256")

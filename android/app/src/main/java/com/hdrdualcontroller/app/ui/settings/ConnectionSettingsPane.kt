@@ -44,10 +44,8 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 	var result by remember { mutableStateOf(if(demo) "DEMO · not checked. A real check sends discovery probes and waits for the console reply." else "Not checked yet.") }
 	var details by remember { mutableStateOf(emptyList<String>()) }
 	var homeCap by remember { mutableStateOf(prefs.bitrateHomeCapKbps) }
-	var localAutoCeiling by remember { mutableStateOf(prefs.localAutoCeilingKbps) }
 	var awayCap by remember { mutableStateOf(prefs.bitrateAwayCapKbps) }
 	var tryHome by remember { mutableStateOf(prefs.tryHomeFirst) }
-    var takionV20 by remember { mutableStateOf(prefs.experimentalTakionV20) }
 	var bitrate by remember { mutableStateOf(prefs.bitrate) }
 	var bitrateAuto by remember { mutableStateOf(runCatching { prefs.bitrateAuto }.getOrDefault(0)) }
 	var lastAutoRequest by remember { mutableStateOf(prefs.bitrateAutoLast) }
@@ -90,18 +88,6 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 			Text("Auto bitrate")
 		}
 		Button(onClick = { showResetBandwidth = true }, modifier = Modifier.dpadTarget()) { Text("Reset learned bandwidth") }
-		Text("Local Auto ceiling", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
-		Text("Default 20 Mbps on local Wi-Fi. 30 or 40 Mbps is optional when the link stays stable.", style = MaterialTheme.typography.bodySmall)
-		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			listOf(20000, 30000, 40000).forEach { kbps ->
-				Button(onClick = {
-					localAutoCeiling = kbps
-					prefs.localAutoCeilingKbps = kbps
-				}, modifier = Modifier.tvConfirm { localAutoCeiling = kbps; prefs.localAutoCeilingKbps = kbps }.dpadTarget()) {
-					Text(if(localAutoCeiling == kbps) "${kbps / 1000} Mbps selected" else "${kbps / 1000} Mbps")
-				}
-			}
-		}
 		if(bitrate != null) {
 			SettingSlider("Manual Home bitrate maximum", "Manual mode only; Auto uses network evidence.", homeCap, 2000f..100000f) {
 				homeCap = it; prefs.bitrateHomeCapKbps = it
@@ -110,10 +96,6 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 				awayCap = it; prefs.bitrateAwayCapKbps = it
 			}
 		}
-        ToggleRow("Takion V20 (experimental, PS5)", "Offer V20 and V12; the console chooses. Off keeps the legacy protocol. Reconnect after changing; turn off if the upgraded stream fails.", takionV20) {
-            takionV20 = it
-            prefs.experimentalTakionV20 = it
-        }
 		ToggleRow("Try home first", "When the console is not found locally, try its last home address before going over the internet.", tryHome) {
 			tryHome = it
 			prefs.tryHomeFirst = it

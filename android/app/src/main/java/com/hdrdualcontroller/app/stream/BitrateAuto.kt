@@ -183,7 +183,7 @@ object BitrateAuto
 		if(tuned != null) prefs.autoTuneNextKbps = 0
 		val pathCap = if(away) prefs.bitrateAwayCapKbps else prefs.bitrateHomeCapKbps
 		val expertCap = if(prefs.expertBitrateControls) pathCap else BitrateAutoLogic.MAX_KBPS
-		val cap = if(away) minOf(expertCap, BitrateAutoLogic.AWAY_MAX_KBPS) else minOf(expertCap, prefs.localAutoCeilingKbps)
+		val cap = if(away) minOf(expertCap, BitrateAutoLogic.AWAY_MAX_KBPS) else expertCap
 		if(manual != null || tuned != null)
 		{
 			val limit = if(manual != null && tuned == null) pathCap else cap
