@@ -154,9 +154,9 @@ class StreamQualityMonitor(
 			if(settling) {
 				// Permit real congestion to reduce the advisory promptly, but no upward probes until stable.
 				if(rates.lossPercent >= 1.0 || (rates.lostFps ?: 0.0) >= 1.0)
-					livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, false, null, null)
+					livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, false, null, null, null, now.timeMs)
 				else livePath.estimateKbps
-			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16))
+			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16), now.timeMs)
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
 		if(raw.size >= 33) {

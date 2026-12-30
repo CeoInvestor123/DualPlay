@@ -290,6 +290,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	fun shutdown(background: Boolean = true)
 	{
 		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
+		lifecycleHandler.removeCallbacks(startupIdrWatchdog)
+		idrHandler.removeCallbacksAndMessages(null)
 		if(!streamOwnership.markStopping(this)) {
 			_state.value = StreamStateIdle
 			return
@@ -608,6 +610,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 						qualityMonitor = monitor
 						monitor.start()
 					}
+					lifecycleHandler.removeCallbacks(startupIdrWatchdog)
+					lifecycleHandler.postDelayed(startupIdrWatchdog, 2000)
 				}
 
 			}
@@ -707,6 +711,16 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var activeSurfaceAttachment = 0
 	private var pictureRecoveryArmed = false
 	private val idrHandler = Handler(Looper.getMainLooper())
+	/** If the console connects but sends no decoded picture, ask for an IDR and keep asking until one arrives. */
+	private val startupIdrWatchdog = object : Runnable {
+		override fun run() {
+			if(_state.value !is StreamStateConnected) return
+			val released = session?.getStreamStats()?.getOrNull(27) ?: 0L
+			if(released > 0L) return
+			requestKeyframes("no released picture within 2 s of stream connect")
+			lifecycleHandler.postDelayed(this, 2000)
+		}
+	}
 
 	/** The activity left the screen without PiP. The next real surface must rebuild the decoder. */
 	fun armPictureRecovery() { pictureRecoveryArmed = true }
@@ -776,10 +790,13 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	{
 		idrHandler.removeCallbacksAndMessages(null)
 		val target = session ?: return
+		val baseline = runCatching { target.getStreamStats()?.getOrNull(27) }.getOrNull()
 		fun send(n: Int)
 		{
-			if(session !== target || _state.value !is StreamStateConnected)
+			if(session !== target || _state.value !is StreamStateConnected || !decoderAttached())
 				return
+			if(n > 1 && !com.hdrdualcontroller.app.stream.StreamResumePolicy.shouldRetryKeyframe(
+				baseline, runCatching { target.getStreamStats()?.getOrNull(27) }.getOrNull())) return
 			val ok = runCatching { target.requestIdr() }.isSuccess
 			if(n == 1)
 				backgroundLog("keyframe requested (" + why + ")" + if(ok) "" else ", request failed")

@@ -107,6 +107,7 @@ import com.hdrdualcontroller.app.ui.TvFocusRestore
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
+import com.hdrdualcontroller.app.ui.tvConfirm
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -715,13 +716,14 @@ fun MainScreen(
 							}
 						},
 						onDiscover = { viewModel.discoveryManager.active = !discoveryActive },
-						discoveryActive = discoveryActive)
+						discoveryActive = discoveryActive,
+						onOpenLogs = onOpenLogs)
 				}
 				item {
 					HomeNetworkSortBar(
 						networkLabel = networkLabel,
 						localFirst = localFirst,
-						showToggle = !tv,
+						showToggle = true,
 						onToggleLocalFirst = {
 							localFirst = !localFirst
 							context.getSharedPreferences("homeUi", 0).edit().putBoolean("localFirst", localFirst).apply()
@@ -751,34 +753,22 @@ fun MainScreen(
                         )
                     }
                     val localChoiceFocus = remember { FocusRequester() }
+                    val awayChoiceFocus = remember { FocusRequester() }
                     ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv, railFocus = if(tv) railFocus else null,
                         onOpenChoice = { item ->
                             selectedConsoleId = item.id
                             scope.launch {
                                 kotlinx.coroutines.delay(40)
-                                runCatching { localChoiceFocus.requestFocus() }
+                                runCatching { (if(item.localAvailable) localChoiceFocus else if(item.awayAvailable) awayChoiceFocus else return@launch).requestFocus() }
                             }
                         })
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
                     val selectedCard = mergedCards.find { it.id == selectedRoute.id }
-                    if(tv) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            localFirst = !localFirst
-                            context.getSharedPreferences("homeUi", 0).edit().putBoolean("localFirst", localFirst).apply()
-                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
-                            Text(if(localFirst) "Local first" else "Remote first")
-                        }
-                        OutlinedButton(onClick = { fabExpanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
-                            Text("Add console")
-                        }
-                    } else {
-                        // Rename, Hide, and Delete live in Settings > Console setup.
-                    }
                     if(hiddenConsoles.isNotEmpty())
                         TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.dpadTarget()) {
                             Text(if(showHidden) "Hide hidden consoles" else "Show hidden consoles")
                         }
-                    ConsoleConnectBar(selectedItem, localFocus = localChoiceFocus, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
+                    ConsoleConnectBar(selectedItem, localFocus = localChoiceFocus, awayFocus = awayChoiceFocus, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
                         val host = orderedHosts.firstOrNull { h ->
                             (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == selectedRoute.id
                         }
@@ -791,6 +781,8 @@ fun MainScreen(
                         val remote = selectedCard?.remoteDuid?.let { duid -> visibleRemote.firstOrNull { it.duid == duid } }
                         if(remote != null) connectRemote(remote)
                     })
+                    if(tv) OutlinedButton(onClick = { fabExpanded = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Add console") }
                     if(linkAccount != null && primaryRoute != null && selectedCard != null && selectedCard.remoteDuid == primaryRoute.duid) {
                         if(selectedCard.id == linkedPrimary) {
                             TextButton(onClick = {
@@ -1024,12 +1016,13 @@ fun MainScreen(
 }
 
 @Composable
-private fun HomeHeaderBar(
+internal fun HomeHeaderBar(
 	controller: com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor.State,
 	musicEnabled: Boolean,
 	onToggleMusic: () -> Unit,
 	onDiscover: () -> Unit,
-	discoveryActive: Boolean
+	discoveryActive: Boolean,
+	onOpenLogs: () -> Unit
 )
 {
 	Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1040,6 +1033,9 @@ private fun HomeHeaderBar(
 		Text(stringResource(R.string.first_sin_home_title), style = MaterialTheme.typography.titleLarge,
 			fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
 			modifier = Modifier.padding(start = 10.dp).weight(1f))
+		IconButton(onClick = onOpenLogs, modifier = Modifier.tvConfirm(onClick = onOpenLogs).dpadTarget(CircleShape)) {
+			DrawableIcon(R.drawable.ic_log, "Session Logs")
+		}
 		IconButton(onClick = onDiscover, modifier = Modifier.dpadTarget(CircleShape)) {
 			DrawableIcon(if(discoveryActive) R.drawable.ic_discover_on else R.drawable.ic_discover_off,
 				stringResource(R.string.action_discover))

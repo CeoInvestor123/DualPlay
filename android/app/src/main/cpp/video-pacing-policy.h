@@ -21,6 +21,18 @@ static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint64_
     return earliest - now > delay ? now + delay : earliest;
 }
 
+// Temporary cold-codec queue headroom, only during the first 250 ms of input before
+// a picture releases. Steady state retains the original three-unit bound.
+static inline unsigned video_pending_limit(bool picture_released, uint64_t first_input_age_us)
+{
+    return !picture_released && first_input_age_us < 250000u ? 8u : 3u;
+}
+
+static inline bool video_pacing_pipeline_old(uint64_t codec_age_us, uint64_t arrival_age_us, uint32_t fps)
+{
+    return fps && (codec_age_us > 2000000u / fps || arrival_age_us > 3000000u / fps);
+}
+
 static inline bool video_pacing_old(uint64_t age_us, uint32_t fps)
 {
     return fps && age_us > 2000000u / fps;
