@@ -27,6 +27,14 @@ class BitrateAutoLogicTest
 		assertTrue(BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 2))).kbps > 30000)
 		assertTrue(BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 0))).kbps >= 30000)
 	}
+    @Test fun latencyFirstLanHoldsAtModerateRttAndLeavesBoundedHeadroom() {
+        val h = hist(20000, dur = 167, peak = 16595, rtt = 3)
+        val i = inputs(history = h).copy(lanRttTargetMs = 2, userCapKbps = 20000)
+        assertEquals(20000, BitrateAutoLogic.decide(i).kbps)
+        assertEquals(19000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 4))).kbps)
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 4), qualityPriority = true)).kbps)
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 4, peakMeasuredKbps = 1000))).kbps)
+    }
 	@Test fun ceilings()
 	{
 		assertEquals(30000, BitrateAutoLogic.ceilingKbps(1920, 1080, 60))

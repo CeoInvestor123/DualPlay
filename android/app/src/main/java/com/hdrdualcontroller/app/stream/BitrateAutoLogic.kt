@@ -450,7 +450,16 @@ object BitrateAutoLogic
 			kbps = min(kbps, max(floor * 2, round500(h.level * 85 / 100)))
 			why += "; latency-first LAN: bounded next-start reduction after ${h.rttMs} ms RTT"
 		} else if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
-			h.rttMs in 1..i.lanRttTargetMs && kbps > h.level && !uninformativeCleanHistory(h)) {
+            h.rttMs > i.lanRttTargetMs && h.peakMeasuredKbps >= h.level * 7 / 10 &&
+            h.avgLossPercent < 2.0 && h.lostFramesPerMin < 30.0) {
+            // Modest RTT inflation: hold the last level, or make a small next-start
+            // reduction at >=2x target. Never chase quiet scenes or cut below the established floor.
+            val budget = if(h.rttMs >= i.lanRttTargetMs * 2 && h.level > floor * 2)
+                max(floor * 2, round500(h.level * 95 / 100)) else h.level
+            kbps = min(kbps, budget)
+            why += "; latency-first LAN: bounded hold/headroom after ${h.rttMs} ms median RTT"
+        } else if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
+            h.rttMs in 1..i.lanRttTargetMs && kbps > h.level && !uninformativeCleanHistory(h)) {
 			kbps = min(kbps, h.level + 2000)
 			why += "; latency-first LAN: gradual clean-path probe"
 		}

@@ -33,10 +33,10 @@ int main()
     assert(!audio_latency_can_catch_up_now(0, 3000000));
     assert(!audio_latency_should_raise_target_after_underflow(100000));
     assert(audio_latency_should_raise_target_after_underflow(800000));
-    assert(audio_latency_recovery_high_water(22, false, 0) == 85);
-    assert(audio_latency_recovery_high_water(22, false, 3000000) == 110);
+    assert(audio_latency_recovery_high_water(22, false, 0) == 75);
+    assert(audio_latency_recovery_high_water(22, false, 3000000) == 95);
     assert(audio_latency_recovery_high_water(80, false, 500000) == 115);
-    assert(audio_latency_recovery_high_water(80, false, 3000000) == 135);
+    assert(audio_latency_recovery_high_water(80, false, 3000000) == 125);
     assert(audio_latency_recovery_high_water(50, true, 0) == 70);
     assert(audio_latency_recovery_high_water(50, true, 3000000) == 70);
     assert(audio_latency_high_water(22) == 130);
@@ -49,6 +49,10 @@ int main()
     assert(audio_latency_target_after_stability(40) == 36);
     assert(audio_latency_playback_step(true, 47, 22, 5) == 1.03);
     assert(audio_latency_target_after_underflow(22) == 32);
+    assert(audio_latency_target_after_path_underflow(22, false, 250000) == 26);
+    assert(audio_latency_target_after_path_underflow(22, false, 249999) == 32);
+    assert(audio_latency_target_after_path_underflow(22, true, 250000) == 32);
+    assert(audio_latency_target_after_path_underflow(79, false, 250000) == 80);
     assert(audio_latency_can_decay(73, 80, 5000000, 5000000));
     assert(!audio_latency_can_decay(71, 80, 5000000, 5000000));
     double target = 22;

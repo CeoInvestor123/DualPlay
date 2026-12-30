@@ -552,7 +552,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 			if(now_us - ao->last_target_increase_us >= 1000000 &&
 				audio_latency_should_raise_target_after_underflow(since_resume_us))
 			{
-				ao->target_ms = audio_latency_target_after_underflow(ao->target_ms);
+				ao->target_ms = audio_latency_target_after_path_underflow(ao->target_ms, ao->away, now_us - ao->last_underflow_us);
 				ao->last_target_increase_us = now_us;
 			}
 			ao->last_underflow_us = now_us;
