@@ -118,8 +118,14 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
 	if(packet->frame_index > (1 << 15))
 		audio_receiver->frame_index_startup = false;
 
-	for(size_t i = 0; i < source_units_count + fec_units_count; i++)
+    // Stereo source units are followed by redundant older frames on the wire.
+    // Deliver the older redundancy first, otherwise a new source unit may
+    // trigger concealment before the missing frame in this very packet is
+    // offered to the jitter buffer. Preserve haptics' existing ordering.
+    size_t units = (size_t)source_units_count + fec_units_count;
+	for(size_t order = 0; order < units; order++)
 	{
+        size_t i = packet->is_haptics ? order : (order + source_units_count) % units;
 		ChiakiSeqNum16 frame_index;
 		if(i < source_units_count)
 			frame_index = packet->frame_index + i;

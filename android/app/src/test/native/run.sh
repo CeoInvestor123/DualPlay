@@ -89,3 +89,10 @@ gcc -std=gnu11 -g -O1 -ffunction-sections -fdata-sections -fsanitize=address,und
   "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" "$LIB/src/beta49_recovery.c" \
   -Wl,--gc-sections -lcrypto -lpthread -o "$OUT/takion_v20_test"
 "$OUT/takion_v20_test"
+
+
+# Actual audio receiver: redundant frames must reach the jitter buffer before newer sources.
+gcc -g -O1 -Wall -Wextra -I"$LIB/include" "$HERE/audio_fec_order_test.c" "$LIB/src/audioreceiver.c" \
+  "$LIB/src/packetstats.c" "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" \
+  -o "$OUT/audio_fec_order_test" -lpthread
+"$OUT/audio_fec_order_test"
