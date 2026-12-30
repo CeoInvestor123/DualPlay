@@ -19,14 +19,14 @@ CHIAKI_EXPORT void chiaki_video_receiver_set_decode_paused(ChiakiVideoReceiver *
 {
 	if(!video_receiver)
 		return;
-	video_receiver->decode_paused = paused;
+	__atomic_store_n(&video_receiver->decode_paused, paused, __ATOMIC_RELAXED);
 	if(paused)
 		chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 }
 
 CHIAKI_EXPORT bool chiaki_video_receiver_get_decode_paused(ChiakiVideoReceiver *video_receiver)
 {
-	return video_receiver && video_receiver->decode_paused;
+	return video_receiver && __atomic_load_n(&video_receiver->decode_paused, __ATOMIC_RELAXED);
 }
 
 static void note_missing_reference(ChiakiVideoReceiver *video_receiver, int ref_frame, int frame, int changed_to, bool recovered)
@@ -288,6 +288,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_get_totals(ChiakiVideoReceiver *video_r
  */
 static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *why)
 {
+	if(chiaki_video_receiver_get_decode_paused(video_receiver)) return false;
 	uint64_t now = chiaki_time_now_monotonic_ms();
 	// Retry a missing keyframe with bounded backoff, not every arriving P-frame.
 	bool waiting = chiaki_video_receiver_get_waiting_for_idr(video_receiver);
@@ -317,7 +318,7 @@ static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *
 
 CHIAKI_EXPORT void chiaki_video_receiver_audio_tick(ChiakiVideoReceiver *vr)
 {
-    if(!vr || !vr->session->connect_info.enable_idr_on_fec_failure || !vr->last_video_packet_ms)
+    if(!vr || chiaki_video_receiver_get_decode_paused(vr) || !vr->session->connect_info.enable_idr_on_fec_failure || !vr->last_video_packet_ms)
         return;
     uint64_t now = chiaki_time_now_monotonic_ms();
     if(chiaki_video_receiver_get_waiting_for_idr(vr)) {
@@ -409,7 +410,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 	bool succ = flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED;
 	bool recovered = false;
 
-	if(video_receiver->decode_paused)
+	if(chiaki_video_receiver_get_decode_paused(video_receiver))
 	{
 		// No decoder or surface. Cache codec config if the callback wants it, but do not rewrite
 		// references, count recovery skips, or treat the missing decoder as a reject.

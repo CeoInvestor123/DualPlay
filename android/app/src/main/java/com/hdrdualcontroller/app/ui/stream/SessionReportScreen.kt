@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -34,13 +37,13 @@ fun SessionReportScreen(
 )
 {
 	Column(
-		Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(20.dp),
+		Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(horizontal = if(com.hdrdualcontroller.app.ui.rememberTelevision()) 32.dp else 20.dp, vertical = 20.dp),
 		verticalArrangement = Arrangement.spacedBy(12.dp)
 	) {
 		Text(stats.consoleName, style = MaterialTheme.typography.headlineSmall)
 		Text(DateFormat.getDateTimeInstance().format(Date(stats.startedAtMs)) + " · " + formatDuration(stats.durationMs),
 			color = MaterialTheme.colorScheme.onSurfaceVariant)
-		MetricTile("Time to first frame", stats.timeToFirstFrameMs?.let { "$it ms" } ?: "n/a", SessionReportStats.Grade.NA)
+		MetricTile("First frame (CSV estimate)", stats.timeToFirstFrameMs?.let { "$it ms" } ?: "n/a", SessionReportStats.Grade.NA)
 		stats.backgroundPeriods.forEach { period ->
 			Text(period, style = MaterialTheme.typography.bodyMedium)
 		}
@@ -48,8 +51,9 @@ fun SessionReportScreen(
 			Text(note, style = MaterialTheme.typography.bodyMedium)
 		}
 		MetricTile("Avg FPS", fmt(stats.avgFps), stats.gradeFps(stats.avgFps))
-		MetricTile("1% low", fmt(stats.low1PctFps), stats.gradeFps(stats.low1PctFps, 50.0))
-		MetricTile("0.1% low", fmt(stats.low01PctFps), stats.gradeFps(stats.low01PctFps, 40.0))
+		MetricTile(if(stats.releaseCadenceSamples != null) "1% low release cadence" else "1% low (CSV FPS estimate)", fmt(stats.low1PctFps), stats.gradeFps(stats.low1PctFps, 50.0))
+		MetricTile(if(stats.releaseCadenceSamples != null) "0.1% low release cadence" else "0.1% low (CSV FPS estimate)", fmt(stats.low01PctFps), stats.gradeFps(stats.low01PctFps, 40.0))
+		stats.releaseCadenceSamples?.let { Text("Surface release samples: $it (histogram estimate, not display presentation)", style = MaterialTheme.typography.bodySmall) }
 		MetricTile("Stutters", stats.stutters?.toString() ?: "n/a", stats.gradeLower(stats.stutters?.toDouble(), 3.0, 12.0))
 		MetricTile("Frames skipped", stats.framesSkipped?.toString() ?: "n/a", stats.gradeLower(stats.framesSkipped?.toDouble(), 5.0, 30.0))
 		MetricTile("Latency avg / p99 / worst", listOf(fmt(stats.latencyAvgMs), fmt(stats.latencyP99Ms), fmt(stats.latencyWorstMs)).joinToString(" / ") + " ms",

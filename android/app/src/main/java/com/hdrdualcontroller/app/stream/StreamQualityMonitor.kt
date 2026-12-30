@@ -47,6 +47,7 @@ class StreamQualityMonitor(
 	private var cleanSegmentSamples = 0
 	private var previousConsoleTarget = 0L
 	private var previousAckAt = 0L
+	private val diagnosticAckWindow = java.util.ArrayDeque<Double>()
 	private val csvStartMs = SystemClock.elapsedRealtime()
 	private var previousReleaseCount: Long? = null
 	private var previousStutters: Long? = null
@@ -84,6 +85,7 @@ class StreamQualityMonitor(
 		val ackAt = raw.getOrNull(24) ?: 0L
 		// JNI already gates raw[0] to a fresh genuine ACK. Display that sample even if
 		// the same ACK is still the newest one; hiding it made every CSV RTT blank.
+		val newAck = ackAt > 0 && ackAt != previousAckAt
 		previousAckAt = ackAt
 		val now = StreamStatsSample(
 			timeMs = SystemClock.elapsedRealtime(), rttUs = if(raw[0] > 0L) raw[0] else 0L, videoBytes = raw[1], framesAssembled = raw[2], framesLost = networkLost,
@@ -99,13 +101,14 @@ class StreamQualityMonitor(
 			(releaseCount - oldRelease) * 1000.0 / (now.timeMs - prior.timeMs) else null
 		previousReleaseCount = releaseCount
 		prev = now
-		acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs)
+		acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs.takeIf { newAck && !background })
 		ticks++
 		val link = runCatching { BitrateAuto.readLink(context) }.getOrNull()
 		val old = previousLink
 		val fecNow = raw.getOrNull(8) ?: 0L
 		val changed = link?.networkHandle != old?.networkHandle || link?.family != old?.family
 		if(changed) {
+			diagnosticAckWindow.clear()
 			handover.changed(now.timeMs)
 			networkChanged = true
 			handoverSamples = 5
@@ -139,7 +142,7 @@ class StreamQualityMonitor(
 			segmentFecLast = fecNow
 			segment?.add(now.timeMs, 0.0, null, now.framesLost, null)
 		} else if(prior != null && link != null && link.transport != AutoTransport.UNKNOWN) {
-			segment?.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs)
+			segment?.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs.takeIf { newAck && !background })
 			segmentFecLast = fecNow
 			if(rates.lossPercent < 0.5 && (rates.lostFps ?: 1.0) < 0.5 && (rates.bitrateKbps ?: 0.0) > 0)
 				cleanSegmentSamples++
@@ -154,9 +157,9 @@ class StreamQualityMonitor(
 			if(settling) {
 				// Permit real congestion to reduce the advisory promptly, but no upward probes until stable.
 				if(rates.lossPercent >= 1.0 || (rates.lostFps ?: 0.0) >= 1.0)
-					livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, false, null, null)
+					livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, false, null, null, null, now.timeMs)
 				else livePath.estimateKbps
-			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16))
+			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16), now.timeMs)
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
 		if(raw.size >= 33) {
@@ -175,7 +178,19 @@ class StreamQualityMonitor(
 				" kbps; estimated safe rate " + estimate + " kbps (advisory); loss " + String.format(java.util.Locale.US, "%.2f", rates.lossPercent) +
 				"%; lost frames/s " + (rates.lostFps ?: 0.0) + "; console controls live encoder target")
 		}
-		val stutters = raw.getOrNull(28)
+		// Compare genuine unique ACKs only. Repeated overlay samples are not additional measurements.
+        if(newAck && !background && !changed) rates.rttMs?.takeIf { it.isFinite() && it > 0 }?.let {
+            diagnosticAckWindow.addLast(it)
+            if(diagnosticAckWindow.size > 60) diagnosticAckWindow.removeFirst()
+        }
+        if(ticks % 30 == 0 && diagnosticAckWindow.isNotEmpty()) {
+            val sorted = diagnosticAckWindow.sorted()
+            val p50 = (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2
+            val p95 = sorted[(kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceAtLeast(0)]
+            log(String.format(java.util.Locale.US, "Latency: unique ACK window n=%d median=%.2f ms p95=%.2f ms max=%.2f ms; not input-to-photon",
+                sorted.size, p50, p95, sorted.last()))
+        }
+        val stutters = raw.getOrNull(28)
 		val newStutter = stutters != null && previousStutters?.let { stutters > it } == true
 		previousStutters = stutters
 		val ackSpike = rates.rttMs?.let { it >= 25.0 } == true

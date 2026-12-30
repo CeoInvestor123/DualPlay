@@ -65,6 +65,16 @@ static inline uint32_t chiaki_video_reorder_budget_for_path(uint32_t adaptive_us
 	return budget;
 }
 
+// V20 stereo carries redundant audio units and has a second frame-index jitter
+// buffer. On a measured low-RTT path, avoid waiting 40 ms at both stages.
+// Do not shorten video/FEC recovery, unmeasured paths or elevated live RTT.
+static inline uint32_t chiaki_audio_reorder_budget_v20(uint32_t fallback_us, uint64_t path_rtt_us, uint64_t fresh_ack_us)
+{
+    if(path_rtt_us == 0 || path_rtt_us > 8000u || fresh_ack_us == 0 || fresh_ack_us > 8000u)
+        return fallback_us;
+    return fallback_us < 20000u ? fallback_us : 20000u;
+}
+
 static inline uint32_t chiaki_video_reorder_budget(uint32_t adaptive_us, uint64_t queued_span)
 {
 	return chiaki_video_reorder_budget_for_path(adaptive_us, queued_span, 0);
