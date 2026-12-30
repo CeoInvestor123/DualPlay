@@ -16,6 +16,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,6 +30,9 @@ import com.hdrdualcontroller.app.common.CrashReport
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
+import com.hdrdualcontroller.app.ui.tvConfirm
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.IconButton
@@ -85,63 +94,106 @@ fun LogsScreen(onBack: () -> Unit)
 		var shareUrl by remember { mutableStateOf<String?>(null) }
 		var shareQr by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 		var shareError by remember { mutableStateOf<String?>(null) }
-		val television = com.hdrdualcontroller.app.ui.rememberTelevision()
-		fun reportText(): String {
-			val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOfNotNull(logs.firstOrNull())
-			return SessionReport.build(context, chosen).joinToString("\n\n") { file ->
-				runCatching { file.readText() }.getOrDefault("")
+		val scope = rememberCoroutineScope()
+		var sharing by remember { mutableStateOf(false) }
+		DisposableEffect(Unit) { onDispose { LogShareServer.stop() } }
+		fun chosenLogs() = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOfNotNull(logs.firstOrNull())
+		fun reportText(chosen: List<LogFile>): String = SessionReport.combinedText(SessionReport.build(context, chosen))
+		fun exportReport(save: Boolean) {
+			if(sharing) return
+			val chosen = chosenLogs()
+			sharing = true
+			scope.launch {
+				try {
+					val files = withContext(Dispatchers.IO) { SessionReport.build(context, chosen) }
+					if(save) {
+						val name = withContext(Dispatchers.IO) { SessionReport.saveToDownloads(context, files) }
+						Toast.makeText(context, "Saved to Downloads/First Sin/$name", Toast.LENGTH_LONG).show()
+					} else {
+						SessionReport.share(context, files, "Send Report")
+					}
+				} catch(cancelled: CancellationException) {
+					throw cancelled
+				} catch(_: Exception) {
+					Toast.makeText(context, if(save) "Could not save report; try QR download." else "No compatible share app or report unavailable; try QR download or Save to Downloads.", Toast.LENGTH_LONG).show()
+				} finally {
+					sharing = false
+				}
 			}
+		}
+		fun closeShare() {
+			shareUrl = null
+			shareQr = null
+			shareError = null
+			LogShareServer.stop()
 		}
 		fun showInAppShare() {
-			shareError = null
-			try {
-				val url = LogShareServer.start(context, reportText())
-				shareUrl = url
-				shareQr = com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(url, 512)
-			} catch(t: Exception) {
-				shareUrl = null
-				shareQr = null
-				shareError = t.message ?: "The local log server could not start."
+			if(sharing) return
+			closeShare()
+			val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOfNotNull(logs.firstOrNull())
+			sharing = true
+			scope.launch {
+				try {
+					val body = withContext(Dispatchers.IO) { reportText(chosen) }
+					val url = LogShareServer.start(context, body)
+					shareUrl = url
+					shareQr = com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(url, 512)
+				} catch(cancelled: CancellationException) {
+					throw cancelled
+				} catch(t: Exception) {
+					closeShare()
+					shareError = t.message ?: "The local log server could not start."
+				} finally {
+					sharing = false
+				}
 			}
 		}
+
 		if(logs.isNotEmpty()) {
 			Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-				Text("Send Report bundles the latest session log, performance CSV, and controller diagnostics. Private values are redacted.",
+				Text("Send Report bundles the latest session log, performance CSV, and controller diagnostics. Private values are redacted. QR links expire after five minutes.",
 					style = MaterialTheme.typography.bodySmall)
 				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-					TextButton(onClick = {
-						if(television) showInAppShare()
-						else {
-							val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
-							try {
-								SessionReport.share(context, SessionReport.build(context, chosen), "Send Report")
-							} catch(_: Exception) {
-								Toast.makeText(context, "Could not export session diagnostics", Toast.LENGTH_SHORT).show()
-							}
-						}
-					}, modifier = Modifier.weight(1f).dpadTarget()) { Text(stringResource(R.string.first_sin_send_report)) }
-					TextButton(onClick = {
-						val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
-						try { SessionReport.copy(context, SessionReport.build(context, chosen)) }
+					val sendReport = { exportReport(false) }
+					val copyReport = {
+						try { SessionReport.copy(context, SessionReport.build(context, chosenLogs())) }
 						catch(_: Exception) { Toast.makeText(context, "Could not copy report", Toast.LENGTH_SHORT).show() }
-					}, modifier = Modifier.weight(1f).dpadTarget()) { Text(stringResource(R.string.first_sin_copy_report)) }
+					}
+					TextButton(onClick = sendReport, enabled = !sharing,
+						modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing, onClick = sendReport).dpadTarget()) {
+						Text(if(sharing) "Preparing report…" else stringResource(R.string.first_sin_send_report))
+					}
+					TextButton(onClick = copyReport, enabled = !sharing,
+						modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing, onClick = copyReport).dpadTarget()) {
+						Text(stringResource(R.string.first_sin_copy_report))
+					}
 				}
-				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.dpadTarget()) {
+				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					TextButton(onClick = { showInAppShare() }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { showInAppShare() }.dpadTarget()) { Text("QR download") }
+					TextButton(onClick = { exportReport(true) }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { exportReport(true) }.dpadTarget()) { Text("Save to Downloads") }
+				}
+				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.tvConfirm { selecting = !selecting; if(!selecting) selected = emptySet() }.dpadTarget()) {
 					Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
 				}
-				if(television) {
-					TextButton(onClick = { showInAppShare() }, modifier = Modifier.dpadTarget()) { Text("Show QR for phone") }
+				if(shareUrl != null || shareError != null) {
+					AlertDialog(onDismissRequest = { closeShare() },
+						title = { Text(if(shareError != null) "Report unavailable" else "Open report on your phone") },
+						text = {
+							Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+								shareError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+								shareUrl?.let { url ->
+									Text("Connect your phone to the same local network. Scan the QR code or enter this address.")
+									shareQr?.let { bitmap ->
+										androidx.compose.foundation.Image(bitmap.asImageBitmap(), "Session report QR code", Modifier.size(176.dp).align(Alignment.CenterHorizontally))
+									}
+									Text(url, style = MaterialTheme.typography.bodySmall)
+								}
+							}
+						},
+						confirmButton = {
+							TextButton(onClick = { closeShare() }, modifier = Modifier.tvConfirm { closeShare() }.dpadTarget()) { Text("Close") }
+						})
 				}
-				shareError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-				shareUrl?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-				shareQr?.let { bitmap ->
-					androidx.compose.foundation.Image(
-						bitmap = bitmap.asImageBitmap(),
-						contentDescription = "Session log QR code",
-						modifier = Modifier.padding(8.dp))
-				}
-				if(shareUrl != null)
-					TextButton(onClick = { shareUrl = null; shareQr = null; LogShareServer.stop() }, modifier = Modifier.dpadTarget()) { Text("Close QR") }
 			}
 		}
 		Box(Modifier.weight(1f).fillMaxWidth())
@@ -160,6 +212,7 @@ fun LogsScreen(onBack: () -> Unit)
 								{
 									androidx.compose.material3.Checkbox(
 										checked = logFile.filename in selected,
+										modifier = Modifier.tvConfirm { selected = if(logFile.filename in selected) selected - logFile.filename else selected + logFile.filename }.dpadTarget(),
 										onCheckedChange = { on ->
 											selected = if(on) selected + logFile.filename else selected - logFile.filename
 										})
@@ -305,6 +358,6 @@ private fun shareSessionBundle(context: Context, file: LogFile) {
         }
         context.startActivity(Intent.createChooser(send, context.getString(R.string.first_sin_share_latest)))
     } catch(e: IOException) {
-        Toast.makeText(context, "Could not export session diagnostics", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Could not export session diagnostics; try QR download.", Toast.LENGTH_SHORT).show()
     }
 }

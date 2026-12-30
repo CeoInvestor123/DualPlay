@@ -9,19 +9,39 @@ int main(void)
     assert(video_present_us(27000, 10000, 10000, 60, 0) == 27000);
     assert(video_present_us(90000, 10000, 10000, 60, 0) == 90000);
     assert(video_present_us(11000, 10000, 10000, 30, 0) == 11000);
-    assert(video_present_us(11000, 10000, 10000, 60, 1) == 13000);
+    assert(video_present_us(11000, 10000, 10000, 60, 1) == 11000);
     assert(video_present_us(11000, 10000, 10000, 60, 2) == 11000);
     for(unsigned mode = 0; mode < 3; ++mode) {
         uint64_t prev = 0, last = 0;
         for(unsigned i = 1; i <= 10000; ++i) {
             uint64_t now = last + (i % 41 == 0 ? 121412u : 1u + (i * 721u) % 27000u);
             uint64_t out = video_present_us(now, prev, last, 60, mode);
-            assert(out >= now && out - now <= (mode == 0 ? 6000u : mode == 1 ? 2000u : 0u));
+            assert(out >= now && out - now <= (mode == 0 ? 6000u : 0u));
             if(now - last >= 16666) assert(out == now);
             prev = out;
             last = now;
         }
     }
+    assert(video_pending_limit(false, 0) == 8);
+    assert(video_pending_limit(false, 249999) == 8);
+    assert(video_pending_limit(false, 250000) == 8);
+    assert(video_pending_limit(false, 749999) == 8);
+    assert(video_pending_limit(false, 750000) == 8);
+    assert(video_pending_limit(false, 1000000) == 3);
+    assert(video_pending_drain_limit(false, 749999) == 4);
+    assert(video_pending_drain_limit(false, 1000000) == 3);
+    assert(video_pending_drain_limit(true, 415000) == 4);
+    assert(video_pending_drain_limit(true, 1000000) == 3);
+    assert(video_pending_limit(true, 415000) == 8);
+    assert(video_pending_limit(true, 999999) == 8);
+    assert(video_pending_limit(true, 1000000) == 3);
+    assert(video_pacing_pipeline_old_for_mode(5000, 35000, 60, 1));
+    assert(!video_pacing_pipeline_old_for_mode(5000, 35000, 60, 0));
+    assert(!video_pacing_pipeline_old(5000, 49000, 60));
+    assert(video_pacing_pipeline_old(5000, 51000, 60));
+    assert(video_pacing_pipeline_old(34000, 34000, 60));
+    assert(!video_pacing_pipeline_old(34000, 51000, 30));
+    assert(!video_pacing_pipeline_old(34000, 51000, 0));
     assert(!video_pacing_old(33000, 60));
     assert(video_pacing_old(34000, 60));
     assert(!video_pacing_old(34000, 30));

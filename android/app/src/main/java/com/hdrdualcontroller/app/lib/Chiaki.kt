@@ -77,7 +77,8 @@ data class ConnectInfo(
 	// NIXANI: away-from-home play. Hex device uid from the PSN console list; null = LAN (registKey/morning are used).
 	val psnDuid: String? = null,
 	// NIXANI v40: automatic (PIN-less) registration over PSN: the session registers, reports AutoRegistEvent and quits.
-	val autoRegist: Boolean = false
+	val autoRegist: Boolean = false,
+    val enableTakionV20: Boolean = false
 ): Parcelable
 
 private class ChiakiNative

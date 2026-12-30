@@ -6,19 +6,46 @@
 static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint64_t last_release,
                                         uint32_t fps, unsigned mode)
 {
-    if(!previous || !last_release || fps < 50 || fps > 120 || mode >= 2 || now < last_release)
+    if(!previous || !last_release || fps < 50 || fps > 120 || mode >= 1 || now < last_release)
         return now;
     const uint64_t interval = 1000000u / fps;
     const uint64_t gap = now - last_release;
     if(gap >= interval || previous > now + 6000) return now;
-    const uint64_t spacing = (mode == 1 ? 650000u : 750000u) / fps;
+    const uint64_t spacing = 750000u / fps;
     const uint64_t earliest = previous + spacing;
     if(earliest <= now) return now;
-    const uint64_t cap = mode == 1 ? 2000u : (gap >= interval / 2 ? 3000u : 6000u);
+    const uint64_t cap = gap >= interval / 2 ? 3000u : 6000u;
     // A second early frame should not extend a previously scheduled delay indefinitely.
     const uint64_t slack = (interval - gap) / 2;
     const uint64_t delay = slack < cap ? slack : cap;
     return earliest - now > delay ? now + delay : earliest;
+}
+
+// Keep bounded startup headroom for the full first second, including after the
+// first picture. A 415 ms post-first-picture burst caused Beta 49.7 to reject a reference.
+// Steady input retains three units to avoid dropping encoded references.
+static inline unsigned video_pending_limit(bool picture_released, uint64_t first_input_age_us)
+{
+    (void)picture_released;
+    return first_input_age_us < 1000000u ? 8u : 3u;
+}
+
+// Drain cold-codec backlog faster, but always yield to output once per pass.
+static inline unsigned video_pending_drain_limit(bool picture_released, uint64_t first_input_age_us)
+{
+    return video_pending_limit(picture_released, first_input_age_us) == 8u ? 4u : 3u;
+}
+
+static inline bool video_pacing_pipeline_old(uint64_t codec_age_us, uint64_t arrival_age_us, uint32_t fps)
+{
+    return fps && (codec_age_us > 2000000u / fps || arrival_age_us > 3000000u / fps);
+}
+
+// On minimum-latency modes retire an old decoded picture only if an actually
+// newer picture is ready. Never discard an encoded reference to enforce this target.
+static inline bool video_pacing_pipeline_old_for_mode(uint64_t codec_age_us, uint64_t arrival_age_us, uint32_t fps, unsigned mode)
+{
+    return fps && (codec_age_us > 2000000u / fps || arrival_age_us > (mode ? 2000000u : 3000000u) / fps);
 }
 
 static inline bool video_pacing_old(uint64_t age_us, uint32_t fps)

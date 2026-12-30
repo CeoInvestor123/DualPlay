@@ -48,6 +48,7 @@ internal class UniversalSyncEngine(private val context: Context)
 	private var nsd: NsdManager? = null
 	private var server: ServerSocket? = null
 	private var multicast: WifiManager.MulticastLock? = null
+    @Volatile var receiveSessionLogs = false
 	private val deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also {
 		prefs.edit().putString("device_id", it).apply()
 	}
@@ -79,6 +80,7 @@ internal class UniversalSyncEngine(private val context: Context)
 
 	fun stop()
 	{
+        receiveSessionLogs = false
 		_state.value = _state.value.copy(running = false, advertising = false)
 		runCatching { server?.close() }
 		server = null
@@ -162,6 +164,46 @@ internal class UniversalSyncEngine(private val context: Context)
 			false
 		}
 	}
+
+    /** Explicit one-way send; either paired device can be the sender. */
+    fun sendLatestSessionLog(): Boolean {
+        val host = prefs.getString("paired_host", null) ?: return false
+        val secret = prefs.getString("paired_secret", null) ?: return false
+        return try {
+            val manager = com.hdrdualcontroller.app.common.LogManager(context)
+            val log = manager.files.firstOrNull { !it.filename.contains("_synced_") }
+                ?: error("No local session log to send")
+            val excerpt = log.file.bufferedReader().use { reader ->
+                val buffer = CharArray(com.hdrdualcontroller.app.common.LogRedactor.MAX_INPUT_CHARS + 1)
+                var count = 0
+                while(count < buffer.size) {
+                    val read = reader.read(buffer, count, buffer.size - count)
+                    if(read <= 0) break
+                    count += read
+                }
+                com.hdrdualcontroller.app.common.LogRedactor.redact(String(buffer, 0, count))
+            }
+            val wire = SessionLogSync.seal(secret, excerpt)
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(host, prefs.getInt("paired_port", UniversalSyncProtocol.PORT)), 2500)
+                socket.soTimeout = 10_000
+                val writer = PrintWriter(socket.getOutputStream(), true)
+                val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                writer.println("LOGSYNC1 ${wire.length}")
+                writer.print(wire)
+                writer.flush()
+                val receipt = reader.readLine()
+                check(receipt == "OK " + SessionLogSync.receipt(secret, wire)) {
+                    "Peer did not accept log. Open Universal Sync on both devices and enable Receive session logs."
+                }
+            }
+            _state.value = _state.value.copy(status = honestStatus() + " · session log sent", lastError = null)
+            true
+        } catch(t: Exception) {
+            _state.value = _state.value.copy(status = honestStatus(), lastError = t.message ?: "Session log transfer failed")
+            false
+        }
+    }
 
 	fun unpair()
 	{
@@ -269,6 +311,7 @@ internal class UniversalSyncEngine(private val context: Context)
 		socket.use {
 			val reader = BufferedReader(InputStreamReader(it.getInputStream()))
 			val writer = PrintWriter(it.getOutputStream(), true)
+			it.soTimeout = 10_000
 			val line = reader.readLine() ?: return
 			when
 			{
@@ -288,6 +331,45 @@ internal class UniversalSyncEngine(private val context: Context)
 					_state.value = _state.value.copy(pairedName = peerName, pairedHost = it.inetAddress.hostAddress, status = "Paired · $peerName")
 					writer.println("OK $secret")
 				}
+
+                line.startsWith("LOGSYNC1 ") -> {
+                    val secret = prefs.getString("paired_secret", null)
+                    val pairedHost = prefs.getString("paired_host", null)
+                    val size = line.removePrefix("LOGSYNC1 ").toIntOrNull()
+                    if(!receiveSessionLogs || secret == null || pairedHost != it.inetAddress.hostAddress ||
+                        size == null || size !in 1..SessionLogSync.MAX_WIRE) {
+                        writer.println("NO")
+                        return
+                    }
+                    try {
+                        val chars = CharArray(size)
+                        var count = 0
+                        while(count < size) {
+                            val n = reader.read(chars, count, size - count)
+                            check(n > 0)
+                            count += n
+                        }
+                        val wire = String(chars)
+                        val text = com.hdrdualcontroller.app.common.LogRedactor.redact(SessionLogSync.open(secret, wire))
+                        check(receiveSessionLogs && _state.value.running && prefs.getString("paired_secret", null) == secret)
+                        val manager = com.hdrdualcontroller.app.common.LogManager(context)
+                        val digest = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { b -> "%02x".format(b) }
+                        val file = java.io.File(manager.baseDir, "chiaki_session_synced_" + digest + ".log")
+                        if(!file.exists()) {
+                            val temp = java.io.File.createTempFile("sync-", ".tmp", manager.baseDir)
+                            try {
+                                temp.writeText(text)
+                                check(temp.renameTo(file) || file.exists())
+                            } finally { temp.delete() }
+                        }
+                        writer.println("OK " + SessionLogSync.receipt(secret, wire))
+                        _state.value = _state.value.copy(status = honestStatus() + " · session log received", lastError = null)
+                    } catch(_: Exception) {
+                        writer.println("NO")
+                        _state.value = _state.value.copy(lastError = "Session log transfer rejected")
+                    }
+                }
 				line.startsWith("SYNC ") ->
 				{
 					val mac = line.removePrefix("SYNC ").trim()
@@ -440,6 +522,8 @@ internal class UniversalSyncEngine(private val context: Context)
 	{
 		context.applicationContext.getSystemService(Context.NSD_SERVICE) != null
 	} catch(_: Throwable) { false }
+
+	fun pairingQrText(): String? = localAddress()?.let { SyncPairQr.encode(it, _state.value.pairingCode) }
 
 	private fun localAddress(): String?
 	{
