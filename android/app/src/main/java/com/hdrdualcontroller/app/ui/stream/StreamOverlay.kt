@@ -326,6 +326,14 @@ private fun errorDetail(reason: QuitReason, reasonString: String?)
 @Composable
 private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit, note: String? = null)
 {
+    var elapsed by remember { mutableStateOf(0L) }
+    LaunchedEffect(Unit) {
+        val started = android.os.SystemClock.elapsedRealtime()
+        while(true) {
+            elapsed = (android.os.SystemClock.elapsedRealtime() - started) / 1000
+            kotlinx.coroutines.delay(250)
+        }
+    }
 	Column(
 		Modifier
 			.fillMaxSize()
@@ -337,6 +345,8 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit, note: St
 		verticalArrangement = Arrangement.Center
 	) {
 		CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        Text("%d:%02d".format(elapsed / 60, elapsed % 60), color = Color.White,
+            modifier = Modifier.padding(top = 12.dp))
 		Text(
 			stringResource(R.string.stream_connecting_to, consoleName),
 			style = MaterialTheme.typography.titleMedium, color = Color.White,
@@ -471,7 +481,12 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                     QuickRow("Audio") { section = StreamOptionsSection.AUDIO }
                     if(mapping != null) QuickRow("Controller mapping", onClick = mapping.onOpen)
                     if(lightbar != null) QuickRow("Lightbar", onClick = lightbar.onOpen)
-                    GearPositionControls()
+                    var gearDialog by remember { mutableStateOf(false) }
+                    QuickRow("Gear button position") { gearDialog = true }
+                    if(gearDialog) AlertDialog(onDismissRequest = { gearDialog = false },
+                        title = { Text("Gear button position") },
+                        text = { Column { GearPositionControls() } },
+                        confirmButton = { TextButton(onClick = { gearDialog = false }, modifier = Modifier.dpadTarget()) { Text("Done") } })
                     QuickRow("Resume game", onClick = onClose)
                     QuickRow(if(panelLeft) "Panel side: Left" else "Panel side: Right") {
                         panelLeft = !panelLeft
@@ -539,8 +554,10 @@ private fun QuickRow(label: String, modifier: Modifier = Modifier, onClick: () -
 @Composable
 private fun PanelToggles(options: StreamOptions)
 {
-	SwitchRow(stringResource(R.string.stream_on_screen_controls), options.onScreenControls, onChange = options.onOnScreenControls)
-	SwitchRow(stringResource(R.string.stream_touchpad_only), options.touchpadOnly, onChange = options.onTouchpadOnly)
+    if(!rememberTelevision()) {
+	    SwitchRow(stringResource(R.string.stream_on_screen_controls), options.onScreenControls, onChange = options.onOnScreenControls)
+	    SwitchRow(stringResource(R.string.stream_touchpad_only), options.touchpadOnly, onChange = options.onTouchpadOnly)
+    }
 	if(options.onRecoverController != null) {
 		val routeLabel = when(options.controllerRoute) {
 			"game" -> R.string.stream_controller_route_game
@@ -568,8 +585,6 @@ private fun PanelToggles(options: StreamOptions)
 @Composable
 private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null)
 {
-	PictureControls(options)
-
 	val prefs = LocalContext.current.getSharedPreferences("streamTools", 0)
     val defaults = StreamToolOrder.current
     var order by remember {
@@ -608,7 +623,7 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
             }
         }
     }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        order.forEach { id -> key(id) {
+        order.filterNot { it == "mapping" || it == "lightbar" }.forEach { id -> key(id) {
             DisposableEffect(id) { onDispose { boxes.remove(id) } }
             val toolMod = Modifier.heightIn(min = 48.dp).dpadTarget().onPlaced { boxes[id] = it.boundsInParent() }
                 .alpha(if (moving == id) 0.55f else 1f)
@@ -1232,7 +1247,7 @@ private fun LightbarPanelBody()
 			com.hdrdualcontroller.app.dualsense.LightbarController.setRandomEnabled(it)
 		}
 		if(state.randomEnabled) {
-			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+			Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
 				for(seconds in com.hdrdualcontroller.app.dualsense.LightbarLogic.RANDOM_INTERVALS) {
 					FilterChip(selected = state.randomInterval == seconds,
 						onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomInterval(seconds) },
@@ -1242,6 +1257,11 @@ private fun LightbarPanelBody()
 			SwitchRow(stringResource(R.string.first_sin_rgb_smooth), state.randomSmooth) {
 				com.hdrdualcontroller.app.dualsense.LightbarController.setRandomSmooth(it)
 			}
+            Text(stringResource(R.string.stream_lightbar_brightness) + ": " + (state.randomBrightness * 100).toInt() + "%")
+            Slider(value = state.randomBrightness, onValueChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness(it) },
+                modifier = Modifier.dpadTarget().tvNudge(
+                    onLeft = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness((state.randomBrightness - 0.05f).coerceIn(0.05f, 1f)) },
+                    onRight = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness((state.randomBrightness + 0.05f).coerceIn(0.05f, 1f)) }))
 		}
 		for(rgb in com.hdrdualcontroller.app.dualsense.LightbarLogic.PRESETS) {
 			TextButton(onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(rgb) }, modifier = Modifier.dpadTarget(), enabled = !state.randomEnabled) {

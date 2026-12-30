@@ -87,7 +87,8 @@ internal fun TvNavRail(
 	onControllers: () -> Unit,
 	onPerformance: () -> Unit,
 	onSettings: () -> Unit,
-	railFocus: FocusRequester? = null
+	railFocus: FocusRequester? = null,
+    onHomeRight: (() -> Unit)? = null
 )
 {
 	Column(
@@ -96,7 +97,7 @@ internal fun TvNavRail(
 	) {
 		Text("FIRST SIN", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
 			modifier = Modifier.padding(8.dp))
-		RailItem("Home", active == "home", onHome, if(active == "home") railFocus else null)
+		RailItem("Home", active == "home", onHome, if(active == "home") railFocus else null, onHomeRight)
 		RailItem("Controllers", active == "controllers", onControllers, if(active == "controllers") railFocus else null)
 		RailItem("Performance", active == "performance", onPerformance, if(active == "performance") railFocus else null)
 		RailItem("Settings", active == "settings", onSettings, if(active == "settings") railFocus else null)
@@ -104,13 +105,20 @@ internal fun TvNavRail(
 }
 
 @Composable
-private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit, focus: FocusRequester? = null)
+private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit, focus: FocusRequester? = null, onRight: (() -> Unit)? = null)
 {
 	val shape = RoundedCornerShape(12.dp)
 	var focused by remember { mutableStateOf(false) }
 	Box(
 		Modifier.fillMaxWidth().heightIn(min = 56.dp)
 			.then(if(focus != null) Modifier.focusRequester(focus) else Modifier)
+            .onPreviewKeyEvent {
+                if(onRight != null && it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                    it.key == androidx.compose.ui.input.key.Key.DirectionRight) {
+                    onRight()
+                    true
+                } else false
+            }
 			.clip(shape)
 			.onFocusChanged { focused = it.hasFocus }
 			.background(if(focused) Color(0x33E8C547) else if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
@@ -131,6 +139,7 @@ internal fun ConsoleCarousel(
 	onAdd: () -> Unit,
 	television: Boolean,
 	railFocus: FocusRequester? = null,
+    selectedFocus: FocusRequester? = null,
 	onOpenChoice: ((HomeCarouselItem) -> Unit)? = null
 )
 {
@@ -171,7 +180,8 @@ internal fun ConsoleCarousel(
             }
         } else if(items.isNotEmpty()) {
             val listState = rememberLazyListState()
-            val cardFocus = remember(items.map { it.id }) { List(items.size) { FocusRequester() } }
+            val ownFocus = remember(items.map { it.id }) { List(items.size) { FocusRequester() } }
+            val cardFocus = ownFocus.mapIndexed { index, requester -> if(index == selectedIndex) selectedFocus ?: requester else requester }
             val scope = rememberCoroutineScope()
             LaunchedEffect(selectedIndex, items.size) { listState.animateScrollToItem(selectedIndex) }
             LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),

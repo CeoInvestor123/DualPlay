@@ -163,10 +163,10 @@ fun DualSenseLivePad(
 		}
 	}
 
-	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if(tv) 2.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(if(tv) 4.dp else 10.dp)) {
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			Text("DualSense Live", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-			Text(controllerName ?: if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name, color = MaterialTheme.colorScheme.onSurface)
+			Text(controllerName ?: if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name,
+                style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
 		}
 		val pressedNow = snap.pressed.firstOrNull { edge || !it.name.startsWith("EDGE_") }
 		if(pressedNow != null)
@@ -177,7 +177,7 @@ fun DualSenseLivePad(
             FilterChip(selected = padView == PadView.SHOULDERS, onClick = { padView = PadView.SHOULDERS; rear = false; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Shoulders", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
             FilterChip(selected = padView == PadView.REAR, onClick = { padView = PadView.REAR; rear = true; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Rear", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
         }
-        Text(
+        if(!tv) Text(
             when(padView) {
                 PadView.FRONT -> "View: front"
                 PadView.SHOULDERS -> "View: shoulders / triggers"
@@ -221,7 +221,6 @@ fun DualSenseLivePad(
                         modifier = Modifier.weight(1f),
                         onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(controllerName ?: "DualSense", style = MaterialTheme.typography.titleMedium)
                         LiveAnalogBars(snap, accent)
                         controls()
                     }
@@ -236,7 +235,7 @@ fun DualSenseLivePad(
         else if(tv)
 		{
 			Row(
-				Modifier.fillMaxWidth().heightIn(min = 280.dp),
+				Modifier.fillMaxWidth().heightIn(min = 180.dp),
 				horizontalArrangement = Arrangement.spacedBy(12.dp),
 				verticalAlignment = Alignment.CenterVertically
 			) {
@@ -244,7 +243,6 @@ fun DualSenseLivePad(
 					modifier = Modifier.weight(1.2f),
 					onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
 				Column(Modifier.weight(1.05f).widthIn(min = 220.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-					Text(controllerName ?: "DualSense Edge", style = MaterialTheme.typography.titleMedium)
 					LiveAnalogBars(snap, accent)
 					MappingCallout(
 						source = selected,

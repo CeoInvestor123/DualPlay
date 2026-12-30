@@ -155,9 +155,21 @@ fun LogsScreen(onBack: () -> Unit)
 					style = MaterialTheme.typography.bodySmall)
 				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 					val sendReport = { exportReport(false) }
-					val copyReport = {
-						try { SessionReport.copy(context, SessionReport.build(context, chosenLogs())) }
-						catch(_: Exception) { Toast.makeText(context, "Could not copy report", Toast.LENGTH_SHORT).show() }
+					val copyReport: () -> Unit = {
+                        if(!sharing) {
+                            val chosen = chosenLogs()
+                            sharing = true
+                            scope.launch {
+                                try {
+                                    val files = withContext(Dispatchers.IO) { SessionReport.build(context, chosen) }
+                                    SessionReport.copy(context, files)
+                                } catch(cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch(_: Exception) {
+                                    Toast.makeText(context, "Could not copy report", Toast.LENGTH_SHORT).show()
+                                } finally { sharing = false }
+                            }
+                        }
 					}
 					TextButton(onClick = sendReport, enabled = !sharing,
 						modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing, onClick = sendReport).dpadTarget()) {
@@ -172,6 +184,16 @@ fun LogsScreen(onBack: () -> Unit)
 					TextButton(onClick = { showInAppShare() }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { showInAppShare() }.dpadTarget()) { Text("QR download") }
 					TextButton(onClick = { exportReport(true) }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { exportReport(true) }.dpadTarget()) { Text("Save to Downloads") }
 				}
+                val syncEngine = remember { com.hdrdualcontroller.app.sync.UniversalSyncEngine(context.applicationContext) }
+                TextButton(onClick = {
+                    sharing = true
+                    scope.launch {
+                        try {
+                            val ok = withContext(Dispatchers.IO) { syncEngine.sendLatestSessionLog() }
+                            Toast.makeText(context, if(ok) "Latest session sent" else "Could not send: open Universal Sync on the paired phone and enable receiving logs.", Toast.LENGTH_LONG).show()
+                        } finally { sharing = false }
+                    }
+                }, enabled = !sharing, modifier = Modifier.dpadTarget()) { Text("Send latest to paired device") }
 				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.tvConfirm { selecting = !selecting; if(!selecting) selected = emptySet() }.dpadTarget()) {
 					Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
 				}
@@ -204,7 +226,7 @@ fun LogsScreen(onBack: () -> Unit)
 					textAlign = TextAlign.Center,
 					modifier = Modifier.align(Alignment.Center).padding(32.dp))
 			else
-				LazyColumn {
+				LazyColumn(Modifier.fillMaxSize()) {
 					items(logs, key = { it.filename }) { logFile ->
 						ListItem(
 							headlineContent = { Text("${dateFormat.format(logFile.date)} ${timeFormat.format(logFile.date)}") },
@@ -244,14 +266,19 @@ fun LogsScreen(onBack: () -> Unit)
 @Composable
 private fun CrashCard(report: CrashReport, onShare: () -> Unit, onClear: () -> Unit, onClearOld: () -> Unit)
 {
-	Card(Modifier.fillMaxWidth().padding(12.dp))
+    var expanded by remember { mutableStateOf(false) }
+	Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
 	{
-		Column(Modifier.padding(12.dp))
+		Column(Modifier.padding(8.dp))
 		{
-			Text(stringResource(R.string.crash_last_title), style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+			Text(stringResource(R.string.crash_last_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.dpadTarget()) { Text(if(expanded) "Collapse" else "Details") }
+            }
 			Text(CrashLogger.formatTime(report.timeMs), style = MaterialTheme.typography.bodySmall)
 			Text("App version: " + (CrashLogger.versionOf(report) ?: "not recorded"), style = MaterialTheme.typography.bodySmall)
 			Text(report.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+            if(expanded) {
 			Text(
 				report.text.lines().filter { it.isNotBlank() }.take(8).joinToString("\n"),
 				style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 8, overflow = TextOverflow.Ellipsis,
@@ -262,6 +289,7 @@ private fun CrashCard(report: CrashReport, onShare: () -> Unit, onClear: () -> U
 				TextButton(onClick = onClearOld, modifier = Modifier.dpadTarget()) { Text("Clear old crashes") }
 				TextButton(onClick = onShare, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.crash_share)) }
 			}
+            }
 		}
 	}
 }

@@ -729,15 +729,17 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val stats = session?.getStreamStats()
 			val target = surface?.takeIf { it.isValid }
 			val eligible = stats != null && stats.size > 27 && target != null &&
-				!surfaceLost && !pictureRecoveryArmed && decoderAttached()
+				!surfaceLost && !pictureRecoveryArmed && surfaceWidth > 0 && surfaceHeight > 0 && decoderAttached()
 			when(pictureProgress.sample(android.os.SystemClock.elapsedRealtime(),
 				stats?.getOrNull(27) ?: 0L, stats?.getOrNull(1) ?: 0L, eligible)) {
 				com.hdrdualcontroller.app.stream.PictureProgressWatchdog.Action.KEYFRAME ->
 					requestKeyframes("picture release stalled")
 				com.hdrdualcontroller.app.stream.PictureProgressWatchdog.Action.REBUILD -> {
 					// Reuse the normal surface recovery path. Do not reconnect or submit synthetic input.
+                    if(scaler == null) {
 					pictureRecoveryArmed = true
 					recoverPicture(target, surfaceWidth, surfaceHeight, "video ingress continued without picture release")
+                    } else requestKeyframes("picture release stalled on FSR output")
 				}
 				else -> Unit
 			}
