@@ -75,3 +75,44 @@ static inline uint32_t video_pacing_poll_us(bool low_latency, uint64_t age_us, u
     if(low_latency && pending_input) return 500u;
     return low_latency && fps >= 50 && age_us >= 3000 && age_us <= 1000000u / fps ? 500u : 1000u;
 }
+
+// Favor available output over feeding a cold codec. An empty dequeue falls
+// through to bounded FIFO drain; no encoded references are discarded.
+static inline bool video_pacing_output_first(bool low_latency, uint64_t cold_age_us)
+{
+    return low_latency && cold_age_us < 1000000u;
+}
+
+// Bounded cumulative release histogram. Exact count/sum for each bucket;
+// the slow-tail boundary bucket is estimated using its average duration.
+typedef struct {
+    uint64_t count;
+    uint64_t counts[256];
+    uint64_t sums[256];
+} VideoGapHistogram;
+
+static inline void video_gap_histogram_record(VideoGapHistogram *h, uint32_t gap_us)
+{
+    if(!gap_us) return;
+    unsigned bin = gap_us < 128000u ? gap_us / 1000u : 128u + (gap_us - 128000u) / 16000u;
+    if(bin > 255u) bin = 255u;
+    ++h->count;
+    ++h->counts[bin];
+    h->sums[bin] += gap_us;
+}
+static inline uint32_t video_gap_histogram_low(const VideoGapHistogram *h, unsigned denominator)
+{
+    if(!denominator || h->count < denominator) return 0; // insufficient samples
+    uint64_t n = h->count / denominator + (h->count % denominator != 0);
+    uint64_t remaining = n;
+    double sum = 0;
+    for(int i = 255; i >= 0 && remaining; --i) {
+        uint64_t count = h->counts[i];
+        if(!count) continue;
+        uint64_t take = count < remaining ? count : remaining;
+        sum += (double)h->sums[i] * ((double)take / count);
+        remaining -= take;
+    }
+    double value = sum > 0 ? (double)n * 1000000000.0 / sum : 0;
+    return value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
+}

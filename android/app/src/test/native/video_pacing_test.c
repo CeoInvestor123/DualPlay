@@ -61,4 +61,18 @@ int main(void)
     gaps[100] = 100000;
     assert(video_pacing_low1_millifps(gaps, 101) == 13333);
     assert(video_pacing_low1_millifps(gaps, 0) == 0);
+    assert(video_pacing_output_first(true, 999999));
+    assert(!video_pacing_output_first(true, 1000000));
+    assert(!video_pacing_output_first(false, 0));
+    VideoGapHistogram h = {0};
+    assert(video_gap_histogram_low(&h, 100) == 0);
+    for(unsigned i = 0; i < 998; ++i) video_gap_histogram_record(&h, 16667);
+    video_gap_histogram_record(&h, 100000);
+    assert(video_gap_histogram_low(&h, 1000) == 0);
+    video_gap_histogram_record(&h, 1000000);
+    assert(video_gap_histogram_low(&h, 1000) == 1000);
+    assert(video_gap_histogram_low(&h, 100) > 8000 &&
+           video_gap_histogram_low(&h, 100) < 8200);
+    video_gap_histogram_record(&h, 0);
+    assert(h.count == 1000);
 }

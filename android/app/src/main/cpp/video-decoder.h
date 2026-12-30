@@ -7,6 +7,7 @@
 
 #include <chiaki/thread.h>
 #include <chiaki/log.h>
+#include "video-pacing-policy.h"
 
 typedef struct AMediaCodec AMediaCodec;
 typedef struct ANativeWindow ANativeWindow;
@@ -33,6 +34,7 @@ typedef struct android_chiaki_video_decoder_t
 	uint64_t last_present_us;
 	uint32_t release_gaps_us[1024];
 	uint32_t gap_count;
+	VideoGapHistogram session_gaps; // retained across surface detach; no cross-detach gap
 	uint64_t release_stutters; // gaps exceeding three requested frame periods
 	uint32_t release_gap_max_us;
 	uint32_t release_low1_millifps;

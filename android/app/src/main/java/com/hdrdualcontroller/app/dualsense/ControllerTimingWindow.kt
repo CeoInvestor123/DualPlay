@@ -90,7 +90,7 @@ internal object ControllerSubmissionRate {
 internal object ControllerDispatchLatency {
     private data class Dispatch(val startNs: Long, var recorded: Boolean = false)
     private val dispatchStart = ThreadLocal<Dispatch>()
-    private val samples = java.util.ArrayDeque<Pair<Long, Double>>()
+    private val samples = DispatchLatencySamples()
     fun <T> observe(block: () -> T): T {
         return observeFrom(android.os.SystemClock.elapsedRealtimeNanos(), block)
     }
@@ -106,19 +106,45 @@ internal object ControllerDispatchLatency {
         if(dispatch.recorded) return
         dispatch.recorded = true
         val now = android.os.SystemClock.elapsedRealtimeNanos()
-        samples.addLast(now to ((now - dispatch.startNs) / 1_000_000.0))
-        trim(now)
-        while(samples.size > 10000) samples.removeFirst()
+        samples.record(now, (now - dispatch.startNs).coerceAtLeast(0L))
     }
-    private fun trim(now: Long) {
-        while(samples.isNotEmpty() && now - samples.peekFirst().first >= 5_000_000_000L) samples.removeFirst()
-    }
-    @Synchronized fun averageMs(): Double? {
-        trim(android.os.SystemClock.elapsedRealtimeNanos())
-        return if(samples.isEmpty()) null else samples.map { it.second }.average()
-    }
+    @Synchronized fun averageMs(): Double? = samples.averageMs(android.os.SystemClock.elapsedRealtimeNanos())
     @Synchronized fun reset() = samples.clear()
 }
 
 /** Successful HID GET_REPORT responses; not interrupt endpoint or physical report frequency. */
 internal val liveHidResponseTiming = ControllerTimingWindow()
+
+/** Fixed-size primitive ring; no pair/boxing allocation per submission or
+ * full scan while diagnostics holds the same lock as the input path. */
+internal class DispatchLatencySamples(private val capacity: Int = 10000) {
+    init { require(capacity > 0) }
+    private val times = LongArray(capacity)
+    private val latencies = LongArray(capacity)
+    private var head = 0
+    private var size = 0
+    private var sumNs = 0.0
+    private fun remove() {
+        sumNs -= latencies[head]
+        head = (head + 1) % capacity
+        size--
+        if(size == 0) sumNs = 0.0
+    }
+    private fun trim(now: Long) {
+        while(size > 0 && now - times[head] >= 5_000_000_000L) remove()
+    }
+    fun record(now: Long, latencyNs: Long) {
+        trim(now)
+        if(size == capacity) remove()
+        val tail = (head + size) % capacity
+        times[tail] = now
+        latencies[tail] = latencyNs
+        sumNs += latencyNs
+        size++
+    }
+    fun averageMs(now: Long): Double? {
+        trim(now)
+        return if(size == 0) null else sumNs / size / 1_000_000.0
+    }
+    fun clear() { head = 0; size = 0; sumNs = 0.0 }
+}

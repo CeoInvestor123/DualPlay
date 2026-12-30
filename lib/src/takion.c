@@ -1392,6 +1392,8 @@ static void *takion_thread_func(void *user)
 	}
 
 	bool crypt_available = takion->gkcrypt_remote ? true : false;
+    uint64_t rx_slow_last_log = 0, rx_slow_max_us = 0;
+    unsigned rx_slow_count = 0;
 
 	while(true)
 	{
@@ -1458,7 +1460,23 @@ static void *takion_thread_func(void *user)
 		}
 		// The packet handler takes ownership and uses the exact received length.
 		// Avoid a second allocator operation on the latency-sensitive RX path.
-		takion_handle_packet(takion, buf, received_size);
+		uint64_t rx_start = chiaki_time_now_monotonic_us();
+        takion_handle_packet(takion, buf, received_size);
+        uint64_t rx_end = chiaki_time_now_monotonic_us();
+        uint64_t rx_elapsed = rx_end - rx_start;
+        if(rx_elapsed >= 4000u) {
+            ++rx_slow_count;
+            if(rx_elapsed > rx_slow_max_us) rx_slow_max_us = rx_elapsed;
+        }
+        // Measure local handler work separately from network ACK RTT. Never
+        // subtract it from RTT or alter the ordering of control/AV packets.
+        if(rx_slow_count && (!rx_slow_last_log || rx_end - rx_slow_last_log >= 5000000u)) {
+            CHIAKI_LOGI(takion->log, "Takion RX handler: %u dispatches >=4 ms, max %.3f ms (local handling, not network RTT)",
+                rx_slow_count, rx_slow_max_us / 1000.0);
+            rx_slow_last_log = rx_end;
+            rx_slow_count = 0;
+            rx_slow_max_us = 0;
+        }
 	}
 
 	chiaki_takion_send_buffer_fini(&takion->send_buffer);

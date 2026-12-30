@@ -43,7 +43,7 @@ fun SessionReportScreen(
 		Text(stats.consoleName, style = MaterialTheme.typography.headlineSmall)
 		Text(DateFormat.getDateTimeInstance().format(Date(stats.startedAtMs)) + " · " + formatDuration(stats.durationMs),
 			color = MaterialTheme.colorScheme.onSurfaceVariant)
-		MetricTile("Time to first frame", stats.timeToFirstFrameMs?.let { "$it ms" } ?: "n/a", SessionReportStats.Grade.NA)
+		MetricTile("First frame (CSV estimate)", stats.timeToFirstFrameMs?.let { "$it ms" } ?: "n/a", SessionReportStats.Grade.NA)
 		stats.backgroundPeriods.forEach { period ->
 			Text(period, style = MaterialTheme.typography.bodyMedium)
 		}
@@ -51,8 +51,9 @@ fun SessionReportScreen(
 			Text(note, style = MaterialTheme.typography.bodyMedium)
 		}
 		MetricTile("Avg FPS", fmt(stats.avgFps), stats.gradeFps(stats.avgFps))
-		MetricTile("1% low", fmt(stats.low1PctFps), stats.gradeFps(stats.low1PctFps, 50.0))
-		MetricTile("0.1% low", fmt(stats.low01PctFps), stats.gradeFps(stats.low01PctFps, 40.0))
+		MetricTile(if(stats.releaseCadenceSamples != null) "1% low release cadence" else "1% low (CSV FPS estimate)", fmt(stats.low1PctFps), stats.gradeFps(stats.low1PctFps, 50.0))
+		MetricTile(if(stats.releaseCadenceSamples != null) "0.1% low release cadence" else "0.1% low (CSV FPS estimate)", fmt(stats.low01PctFps), stats.gradeFps(stats.low01PctFps, 40.0))
+		stats.releaseCadenceSamples?.let { Text("Surface release samples: $it (histogram estimate, not display presentation)", style = MaterialTheme.typography.bodySmall) }
 		MetricTile("Stutters", stats.stutters?.toString() ?: "n/a", stats.gradeLower(stats.stutters?.toDouble(), 3.0, 12.0))
 		MetricTile("Frames skipped", stats.framesSkipped?.toString() ?: "n/a", stats.gradeLower(stats.framesSkipped?.toDouble(), 5.0, 30.0))
 		MetricTile("Latency avg / p99 / worst", listOf(fmt(stats.latencyAvgMs), fmt(stats.latencyP99Ms), fmt(stats.latencyWorstMs)).joinToString(" / ") + " ms",
