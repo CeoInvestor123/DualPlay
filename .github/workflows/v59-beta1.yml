@@ -1,4 +1,4 @@
-name: First Sin v59 Beta 49.7 signed APK
+name: First Sin v59 Beta 49.8 signed APK
 on:
   push:
     branches: [v59-test]
@@ -113,13 +113,13 @@ jobs:
         env:
           EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
         run: |
-          bash android/ci/verify-v59-beta1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/First-Sin-v59-Beta49.7.apk arm64-v8a armeabi-v7a
-          printf 'checkout_commit=%s\nhead_commit=%s\nversion=59-Beta49.7\nversionCode=646\n' "$(git rev-parse HEAD)" "${{ github.event.pull_request.head.sha || github.sha }}" > verified/BUILD-INFO.txt
+          bash android/ci/verify-v59-beta1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/First-Sin-v59-Beta49.8.apk arm64-v8a armeabi-v7a
+          printf 'checkout_commit=%s\nhead_commit=%s\nversion=59-Beta49.8\nversionCode=647\n' "$(git rev-parse HEAD)" "${{ github.event.pull_request.head.sha || github.sha }}" > verified/BUILD-INFO.txt
           mkdir -p verified/symbols
           find android/app/build/intermediates -name 'libchiaki-jni.so' -print -exec cp --parents {} verified/symbols/ \;
           llvm-nm -n verified/symbols/android/app/build/intermediates/*/arm64-v8a/libchiaki-jni.so > verified/symbols/libchiaki-jni-arm64.nm.txt || true
       - uses: actions/upload-artifact@v4
         with:
-          name: First-Sin-v59-Beta49.7-Verified
+          name: First-Sin-v59-Beta49.8-Verified
           path: verified/
           if-no-files-found: error

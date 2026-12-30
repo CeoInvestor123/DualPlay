@@ -288,6 +288,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_run(ChiakiStreamConnectio
 	memset(&takion_info, 0, sizeof(takion_info));
 	takion_info.log = stream_connection->log;
 	takion_info.path_rtt_us = session->rtt_us;
+	takion_info.direct_low_rtt_audio = !socket && !session->holepunch_session && !session->rudp;
 	takion_info.disable_audio_video = stream_connection->session->connect_info.disable_audio_video;
 	takion_info.close_socket = true;
 	if(!socket)

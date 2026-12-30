@@ -276,7 +276,10 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	takion->postponed_packets_count = 0;
 	takion->enable_dualsense = info->enable_dualsense;
 	takion->path_rtt_us = info->path_rtt_us;
+	takion->direct_low_rtt_audio = info->direct_low_rtt_audio;
 	takion->av_reorder_skips = 0;
+	takion->av_reorder_log_at_us = 0;
+	takion->av_reorder_log_prev = 0;
 	takion->audio_queue_initialized = false;
 	takion->audio_queue_head_wait_start_us = 0;
 	takion->audio_queue_head_wait_seq_num = 0;
@@ -1170,6 +1173,37 @@ static void takion_av_drop(uint64_t seq_num, void *elem_user, void *cb_user)
 	free(entry);
 }
 
+// Use the same deadline for dispatch and socket wakeup. This avoids a busy
+// receive loop when away recovery extends the actual deadline.
+static uint32_t takion_av_reorder_budget(ChiakiTakion *takion, uint64_t queued, bool audio, uint64_t now_us)
+{
+    uint32_t budget_us = chiaki_video_reorder_budget_for_path(takion->video_reorder_timeout_us, queued, takion->path_rtt_us);
+	// Later packets already queued behind this gap may be the FEC units for the
+	// same frame. On a WAN path, wait out the path maximum before discarding them.
+	if(takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US && queued > 0
+		&& budget_us < CHIAKI_VIDEO_REORDER_WAN_MAX_US)
+		budget_us = CHIAKI_VIDEO_REORDER_WAN_MAX_US;
+	if(chiaki_beta49_recovery_enabled() && takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US)
+	{
+		uint64_t rtt = __atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED);
+		uint64_t jitter = rtt > takion->path_rtt_us ? rtt - takion->path_rtt_us : 0;
+		bool loss_or_jitter = takion->av_reorder_skips > 0 || jitter >= 4000;
+		bool severe = jitter >= 12000 || takion->av_reorder_skips >= 8;
+		uint32_t frames = chiaki_away_jitter_frames(true, loss_or_jitter, severe);
+		uint32_t away_wait = chiaki_away_jitter_wait_us(frames, 60);
+		if(away_wait && budget_us < away_wait)
+			budget_us = away_wait;
+	}
+    if(audio && takion->version >= 20 && takion->direct_low_rtt_audio)
+    {
+        uint64_t at = __atomic_load_n(&takion->control_rtt_at_us, __ATOMIC_ACQUIRE);
+        uint64_t ack = at && now_us >= at && now_us - at < 3000000u
+            ? __atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED) : 0;
+        budget_us = chiaki_audio_reorder_budget_v20(budget_us, takion->path_rtt_us, ack);
+    }
+    return budget_us;
+}
+
 /**
  * Pull and dispatch all in-order entries from the given AV queue.
  * If the head packet is missing, wait for the bounded adaptive deadline before
@@ -1193,7 +1227,7 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 			if(*head_wait_start_us != 0 && seq_num == *head_wait_seq_num)
 			{
 				int64_t elapsed = chiaki_time_now_monotonic_us() - *head_wait_start_us;
-				if(elapsed >= 0)
+				if(elapsed >= 0 && queue == &takion->video_queue)
 				{
 					uint32_t prev = takion->video_reorder_timeout_us;
 					takion->video_reorder_timeout_us = chiaki_video_reorder_deadline_for_path(prev, (uint64_t)elapsed, takion->path_rtt_us);
@@ -1245,23 +1279,7 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 			break;
 		}
 
-		uint32_t budget_us = chiaki_video_reorder_budget_for_path(takion->video_reorder_timeout_us, queue->count, takion->path_rtt_us);
-		// Later packets already queued behind this gap may be the FEC units for the
-		// same frame. On a WAN path, wait out the path maximum before discarding them.
-		if(takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US && queue->count > 0
-			&& budget_us < CHIAKI_VIDEO_REORDER_WAN_MAX_US)
-			budget_us = CHIAKI_VIDEO_REORDER_WAN_MAX_US;
-		if(chiaki_beta49_recovery_enabled() && takion->path_rtt_us >= CHIAKI_VIDEO_REORDER_WAN_RTT_US)
-		{
-			uint64_t rtt = __atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED);
-			uint64_t jitter = rtt > takion->path_rtt_us ? rtt - takion->path_rtt_us : 0;
-			bool loss_or_jitter = takion->av_reorder_skips > 0 || jitter >= 4000;
-			bool severe = jitter >= 12000 || takion->av_reorder_skips >= 8;
-			uint32_t frames = chiaki_away_jitter_frames(true, loss_or_jitter, severe);
-			uint32_t away_wait = chiaki_away_jitter_wait_us(frames, 60);
-			if(away_wait && budget_us < away_wait)
-				budget_us = away_wait;
-		}
+		uint32_t budget_us = takion_av_reorder_budget(takion, queue->count, queue == &takion->audio_queue, (uint64_t)now);
 		if(now - *head_wait_start_us < budget_us)
 			break;
 
@@ -1280,9 +1298,16 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 			break;
 
 		takion->av_reorder_skips += skipped;
-		CHIAKI_LOGD(takion->log, "Takion AV reorder timeout: skipping %llu missing packet(s) before %#llx",
-			(unsigned long long)skipped,
-			(unsigned long long)queue->seq_num_add(queue->begin, skipped));
+        // Keep loss accounting exact, but avoid synchronous per-gap logging on the receive thread.
+        if(!takion->av_reorder_log_at_us || (uint64_t)now - takion->av_reorder_log_at_us >= 1000000u)
+        {
+            CHIAKI_LOGD(takion->log, "Takion AV reorder timeout: %s, skipped %llu since last log, cumulative %llu, deadline %u us (not wire loss)",
+                queue == &takion->audio_queue ? "audio" : "video",
+                (unsigned long long)(takion->av_reorder_skips - takion->av_reorder_log_prev),
+                (unsigned long long)takion->av_reorder_skips, budget_us);
+            takion->av_reorder_log_at_us = (uint64_t)now;
+            takion->av_reorder_log_prev = takion->av_reorder_skips;
+        }
 		queue->begin = queue->seq_num_add(queue->begin, skipped);
 		queue->count -= skipped;
 		*head_wait_start_us = 0;
@@ -1304,11 +1329,11 @@ static void takion_av_queues_flush_with_timeout(ChiakiTakion *takion)
 	}
 }
 
-static uint64_t takion_av_queue_next_timeout_ms(ChiakiTakion *takion, int64_t head_wait_start_us, uint64_t queued, int64_t now, uint64_t timeout_ms)
+static uint64_t takion_av_queue_next_timeout_ms(ChiakiTakion *takion, int64_t head_wait_start_us, uint64_t queued, int64_t now, uint64_t timeout_ms, bool audio)
 {
 	if(head_wait_start_us == 0)
 		return timeout_ms;
-	int64_t remaining_us = (int64_t)chiaki_video_reorder_budget_for_path(takion->video_reorder_timeout_us, queued, takion->path_rtt_us) - (now - head_wait_start_us);
+	int64_t remaining_us = (int64_t)takion_av_reorder_budget(takion, queued, audio, (uint64_t)now) - (now - head_wait_start_us);
 	if(remaining_us <= 0)
 		return 0;
 	uint64_t candidate_timeout_ms = (uint64_t)((remaining_us + 999) / 1000);
@@ -1319,10 +1344,10 @@ static uint64_t takion_av_queues_next_timeout_ms(ChiakiTakion *takion)
 {
 	int64_t now = chiaki_time_now_monotonic_us();
 	uint64_t timeout_ms = UINT64_MAX;
-	timeout_ms = takion_av_queue_next_timeout_ms(takion, takion->video_queue_head_wait_start_us, takion->video_queue.count, now, timeout_ms);
+	timeout_ms = takion_av_queue_next_timeout_ms(takion, takion->video_queue_head_wait_start_us, takion->video_queue.count, now, timeout_ms, false);
 	if(timeout_ms == 0)
 		return 0;
-	return takion_av_queue_next_timeout_ms(takion, takion->audio_queue_head_wait_start_us, takion->audio_queue.count, now, timeout_ms);
+	return takion_av_queue_next_timeout_ms(takion, takion->audio_queue_head_wait_start_us, takion->audio_queue.count, now, timeout_ms, true);
 }
 
 static void *takion_thread_func(void *user)

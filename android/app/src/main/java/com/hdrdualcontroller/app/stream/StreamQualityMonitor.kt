@@ -47,6 +47,7 @@ class StreamQualityMonitor(
 	private var cleanSegmentSamples = 0
 	private var previousConsoleTarget = 0L
 	private var previousAckAt = 0L
+	private val diagnosticAckWindow = java.util.ArrayDeque<Double>()
 	private val csvStartMs = SystemClock.elapsedRealtime()
 	private var previousReleaseCount: Long? = null
 	private var previousStutters: Long? = null
@@ -107,6 +108,7 @@ class StreamQualityMonitor(
 		val fecNow = raw.getOrNull(8) ?: 0L
 		val changed = link?.networkHandle != old?.networkHandle || link?.family != old?.family
 		if(changed) {
+			diagnosticAckWindow.clear()
 			handover.changed(now.timeMs)
 			networkChanged = true
 			handoverSamples = 5
@@ -176,7 +178,19 @@ class StreamQualityMonitor(
 				" kbps; estimated safe rate " + estimate + " kbps (advisory); loss " + String.format(java.util.Locale.US, "%.2f", rates.lossPercent) +
 				"%; lost frames/s " + (rates.lostFps ?: 0.0) + "; console controls live encoder target")
 		}
-		val stutters = raw.getOrNull(28)
+		// Compare genuine unique ACKs only. Repeated overlay samples are not additional measurements.
+        if(newAck && !background && !changed) rates.rttMs?.takeIf { it.isFinite() && it > 0 }?.let {
+            diagnosticAckWindow.addLast(it)
+            if(diagnosticAckWindow.size > 60) diagnosticAckWindow.removeFirst()
+        }
+        if(ticks % 30 == 0 && diagnosticAckWindow.isNotEmpty()) {
+            val sorted = diagnosticAckWindow.sorted()
+            val p50 = (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2
+            val p95 = sorted[(kotlin.math.ceil(sorted.size * 0.95).toInt() - 1).coerceAtLeast(0)]
+            log(String.format(java.util.Locale.US, "Latency: unique ACK window n=%d median=%.2f ms p95=%.2f ms max=%.2f ms; not input-to-photon",
+                sorted.size, p50, p95, sorted.last()))
+        }
+        val stutters = raw.getOrNull(28)
 		val newStutter = stutters != null && previousStutters?.let { stutters > it } == true
 		previousStutters = stutters
 		val ackSpike = rates.rttMs?.let { it >= 25.0 } == true

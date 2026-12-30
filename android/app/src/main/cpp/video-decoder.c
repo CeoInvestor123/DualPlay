@@ -23,13 +23,14 @@
 
 static bool nixani_low_latency = true;
 static unsigned away_jitter_frames = 0;
+static unsigned pacing_mode = 0;
 
 void android_chiaki_video_decoder_set_away_jitter(unsigned frames)
 {
 	__atomic_store_n(&away_jitter_frames, frames > 2 ? 2u : frames, __ATOMIC_RELAXED);
 }
 #ifdef __ANDROID__
-static unsigned pacing_mode = 0;
+
 
 JNIEXPORT void JNICALL Java_com_hdrdualcontroller_app_session_StreamSession_setPacingMode(
         JNIEnv *env, jobject self, jint mode)
@@ -510,6 +511,16 @@ create_codec:
 	// un decoder que no las conozca las ignora.
 	if(low_latency && attempt < 3)
 	{
+        // A bounded adaptive-size hint and nominal rate on the first attempt only.
+        // Existing fallback attempts omit the hints if a decoder rejects them.
+        if(attempt == 0)
+        {
+            AMediaFormat_setInt32(format, "max-width", decoder->target_width);
+            AMediaFormat_setInt32(format, "max-height", decoder->target_height);
+            if(decoder->target_fps) AMediaFormat_setInt32(format, "frame-rate", decoder->target_fps);
+            CHIAKI_LOGI(decoder->log, "Latency: requested adaptive size envelope %dx%d at %u fps (decoder acceptance is not proof of adaptive playback)",
+                decoder->target_width, decoder->target_height, decoder->target_fps);
+        }
 		AMediaFormat_setInt32(format, "low-latency", 1);
 		AMediaFormat_setInt32(format, "priority", 0);
 		if(strstr(codec_name_buf, "amlogic") == NULL && strstr(codec_name_buf, "Amlogic") == NULL)
@@ -927,9 +938,9 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 					uint64_t now_us = chiaki_time_now_monotonic_us();
 					if(info.presentationTimeUs < 0 || decoder->submit_pts[idx] != (uint64_t)info.presentationTimeUs
 						|| !decoder->submit_us[idx] || now_us < decoder->submit_us[idx]
-						|| !video_pacing_pipeline_old(now_us - decoder->submit_us[idx],
+						|| !video_pacing_pipeline_old_for_mode(now_us - decoder->submit_us[idx],
 							decoder->sample_arrival_us[idx] && now_us >= decoder->sample_arrival_us[idx] ? now_us - decoder->sample_arrival_us[idx] : 0,
-							decoder->target_fps))
+							decoder->target_fps, __atomic_load_n(&pacing_mode, __ATOMIC_RELAXED)))
 						break;
 					AMediaCodecBufferInfo next;
 					ssize_t next_status = AMediaCodec_dequeueOutputBuffer(codec, &next, 0);

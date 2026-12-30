@@ -50,9 +50,16 @@ static inline double audio_latency_high_water_for_path(double target, bool away)
 static inline double audio_latency_recovery_high_water(double target, bool away, uint64_t since_resume_us)
 {
     if(away) return audio_latency_high_water_for_path(target, true);
-    const double floor = since_resume_us < 3000000u ? 75.0 : 95.0;
-    const double headroom = since_resume_us < 3000000u ? 35.0 : 45.0;
+    const double floor = since_resume_us < 3000000u ? 70.0 : 75.0;
+    const double headroom = 35.0;
     return target + headroom > floor ? target + headroom : floor;
+}
+
+// Apply startup seed only once per changed path, on the audio callback thread.
+static inline double audio_latency_apply_seed(double current, double seed, bool away, bool initial, bool starved)
+{
+    if(initial && !away && !starved && seed <= 22.0) return 26.0;
+    return current > seed ? current : seed;
 }
 
 static inline double audio_latency_keep_after_trim(double target)

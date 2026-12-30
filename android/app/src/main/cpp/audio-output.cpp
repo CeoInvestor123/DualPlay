@@ -80,7 +80,10 @@ struct AudioOutput
 	double stage_pos = 0.0; // read position in frames (fractional)
 	bool catching_up = false;
 	double target_ms = 35.0; // callback-owned adaptive queue target
-	bool away = false;
+	std::atomic<bool> away { false };
+	std::atomic<uint32_t> path_seed_ms { 0 };
+	uint32_t applied_seed_ms = 0; // callback only
+	bool applied_seed_away = false;
 	uint64_t last_underflow_us = 0;
 	uint64_t last_target_increase_us = 0;
 	uint64_t last_target_decay_us = 0;
@@ -269,7 +272,7 @@ extern "C" void android_chiaki_audio_output_set_away(void *audio_output, bool aw
 {
 	if(!audio_output)
 		return;
-	reinterpret_cast<AudioOutput *>(audio_output)->away = away;
+	reinterpret_cast<AudioOutput *>(audio_output)->away.store(away, std::memory_order_relaxed);
 }
 
 extern "C" void android_chiaki_audio_output_set_path_rtt_ms(void *audio_output, uint32_t rtt_ms)
@@ -277,10 +280,7 @@ extern "C" void android_chiaki_audio_output_set_path_rtt_ms(void *audio_output, 
 	if(!audio_output)
 		return;
 	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
-	double seeded = audio_latency_target_for_rtt_ms((double)rtt_ms);
-	if(seeded > ao->target_ms)
-		ao->target_ms = seeded;
-	ao->target_tenths_ms.store((uint32_t)(ao->target_ms * 10), std::memory_order_relaxed);
+	ao->path_seed_ms.store((uint32_t)audio_latency_target_for_rtt_ms((double)rtt_ms), std::memory_order_release);
 }
 
 extern "C" void android_chiaki_audio_output_settings(uint32_t channels, uint32_t rate, void *audio_output)
@@ -433,6 +433,14 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	stage_fill(ao);
 	uint64_t now_us = chiaki_time_now_monotonic_us();
 	double fill_ms = fill_ms_of(ao, channels, rate);
+    const bool away = ao->away.load(std::memory_order_relaxed);
+    const uint32_t seed = ao->path_seed_ms.load(std::memory_order_acquire);
+    if(low && seed && (seed != ao->applied_seed_ms || away != ao->applied_seed_away))
+    {
+        ao->target_ms = audio_latency_apply_seed(ao->target_ms, seed, away, ao->applied_seed_ms == 0, ao->last_underflow_us != 0);
+        ao->applied_seed_ms = seed;
+        ao->applied_seed_away = away;
+    }
 	if(low && audio_latency_can_decay(fill_ms, ao->target_ms, now_us - ao->last_underflow_us, now_us - ao->last_target_decay_us))
 	{
 		ao->target_ms = audio_latency_target_after_stability(ao->target_ms);
@@ -477,7 +485,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		ao->catching_up = false;
 
 	// Bound severe audio backlog with adaptive jitter headroom and a crossfade.
-	if(low && (fill_ms >= audio_latency_recovery_high_water(ao->target_ms, ao->away, since_resume_us) || ao->stage_len >= AudioOutput::STAGE_CAP))
+	if(low && (fill_ms >= audio_latency_recovery_high_water(ao->target_ms, away, since_resume_us) || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
 		size_t keep = (size_t)(audio_latency_keep_after_trim(ao->target_ms) * rate / 1000.0);
@@ -552,7 +560,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 			if(now_us - ao->last_target_increase_us >= 1000000 &&
 				audio_latency_should_raise_target_after_underflow(since_resume_us))
 			{
-				ao->target_ms = audio_latency_target_after_path_underflow(ao->target_ms, ao->away, now_us - ao->last_underflow_us);
+				ao->target_ms = audio_latency_target_after_path_underflow(ao->target_ms, away, now_us - ao->last_underflow_us);
 				ao->last_target_increase_us = now_us;
 			}
 			ao->last_underflow_us = now_us;

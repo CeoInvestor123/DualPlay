@@ -2,6 +2,7 @@ package com.hdrdualcontroller.app.stream
 
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * NIXANI: Auto bitrate. Pure logic (unit tested). The Remote Play protocol fixes the bitrate when the stream starts
@@ -528,9 +529,9 @@ class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
 		// Bounded median of genuine recent ACKs for next-session learning.
 		if(rtt != null && rtt.isFinite() && rtt > 0) {
 			recentRtt.addLast(rtt)
-			if(recentRtt.size > 12) recentRtt.removeFirst()
+			if(recentRtt.size > 120) recentRtt.removeFirst()
 			val sorted = recentRtt.sorted()
-			rttMs = ((sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0).toInt().coerceAtLeast(1)
+			rttMs = ((sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0).roundToInt().coerceAtLeast(1)
 		}
 	}
 

@@ -290,7 +290,13 @@ class BitrateAutoLogicTest
 		a.add(60000L, 0.0, 18000.0, 0, null)
 		assertEquals(3, a.toHistory().rttMs)
 	}
-	@Test fun accumulatorSummarises()
+	@Test fun latencyHistoryUsesLongerWindowAndDoesNotTruncateFractionalRtt() {
+        val a = SessionQualityAccumulator(20000, 0)
+        repeat(80) { a.add((it + 1) * 1000L, 0.0, 16000.0, 0, 2.7) }
+        repeat(12) { a.add((it + 81) * 1000L, 0.0, 16000.0, 0, 9.0) }
+        assertEquals(3, a.toHistory().rttMs)
+    }
+    @Test fun accumulatorSummarises()
 	{
 		val a = SessionQualityAccumulator(10000, 0)
 		a.add(5000, 0.2, 9000.0, 0, 12.0)
