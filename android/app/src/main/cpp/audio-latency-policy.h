@@ -1,9 +1,16 @@
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
 // Pure policy helpers: milliseconds in the application queue, not hardware latency.
 static inline double audio_latency_target_after_underflow(double target)
 {
     return target < 70.0 ? target + 10.0 : 80.0;
+}
+// An isolated LAN callback underrun is not evidence for a full 10 ms increase.
+static inline double audio_latency_target_after_path_underflow(double target, bool away, uint64_t since_underflow_us)
+{
+    if(away || since_underflow_us < 250000u) return audio_latency_target_after_underflow(target);
+    return target + 4.0 < 80.0 ? target + 4.0 : 80.0;
 }
 // WAN jitter needs more than the 35 ms LAN start queue. 24 ms RTT starts at 65 ms.
 static inline double audio_latency_target_for_rtt_ms(double rtt_ms)
@@ -38,6 +45,23 @@ static inline double audio_latency_high_water_for_path(double target, bool away)
     double water = audio_latency_high_water(target);
     return away && water > 70.0 ? 70.0 : water;
 }
+// On LAN, bound severe queue buildup earlier, especially while a surface is
+// being restored. Leave the existing away policy and adaptive target intact.
+static inline double audio_latency_recovery_high_water(double target, bool away, uint64_t since_resume_us)
+{
+    if(away) return audio_latency_high_water_for_path(target, true);
+    const double floor = since_resume_us < 3000000u ? 70.0 : 75.0;
+    const double headroom = 35.0;
+    return target + headroom > floor ? target + headroom : floor;
+}
+
+// Apply startup seed only once per changed path, on the audio callback thread.
+static inline double audio_latency_apply_seed(double current, double seed, bool away, bool initial, bool starved)
+{
+    if(initial && !away && !starved && seed <= 22.0) return 26.0;
+    return current > seed ? current : seed;
+}
+
 static inline double audio_latency_keep_after_trim(double target)
 {
     return target + 6.0 < 28.0 ? 28.0 : target + 6.0;
@@ -81,4 +105,11 @@ static inline double audio_latency_playback_step(bool catching_up, double buffer
     // Avoid jumping straight from two to four percent for modest excess.
     if(buffered <= target + 20.0) return 1.02;
     return buffered > target + 32.0 ? 1.04 : 1.03;
+}
+
+// Repeated emergency trims in one LAN burst can leave too little recovery
+// headroom. Preserve an extra six ms only during that burst; leave WAN unchanged.
+static inline double audio_latency_trim_keep_for_path(double target, bool away, uint64_t since_last_trim_us)
+{
+    return audio_latency_keep_after_trim(target) + (!away && since_last_trim_us < 250000u ? 6.0 : 0.0);
 }

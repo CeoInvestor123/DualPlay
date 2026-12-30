@@ -20,12 +20,46 @@ class BitrateAutoLogicTest
 		assertEquals(20000, BitrateAutoLogic.decide(inputs(history = h).copy(qualityPriority = true)).kbps)
 		assertTrue(BitrateAutoLogic.decide(inputs(history = h.copy(rttMs = 0))).kbps >= 20000)
 	}
+	@Test fun latencyFirstLanUsesFreshSessionEvidenceWithoutEightMegabitTrap() {
+		val h = hist(30000, dur = 121, loss = 0.19, lost = 4.0, peak = 24263, rtt = 6)
+		val i = inputs(history = h).copy(lanRttTargetMs = 2)
+		assertEquals(25500, BitrateAutoLogic.decide(i).kbps)
+		assertTrue(BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 2))).kbps > 30000)
+		assertTrue(BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 0))).kbps >= 30000)
+	}
+    @Test fun latencyFirstLanHoldsAtModerateRttAndLeavesBoundedHeadroom() {
+        val h = hist(20000, dur = 167, peak = 16595, rtt = 3)
+        val i = inputs(history = h).copy(lanRttTargetMs = 2, userCapKbps = 20000)
+        assertEquals(20000, BitrateAutoLogic.decide(i).kbps)
+        assertEquals(19000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 4))).kbps)
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 4), qualityPriority = true)).kbps)
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 4, peakMeasuredKbps = 1000))).kbps)
+    }
 	@Test fun ceilings()
 	{
 		assertEquals(30000, BitrateAutoLogic.ceilingKbps(1920, 1080, 60))
 		assertEquals(21000, BitrateAutoLogic.ceilingKbps(1920, 1080, 30))
 		assertEquals(45000, BitrateAutoLogic.localCeilingKbps(1920, 1080, 60))
 		assertEquals(15000, BitrateAutoLogic.ceilingKbps(1280, 720, 60))
+	}
+
+	@Test fun localAutoCeilingCapsAStrongLinkAtTwentyMegabits()
+	{
+		val capped = BitrateAutoLogic.decide(inputs(history = hist(40000)).copy(userCapKbps = 20000))
+		assertTrue(capped.kbps <= 20000)
+		val raised = BitrateAutoLogic.decide(inputs(history = hist(40000)).copy(userCapKbps = 40000))
+		assertTrue(raised.kbps <= 40000)
+		assertTrue(raised.kbps > 20000)
+	}
+
+	@Test fun advisoryCutsInsideTenSecondsStayOneStep()
+	{
+		val live = LivePathEstimate(20000)
+		live.update(0.0, 0.0, false, 16000.0, 2.0, null, 0L)
+		assertEquals(18000, live.update(8.0, 2.0, false, 12000.0, 40.0, null, 1_000L))
+		assertEquals(18000, live.update(8.0, 2.0, false, 12000.0, 40.0, null, 4_000L))
+		assertEquals(18000, live.update(8.0, 2.0, false, 12000.0, 40.0, null, 9_000L))
+		assertTrue(live.update(8.0, 2.0, false, 12000.0, 40.0, null, 12_000L) < 18000)
 	}
 
 	@Test fun localStrongWifiStartsHighAndStepsUpToTheCeiling()
@@ -256,7 +290,13 @@ class BitrateAutoLogicTest
 		a.add(60000L, 0.0, 18000.0, 0, null)
 		assertEquals(3, a.toHistory().rttMs)
 	}
-	@Test fun accumulatorSummarises()
+	@Test fun latencyHistoryUsesLongerWindowAndDoesNotTruncateFractionalRtt() {
+        val a = SessionQualityAccumulator(20000, 0)
+        repeat(80) { a.add((it + 1) * 1000L, 0.0, 16000.0, 0, 2.7) }
+        repeat(12) { a.add((it + 81) * 1000L, 0.0, 16000.0, 0, 9.0) }
+        assertEquals(3, a.toHistory().rttMs)
+    }
+    @Test fun accumulatorSummarises()
 	{
 		val a = SessionQualityAccumulator(10000, 0)
 		a.add(5000, 0.2, 9000.0, 0, 12.0)
@@ -421,5 +461,19 @@ class BitrateAutoLogicTest
         val recovered = LivePathEstimate(18000)
         repeat(8) { recovered.update(0.0, 0.0, false, 11000.0, 24.0, 17000) }
         assertTrue(recovered.estimateKbps >= 18000)
+    }
+
+    @Test fun loadedRttTailHoldsAutoWithoutTreatingIdleOrMissingAckAsCongestion() {
+        val h = AutoHistory(18000, 100, 0.0, 0.0, 15500, 2, 60, 2)
+        val result = BitrateAutoLogic.decide(inputs(history = h).copy(lanRttTargetMs = 2))
+        assertTrue(result.kbps <= 18000)
+        assertTrue(result.reason.contains("loaded ACK tail"))
+        val acc = SessionQualityAccumulator(18000, 0)
+        acc.add(1000, 0.0, 15000.0, 0, 57.0)
+        acc.add(2000, 0.0, 1000.0, 0, 57.0)
+        acc.add(3000, 0.0, 15000.0, 0, null)
+        acc.add(4000, 0.0, 15000.0, 0, 2.0)
+        assertEquals(2, acc.toHistory().loadedAckSamples)
+        assertEquals(1, acc.toHistory().loadedHighRttSamples)
     }
 }

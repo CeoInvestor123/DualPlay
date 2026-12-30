@@ -152,9 +152,9 @@ internal fun RecentTile(game: RecentGame, routes: List<GameRoute>, modifier: Mod
         // Cover and numbered routes are separate focus targets. Never intercept a child's OK.
         Box(Modifier.fillMaxWidth()
             .then(if(tv) Modifier.heightIn(max = 190.dp).aspectRatio(1.45f) else Modifier.aspectRatio(1f))
+            .dpadTarget(RoundedCornerShape(16.dp))
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .dpadTarget(RoundedCornerShape(16.dp))
             .tvActivate(enabled = selected != null) {
                 com.hdrdualcontroller.app.stream.PendingGameLaunch.key = game.key
                 selected?.connect?.invoke()

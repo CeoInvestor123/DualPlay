@@ -3,6 +3,7 @@
 #include "video-decoder.h"
 #include <media/NdkMediaCodec.h>
 #include <chiaki/log.h>
+#include <chiaki/time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,11 +16,13 @@ struct AMediaFormat { int has_csd0; size_t csd0_size; };
 
 static int g_failures;
 static int g_block_input;
+static int g_stall_next;
+static int g_in_stall;
 static pthread_t g_test_thread;
 static unsigned char g_input[8192];
-static uint8_t g_queued[32][8192];
-static size_t g_queued_size[32];
-static uint32_t g_queued_flags[32];
+static uint8_t g_queued[128][8192];
+static size_t g_queued_size[128];
+static uint32_t g_queued_flags[128];
 static int g_queued_count;
 static int g_csd0_on_configure;
 static size_t g_csd0_size;
@@ -67,7 +70,12 @@ uint8_t *AMediaCodec_getInputBuffer(AMediaCodec *c, size_t i, size_t *sz) { (voi
 media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *c, size_t i, int32_t o, size_t s, uint64_t t, uint32_t f)
 {
 	(void)c; (void)i; (void)o; (void)t;
-	if(g_queued_count < 32 && s <= sizeof(g_queued[0]))
+	if(__atomic_exchange_n(&g_stall_next, 0, __ATOMIC_ACQ_REL)) {
+        __atomic_store_n(&g_in_stall, 1, __ATOMIC_RELEASE);
+        usleep(100000);
+        __atomic_store_n(&g_in_stall, 0, __ATOMIC_RELEASE);
+    }
+    if(g_queued_count < 128 && s <= sizeof(g_queued[0]))
 	{
 		memcpy(g_queued[g_queued_count], g_input, s);
 		g_queued_size[g_queued_count] = s;
@@ -99,6 +107,17 @@ static const uint8_t k_idr[] = {
 	0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0xaa, 0xbb, 0xcc
 };
 
+static bool wait_fifo_empty(AndroidChiakiVideoDecoder *d)
+{
+    for(int i=0;i<500;i++) {
+        chiaki_mutex_lock(&d->pending_mutex);
+        bool done = d->pending_input_count == 0;
+        chiaki_mutex_unlock(&d->pending_mutex);
+        if(done) return true;
+        usleep(1000);
+    }
+    return false;
+}
 int main(void)
 {
 	ChiakiLog log;
@@ -118,7 +137,8 @@ int main(void)
 	if(dec.codec_config_size != sizeof(k_header) || memcmp(dec.codec_config, k_header, sizeof(k_header)) != 0)
 		FAIL("profile header was not cached");
 
-	int queued_after_header = g_queued_count;
+	if(!wait_fifo_empty(&dec)) FAIL("initial header did not drain");
+    int queued_after_header = g_queued_count;
 	android_chiaki_video_decoder_set_surface(&dec, NULL, NULL); // Home / surfaceDestroyed
 	if(android_chiaki_video_decoder_has_codec(&dec))
 		FAIL("codec still present after detach");
@@ -145,6 +165,7 @@ int main(void)
 	int queued_before_idr = g_queued_count;
 	if(!android_chiaki_video_decoder_video_sample((uint8_t *)k_idr, sizeof(k_idr), 0, false, &dec))
 		FAIL("recovery IDR rejected");
+	if(!wait_fifo_empty(&dec)) FAIL("recovery IDR did not drain");
 	if(g_queued_count != queued_before_idr + 2)
 		FAIL("recovery IDR was not preceded by cached codec config (queued %d -> %d)", queued_before_idr, g_queued_count);
 	if(g_queued_flags[queued_before_idr] != AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)
@@ -168,6 +189,7 @@ int main(void)
 	int before_fsr_idr = g_queued_count;
 	if(!android_chiaki_video_decoder_video_sample((uint8_t *)k_idr, sizeof(k_idr), 0, false, &dec))
 		FAIL("FSR recovery IDR rejected");
+	if(!wait_fifo_empty(&dec)) FAIL("FSR IDR did not drain");
 	if(g_queued_count != before_fsr_idr + 2)
 		FAIL("FSR recovery IDR was not preceded by cached codec config");
 	if(g_queued_flags[before_fsr_idr] != AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG
@@ -186,9 +208,9 @@ int main(void)
 	if(g_queued_count != before_fifo) FAIL("newer frame bypassed pending FIFO");
 	__atomic_store_n(&g_block_input, 0, __ATOMIC_RELAXED);
 	for(int i=0;i<100;i++) {
-		chiaki_mutex_lock(&dec.codec_mutex);
+		chiaki_mutex_lock(&dec.pending_mutex);
 		bool done = dec.pending_input_count == 0;
-		chiaki_mutex_unlock(&dec.codec_mutex);
+		chiaki_mutex_unlock(&dec.pending_mutex);
 		if(done) break;
 		usleep(1000);
 	}
@@ -197,30 +219,62 @@ int main(void)
 		memcmp(g_queued[before_fifo+1], newer, sizeof(newer))) FAIL("pending FIFO order incorrect");
 	chiaki_mutex_unlock(&dec.codec_mutex);
 
+	// Codec worker can stall for 100ms, but RX admission still happens during it.
+    __atomic_store_n(&g_stall_next, 1, __ATOMIC_RELEASE);
+    if(!android_chiaki_video_decoder_video_sample((uint8_t*)older, sizeof(older), 0, false, &dec)) FAIL("stall setup failed");
+    for(int i=0;i<100 && !__atomic_load_n(&g_in_stall, __ATOMIC_ACQUIRE);i++) usleep(1000);
+    if(!__atomic_load_n(&g_in_stall, __ATOMIC_ACQUIRE)) FAIL("codec stall did not start");
+    if(!android_chiaki_video_decoder_video_sample((uint8_t*)newer, sizeof(newer), 0, false, &dec)) FAIL("RX admission during vendor call failed");
+    if(!__atomic_load_n(&g_in_stall, __ATOMIC_ACQUIRE)) FAIL("RX waited for stalled vendor call");
+    if(!wait_fifo_empty(&dec)) FAIL("stall queue did not drain");
+
+    // Model a codec that has already released a picture (the host stub has no real output).
+	chiaki_mutex_lock(&dec.codec_mutex);
+	dec.last_release_us = chiaki_time_now_monotonic_us();
+    chiaki_mutex_lock(&dec.pending_mutex);
+    dec.first_input_us = dec.last_release_us - 415000u;
+    chiaki_mutex_unlock(&dec.pending_mutex);
+	chiaki_mutex_unlock(&dec.codec_mutex);
+    __atomic_store_n(&g_block_input, 1, __ATOMIC_RELAXED);
+    for(int n = 0; n < 12; n++)
+        if(!android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec))
+            FAIL("415 ms post-first-picture 12-unit startup burst rejected");
+    __atomic_store_n(&g_block_input, 0, __ATOMIC_RELAXED);
+    for(int i = 0; i < 200; i++) {
+        chiaki_mutex_lock(&dec.pending_mutex);
+        bool done = dec.pending_input_count == 0;
+        chiaki_mutex_unlock(&dec.pending_mutex);
+        if(done) break;
+        usleep(1000);
+    }
+    chiaki_mutex_lock(&dec.pending_mutex);
+    if(dec.pending_input_count) FAIL("startup burst did not drain");
+    dec.first_input_us = chiaki_time_now_monotonic_us() - 1100000u;
+    chiaki_mutex_unlock(&dec.pending_mutex);
 	// Game relaunch recreates the codec while a previous pending queue may still exist.
 	// Detach must drop that queue, and a full queue must refuse new frames instead of writing past the array.
 	__atomic_store_n(&g_block_input, 1, __ATOMIC_RELAXED);
 	for(int n = 0; n < 12; n++)
 		android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec);
-	chiaki_mutex_lock(&dec.codec_mutex);
+	chiaki_mutex_lock(&dec.pending_mutex);
 	if(dec.pending_input_count > 3)
-		FAIL("pending queue grew past PENDING_INPUT_MAX (%u)", dec.pending_input_count);
-	chiaki_mutex_unlock(&dec.codec_mutex);
+		FAIL("steady-state pending queue grew past three (%u)", dec.pending_input_count);
+	chiaki_mutex_unlock(&dec.pending_mutex);
 	android_chiaki_video_decoder_set_surface(&dec, NULL, NULL);
-	chiaki_mutex_lock(&dec.codec_mutex);
+	chiaki_mutex_lock(&dec.pending_mutex);
 	if(dec.pending_input_count != 0)
 		FAIL("decoder detach left %u pending inputs", dec.pending_input_count);
-	chiaki_mutex_unlock(&dec.codec_mutex);
+	chiaki_mutex_unlock(&dec.pending_mutex);
 	android_chiaki_video_decoder_set_surface(&dec, NULL, (jobject)1);
 	if(!android_chiaki_video_decoder_has_codec(&dec))
 		FAIL("decoder missing after relaunch attach");
 	__atomic_store_n(&g_block_input, 1, __ATOMIC_RELAXED);
 	for(int n = 0; n < 12; n++)
 		android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec);
-	chiaki_mutex_lock(&dec.codec_mutex);
-	if(dec.pending_input_count > 3)
-		FAIL("relaunch pending queue grew past PENDING_INPUT_MAX (%u)", dec.pending_input_count);
-	chiaki_mutex_unlock(&dec.codec_mutex);
+	chiaki_mutex_lock(&dec.pending_mutex);
+	if(dec.pending_input_count > 16 || dec.pending_input_count < 3)
+		FAIL("relaunch pending queue outside bounded startup allowance (%u)", dec.pending_input_count);
+	chiaki_mutex_unlock(&dec.pending_mutex);
 	__atomic_store_n(&g_block_input, 0, __ATOMIC_RELAXED);
 
 	android_chiaki_video_decoder_fini(&dec);

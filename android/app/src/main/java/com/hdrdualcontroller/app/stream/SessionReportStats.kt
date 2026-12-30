@@ -36,7 +36,8 @@ data class SessionReportStats(
 	val networkLossPeriods: List<String> = emptyList(),
 	val timeToFirstFrameMs: Long? = null,
 	val backgroundPeriods: List<String> = emptyList(),
-	val wifiNote: String? = null
+	val wifiNote: String? = null,
+	val releaseCadenceSamples: Long? = null
 )
 {
 	fun gradeFps(value: Double?, target: Double = 60.0) = when
@@ -59,7 +60,20 @@ data class SessionReportStats(
 
 	companion object
 	{
-		fun wifiFrequencyMhz(logText: String): Int?
+		fun elapsedDurationMs(rows: List<String>): Long? =
+            rows.mapNotNull { it.substringBefore(',').toLongOrNull()?.takeIf { n -> n >= 0 } }.maxOrNull()
+
+        fun startedAtFromLogName(name: String): Long? {
+            val stamp = Regex("""^chiaki_session_(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3})\.log$""")
+                .matchEntire(name)?.groupValues?.get(1) ?: return null
+            return runCatching {
+                java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", java.util.Locale.US).apply {
+                    isLenient = false
+                }.parse(stamp)?.time
+            }.getOrNull()
+        }
+
+        fun wifiFrequencyMhz(logText: String): Int?
 		{
 			val logged = Regex("freq=(\\d+)").findAll(logText).mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it > 0 }.lastOrNull()
 			return logged
@@ -118,7 +132,16 @@ data class SessionReportStats(
 				val idx = ((sortedFps.size - 1) * p).toInt().coerceIn(0, sortedFps.lastIndex)
 				return sortedFps[idx]
 			}
-			val rtt = nums(3)
+			// Session-wide release-gap histogram, not percentiles of per-second decode FPS.
+            // Older logs retain their explicitly labeled CSV estimate.
+            val cadence = Regex("""Pacing: session release cadence samples=(\d+) low1_millifps=(\d+) low01_millifps=(\d+)""")
+                .findAll(logText).lastOrNull()
+            val cadenceCount = cadence?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
+            fun releaseLow(index: Int, minimum: Long, legacy: Double): Double? =
+                if(cadenceCount == null) percentileLow(legacy)
+                else if(cadenceCount < minimum) null
+                else cadence?.groupValues?.get(index)?.toLongOrNull()?.takeIf { it > 0 }?.div(1000.0)
+            val rtt = nums(3)
 			val loss = nums(2)
 			val stutterGaps = counted.mapNotNull { fields ->
 				val gap = fields.getOrNull(9)?.toDoubleOrNull()
@@ -152,10 +175,10 @@ data class SessionReportStats(
 			return SessionReportStats(
 				consoleName = consoleName,
 				startedAtMs = startedAtMs,
-				durationMs = durationMs,
+				durationMs = elapsedDurationMs(rows) ?: durationMs,
 				avgFps = fps.takeIf { it.isNotEmpty() }?.average(),
-				low1PctFps = percentileLow(0.01),
-				low01PctFps = percentileLow(0.001),
+				low1PctFps = releaseLow(2, 100, 0.01),
+				low01PctFps = releaseLow(3, 1000, 0.001),
 				stutters = counted.lastOrNull()?.getOrNull(15)?.toIntOrNull() ?: stutterGaps.size.takeIf { counted.isNotEmpty() },
 				framesSkipped = counted.lastOrNull()?.getOrNull(11)?.toIntOrNull(),
 				latencyAvgMs = rtt.takeIf { it.isNotEmpty() }?.average(),
@@ -186,7 +209,8 @@ data class SessionReportStats(
 				networkLossPeriods = lossPeriods,
 				timeToFirstFrameMs = firstFrameMs,
 				backgroundPeriods = backgroundPeriods,
-				wifiNote = dfsChannelNote(wifiFrequencyMhz(logText))
+				wifiNote = dfsChannelNote(wifiFrequencyMhz(logText)),
+                releaseCadenceSamples = cadenceCount
 			)
 		}
 	}

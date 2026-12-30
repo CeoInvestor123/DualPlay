@@ -71,6 +71,9 @@ struct AudioOutput
 	std::atomic<uint64_t> popped_bytes { 0 };
 	uint64_t stage_received_bytes = 0; // audio callback only; includes bytes pulled from the ring
 	std::atomic<uint32_t> trims { 0 };
+    std::atomic<uint32_t> emergency_trims { 0 };
+    std::atomic<uint64_t> emergency_trim_frames { 0 };
+    uint64_t last_trim_us = 0; // callback only
 
 	// NIXANI v33: gradual audio catch-up (audio callback thread only). Samples read from buf wait in stage[] and are
 	// played back with linear interpolation; while catching up the playback step is slightly above 1.0 (faster playback).
@@ -80,7 +83,10 @@ struct AudioOutput
 	double stage_pos = 0.0; // read position in frames (fractional)
 	bool catching_up = false;
 	double target_ms = 35.0; // callback-owned adaptive queue target
-	bool away = false;
+	std::atomic<bool> away { false };
+	std::atomic<uint32_t> path_seed_ms { 0 };
+	uint32_t applied_seed_ms = 0; // callback only
+	bool applied_seed_away = false;
 	uint64_t last_underflow_us = 0;
 	uint64_t last_target_increase_us = 0;
 	uint64_t last_target_decay_us = 0;
@@ -88,8 +94,6 @@ struct AudioOutput
 	std::atomic<uint32_t> underflows { 0 };
 	std::atomic<uint32_t> target_tenths_ms { 350 };
 	uint64_t high_since_us = 0;
-	uint64_t catchup_start_us = 0;
-	double catchup_start_ms = 0.0;
 	uint32_t bytes_per_ms = 192; // 48 kHz stereo 16 bit until settings() says otherwise
 	uint64_t stat_start_us = 0;
 	uint64_t stat_sum_bytes = 0;
@@ -269,7 +273,7 @@ extern "C" void android_chiaki_audio_output_set_away(void *audio_output, bool aw
 {
 	if(!audio_output)
 		return;
-	reinterpret_cast<AudioOutput *>(audio_output)->away = away;
+	reinterpret_cast<AudioOutput *>(audio_output)->away.store(away, std::memory_order_relaxed);
 }
 
 extern "C" void android_chiaki_audio_output_set_path_rtt_ms(void *audio_output, uint32_t rtt_ms)
@@ -277,10 +281,7 @@ extern "C" void android_chiaki_audio_output_set_path_rtt_ms(void *audio_output, 
 	if(!audio_output)
 		return;
 	auto ao = reinterpret_cast<AudioOutput *>(audio_output);
-	double seeded = audio_latency_target_for_rtt_ms((double)rtt_ms);
-	if(seeded > ao->target_ms)
-		ao->target_ms = seeded;
-	ao->target_tenths_ms.store((uint32_t)(ao->target_ms * 10), std::memory_order_relaxed);
+	ao->path_seed_ms.store((uint32_t)audio_latency_target_for_rtt_ms((double)rtt_ms), std::memory_order_release);
 }
 
 extern "C" void android_chiaki_audio_output_settings(uint32_t channels, uint32_t rate, void *audio_output)
@@ -362,8 +363,11 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
 		CHIAKI_LOGI(ao->log, "Latency: audio buffered before the output: avg %.1f ms, max %.1f ms, %u audio catch-up(s) in total, target %.1f ms, underflow callbacks %u (low latency mode %s)",
 			(double)ao->stat_sum_bytes / ao->stat_samples / ao->bytes_per_ms, (double)ao->stat_max_bytes / ao->bytes_per_ms,
 			(unsigned)ao->trims.load(std::memory_order_relaxed), ao->target_tenths_ms.load(std::memory_order_relaxed) / 10.0, (unsigned)ao->underflows.load(std::memory_order_relaxed), android_chiaki_low_latency() ? "on" : "off");
-		ao->stat_start_us = now_us;
-		ao->stat_sum_bytes = 0;
+		CHIAKI_LOGI(ao->log, "Latency: audio emergency trims total %u, trimmed sample frames total %llu (crossfaded; callback logging deferred)",
+            ao->emergency_trims.load(std::memory_order_relaxed),
+            (unsigned long long)ao->emergency_trim_frames.load(std::memory_order_relaxed));
+        ao->stat_start_us = now_us;
+        ao->stat_sum_bytes = 0;
 		ao->stat_max_bytes = 0;
 		ao->stat_samples = 0;
 	}
@@ -433,6 +437,14 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	stage_fill(ao);
 	uint64_t now_us = chiaki_time_now_monotonic_us();
 	double fill_ms = fill_ms_of(ao, channels, rate);
+    const bool away = ao->away.load(std::memory_order_relaxed);
+    const uint32_t seed = ao->path_seed_ms.load(std::memory_order_acquire);
+    if(low && seed && (seed != ao->applied_seed_ms || away != ao->applied_seed_away))
+    {
+        ao->target_ms = audio_latency_apply_seed(ao->target_ms, seed, away, ao->applied_seed_ms == 0, ao->last_underflow_us != 0);
+        ao->applied_seed_ms = seed;
+        ao->applied_seed_away = away;
+    }
 	if(low && audio_latency_can_decay(fill_ms, ao->target_ms, now_us - ao->last_underflow_us, now_us - ao->last_target_decay_us))
 	{
 		ao->target_ms = audio_latency_target_after_stability(ao->target_ms);
@@ -455,11 +467,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 				else if(audio_latency_should_catch_up(fill_ms, ao->target_ms, now_us - ao->high_since_us))
 				{
 					ao->catching_up = true;
-					ao->catchup_start_us = now_us;
-					ao->catchup_start_ms = fill_ms;
 					ao->trims.fetch_add(1, std::memory_order_relaxed);
-					CHIAKI_LOGI(ao->log, "Latency: audio catch-up #%u started: buffered %.1f ms for %llu ms, playing up to 4%% faster toward adaptive target (gradual, no cut)",
-						(unsigned)ao->trims.load(std::memory_order_relaxed), fill_ms, (unsigned long long)((now_us - ao->high_since_us) / 1000));
 				}
 			}
 			else
@@ -469,18 +477,16 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		{
 			ao->catching_up = false;
 			ao->high_since_us = 0;
-			CHIAKI_LOGI(ao->log, "Latency: audio catch-up finished: buffered %.1f ms -> %.1f ms in %llu ms (method: adaptive 1–4%% faster playback)",
-				ao->catchup_start_ms, fill_ms, (unsigned long long)((now_us - ao->catchup_start_us) / 1000));
 		}
 	}
 	else
 		ao->catching_up = false;
 
 	// Bound severe audio backlog with adaptive jitter headroom and a crossfade.
-	if(low && (fill_ms >= audio_latency_high_water_for_path(ao->target_ms, ao->away) || ao->stage_len >= AudioOutput::STAGE_CAP))
+	if(low && (fill_ms >= audio_latency_recovery_high_water(ao->target_ms, away, since_resume_us) || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
-		size_t keep = (size_t)(audio_latency_keep_after_trim(ao->target_ms) * rate / 1000.0);
+		size_t keep = (size_t)(audio_latency_trim_keep_for_path(ao->target_ms, away, ao->last_trim_us ? now_us - ao->last_trim_us : UINT64_MAX) * rate / 1000.0);
 		size_t fade = (size_t)(5.0 * rate / 1000.0);
 		if(avail > keep + fade + 1)
 		{
@@ -500,8 +506,9 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 			ao->stage_len -= (drop - fade) * (size_t)channels;
 			ao->stage_pos = 0.0;
 			ao->trims.fetch_add(1, std::memory_order_relaxed);
-			CHIAKI_LOGW(ao->log, "Latency: audio staging high-water trim: skipped %.1f ms with a 5 ms crossfade",
-				(drop - fade) * 1000.0 / rate);
+			ao->last_trim_us = now_us;
+            ao->emergency_trims.fetch_add(1, std::memory_order_relaxed);
+            ao->emergency_trim_frames.fetch_add(drop - fade, std::memory_order_relaxed);
 		}
 	}
 
@@ -552,7 +559,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 			if(now_us - ao->last_target_increase_us >= 1000000 &&
 				audio_latency_should_raise_target_after_underflow(since_resume_us))
 			{
-				ao->target_ms = audio_latency_target_after_underflow(ao->target_ms);
+				ao->target_ms = audio_latency_target_after_path_underflow(ao->target_ms, away, now_us - ao->last_underflow_us);
 				ao->last_target_increase_us = now_us;
 			}
 			ao->last_underflow_us = now_us;
