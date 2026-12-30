@@ -16,6 +16,7 @@ import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.requestFocus
@@ -60,6 +61,28 @@ import java.io.File
 class BetaPreviewScreenshotTvTest
 {
 	@get:Rule val compose = createAndroidComposeRule<PreviewHostActivity>()
+
+	@Test fun homeHeaderLogsFirst()
+	{
+		var opened = false
+		compose.setContent {
+			DualPlayTheme {
+				com.hdrdualcontroller.app.ui.main.HomeHeaderBar(
+					controller = DualSenseCardMonitor.State(), musicEnabled = false,
+					onToggleMusic = {}, onDiscover = {}, discoveryActive = true, onOpenLogs = { opened = true })
+			}
+		}
+		compose.waitForIdle()
+		val context = RuntimeEnvironment.getApplication()
+		val logs = compose.onNodeWithContentDescription("Session Logs")
+		val wifi = compose.onNodeWithContentDescription(context.getString(com.hdrdualcontroller.app.R.string.action_discover))
+		val music = compose.onNodeWithContentDescription(context.getString(com.hdrdualcontroller.app.R.string.first_sin_music_turn_on))
+		org.junit.Assert.assertTrue(logs.fetchSemanticsNode().boundsInRoot.left < wifi.fetchSemanticsNode().boundsInRoot.left)
+		org.junit.Assert.assertTrue(wifi.fetchSemanticsNode().boundsInRoot.left < music.fetchSemanticsNode().boundsInRoot.left)
+		logs.performClick()
+		compose.runOnIdle { org.junit.Assert.assertTrue(opened) }
+		compose.saveShot("tv-home-log-shortcut")
+	}
 
 	@Test fun homeRailAndConsoleFocus()
 	{
@@ -162,6 +185,9 @@ class BetaPreviewScreenshotTvTest
 		seedLogs()
 		compose.setContent { DualPlayTheme { LogsScreen(onBack = {}) } }
 		compose.waitForIdle()
+		compose.onNodeWithText("Send Report").assertExists()
+		compose.onNodeWithText("QR download").assertExists()
+		compose.onNodeWithText("Save to Downloads").assertExists()
 		compose.saveShot("tv-session-logs")
 	}
 
@@ -349,6 +375,9 @@ class BetaPreviewScreenshotPhoneTest
 		seedLogs()
 		compose.setContent { DualPlayTheme { LogsScreen(onBack = {}) } }
 		compose.waitForIdle()
+		compose.onNodeWithText("Send Report").assertExists()
+		compose.onNodeWithText("QR download").assertExists()
+		compose.onNodeWithText("Save to Downloads").assertExists()
 		compose.saveShot("phone-session-logs")
 	}
 

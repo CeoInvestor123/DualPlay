@@ -94,13 +94,31 @@ fun LogsScreen(onBack: () -> Unit)
 		var shareUrl by remember { mutableStateOf<String?>(null) }
 		var shareQr by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 		var shareError by remember { mutableStateOf<String?>(null) }
-		val television = com.hdrdualcontroller.app.ui.rememberTelevision()
 		val scope = rememberCoroutineScope()
 		var sharing by remember { mutableStateOf(false) }
 		DisposableEffect(Unit) { onDispose { LogShareServer.stop() } }
-		fun reportText(chosen: List<LogFile>): String {
-			return SessionReport.build(context, chosen).joinToString("\n\n") { file ->
-				runCatching { file.readText() }.getOrDefault("")
+		fun chosenLogs() = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOfNotNull(logs.firstOrNull())
+		fun reportText(chosen: List<LogFile>): String = SessionReport.combinedText(SessionReport.build(context, chosen))
+		fun exportReport(save: Boolean) {
+			if(sharing) return
+			val chosen = chosenLogs()
+			sharing = true
+			scope.launch {
+				try {
+					val files = withContext(Dispatchers.IO) { SessionReport.build(context, chosen) }
+					if(save) {
+						val name = withContext(Dispatchers.IO) { SessionReport.saveToDownloads(context, files) }
+						Toast.makeText(context, "Saved to Downloads/First Sin/$name", Toast.LENGTH_LONG).show()
+					} else {
+						SessionReport.share(context, files, "Send Report")
+					}
+				} catch(cancelled: CancellationException) {
+					throw cancelled
+				} catch(_: Exception) {
+					Toast.makeText(context, if(save) "Could not save report; try QR download." else "No compatible share app or report unavailable; try QR download or Save to Downloads.", Toast.LENGTH_LONG).show()
+				} finally {
+					sharing = false
+				}
 			}
 		}
 		fun closeShare() {
@@ -136,28 +154,24 @@ fun LogsScreen(onBack: () -> Unit)
 				Text("Send Report bundles the latest session log, performance CSV, and controller diagnostics. Private values are redacted. QR links expire after five minutes.",
 					style = MaterialTheme.typography.bodySmall)
 				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-					val sendReport = {
-						if(television) showInAppShare()
-						else {
-							val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
-							try {
-								SessionReport.share(context, SessionReport.build(context, chosen), "Send Report")
-							} catch(_: Exception) {
-								Toast.makeText(context, "Could not export session diagnostics; try QR download.", Toast.LENGTH_SHORT).show()
-							}
-						}
+					val sendReport = { exportReport(false) }
+					val copyReport = {
+						try { SessionReport.copy(context, SessionReport.build(context, chosenLogs())) }
+						catch(_: Exception) { Toast.makeText(context, "Could not copy report", Toast.LENGTH_SHORT).show() }
 					}
 					TextButton(onClick = sendReport, enabled = !sharing,
 						modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing, onClick = sendReport).dpadTarget()) {
 						Text(if(sharing) "Preparing report…" else stringResource(R.string.first_sin_send_report))
 					}
-					TextButton(onClick = {
-						val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOf(logs.first())
-						try { SessionReport.copy(context, SessionReport.build(context, chosen)) }
-						catch(_: Exception) { Toast.makeText(context, "Could not copy report", Toast.LENGTH_SHORT).show() }
-					}, modifier = Modifier.weight(1f).dpadTarget()) { Text(stringResource(R.string.first_sin_copy_report)) }
+					TextButton(onClick = copyReport, enabled = !sharing,
+						modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing, onClick = copyReport).dpadTarget()) {
+						Text(stringResource(R.string.first_sin_copy_report))
+					}
 				}
-				TextButton(onClick = { showInAppShare() }, enabled = !sharing, modifier = Modifier.tvConfirm(enabled = !sharing) { showInAppShare() }.dpadTarget()) { Text("QR download") }
+				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					TextButton(onClick = { showInAppShare() }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { showInAppShare() }.dpadTarget()) { Text("QR download") }
+					TextButton(onClick = { exportReport(true) }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { exportReport(true) }.dpadTarget()) { Text("Save to Downloads") }
+				}
 				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.tvConfirm { selecting = !selecting; if(!selecting) selected = emptySet() }.dpadTarget()) {
 					Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
 				}

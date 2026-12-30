@@ -107,6 +107,7 @@ import com.hdrdualcontroller.app.ui.TvFocusRestore
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
+import com.hdrdualcontroller.app.ui.tvConfirm
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -715,7 +716,8 @@ fun MainScreen(
 							}
 						},
 						onDiscover = { viewModel.discoveryManager.active = !discoveryActive },
-						discoveryActive = discoveryActive)
+						discoveryActive = discoveryActive,
+						onOpenLogs = onOpenLogs)
 				}
 				item {
 					HomeNetworkSortBar(
@@ -1014,12 +1016,13 @@ fun MainScreen(
 }
 
 @Composable
-private fun HomeHeaderBar(
+internal fun HomeHeaderBar(
 	controller: com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor.State,
 	musicEnabled: Boolean,
 	onToggleMusic: () -> Unit,
 	onDiscover: () -> Unit,
-	discoveryActive: Boolean
+	discoveryActive: Boolean,
+	onOpenLogs: () -> Unit
 )
 {
 	Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1030,6 +1033,9 @@ private fun HomeHeaderBar(
 		Text(stringResource(R.string.first_sin_home_title), style = MaterialTheme.typography.titleLarge,
 			fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
 			modifier = Modifier.padding(start = 10.dp).weight(1f))
+		IconButton(onClick = onOpenLogs, modifier = Modifier.tvConfirm(onClick = onOpenLogs).dpadTarget(CircleShape)) {
+			DrawableIcon(R.drawable.ic_log, "Session Logs")
+		}
 		IconButton(onClick = onDiscover, modifier = Modifier.dpadTarget(CircleShape)) {
 			DrawableIcon(if(discoveryActive) R.drawable.ic_discover_on else R.drawable.ic_discover_off,
 				stringResource(R.string.action_discover))
