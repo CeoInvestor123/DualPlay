@@ -247,6 +247,9 @@ class Preferences(context: Context)
 		set(value) { sharedPreferences.edit().putBoolean("notification_permission_asked", value).apply() }
 
 	// NIXANI v37: keyframe request when a frame is lost (clears blocky artifacts faster)
+    var experimentalTakionV20
+        get() = sharedPreferences.getBoolean("experimental_takion_v20", false)
+        set(value) { sharedPreferences.edit().putBoolean("experimental_takion_v20", value).apply() }
 	var beta49Recovery
 		get() = sharedPreferences.getBoolean("beta49_recovery", false)
 		set(value) { sharedPreferences.edit().putBoolean("beta49_recovery", value).apply() }

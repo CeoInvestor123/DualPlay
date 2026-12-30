@@ -47,6 +47,7 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 	var localAutoCeiling by remember { mutableStateOf(prefs.localAutoCeilingKbps) }
 	var awayCap by remember { mutableStateOf(prefs.bitrateAwayCapKbps) }
 	var tryHome by remember { mutableStateOf(prefs.tryHomeFirst) }
+    var takionV20 by remember { mutableStateOf(prefs.experimentalTakionV20) }
 	var bitrate by remember { mutableStateOf(prefs.bitrate) }
 	var bitrateAuto by remember { mutableStateOf(runCatching { prefs.bitrateAuto }.getOrDefault(0)) }
 	var lastAutoRequest by remember { mutableStateOf(prefs.bitrateAutoLast) }
@@ -109,6 +110,10 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 				awayCap = it; prefs.bitrateAwayCapKbps = it
 			}
 		}
+        ToggleRow("Takion V20 (experimental, PS5)", "Offer V20 and V12; the console chooses. Off keeps the legacy protocol. Reconnect after changing; turn off if the upgraded stream fails.", takionV20) {
+            takionV20 = it
+            prefs.experimentalTakionV20 = it
+        }
 		ToggleRow("Try home first", "When the console is not found locally, try its last home address before going over the internet.", tryHome) {
 			tryHome = it
 			prefs.tryHomeFirst = it

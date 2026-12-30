@@ -81,3 +81,11 @@ gcc -std=c11 -Wall -Wextra -Werror -I"$LIB/include" "$HERE/ctrl_pin_counter_test
 gcc -g -O1 -Wall -Wextra -Wno-unused-parameter -I"$LIB/include" "$HERE/takion_send_expiry_test.c" \
   "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" -o "$OUT/takion_send_expiry_test" -lpthread
 "$OUT/takion_send_expiry_test"
+
+# Exercising actual AV parsing and both crypto paths, not only version constants.
+gcc -std=gnu11 -g -O1 -ffunction-sections -fdata-sections -fsanitize=address,undefined \
+  -fno-omit-frame-pointer -Wno-deprecated-declarations -I"$LIB/include" \
+  "$HERE/takion_v20_test.c" "$LIB/src/takion.c" "$LIB/src/ecdh.c" "$LIB/src/gkcrypt.c" \
+  "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" "$LIB/src/beta49_recovery.c" \
+  -Wl,--gc-sections -lcrypto -lpthread -o "$OUT/takion_v20_test"
+"$OUT/takion_v20_test"

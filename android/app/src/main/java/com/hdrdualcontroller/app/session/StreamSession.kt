@@ -520,7 +520,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val wifiNote = if(wifi || tuning || localAutoWifi || Preferences(context).lowLatency) acquireWifiLock() else "Wi-Fi low-latency lock off"
 			val inputFirst = com.hdrdualcontroller.app.stream.InputDscpPolicy.enabled(Preferences(context).controllerInputFirst, wifi)
 			PsnHolepunch.setInputDscp(inputFirst)
-			val session = Session(connectInfo, (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
+			val useTakionV20 = connectInfo.ps5 && !connectInfo.autoRegist && Preferences(context).experimentalTakionV20
+            val session = Session(connectInfo.copy(enableTakionV20 = useTakionV20), (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
             runCatching {
                 val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -528,7 +529,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
                 // A 16-character Git prefix survives the log redactor's long-secret rule.
                 session.log(0, "First Sin build: version=${packageInfo.versionName}, versionCode=${packageInfo.longVersionCode}, commit=${source.take(16)}, revision=$source")
             }.onFailure { session.log(0, "First Sin build: identity unavailable") }
-            session.log(0, "Takion compatibility: PS5 stream v12 / PS4 stream v9; v20 parser not implemented; no forced protocol upgrade")
+            session.log(0, "Takion compatibility: experimental PS5 v20 offer=${useTakionV20}; legacy PS5 v12 / PS4 v9 retained; actual version negotiated by console")
 			for(line in BitrateAuto.pendingLog)
 				session.log(0, line)
 			BitrateAuto.pendingLog = emptyList()

@@ -480,6 +480,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 
 	ChiakiConnectInfo connect_info = { 0 };
 	connect_info.ps5 = ps5;
+	connect_info.enable_takion_v20 = ps5 && E->GetBooleanField(env, connect_info_obj, E->GetFieldID(env, connect_info_class, "enableTakionV20", "Z"));
 	connect_info.packet_loss_max = (float)nixani_packet_loss_max;
 	connect_info.enable_idr_on_fec_failure = nixani_idr_on_loss;
 	// DUALPLAY: declara el cliente como DualSense para que la PS5 mande efectos de gatillo (opcional en Ajustes).
