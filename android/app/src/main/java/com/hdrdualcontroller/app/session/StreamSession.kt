@@ -290,6 +290,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	fun shutdown(background: Boolean = true)
 	{
 		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
+		lifecycleHandler.removeCallbacks(startupIdrWatchdog)
+		idrHandler.removeCallbacksAndMessages(null)
 		if(!streamOwnership.markStopping(this)) {
 			_state.value = StreamStateIdle
 			return
@@ -518,8 +520,16 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val wifiNote = if(wifi || tuning || localAutoWifi || Preferences(context).lowLatency) acquireWifiLock() else "Wi-Fi low-latency lock off"
 			val inputFirst = com.hdrdualcontroller.app.stream.InputDscpPolicy.enabled(Preferences(context).controllerInputFirst, wifi)
 			PsnHolepunch.setInputDscp(inputFirst)
-			val session = Session(connectInfo, (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
+			val useTakionV20 = connectInfo.ps5 && !connectInfo.autoRegist && Preferences(context).experimentalTakionV20
+            val session = Session(connectInfo.copy(enableTakionV20 = useTakionV20), (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
+            runCatching {
+                val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                val source = context.getString(com.hdrdualcontroller.app.R.string.first_sin_build_commit)
+                // A 16-character Git prefix survives the log redactor's long-secret rule.
+                session.log(0, "First Sin build: version=${packageInfo.versionName}, versionCode=${packageInfo.longVersionCode}, commit=${source.take(16)}, revision=$source")
+            }.onFailure { session.log(0, "First Sin build: identity unavailable") }
+            session.log(0, "Takion compatibility: experimental PS5 v20 offer=${useTakionV20}; legacy PS5 v12 / PS4 v9 retained; actual version negotiated by console")
 			for(line in BitrateAuto.pendingLog)
 				session.log(0, line)
 			BitrateAuto.pendingLog = emptyList()
@@ -608,6 +618,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 						qualityMonitor = monitor
 						monitor.start()
 					}
+					lifecycleHandler.removeCallbacks(startupIdrWatchdog)
+					lifecycleHandler.postDelayed(startupIdrWatchdog, 2000)
 				}
 
 			}
@@ -707,6 +719,16 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var activeSurfaceAttachment = 0
 	private var pictureRecoveryArmed = false
 	private val idrHandler = Handler(Looper.getMainLooper())
+	/** If the console connects but sends no decoded picture, ask for an IDR and keep asking until one arrives. */
+	private val startupIdrWatchdog = object : Runnable {
+		override fun run() {
+			if(_state.value !is StreamStateConnected) return
+			val released = session?.getStreamStats()?.getOrNull(27) ?: 0L
+			if(released > 0L) return
+			requestKeyframes("no released picture within 2 s of stream connect")
+			lifecycleHandler.postDelayed(this, 2000)
+		}
+	}
 
 	/** The activity left the screen without PiP. The next real surface must rebuild the decoder. */
 	fun armPictureRecovery() { pictureRecoveryArmed = true }
@@ -776,10 +798,13 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	{
 		idrHandler.removeCallbacksAndMessages(null)
 		val target = session ?: return
+		val baseline = runCatching { target.getStreamStats()?.getOrNull(27) }.getOrNull()
 		fun send(n: Int)
 		{
-			if(session !== target || _state.value !is StreamStateConnected)
+			if(session !== target || _state.value !is StreamStateConnected || !decoderAttached())
 				return
+			if(n > 1 && !com.hdrdualcontroller.app.stream.StreamResumePolicy.shouldRetryKeyframe(
+				baseline, runCatching { target.getStreamStats()?.getOrNull(27) }.getOrNull())) return
 			val ok = runCatching { target.requestIdr() }.isSuccess
 			if(n == 1)
 				backgroundLog("keyframe requested (" + why + ")" + if(ok) "" else ", request failed")

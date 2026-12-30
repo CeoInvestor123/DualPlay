@@ -52,7 +52,6 @@ import com.hdrdualcontroller.app.input.ControllerLayout
 import com.hdrdualcontroller.app.input.ControllerProfile
 import com.hdrdualcontroller.app.input.LiveSnapshot
 import com.hdrdualcontroller.app.ui.settings.ControllerMappingContent
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
@@ -84,6 +83,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
@@ -371,13 +371,13 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	val doneFocus = remember { FocusRequester() }
 	val firstActionFocus = remember { FocusRequester() }
 	var controllerDetails by remember { mutableStateOf(false) }
-	var advanced by remember { mutableStateOf(false) }
+	var section by remember { mutableStateOf(StreamOptionsSection.QUICK) }
 	fun stepBack() {
 		when {
 			mapping?.visible == true -> mapping.onClose()
 			lightbar?.visible == true -> lightbar.onClose()
 			controllerDetails -> controllerDetails = false
-			advanced -> advanced = false
+			section != StreamOptionsSection.QUICK -> section = StreamOptionsSection.QUICK
 			else -> onClose()
 		}
 	}
@@ -392,16 +392,23 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 		onDispose { if(shown) lightbar?.onHidden?.invoke() }
 	}
 	BackHandler { stepBack() }
-	androidx.compose.runtime.DisposableEffect(controllerDetails, advanced) {
-		StreamOptionsNav.nested = controllerDetails || advanced
-		StreamOptionsNav.onBack = { stepBack(); true }
+	val currentBack by rememberUpdatedState(newValue = { stepBack(); true })
+	DisposableEffect(controllerDetails, section, mapping?.visible, lightbar?.visible) {
+		StreamOptionsNav.nested = controllerDetails || section != StreamOptionsSection.QUICK ||
+			mapping?.visible == true || lightbar?.visible == true
+		StreamOptionsNav.onBack = { currentBack() }
 		onDispose {
 			StreamOptionsNav.nested = false
 			StreamOptionsNav.onBack = null
 		}
 	}
-	LaunchedEffect(isTv, controllerDetails, advanced) {
-		if(isTv) runCatching { firstActionFocus.requestFocus() }
+	LaunchedEffect(isTv, controllerDetails, section, mapping?.visible, lightbar?.visible) {
+		if(isTv && !controllerDetails) {
+			// The root action disappears when a submenu opens. Never request an
+			// unattached requester; the persistent header is the submenu entry point.
+			val target = if(section == StreamOptionsSection.QUICK && lightbar?.visible != true && mapping?.visible != true) firstActionFocus else doneFocus
+			runCatching { target.requestFocus() }
+		}
 	}
 	val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
 	val xrInsetV = (xr?.insetVerticalDp ?: 0).dp
@@ -420,9 +427,10 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 			modifier = Modifier
 				.then(if(sidePanel) Modifier.fillMaxWidth(if(mapping?.visible == true) 0.62f else 0.34f).fillMaxHeight() else Modifier.fillMaxWidth().fillMaxHeight(0.58f))
 				.padding(8.dp)
-				.focusGroup()
 				.focusProperties { exit = { FocusRequester.Cancel } }
-				// El panel consume sus propios toques (no cierran).
+				.focusGroup()
+				// Absorb outside taps without introducing an invisible focus target.
+				.focusProperties { canFocus = false }
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
 			color = if(xr?.lowGlare == true) Color(0xCC000000) else com.hdrdualcontroller.app.ui.theme.LocalAppearancePalette.current.overlay.toComposeColor().copy(alpha = 0.78f),
@@ -435,41 +443,47 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 				Row(verticalAlignment = Alignment.CenterVertically)
 				{
 					Text(
-						if(mapping?.visible == true) "Controller mapping" else if(lightbar?.visible == true) "Lightbar" else if(controllerDetails) stringResource(R.string.first_sin_controller_details) else if(advanced) stringResource(R.string.title_settings) else stringResource(R.string.stream_options_title),
+						if(mapping?.visible == true) "Controller mapping" else if(lightbar?.visible == true) "Lightbar" else if(controllerDetails) stringResource(R.string.first_sin_controller_details) else when(section) {
+							StreamOptionsSection.PICTURE -> "Picture size"
+							StreamOptionsSection.AUDIO -> "Audio"
+							StreamOptionsSection.MORE -> stringResource(R.string.title_settings)
+							StreamOptionsSection.QUICK -> stringResource(R.string.stream_options_title)
+						},
 						style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = { stepBack() }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget().then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(mapping?.visible == true || lightbar?.visible == true || controllerDetails || advanced) R.string.action_back else R.string.action_done)) }
+					TextButton(onClick = { stepBack() }, modifier = Modifier.heightIn(min = 48.dp).focusRequester(doneFocus).tvConfirm { stepBack() }.dpadTarget()) { Text(stringResource(if(mapping?.visible == true || lightbar?.visible == true || controllerDetails || section != StreamOptionsSection.QUICK) R.string.action_back else R.string.action_done)) }
 				}
 
-                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, advanced, mapping?.visible, lightbar?.visible) { rememberScrollState() })) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, section, mapping?.visible, lightbar?.visible) { rememberScrollState() })) {
 				if(mapping?.visible == true) {
-					val mappingFocus = remember { FocusRequester() }
-					LaunchedEffect(Unit) { kotlinx.coroutines.delay(60); runCatching { mappingFocus.requestFocus() } }
-					ControllerMappingContent(Preferences(panelContext), live = mapping.live, onChanged = mapping.onChanged, streamSheet = true, firstRowFocus = mappingFocus, doneFocus = doneFocus)
+					ControllerMappingContent(Preferences(panelContext), live = mapping.live, onChanged = mapping.onChanged, streamSheet = true, doneFocus = doneFocus)
 				} else if(controllerDetails) {
 					Column(Modifier.fillMaxWidth()) {
 						DualSenseDiagnosticsContent(controllerStatus, requestInitialFocus = isTv)
 					}
 				} else if(lightbar?.visible == true) {
 					LightbarPanelBody()
-				} else if(!advanced) {
+				} else if(section == StreamOptionsSection.QUICK) {
                     Text("Quick settings", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                     if(status != null) QuickRow("Performance overlay") { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() }
-                    Box(Modifier.focusRequester(firstActionFocus)) { QuickRow("Picture size") { advanced = true } }
+                    QuickRow("Picture size", Modifier.focusRequester(firstActionFocus)) { section = StreamOptionsSection.PICTURE }
                     QuickRow(if(options.xrEnabled) "XR glasses: On" else "XR glasses: Off") { options.onXrMode(!options.xrEnabled) }
                     if(options.xrEnabled) Text(options.xrOutputStatus, style = MaterialTheme.typography.bodySmall)
-                    QuickRow("Audio") { advanced = true }
-                    if(mapping != null) QuickRow("Controller mapping", mapping.onOpen)
-                    if(lightbar != null) QuickRow("Lightbar", lightbar.onOpen)
+                    QuickRow("Audio") { section = StreamOptionsSection.AUDIO }
+                    if(mapping != null) QuickRow("Controller mapping", onClick = mapping.onOpen)
+                    if(lightbar != null) QuickRow("Lightbar", onClick = lightbar.onOpen)
                     GearPositionControls()
-                    QuickRow("Resume game", onClose)
+                    QuickRow("Resume game", onClick = onClose)
                     QuickRow(if(panelLeft) "Panel side: Left" else "Panel side: Right") {
                         panelLeft = !panelLeft
                         panelPrefs.streamPanelOnLeft = panelLeft
                     }
-                    TextButton(onClick = { advanced = true }, modifier = Modifier.dpadTarget()) { Text("More stream options") }
-                    TextButton(onClick = { controllerDetails = true }, modifier = Modifier.dpadTarget()) { Text("Controller diagnostics") }
-                } else
-				{
+                    QuickRow("More stream options") { section = StreamOptionsSection.MORE }
+                    QuickRow("Controller diagnostics") { controllerDetails = true }
+                } else if(section == StreamOptionsSection.PICTURE) {
+					PictureControls(options)
+				} else if(section == StreamOptionsSection.AUDIO) {
+					AudioControls(options)
+				} else {
 					PanelToggles(options)
 					DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight), onOpenDiagnostics = { controllerDetails = true })
 					PanelPicture(options, onQuit, status, mapping, pip, lightbar)
@@ -515,9 +529,9 @@ private fun GearPositionControls()
 }
 
 @Composable
-private fun QuickRow(label: String, onClick: () -> Unit)
+private fun QuickRow(label: String, modifier: Modifier = Modifier, onClick: () -> Unit)
 {
-	TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget()) {
+	TextButton(onClick = onClick, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).tvConfirm(onClick = onClick).dpadTarget()) {
 		Text(label, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium)
 	}
 }
@@ -527,7 +541,6 @@ private fun PanelToggles(options: StreamOptions)
 {
 	SwitchRow(stringResource(R.string.stream_on_screen_controls), options.onScreenControls, onChange = options.onOnScreenControls)
 	SwitchRow(stringResource(R.string.stream_touchpad_only), options.touchpadOnly, onChange = options.onTouchpadOnly)
-	SwitchRow(stringResource(R.string.stream_microphone), options.microphone, onChange = options.onMicrophone)
 	if(options.onRecoverController != null) {
 		val routeLabel = when(options.controllerRoute) {
 			"game" -> R.string.stream_controller_route_game
@@ -555,27 +568,8 @@ private fun PanelToggles(options: StreamOptions)
 @Composable
 private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null)
 {
-	Text(
-		stringResource(R.string.stream_display_mode),
-		style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-		modifier = Modifier.padding(top = 8.dp))
-	FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp))
-	{
-		DisplayModeChip(TransformMode.FIT, R.string.stream_display_fit, options)
-		DisplayModeChip(TransformMode.ZOOM, R.string.stream_display_zoom, options)
-		DisplayModeChip(TransformMode.STRETCH, R.string.stream_display_stretch, options)
-	}
-	SwitchRow("XR glasses mode", options.xrEnabled, onChange = options.onXrMode)
-	if(options.xrEnabled) Text(options.xrOutputStatus + " · Fit presentation", style = MaterialTheme.typography.bodySmall)
+	PictureControls(options)
 
-	Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically)
-	{
-		Text(
-			stringResource(R.string.stream_controls_opacity),
-			style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-			modifier = Modifier.weight(1f))
-		Text("${options.controlsOpacityPercent}%", style = MaterialTheme.typography.labelLarge)
-	}
 	val prefs = LocalContext.current.getSharedPreferences("streamTools", 0)
     val defaults = StreamToolOrder.current
     var order by remember {
@@ -729,6 +723,42 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
         prefs.edit().putBoolean("breaks", it).apply()
     }
 
+	AudioControls(options)
+
+	if(options.pocketBlackoutAvailable) {
+		SwitchRow(stringResource(R.string.stream_xr_pocket_blackout), options.pocketBlackout, onChange = options.onPocketBlackout)
+	}
+
+	OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
+		Text(stringResource(R.string.stream_end_session))
+	}
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PictureControls(options: StreamOptions)
+{
+	Text(
+		stringResource(R.string.stream_display_mode),
+		style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+		modifier = Modifier.padding(top = 8.dp))
+	FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp))
+	{
+		DisplayModeChip(TransformMode.FIT, R.string.stream_display_fit, options)
+		DisplayModeChip(TransformMode.ZOOM, R.string.stream_display_zoom, options)
+		DisplayModeChip(TransformMode.STRETCH, R.string.stream_display_stretch, options)
+	}
+	SwitchRow("XR glasses mode", options.xrEnabled, onChange = options.onXrMode)
+	if(options.xrEnabled) Text(options.xrOutputStatus + " · Fit presentation", style = MaterialTheme.typography.bodySmall)
+
+	Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically)
+	{
+		Text(
+			stringResource(R.string.stream_controls_opacity),
+			style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+			modifier = Modifier.weight(1f))
+		Text("${options.controlsOpacityPercent}%", style = MaterialTheme.typography.labelLarge)
+	}
 	Slider(
 		value = options.controlsOpacityPercent.toFloat(),
 		onValueChange = { options.onControlsOpacity(it.toInt()) },
@@ -736,6 +766,13 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		modifier = Modifier.dpadTarget().tvNudge(
 			onLeft = { options.onControlsOpacity((options.controlsOpacityPercent - 5).coerceAtLeast(20)) },
 			onRight = { options.onControlsOpacity((options.controlsOpacityPercent + 5).coerceAtMost(100)) }))
+}
+
+@Composable
+private fun AudioControls(options: StreamOptions)
+{
+	SwitchRow(stringResource(R.string.stream_microphone), options.microphone, onChange = options.onMicrophone)
+
 	Text(stringResource(R.string.first_sin_gameplay_volume) + " ${options.gameplayVolumePercent}%",
 		style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	Slider(
@@ -745,14 +782,6 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		modifier = Modifier.dpadTarget().tvNudge(
 			onLeft = { options.onGameplayVolume((options.gameplayVolumePercent - 5).coerceAtLeast(0)) },
 			onRight = { options.onGameplayVolume((options.gameplayVolumePercent + 5).coerceAtMost(100)) }))
-
-	if(options.pocketBlackoutAvailable) {
-		SwitchRow(stringResource(R.string.stream_xr_pocket_blackout), options.pocketBlackout, onChange = options.onPocketBlackout)
-	}
-
-	OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
-		Text(stringResource(R.string.stream_end_session))
-	}
 }
 
 @Composable
@@ -778,7 +807,7 @@ private fun DisplayModeChip(mode: TransformMode, label: Int, options: StreamOpti
 		selected = options.displayMode == mode,
 		onClick = { options.onDisplayMode(mode) },
 		label = { Text(stringResource(label)) },
-		modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+		modifier = Modifier.heightIn(min = 48.dp).tvConfirm { options.onDisplayMode(mode) }.dpadTarget())
 }
 
 @Composable
@@ -1143,8 +1172,8 @@ private fun MappingSheet(mapping: StreamMappingInfo)
 				.fillMaxWidth(if(isTv || landscape) 0.62f else 1f)
 				.fillMaxHeight(if(isTv || landscape) 1f else 0.78f)
 				.padding(8.dp)
-				.focusGroup()
 				.focusProperties { exit = { FocusRequester.Cancel } }
+				.focusGroup()
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
 			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
@@ -1240,8 +1269,8 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 				.fillMaxWidth(if(isTv || landscape) 0.40f else 1f)
 				.fillMaxHeight(if(isTv || landscape) 1f else 0.72f)
 				.padding(8.dp)
-				.focusGroup()
 				.focusProperties { exit = { FocusRequester.Cancel } }
+				.focusGroup()
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
 			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),

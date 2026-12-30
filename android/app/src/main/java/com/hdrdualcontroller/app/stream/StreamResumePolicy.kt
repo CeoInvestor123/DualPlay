@@ -32,6 +32,9 @@ internal object StreamResumePolicy {
 		return Picture.KEYFRAME
 	}
 
+	/** Stop scheduled IDR retries only after a new successful surface release. Unknown counters still retry. */
+	fun shouldRetryKeyframe(before: Long?, now: Long?): Boolean = before == null || now == null || now <= before
+
 	/** Keep trying while the stream screen is visible and the decoder is still off the surface. */
 	fun shouldRetryPicture(
 		sessionLive: Boolean,

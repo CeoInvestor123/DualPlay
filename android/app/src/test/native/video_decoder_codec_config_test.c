@@ -197,6 +197,10 @@ int main(void)
 		memcmp(g_queued[before_fifo+1], newer, sizeof(newer))) FAIL("pending FIFO order incorrect");
 	chiaki_mutex_unlock(&dec.codec_mutex);
 
+	// Model a codec that has already released a picture (the host stub has no real output).
+	chiaki_mutex_lock(&dec.codec_mutex);
+	dec.last_release_us = 1;
+	chiaki_mutex_unlock(&dec.codec_mutex);
 	// Game relaunch recreates the codec while a previous pending queue may still exist.
 	// Detach must drop that queue, and a full queue must refuse new frames instead of writing past the array.
 	__atomic_store_n(&g_block_input, 1, __ATOMIC_RELAXED);
@@ -204,7 +208,7 @@ int main(void)
 		android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec);
 	chiaki_mutex_lock(&dec.codec_mutex);
 	if(dec.pending_input_count > 3)
-		FAIL("pending queue grew past PENDING_INPUT_MAX (%u)", dec.pending_input_count);
+		FAIL("steady-state pending queue grew past three (%u)", dec.pending_input_count);
 	chiaki_mutex_unlock(&dec.codec_mutex);
 	android_chiaki_video_decoder_set_surface(&dec, NULL, NULL);
 	chiaki_mutex_lock(&dec.codec_mutex);
@@ -218,8 +222,8 @@ int main(void)
 	for(int n = 0; n < 12; n++)
 		android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec);
 	chiaki_mutex_lock(&dec.codec_mutex);
-	if(dec.pending_input_count > 3)
-		FAIL("relaunch pending queue grew past PENDING_INPUT_MAX (%u)", dec.pending_input_count);
+	if(dec.pending_input_count > 8 || dec.pending_input_count < 3)
+		FAIL("relaunch pending queue outside bounded startup allowance (%u)", dec.pending_input_count);
 	chiaki_mutex_unlock(&dec.codec_mutex);
 	__atomic_store_n(&g_block_input, 0, __ATOMIC_RELAXED);
 

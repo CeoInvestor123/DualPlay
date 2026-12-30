@@ -203,7 +203,7 @@ typedef struct chiaki_takion_postponed_packet_t
 
 static void *takion_thread_func(void *user);
 static void takion_handle_packet(ChiakiTakion *takion, uint8_t *buf, size_t buf_size);
-static ChiakiErrorCode takion_handle_packet_mac(ChiakiTakion *takion, uint8_t base_type, uint8_t *buf, size_t buf_size);
+static ChiakiErrorCode takion_handle_packet_mac(ChiakiTakion *takion, uint8_t base_type, uint8_t *buf, size_t buf_size, size_t ext);
 static void takion_handle_packet_message(ChiakiTakion *takion, uint8_t *buf, size_t buf_size);
 static void takion_handle_packet_message_data(ChiakiTakion *takion, uint8_t *packet_buf, size_t packet_buf_size, uint8_t type_b, uint8_t *payload, size_t payload_size);
 static void takion_handle_packet_message_data_ack(ChiakiTakion *takion, uint8_t flags, uint8_t *buf, size_t buf_size);
@@ -225,6 +225,13 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	takion->close_socket = info->close_socket;
 	takion->version = info->protocol_version;
 	takion->disable_audio_video = info->disable_audio_video;
+	takion->ext_size = 0;
+	takion->ext_counter = 0;
+	takion->ext_clock_start_us = 0;
+	takion->ext_rx_have_prev = false;
+	takion->ext_rx_count = 0;
+	takion->ext_rx_abs_sum_us = 0;
+	takion->ext_rx_abs_max_us = 0;
 
 	switch(takion->version)
 	{
@@ -555,7 +562,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_raw(ChiakiTakion *takion, const
 	return CHIAKI_ERR_SUCCESS;
 }
 
-static ChiakiErrorCode chiaki_takion_packet_read_key_pos(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, uint64_t *key_pos_out)
+static ChiakiErrorCode chiaki_takion_packet_read_key_pos(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t *key_pos_out)
 {
 	if(buf_size < 1)
 		return CHIAKI_ERR_BUF_TOO_SMALL;
@@ -564,6 +571,7 @@ static ChiakiErrorCode chiaki_takion_packet_read_key_pos(ChiakiTakion *takion, u
 	int key_pos_offset = takion_packet_type_key_pos_offset(base_type);
 	if(key_pos_offset < 0)
 		return CHIAKI_ERR_INVALID_DATA;
+	key_pos_offset += (int)ext;
 
 	if(buf_size < key_pos_offset + sizeof(uint32_t))
 		return CHIAKI_ERR_BUF_TOO_SMALL;
@@ -574,7 +582,116 @@ static ChiakiErrorCode chiaki_takion_packet_read_key_pos(ChiakiTakion *takion, u
 	return CHIAKI_ERR_SUCCESS;
 }
 
+/**
+ * iPlay5 / P5M: size of the v20 extended header for a packet of this base type.
+ * Chunk-based packets (control, handshake, client info) never carry it, only the
+ * AV, feedback, congestion and newer packet types do.
+ */
+static size_t takion_ext_for_type(ChiakiTakion *takion, uint8_t base_type)
+{
+	switch(base_type)
+	{
+		case TAKION_PACKET_TYPE_CONTROL:
+		case TAKION_PACKET_TYPE_HANDSHAKE:
+		case TAKION_PACKET_TYPE_CLIENT_INFO:
+			return 0;
+		default:
+			return takion->ext_size;
+	}
+}
+
+static ChiakiErrorCode takion_packet_mac_ext(ChiakiGKCrypt *crypt, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos, uint8_t *mac_out, uint8_t *mac_old_out);
+
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_packet_mac(ChiakiGKCrypt *crypt, uint8_t *buf, size_t buf_size, uint64_t key_pos, uint8_t *mac_out, uint8_t *mac_old_out)
+{
+	return takion_packet_mac_ext(crypt, buf, buf_size, 0, key_pos, mac_out, mac_old_out);
+}
+
+/*
+ * Takion v20 extended header (ported from P5M).
+ *
+ * From v20 on, every non-chunk packet carries 8 bytes right after the type byte:
+ * the sender's send time in microseconds (u32 BE, from a clock started when the
+ * version was switched) and a running packet counter (u32 BE). Everything after
+ * it, MAC and key_pos included, moves by 8. The header is filled just before the
+ * MAC, which covers it.
+ */
+static void takion_ext_header_write(ChiakiTakion *takion, uint8_t *buf)
+{
+	// call with gkcrypt_local_mutex held
+	uint32_t send_us = (uint32_t)(chiaki_time_now_monotonic_us() - takion->ext_clock_start_us);
+	*((chiaki_unaligned_uint32_t *)(buf + 1)) = htonl(send_us);
+	*((chiaki_unaligned_uint32_t *)(buf + 5)) = htonl(takion->ext_counter++);
+}
+
+// Takion thread only. One log line every ten seconds with the delay variation the console's send times show.
+static void takion_ext_header_read(ChiakiTakion *takion, const uint8_t *buf, size_t buf_size)
+{
+	if(buf_size < 1 + CHIAKI_TAKION_EXT_HEADER_SIZE)
+		return;
+	uint64_t now_us = chiaki_time_now_monotonic_us();
+	uint32_t remote_us = ntohl(*((chiaki_unaligned_uint32_t *)(buf + 1)));
+	if(takion->ext_rx_have_prev)
+	{
+		int64_t local_delta = (int64_t)(now_us - takion->ext_rx_prev_local_us);
+		int64_t remote_delta = (int32_t)(remote_us - takion->ext_rx_prev_remote_us);
+		int64_t variation = local_delta - remote_delta;
+		uint64_t abs_variation = (uint64_t)(variation < 0 ? -variation : variation);
+		takion->ext_rx_abs_sum_us += abs_variation;
+		if(abs_variation > takion->ext_rx_abs_max_us)
+			takion->ext_rx_abs_max_us = abs_variation > UINT32_MAX ? UINT32_MAX : (uint32_t)abs_variation;
+		takion->ext_rx_count++;
+	}
+	else
+		takion->ext_rx_window_start_us = now_us;
+	takion->ext_rx_have_prev = true;
+	takion->ext_rx_prev_local_us = now_us;
+	takion->ext_rx_prev_remote_us = remote_us;
+
+	if(now_us - takion->ext_rx_window_start_us >= 10000000 && takion->ext_rx_count > 0)
+	{
+		CHIAKI_LOGI(takion->log, "[takion-v20] 10s: %llu packets, one-way delay variation avg %llu us, max %u us",
+				(unsigned long long)takion->ext_rx_count,
+				(unsigned long long)(takion->ext_rx_abs_sum_us / takion->ext_rx_count),
+				takion->ext_rx_abs_max_us);
+		takion->ext_rx_window_start_us = now_us;
+		takion->ext_rx_count = 0;
+		takion->ext_rx_abs_sum_us = 0;
+		takion->ext_rx_abs_max_us = 0;
+	}
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_set_version(ChiakiTakion *takion, uint8_t version)
+{
+	ChiakiTakionAVPacketParse parse;
+	switch(version)
+	{
+		case 12:
+			parse = chiaki_takion_v12_av_packet_parse;
+			break;
+		case 20:
+			parse = chiaki_takion_v20_av_packet_parse;
+			break;
+		default:
+			CHIAKI_LOGE(takion->log, "Takion can't switch to protocol version %u", (unsigned int)version);
+			return CHIAKI_ERR_INVALID_DATA;
+	}
+	ChiakiErrorCode err = chiaki_mutex_lock(&takion->gkcrypt_local_mutex);
+	if(err != CHIAKI_ERR_SUCCESS)
+		return err;
+	takion->av_packet_parse = parse;
+	takion->ext_clock_start_us = chiaki_time_now_monotonic_us();
+	takion->ext_counter = 0;
+	takion->ext_rx_have_prev = false;
+	takion->version = version;
+	takion->ext_size = version >= 20 ? CHIAKI_TAKION_EXT_HEADER_SIZE : 0;
+	chiaki_mutex_unlock(&takion->gkcrypt_local_mutex);
+	CHIAKI_LOGI(takion->log, "Takion switched to protocol version %u%s", (unsigned int)version,
+			takion->ext_size ? " with extended header" : "");
+	return CHIAKI_ERR_SUCCESS;
+}
+
+static ChiakiErrorCode takion_packet_mac_ext(ChiakiGKCrypt *crypt, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos, uint8_t *mac_out, uint8_t *mac_old_out)
 {
 	if(buf_size < 1)
 		return CHIAKI_ERR_BUF_TOO_SMALL;
@@ -584,6 +701,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_packet_mac(ChiakiGKCrypt *crypt, uin
 	int key_pos_offset = takion_packet_type_key_pos_offset(base_type);
 	if(mac_offset < 0 || key_pos_offset < 0)
 		return CHIAKI_ERR_INVALID_DATA;
+	mac_offset += (int)ext;
+	key_pos_offset += (int)ext;
 
 	if(buf_size < mac_offset + CHIAKI_GKCRYPT_GMAC_SIZE || buf_size < key_pos_offset + sizeof(uint32_t))
 		return CHIAKI_ERR_BUF_TOO_SMALL;
@@ -614,13 +733,26 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_packet_mac(ChiakiGKCrypt *crypt, uin
 	return CHIAKI_ERR_SUCCESS;
 }
 
+static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos);
+
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, uint64_t key_pos)
+{
+	return takion_send_ext(takion, buf, buf_size, 0, key_pos);
+}
+
+/**
+ * Like chiaki_takion_send, for a packet built with ext bytes reserved after the type byte.
+ * ext is the caller's snapshot of takion->ext_size, so a version switch can't change the layout mid-packet.
+ */
+static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos)
 {
 	ChiakiErrorCode err = chiaki_mutex_lock(&takion->gkcrypt_local_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
 	uint8_t mac[CHIAKI_GKCRYPT_GMAC_SIZE];
-	err = chiaki_takion_packet_mac(takion->gkcrypt_local, buf, buf_size, key_pos, mac, NULL);
+	if(ext)
+		takion_ext_header_write(takion, buf);
+	err = takion_packet_mac_ext(takion->gkcrypt_local, buf, buf_size, ext, key_pos, mac, NULL);
 	chiaki_mutex_unlock(&takion->gkcrypt_local_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
@@ -776,16 +908,29 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_congestion(ChiakiTakion *takion
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
 
-	uint8_t buf[CHIAKI_TAKION_CONGESTION_PACKET_SIZE];
-	chiaki_takion_format_congestion(buf, packet, key_pos);
-	return chiaki_takion_send(takion, buf, sizeof(buf), key_pos);
+	uint8_t buf[CHIAKI_TAKION_EXT_HEADER_SIZE + CHIAKI_TAKION_CONGESTION_PACKET_SIZE];
+	size_t ext = takion->ext_size;
+	if(ext)
+	{
+		// v20: same fields, 8 bytes later
+		uint8_t plain[CHIAKI_TAKION_CONGESTION_PACKET_SIZE];
+		chiaki_takion_format_congestion(plain, packet, key_pos);
+		buf[0] = plain[0];
+		memcpy(buf + 1 + ext, plain + 1, sizeof(plain) - 1);
+	}
+	else
+		chiaki_takion_format_congestion(buf, packet, key_pos);
+	return takion_send_ext(takion, buf, CHIAKI_TAKION_CONGESTION_PACKET_SIZE + ext, ext, key_pos);
 }
 
-static ChiakiErrorCode takion_send_feedback_packet(ChiakiTakion *takion, uint8_t *buf, size_t buf_size)
+/**
+ * buf: type, ext bytes (v20), seq (2), count, key_pos (4), gmac (4), payload.
+ */
+static ChiakiErrorCode takion_send_feedback_packet(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext)
 {
-	assert(buf_size >= 0xc);
+	assert(buf_size >= 0xc + ext);
 
-	size_t payload_size = buf_size - 0xc;
+	size_t payload_size = buf_size - 0xc - ext;
 
 	ChiakiErrorCode err = chiaki_mutex_lock(&takion->gkcrypt_local_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
@@ -796,13 +941,15 @@ static ChiakiErrorCode takion_send_feedback_packet(ChiakiTakion *takion, uint8_t
 	if(err != CHIAKI_ERR_SUCCESS)
 		goto beach;
 
-	err = chiaki_gkcrypt_encrypt(takion->gkcrypt_local, key_pos + CHIAKI_GKCRYPT_BLOCK_SIZE, buf + 0xc, payload_size);
+	err = chiaki_gkcrypt_encrypt(takion->gkcrypt_local, key_pos + CHIAKI_GKCRYPT_BLOCK_SIZE, buf + 0xc + ext, payload_size);
 	if(err != CHIAKI_ERR_SUCCESS)
 		goto beach;
 
-	*((chiaki_unaligned_uint32_t *)(buf + 4)) = htonl((uint32_t)key_pos);
+	*((chiaki_unaligned_uint32_t *)(buf + 4 + ext)) = htonl((uint32_t)key_pos);
+	if(ext)
+		takion_ext_header_write(takion, buf);
 
-	err = chiaki_gkcrypt_gmac(takion->gkcrypt_local, key_pos, buf, buf_size, buf + 8);
+	err = chiaki_gkcrypt_gmac(takion->gkcrypt_local, key_pos, buf, buf_size, buf + 8 + ext);
 	if(err != CHIAKI_ERR_SUCCESS)
 		goto beach;
 
@@ -815,24 +962,26 @@ beach:
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_state(ChiakiTakion *takion, ChiakiSeqNum16 seq_num, ChiakiFeedbackState *feedback_state)
 {
-	uint8_t buf[0xc + CHIAKI_FEEDBACK_STATE_BUF_SIZE_MAX];
+	uint8_t buf[0xc + CHIAKI_TAKION_EXT_HEADER_SIZE + CHIAKI_FEEDBACK_STATE_BUF_SIZE_MAX];
+	size_t ext = takion->ext_size;
 	buf[0] = TAKION_PACKET_TYPE_FEEDBACK_STATE;
-	*((chiaki_unaligned_uint16_t *)(buf + 1)) = htons(seq_num);
-	buf[3] = 0; // TODO
-	*((chiaki_unaligned_uint32_t *)(buf + 4)) = 0; // key pos
-	*((chiaki_unaligned_uint32_t *)(buf + 8)) = 0; // gmac
+	memset(buf + 1, 0, ext);
+	*((chiaki_unaligned_uint16_t *)(buf + 1 + ext)) = htons(seq_num);
+	buf[3 + ext] = 0; // one state
+	*((chiaki_unaligned_uint32_t *)(buf + 4 + ext)) = 0; // key pos
+	*((chiaki_unaligned_uint32_t *)(buf + 8 + ext)) = 0; // gmac
 	size_t buf_sz;
 	if(takion->version <= 9)
 	{
-		buf_sz = 0xc + CHIAKI_FEEDBACK_STATE_BUF_SIZE_V9;
-		chiaki_feedback_state_format_v9(buf + 0xc, feedback_state);
+		buf_sz = 0xc + ext + CHIAKI_FEEDBACK_STATE_BUF_SIZE_V9;
+		chiaki_feedback_state_format_v9(buf + 0xc + ext, feedback_state);
 	}
 	else
 	{
-		buf_sz = 0xc + CHIAKI_FEEDBACK_STATE_BUF_SIZE_V12;
-		chiaki_feedback_state_format_v12(buf + 0xc, feedback_state);
+		buf_sz = 0xc + ext + CHIAKI_FEEDBACK_STATE_BUF_SIZE_V12;
+		chiaki_feedback_state_format_v12(buf + 0xc + ext, feedback_state);
 	}
-	return takion_send_feedback_packet(takion, buf, buf_sz);
+	return takion_send_feedback_packet(takion, buf, buf_sz, ext);
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_mic_packet(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, bool ps5)
@@ -840,46 +989,70 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_mic_packet(ChiakiTakion *takion
 	uint8_t ps5_packet = 0;
 	if(ps5)
 		ps5_packet = 1;
+	if(!buf || buf_size < 19u + ps5_packet) return CHIAKI_ERR_INVALID_DATA;
 	size_t payload_size = buf_size - 19 - ps5_packet;
+
+	// The audio sender builds the v12 layout; v20 needs the extended header after the type byte.
+	size_t ext = takion->ext_size;
+	uint8_t *ext_buf = NULL;
+	if(ext)
+	{
+		ext_buf = malloc(buf_size + ext);
+		if(!ext_buf)
+			return CHIAKI_ERR_MEMORY;
+		ext_buf[0] = buf[0];
+		memset(ext_buf + 1, 0, ext);
+		memcpy(ext_buf + 1 + ext, buf + 1, buf_size - 1);
+		buf = ext_buf;
+		buf_size += ext;
+	}
 
 	ChiakiErrorCode err = chiaki_mutex_lock(&takion->gkcrypt_local_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
+	{
+		free(ext_buf);
 		return err;
+	}
 	uint64_t key_pos;
 	err = chiaki_takion_crypt_advance_key_pos(takion, payload_size + CHIAKI_GKCRYPT_BLOCK_SIZE, &key_pos);
 	if(err != CHIAKI_ERR_SUCCESS)
 		goto beach;
 
-	err = chiaki_gkcrypt_encrypt(takion->gkcrypt_local, key_pos + CHIAKI_GKCRYPT_BLOCK_SIZE, buf + 19 + ps5_packet, payload_size);
+	err = chiaki_gkcrypt_encrypt(takion->gkcrypt_local, key_pos + CHIAKI_GKCRYPT_BLOCK_SIZE, buf + 19 + ext + ps5_packet, payload_size);
 	if(err != CHIAKI_ERR_SUCCESS)
 		goto beach;
 
-	*((chiaki_unaligned_uint32_t *)(buf + 14)) = htonl((uint32_t)key_pos);
+	*((chiaki_unaligned_uint32_t *)(buf + 14 + ext)) = htonl((uint32_t)key_pos);
+	if(ext)
+		takion_ext_header_write(takion, buf);
 
-	err = chiaki_gkcrypt_gmac(takion->gkcrypt_local, key_pos, buf, buf_size, buf + 10);
+	err = chiaki_gkcrypt_gmac(takion->gkcrypt_local, key_pos, buf, buf_size, buf + 10 + ext);
 
 	if(err != CHIAKI_ERR_SUCCESS)
 		goto beach;
 
-	chiaki_takion_send_raw(takion, buf, buf_size);
+	err = chiaki_takion_send_raw(takion, buf, buf_size);
 beach:
 	chiaki_mutex_unlock(&takion->gkcrypt_local_mutex);
+	free(ext_buf);
 	return err;
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_history(ChiakiTakion *takion, ChiakiSeqNum16 seq_num, uint8_t *payload, size_t payload_size)
 {
-	size_t buf_size = 0xc + payload_size;
+	size_t ext = takion->ext_size;
+	size_t buf_size = 0xc + ext + payload_size;
 	uint8_t *buf = malloc(buf_size);
 	if(!buf)
 		return CHIAKI_ERR_MEMORY;
 	buf[0] = TAKION_PACKET_TYPE_FEEDBACK_HISTORY;
-	*((chiaki_unaligned_uint16_t *)(buf + 1)) = htons(seq_num);
-	buf[3] = 0; // TODO
-	*((chiaki_unaligned_uint32_t *)(buf + 4)) = 0; // key pos
-	*((chiaki_unaligned_uint32_t *)(buf + 8)) = 0; // gmac
-	memcpy(buf + 0xc, payload, payload_size);
-	ChiakiErrorCode err = takion_send_feedback_packet(takion, buf, buf_size);
+	memset(buf + 1, 0, ext);
+	*((chiaki_unaligned_uint16_t *)(buf + 1 + ext)) = htons(seq_num);
+	buf[3 + ext] = 0; // TODO
+	*((chiaki_unaligned_uint32_t *)(buf + 4 + ext)) = 0; // key pos
+	*((chiaki_unaligned_uint32_t *)(buf + 8 + ext)) = 0; // gmac
+	memcpy(buf + 0xc + ext, payload, payload_size);
+	ChiakiErrorCode err = takion_send_feedback_packet(takion, buf, buf_size, ext);
 	free(buf);
 	return err;
 }
@@ -1210,7 +1383,8 @@ static void *takion_thread_func(void *user)
 				if(packet->packet_size == 0)
 					continue;
 				uint8_t base_type = (uint8_t)(packet->packet_buf[0] & TAKION_PACKET_BASE_TYPE_MASK);
-				if(takion_handle_packet_mac(takion, base_type, packet->packet_buf, packet->packet_size) != CHIAKI_ERR_SUCCESS)
+				// data packets are chunk-based control packets, which never carry the v20 extended header
+				if(takion_handle_packet_mac(takion, base_type, packet->packet_buf, packet->packet_size, 0) != CHIAKI_ERR_SUCCESS)
 				{
 					CHIAKI_LOGW(takion->log, "Found an invalid MAC");
 					chiaki_reorder_queue_drop(&takion->data_queue, i);
@@ -1320,7 +1494,7 @@ static ChiakiErrorCode takion_recv(ChiakiTakion *takion, uint8_t *buf, size_t *b
 	return CHIAKI_ERR_SUCCESS;
 }
 
-static ChiakiErrorCode takion_handle_packet_mac(ChiakiTakion *takion, uint8_t base_type, uint8_t *buf, size_t buf_size)
+static ChiakiErrorCode takion_handle_packet_mac(ChiakiTakion *takion, uint8_t base_type, uint8_t *buf, size_t buf_size, size_t ext)
 {
 	if(!takion->gkcrypt_remote)
 		return CHIAKI_ERR_SUCCESS;
@@ -1328,13 +1502,13 @@ static ChiakiErrorCode takion_handle_packet_mac(ChiakiTakion *takion, uint8_t ba
 	uint8_t mac[CHIAKI_GKCRYPT_GMAC_SIZE];
 	uint8_t mac_expected[CHIAKI_GKCRYPT_GMAC_SIZE];
 	uint64_t key_pos;
-	ChiakiErrorCode err = chiaki_takion_packet_read_key_pos(takion, buf, buf_size, &key_pos);
+	ChiakiErrorCode err = chiaki_takion_packet_read_key_pos(takion, buf, buf_size, ext, &key_pos);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(takion->log, "Takion failed to pull key_pos out of received packet");
 		return err;
 	}
-	err = chiaki_takion_packet_mac(takion->gkcrypt_remote, buf, buf_size, key_pos, mac_expected, mac);
+	err = takion_packet_mac_ext(takion->gkcrypt_remote, buf, buf_size, ext, key_pos, mac_expected, mac);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(takion->log, "Takion failed to calculate mac for received packet");
@@ -1387,12 +1561,21 @@ static void takion_handle_packet(ChiakiTakion *takion, uint8_t *buf, size_t buf_
 {
 	assert(buf_size > 0);
 	uint8_t base_type = (uint8_t)(buf[0] & TAKION_PACKET_BASE_TYPE_MASK);
-
-	if(takion_handle_packet_mac(takion, base_type, buf, buf_size) != CHIAKI_ERR_SUCCESS)
+	size_t ext = takion_ext_for_type(takion, base_type);
+	if(buf_size < 1 + ext)
 	{
 		free(buf);
 		return;
 	}
+
+	if(takion_handle_packet_mac(takion, base_type, buf, buf_size, ext) != CHIAKI_ERR_SUCCESS)
+	{
+		free(buf);
+		return;
+	}
+
+	if(ext && takion->gkcrypt_remote)
+		takion_ext_header_read(takion, buf, buf_size);
 
 	switch(base_type)
 	{
@@ -1835,11 +2018,12 @@ static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uin
 	takion_av_queue_flush_with_timeout(takion, queue, head_wait, head_wait_seq_num);
 }
 
-static ChiakiErrorCode av_packet_parse(bool v12, ChiakiTakionAVPacket *packet, ChiakiKeyState *key_state, uint8_t *buf, size_t buf_size)
+static ChiakiErrorCode av_packet_parse(bool v12, bool v20, ChiakiTakionAVPacket *packet, ChiakiKeyState *key_state, uint8_t *buf, size_t buf_size)
 {
 	memset(packet, 0, sizeof(ChiakiTakionAVPacket));
 
-	if(buf_size < 1)
+	size_t ext = v20 ? CHIAKI_TAKION_EXT_HEADER_SIZE : 0;
+	if(buf_size < 1 + ext)
 		return CHIAKI_ERR_BUF_TOO_SMALL;
 
 	uint8_t base_type = buf[0] & TAKION_PACKET_BASE_TYPE_MASK;
@@ -1851,8 +2035,8 @@ static ChiakiErrorCode av_packet_parse(bool v12, ChiakiTakionAVPacket *packet, C
 
 	packet->uses_nalu_info_structs = ((buf[0] >> 4) & 1) != 0;
 
-	uint8_t *av = buf+1;
-	size_t av_size = buf_size-1;
+	uint8_t *av = buf + 1 + ext;
+	size_t av_size = buf_size - 1 - ext;
 	size_t av_header_size = v12
 		? (packet->is_video ? CHIAKI_TAKION_V12_AV_HEADER_SIZE_VIDEO : CHIAKI_TAKION_V12_AV_HEADER_SIZE_AUDIO)
 		: (packet->is_video ? CHIAKI_TAKION_V9_AV_HEADER_SIZE_VIDEO : CHIAKI_TAKION_V9_AV_HEADER_SIZE_AUDIO);
@@ -1875,6 +2059,10 @@ static ChiakiErrorCode av_packet_parse(bool v12, ChiakiTakionAVPacket *packet, C
 		packet->units_in_frame_total = (uint16_t)(((dword_2 >> 0x10) & 0xff) + 1);
 		packet->units_in_frame_fec = (uint16_t)(dword_2 & 0xffff);
 	}
+	// v20 audio: bits 12-15 are a mode. In mode 2 the low 12 bits are the FEC unit count and every
+	// unit has the same size (data size / total units); translated below to the v12 layout.
+	uint8_t v20_audio_mode = (v20 && !packet->is_video) ? (uint8_t)((dword_2 >> 12) & 0xf) : 0;
+	uint16_t v20_audio_fec = (uint16_t)(dword_2 & 0xfff);
 
 	packet->codec = av[8];
 	uint32_t key_pos_low = ntohl(*((chiaki_unaligned_uint32_t *)(av + 0xd)));
@@ -1910,13 +2098,16 @@ static ChiakiErrorCode av_packet_parse(bool v12, ChiakiTakionAVPacket *packet, C
 
 	if(packet->uses_nalu_info_structs)
 	{
+        if(av_size < 3) return CHIAKI_ERR_BUF_TOO_SMALL;
 		av += 3;
 		av_size -= 3;
 	}
 
 	if(v12 && !packet->is_video)
 	{
-		packet->is_haptics = *av == 0x02;
+        if(!av_size) return CHIAKI_ERR_BUF_TOO_SMALL;
+		// v20 uses the high nibble of this byte for something new
+		packet->is_haptics = (v20 ? (*av & 0xf) : *av) == 0x02;
 		av += 1;
 		av_size -= 1;
 	}
@@ -1924,17 +2115,37 @@ static ChiakiErrorCode av_packet_parse(bool v12, ChiakiTakionAVPacket *packet, C
 	packet->data = av;
 	packet->data_size = av_size;
 
+	if(v20_audio_mode == 2)
+	{
+		size_t total = packet->units_in_frame_total;
+		size_t unit_size = total ? av_size / total : 0;
+		if(!total || v20_audio_fec >= total || total - v20_audio_fec > 0xf || v20_audio_fec > 0xf || !unit_size || unit_size > 0xff || av_size % total != 0)
+			return CHIAKI_ERR_INVALID_DATA;
+		packet->units_in_frame_fec = (uint16_t)((unit_size << 8) | (v20_audio_fec << 4) | (total - v20_audio_fec));
+	}
+	else if(v20_audio_mode != 0)
+	{
+		// Mode 1 is multichannel (one whole unit per packet), only sent when the client asks for
+		// surround audio, which iPlay5 doesn't. Drop rather than misparse.
+		return CHIAKI_ERR_INVALID_DATA;
+	}
+
 	return CHIAKI_ERR_SUCCESS;
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_v9_av_packet_parse(ChiakiTakionAVPacket *packet, ChiakiKeyState *key_state, uint8_t *buf, size_t buf_size)
 {
-	return av_packet_parse(false, packet, key_state, buf, buf_size);
+	return av_packet_parse(false, false, packet, key_state, buf, buf_size);
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_v12_av_packet_parse(ChiakiTakionAVPacket *packet, ChiakiKeyState *key_state, uint8_t *buf, size_t buf_size)
 {
-	return av_packet_parse(true, packet, key_state, buf, buf_size);
+	return av_packet_parse(true, false, packet, key_state, buf, buf_size);
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_v20_av_packet_parse(ChiakiTakionAVPacket *packet, ChiakiKeyState *key_state, uint8_t *buf, size_t buf_size)
+{
+	return av_packet_parse(true, true, packet, key_state, buf, buf_size);
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_v7_av_packet_format_header(uint8_t *buf, size_t buf_size, size_t *header_size_out, ChiakiTakionAVPacket *packet)

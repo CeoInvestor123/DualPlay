@@ -477,7 +477,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		ao->catching_up = false;
 
 	// Bound severe audio backlog with adaptive jitter headroom and a crossfade.
-	if(low && (fill_ms >= audio_latency_high_water_for_path(ao->target_ms, ao->away) || ao->stage_len >= AudioOutput::STAGE_CAP))
+	if(low && (fill_ms >= audio_latency_recovery_high_water(ao->target_ms, ao->away, since_resume_us) || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
 		size_t keep = (size_t)(audio_latency_keep_after_trim(ao->target_ms) * rate / 1000.0);
@@ -552,7 +552,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 			if(now_us - ao->last_target_increase_us >= 1000000 &&
 				audio_latency_should_raise_target_after_underflow(since_resume_us))
 			{
-				ao->target_ms = audio_latency_target_after_underflow(ao->target_ms);
+				ao->target_ms = audio_latency_target_after_path_underflow(ao->target_ms, ao->away, now_us - ao->last_underflow_us);
 				ao->last_target_increase_us = now_us;
 			}
 			ao->last_underflow_us = now_us;

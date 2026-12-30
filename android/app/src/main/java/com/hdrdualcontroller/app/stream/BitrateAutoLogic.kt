@@ -34,7 +34,9 @@ data class AutoInputs(
 	/** Optional higher startup probe; never bypasses path or configured upload limits. */
 	val qualityPriority: Boolean = false,
 	/** User ceiling for this path. Auto never requests more than this. */
-	val userCapKbps: Int = 0
+	val userCapKbps: Int = 0,
+	/** Opt-in latency-first LAN learning; zero preserves legacy behavior. */
+	val lanRttTargetMs: Int = 0
 )
 
 /** What the previous session on this kind of network used and measured. */
@@ -440,6 +442,27 @@ object BitrateAutoLogic
 				why += "; bounded LAN latency headroom after measured " + h.rttMs + " ms RTT"
 			}
 		}
+		// The launch request is fixed by the protocol. Learn from a sustained, high-demand
+		// LAN session instead of treating scene-limited payload as congestion.
+		if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
+			h.rttMs >= i.lanRttTargetMs * 3 && h.peakMeasuredKbps >= h.level * 7 / 10 &&
+			h.avgLossPercent < 2.0 && h.lostFramesPerMin < 30.0 && h.level > floor * 2) {
+			kbps = min(kbps, max(floor * 2, round500(h.level * 85 / 100)))
+			why += "; latency-first LAN: bounded next-start reduction after ${h.rttMs} ms RTT"
+		} else if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
+            h.rttMs > i.lanRttTargetMs && h.peakMeasuredKbps >= h.level * 7 / 10 &&
+            h.avgLossPercent < 2.0 && h.lostFramesPerMin < 30.0) {
+            // Modest RTT inflation: hold the last level, or make a small next-start
+            // reduction at >=2x target. Never chase quiet scenes or cut below the established floor.
+            val budget = if(h.rttMs >= i.lanRttTargetMs * 2 && h.level > floor * 2)
+                max(floor * 2, round500(h.level * 95 / 100)) else h.level
+            kbps = min(kbps, budget)
+            why += "; latency-first LAN: bounded hold/headroom after ${h.rttMs} ms median RTT"
+        } else if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
+            h.rttMs in 1..i.lanRttTargetMs && kbps > h.level && !uninformativeCleanHistory(h)) {
+			kbps = min(kbps, h.level + 2000)
+			why += "; latency-first LAN: gradual clean-path probe"
+		}
 		val unclamped = kbps
 		kbps = min(max(kbps, floor), maxAllowed)
 		if(kbps != unclamped)
@@ -538,6 +561,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 		clean = 0
 		quietClean = 0
 		lossyStreak = 0
+		lastCutAtMs = Long.MIN_VALUE / 4
 		baselineRttMs = null
 		inflatedRttSamples = 0
 		rttHoldIntervals = 0
@@ -548,7 +572,8 @@ class LivePathEstimate(private val launchKbps: Int) {
 		pathLimit = min(launchKbps.coerceAtLeast(BitrateAutoLogic.MIN_KBPS), (pathCap ?: launchKbps).coerceAtLeast(BitrateAutoLogic.MIN_KBPS))
 		reset(learnedKbps ?: if(identifiedPath) launchKbps else estimateKbps)
 	}
-	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, liveRttMs: Double? = null, consoleTargetKbps: Long? = null): Int {
+	private var lastCutAtMs = Long.MIN_VALUE / 4
+	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, liveRttMs: Double? = null, consoleTargetKbps: Long? = null, nowMs: Long? = null): Int {
 		// Compare fresh ACK samples with the path's observed minimum. RTT alone
 		// can reflect console scheduling, so it only gates upward probing.
 		if(liveRttMs != null && liveRttMs.isFinite() && liveRttMs > 0) {
@@ -573,17 +598,22 @@ class LivePathEstimate(private val launchKbps: Int) {
 			clean = 0
 			quietClean = 0
 			lossyStreak++
-			// A single brief burst must not slash 35% and trap the session at 1 Mbps.
-			// Isolated FEC-only noise stays a 5% nudge. Sustained loss can step down faster.
-			val severe = loss >= 15.0 || lostFps >= 8.0
-			val factor = when {
-				fecFailed && loss < 1.0 && lostFps < 1.0 -> 0.95
-				lossyStreak == 1 && !severe -> 0.90
-				severe || lossyStreak >= 3 -> 0.80
-				else -> 0.85
+			// Bursts inside one 10 s window are one advisory cut. A later window may cut again.
+			val grouped = nowMs != null && lastCutAtMs != Long.MIN_VALUE / 4 && nowMs - lastCutAtMs < 10_000L
+			if(!grouped) {
+				// A single brief burst must not slash 35% and trap the session at 1 Mbps.
+				// Isolated FEC-only noise stays a 5% nudge. Sustained loss can step down faster.
+				val severe = loss >= 15.0 || lostFps >= 8.0
+				val factor = when {
+					fecFailed && loss < 1.0 && lostFps < 1.0 -> 0.95
+					lossyStreak == 1 && !severe -> 0.90
+					severe || lossyStreak >= 3 -> 0.80
+					else -> 0.85
+				}
+				val floor = if(launchKbps >= 5000) max(floorKbps, 5000) else floorKbps
+				estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(floor)
+				if(nowMs != null) lastCutAtMs = nowMs
 			}
-			val floor = if(launchKbps >= 5000) max(floorKbps, 5000) else floorKbps
-			estimateKbps = (estimateKbps * factor).toInt().coerceAtLeast(floor)
 		} else if(rttHoldIntervals > 0 && inflatedRttSamples > 0) {
 			// Fresh inflated RTT still gates fast recovery. Missing ACK is not loss.
 			if(liveRttMs == null && loss < 0.5 && lostFps < 0.5)
@@ -607,7 +637,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 				missingAckIntervals >= 3 -> 6
 				else -> 5
 			}
-			if(clean >= 4 || quietClean >= quietThreshold) {
+			if(clean >= 2 || quietClean >= quietThreshold) {
 				val step = if(clean >= 4) max(500, estimateKbps / 8) else max(500, estimateKbps / 10)
 				estimateKbps = (estimateKbps + step).coerceAtMost(pathLimit)
 				clean = 0

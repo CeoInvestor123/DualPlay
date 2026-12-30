@@ -480,6 +480,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 
 	ChiakiConnectInfo connect_info = { 0 };
 	connect_info.ps5 = ps5;
+	connect_info.enable_takion_v20 = ps5 && E->GetBooleanField(env, connect_info_obj, E->GetFieldID(env, connect_info_class, "enableTakionV20", "Z"));
 	connect_info.packet_loss_max = (float)nixani_packet_loss_max;
 	connect_info.enable_idr_on_fec_failure = nixani_idr_on_loss;
 	// DUALPLAY: declara el cliente como DualSense para que la PS5 mande efectos de gatillo (opcional en Ajustes).
@@ -733,10 +734,13 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetSurface)(JNIEnv *env, jobject obj, jlon
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	if(!session)
 		return;
-	android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
 	ChiakiVideoReceiver *vr = session->session.stream_connection.video_receiver;
-	if(vr)
-		chiaki_video_receiver_set_decode_paused(vr, surface == NULL);
+	if(vr && !surface)
+		chiaki_video_receiver_set_decode_paused(vr, true);
+	android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
+	vr = session->session.stream_connection.video_receiver;
+	if(vr && surface)
+		chiaki_video_receiver_set_decode_paused(vr, false);
 }
 
 JNIEXPORT jboolean JNICALL JNI_FCN(sessionHasVideoDecoder)(JNIEnv *env, jobject obj, jlong ptr)

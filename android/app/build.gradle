@@ -18,6 +18,9 @@ def chiakiVersionMinor = grepVersionComponent(rootCMakeListsContent, "CHIAKI_VER
 def chiakiVersionPatch = grepVersionComponent(rootCMakeListsContent, "CHIAKI_VERSION_PATCH")
 def chiakiVersion = "$chiakiVersionMajor.$chiakiVersionMinor.$chiakiVersionPatch"
 println("Determined Chiaki Version: $chiakiVersion")
+def sourceCommit = System.getenv("GITHUB_SHA") ?: "unknown"
+if (!(sourceCommit ==~ /[0-9a-fA-F]{40}/)) sourceCommit = "unknown"
+
 
 android {
     namespace "com.hdrdualcontroller.app"
@@ -28,8 +31,9 @@ android {
         applicationId "com.hdrdualcontroller.app.v48test"
         minSdk 31
         targetSdk 35
-        versionCode 640
-        versionName "59-Beta49.1" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
+        versionCode 646
+        versionName "59-Beta49.7" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
+        resValue "string", "first_sin_build_commit", sourceCommit
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
         }
@@ -97,7 +101,7 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', 'First Sin v59 Beta 49.1'
+            resValue 'string', 'app_name', 'First Sin v59 Beta 49.7'
         }
         release {
             minifyEnabled true

@@ -84,6 +84,7 @@ class StreamQualityMonitor(
 		val ackAt = raw.getOrNull(24) ?: 0L
 		// JNI already gates raw[0] to a fresh genuine ACK. Display that sample even if
 		// the same ACK is still the newest one; hiding it made every CSV RTT blank.
+		val newAck = ackAt > 0 && ackAt != previousAckAt
 		previousAckAt = ackAt
 		val now = StreamStatsSample(
 			timeMs = SystemClock.elapsedRealtime(), rttUs = if(raw[0] > 0L) raw[0] else 0L, videoBytes = raw[1], framesAssembled = raw[2], framesLost = networkLost,
@@ -99,7 +100,7 @@ class StreamQualityMonitor(
 			(releaseCount - oldRelease) * 1000.0 / (now.timeMs - prior.timeMs) else null
 		previousReleaseCount = releaseCount
 		prev = now
-		acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs)
+		acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs.takeIf { newAck && !background })
 		ticks++
 		val link = runCatching { BitrateAuto.readLink(context) }.getOrNull()
 		val old = previousLink
@@ -139,7 +140,7 @@ class StreamQualityMonitor(
 			segmentFecLast = fecNow
 			segment?.add(now.timeMs, 0.0, null, now.framesLost, null)
 		} else if(prior != null && link != null && link.transport != AutoTransport.UNKNOWN) {
-			segment?.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs)
+			segment?.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs.takeIf { newAck && !background })
 			segmentFecLast = fecNow
 			if(rates.lossPercent < 0.5 && (rates.lostFps ?: 1.0) < 0.5 && (rates.bitrateKbps ?: 0.0) > 0)
 				cleanSegmentSamples++
@@ -154,9 +155,9 @@ class StreamQualityMonitor(
 			if(settling) {
 				// Permit real congestion to reduce the advisory promptly, but no upward probes until stable.
 				if(rates.lossPercent >= 1.0 || (rates.lostFps ?: 0.0) >= 1.0)
-					livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, false, null, null)
+					livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, false, null, null, null, now.timeMs)
 				else livePath.estimateKbps
-			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16))
+			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16), now.timeMs)
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
 		if(raw.size >= 33) {
