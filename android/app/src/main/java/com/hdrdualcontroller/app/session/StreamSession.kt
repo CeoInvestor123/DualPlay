@@ -291,6 +291,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	{
 		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
 		lifecycleHandler.removeCallbacks(startupIdrWatchdog)
+		idrHandler.removeCallbacksAndMessages(null)
 		if(!streamOwnership.markStopping(this)) {
 			_state.value = StreamStateIdle
 			return
@@ -714,9 +715,9 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private val startupIdrWatchdog = object : Runnable {
 		override fun run() {
 			if(_state.value !is StreamStateConnected) return
-			val decoded = session?.getStreamStats()?.getOrNull(5) ?: 0L
-			if(decoded > 0L) return
-			requestKeyframes("no decoded frame within 2 s of stream connect")
+			val released = session?.getStreamStats()?.getOrNull(27) ?: 0L
+			if(released > 0L) return
+			requestKeyframes("no released picture within 2 s of stream connect")
 			lifecycleHandler.postDelayed(this, 2000)
 		}
 	}
@@ -789,10 +790,13 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	{
 		idrHandler.removeCallbacksAndMessages(null)
 		val target = session ?: return
+		val baseline = runCatching { target.getStreamStats()?.getOrNull(27) }.getOrNull()
 		fun send(n: Int)
 		{
 			if(session !== target || _state.value !is StreamStateConnected || !decoderAttached())
 				return
+			if(n > 1 && !com.hdrdualcontroller.app.stream.StreamResumePolicy.shouldRetryKeyframe(
+				baseline, runCatching { target.getStreamStats()?.getOrNull(27) }.getOrNull())) return
 			val ok = runCatching { target.requestIdr() }.isSuccess
 			if(n == 1)
 				backgroundLog("keyframe requested (" + why + ")" + if(ok) "" else ", request failed")

@@ -72,6 +72,7 @@ typedef struct android_chiaki_video_decoder_t
 	uint32_t pending_input_flags[8];
 	bool pending_input_failed;
 	unsigned pending_input_count;
+	uint64_t first_input_us; // first input after codec creation, guarded by codec_mutex
 } AndroidChiakiVideoDecoder;
 
 /** NIXANI: "Low latency mode" (Settings): vendor decoder keys, late-frame dropping, audio buffer trimming. Default on. */

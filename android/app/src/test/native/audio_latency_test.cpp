@@ -33,6 +33,12 @@ int main()
     assert(!audio_latency_can_catch_up_now(0, 3000000));
     assert(!audio_latency_should_raise_target_after_underflow(100000));
     assert(audio_latency_should_raise_target_after_underflow(800000));
+    assert(audio_latency_recovery_high_water(22, false, 0) == 85);
+    assert(audio_latency_recovery_high_water(22, false, 3000000) == 110);
+    assert(audio_latency_recovery_high_water(80, false, 500000) == 115);
+    assert(audio_latency_recovery_high_water(80, false, 3000000) == 135);
+    assert(audio_latency_recovery_high_water(50, true, 0) == 70);
+    assert(audio_latency_recovery_high_water(50, true, 3000000) == 70);
     assert(audio_latency_high_water(22) == 130);
     assert(audio_latency_high_water(80) == 150);
     assert(audio_latency_high_water_for_path(50, true) == 70);

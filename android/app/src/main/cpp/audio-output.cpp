@@ -477,7 +477,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		ao->catching_up = false;
 
 	// Bound severe audio backlog with adaptive jitter headroom and a crossfade.
-	if(low && (fill_ms >= audio_latency_high_water_for_path(ao->target_ms, ao->away) || ao->stage_len >= AudioOutput::STAGE_CAP))
+	if(low && (fill_ms >= audio_latency_recovery_high_water(ao->target_ms, ao->away, since_resume_us) || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
 		size_t keep = (size_t)(audio_latency_keep_after_trim(ao->target_ms) * rate / 1000.0);

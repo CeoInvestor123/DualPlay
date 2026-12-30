@@ -39,6 +39,14 @@ class StreamResumePolicyTest {
 			surfaceLost = false, decoderAttached = false, armed = false, sameSurface = true))
 	}
 
+	@Test fun keyframeRetriesStopOnlyAfterNewSurfaceRelease() {
+		assertTrue(StreamResumePolicy.shouldRetryKeyframe(20, 20))
+		assertTrue(StreamResumePolicy.shouldRetryKeyframe(20, 0))
+		assertTrue(StreamResumePolicy.shouldRetryKeyframe(null, 20))
+		assertTrue(StreamResumePolicy.shouldRetryKeyframe(20, null))
+		assertFalse(StreamResumePolicy.shouldRetryKeyframe(20, 21))
+	}
+
 	@Test fun healthySurfaceOnlyAsksForAKeyframe() {
 		assertEquals(StreamResumePolicy.Picture.KEYFRAME, StreamResumePolicy.picture(
 			sessionLive = true, surfaceValid = true, width = 1280, height = 720,

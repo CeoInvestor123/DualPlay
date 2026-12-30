@@ -38,6 +38,16 @@ static inline double audio_latency_high_water_for_path(double target, bool away)
     double water = audio_latency_high_water(target);
     return away && water > 70.0 ? 70.0 : water;
 }
+// On LAN, bound severe queue buildup earlier, especially while a surface is
+// being restored. Leave the existing away policy and adaptive target intact.
+static inline double audio_latency_recovery_high_water(double target, bool away, uint64_t since_resume_us)
+{
+    if(away) return audio_latency_high_water_for_path(target, true);
+    const double floor = since_resume_us < 3000000u ? 85.0 : 110.0;
+    const double headroom = since_resume_us < 3000000u ? 35.0 : 55.0;
+    return target + headroom > floor ? target + headroom : floor;
+}
+
 static inline double audio_latency_keep_after_trim(double target)
 {
     return target + 6.0 < 28.0 ? 28.0 : target + 6.0;

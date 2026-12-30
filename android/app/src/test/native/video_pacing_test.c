@@ -22,6 +22,15 @@ int main(void)
             last = now;
         }
     }
+    assert(video_pending_limit(false, 0) == 8);
+    assert(video_pending_limit(false, 249999) == 8);
+    assert(video_pending_limit(false, 250000) == 3);
+    assert(video_pending_limit(true, 0) == 3);
+    assert(!video_pacing_pipeline_old(5000, 49000, 60));
+    assert(video_pacing_pipeline_old(5000, 51000, 60));
+    assert(video_pacing_pipeline_old(34000, 34000, 60));
+    assert(!video_pacing_pipeline_old(34000, 51000, 30));
+    assert(!video_pacing_pipeline_old(34000, 51000, 0));
     assert(!video_pacing_old(33000, 60));
     assert(video_pacing_old(34000, 60));
     assert(!video_pacing_old(34000, 30));
