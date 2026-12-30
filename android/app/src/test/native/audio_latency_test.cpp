@@ -67,4 +67,7 @@ int main()
     assert(audio_latency_target_for_rtt_ms(2.0) == 22.0);
     assert(audio_latency_target_for_rtt_ms(15.0) == 36.0);
     assert(audio_latency_target_for_rtt_ms(24.3) == 50.0);
+    assert(audio_latency_trim_keep_for_path(22, false, 100000) == 34);
+    assert(audio_latency_trim_keep_for_path(22, false, 300000) == 28);
+    assert(audio_latency_trim_keep_for_path(22, true, 100000) == 28);
 }

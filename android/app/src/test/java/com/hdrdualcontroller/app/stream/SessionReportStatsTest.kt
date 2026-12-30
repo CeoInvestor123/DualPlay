@@ -97,4 +97,13 @@ class SessionReportStatsTest
         assertEquals(32.0, long.low1PctFps!!, 0.001)
         assertEquals(1.5, long.low01PctFps!!, 0.001)
     }
+
+    @Test fun sessionDurationUsesElapsedCsvNotFileModificationTime() {
+        assertEquals(207246L, SessionReportStats.elapsedDurationMs(listOf("1157,1000", "207246,2000")))
+        val stats = SessionReportStats.fromCsv("BAT-CAVE", 0L, 3000L,
+            listOf("1157,1000", "207246,2000"), null, null)
+        assertEquals(207246L, stats.durationMs)
+        assertNull(SessionReportStats.startedAtFromLogName("invalid.log"))
+        assertTrue(SessionReportStats.startedAtFromLogName("chiaki_session_2026-12-30_03-41-30-502.log") != null)
+    }
 }

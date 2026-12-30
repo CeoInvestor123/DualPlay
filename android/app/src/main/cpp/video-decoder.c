@@ -124,8 +124,8 @@ static void lat_report(AndroidChiakiVideoDecoder *decoder, uint64_t now_us, bool
 
 #define INPUT_BUFFER_TIMEOUT_US 0
 #define INPUT_RETRY_SLEEP_US 0
-#define PENDING_INPUT_MAX 8
-_Static_assert(PENDING_INPUT_MAX <= 8, "pending input arrays in video-decoder.h are smaller than PENDING_INPUT_MAX");
+#define PENDING_INPUT_MAX 16
+_Static_assert(PENDING_INPUT_MAX <= 16, "pending input arrays in video-decoder.h are smaller than PENDING_INPUT_MAX");
 #define OUTPUT_POLL_SLEEP_US 1000 // Poll without blocking input or surface changes under codec_mutex.
 
 #ifndef AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG
@@ -244,31 +244,36 @@ static void cache_codec_config(AndroidChiakiVideoDecoder *decoder, const uint8_t
 /** Queue cached parameter sets with BUFFER_FLAG_CODEC_CONFIG. Caller holds codec_mutex. */
 static bool replay_codec_config_locked(AndroidChiakiVideoDecoder *decoder)
 {
-	if(!decoder->codec || decoder->codec_config_size == 0)
-		return decoder->codec_config_size == 0;
+	uint8_t config[sizeof(decoder->codec_config)];
+    chiaki_mutex_lock(&decoder->pending_mutex);
+    size_t config_size = decoder->codec_config_size;
+    memcpy(config, decoder->codec_config, config_size);
+    chiaki_mutex_unlock(&decoder->pending_mutex);
+    if(!decoder->codec || config_size == 0)
+		return config_size == 0;
 	ssize_t index = AMediaCodec_dequeueInputBuffer(decoder->codec, 10000);
 	if(index < 0)
 	{
-		CHIAKI_LOGW(decoder->log, "Video decoder: no input buffer to replay cached codec config (%zu bytes)", decoder->codec_config_size);
+		CHIAKI_LOGW(decoder->log, "Video decoder: no input buffer to replay cached codec config (%zu bytes)", config_size);
 		return false;
 	}
 	size_t cap = 0;
 	uint8_t *dst = AMediaCodec_getInputBuffer(decoder->codec, (size_t)index, &cap);
-	if(!dst || cap < decoder->codec_config_size)
+	if(!dst || cap < config_size)
 	{
-		CHIAKI_LOGE(decoder->log, "Video decoder: input buffer too small for cached codec config (%zu > %zu)", decoder->codec_config_size, cap);
+		CHIAKI_LOGE(decoder->log, "Video decoder: input buffer too small for cached codec config (%zu > %zu)", config_size, cap);
 		// Return the acquired slot; otherwise startup permanently loses an input buffer.
 		AMediaCodec_queueInputBuffer(decoder->codec, (size_t)index, 0, 0, 0, 0);
 		return false;
 	}
-	memcpy(dst, decoder->codec_config, decoder->codec_config_size);
-	media_status_t queued = AMediaCodec_queueInputBuffer(decoder->codec, (size_t)index, 0, decoder->codec_config_size, 0, AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
+	memcpy(dst, config, config_size);
+	media_status_t queued = AMediaCodec_queueInputBuffer(decoder->codec, (size_t)index, 0, config_size, 0, AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
 	if(queued != AMEDIA_OK)
 	{
 		CHIAKI_LOGE(decoder->log, "Video decoder: failed to queue cached codec config: %d", (int)queued);
 		return false;
 	}
-	CHIAKI_LOGI(decoder->log, "Video decoder: replayed cached codec config (%zu bytes) after decoder recreation", decoder->codec_config_size);
+	CHIAKI_LOGI(decoder->log, "Video decoder: replayed cached codec config (%zu bytes) after decoder recreation", config_size);
 	return true;
 }
 
@@ -320,6 +325,9 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	memset(decoder->pending_input_size, 0, sizeof(decoder->pending_input_size));
 	memset(decoder->pending_input_arrival_us, 0, sizeof(decoder->pending_input_arrival_us));
 	decoder->pending_input_count = 0;
+	decoder->pending_input_bytes = 0;
+	decoder->pending_head_offset = 0;
+	decoder->accepting_input = false;
 	decoder->first_input_us = 0;
 	decoder->pending_input_failed = false;
 	memset(decoder->pending_input_flags, 0, sizeof(decoder->pending_input_flags));
@@ -327,9 +335,16 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	if(merr != CHIAKI_ERR_SUCCESS)
 		return merr;
 	merr = chiaki_mutex_init(&decoder->codec_mutex, false);
-	if(merr != CHIAKI_ERR_SUCCESS)
-		chiaki_mutex_fini(&decoder->lifecycle_mutex);
-	return merr;
+	if(merr != CHIAKI_ERR_SUCCESS) {
+        chiaki_mutex_fini(&decoder->lifecycle_mutex);
+        return merr;
+    }
+    merr = chiaki_mutex_init(&decoder->pending_mutex, false);
+    if(merr != CHIAKI_ERR_SUCCESS) {
+        chiaki_mutex_fini(&decoder->codec_mutex);
+        chiaki_mutex_fini(&decoder->lifecycle_mutex);
+    }
+    return merr;
 }
 
 /**
@@ -354,13 +369,18 @@ static void kill_decoder_locked(AndroidChiakiVideoDecoder *decoder)
 	decoder->codec = NULL;
 	decoder->window = NULL;
 	decoder->shutdown_output = true;
+    chiaki_mutex_lock(&decoder->pending_mutex);
+    decoder->accepting_input = false;
 	for(unsigned i = 0; i < decoder->pending_input_count; i++)
 	{
 		free(decoder->pending_input[i]);
 		decoder->pending_input[i] = NULL;
 	}
 	decoder->pending_input_count = 0;
+    decoder->pending_input_bytes = 0;
+    decoder->pending_head_offset = 0;
 	decoder->pending_input_failed = false;
+    chiaki_mutex_unlock(&decoder->pending_mutex);
 	decoder->last_present_us = 0;
 	decoder->last_release_us = 0;
 	memset(decoder->submit_us, 0, sizeof(decoder->submit_us));
@@ -388,6 +408,7 @@ void android_chiaki_video_decoder_fini(AndroidChiakiVideoDecoder *decoder)
 	else
 		chiaki_mutex_unlock(&decoder->codec_mutex);
 	chiaki_mutex_unlock(&decoder->lifecycle_mutex);
+	chiaki_mutex_fini(&decoder->pending_mutex);
 	chiaki_mutex_fini(&decoder->codec_mutex);
 	chiaki_mutex_fini(&decoder->lifecycle_mutex);
 }
@@ -505,12 +526,17 @@ create_codec:
 	AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, decoder->target_width);
 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, decoder->target_height);
-	if(decoder->codec_config_size > 0)
-	{
-		// DUALPLAY: prime a mid-stream decoder with the last VPS/SPS/PPS (csd-0). Some
+	uint8_t config_snapshot[sizeof(decoder->codec_config)];
+    chiaki_mutex_lock(&decoder->pending_mutex);
+    size_t snapshot_size = decoder->codec_config_size;
+    memcpy(config_snapshot, decoder->codec_config, snapshot_size);
+    chiaki_mutex_unlock(&decoder->pending_mutex);
+    if(snapshot_size > 0)
+    {
+        // DUALPLAY: prime a mid-stream decoder with the last VPS/SPS/PPS (csd-0). Some
 		// Amlogic HEVC instances ignore in-band IDR slices until they have seen these.
-		AMediaFormat_setBuffer(format, "csd-0", decoder->codec_config, decoder->codec_config_size);
-		CHIAKI_LOGI(decoder->log, "Video decoder: configuring with cached codec config csd-0 (%zu bytes)", decoder->codec_config_size);
+		AMediaFormat_setBuffer(format, "csd-0", config_snapshot, snapshot_size);
+		CHIAKI_LOGI(decoder->log, "Video decoder: configuring with cached codec config csd-0 (%zu bytes)", snapshot_size);
 	}
 
 	// DUALPLAY: baja latencia (docs/ARCHITECTURE.md 2.2). Claves en texto para no depender del API level del NDK;
@@ -602,7 +628,6 @@ create_codec:
 	CHIAKI_LOGI(decoder->log, "Decoder selected: %s (attempt %u; low latency requested %s)",
 		codec_name_buf[0] ? codec_name_buf : "platform default", attempt, low_latency && attempt < 3 ? "yes" : "no");
 	decoder->output_codec = decoder->codec;
-	decoder->first_input_us = 0;
 	decoder->last_present_us = 0;
 	decoder->last_release_us = 0;
 	ChiakiErrorCode err = chiaki_thread_create(&decoder->output_thread, android_chiaki_video_decoder_output_thread_func, decoder);
@@ -614,12 +639,18 @@ create_codec:
 		goto error_codec;
 	}
 
-	decoder->codec_config_pending = decoder->codec_config_size > 0;
-	if(decoder->codec_config_pending)
-		replay_codec_config_locked(decoder);
+	chiaki_mutex_lock(&decoder->pending_mutex);
+    decoder->first_input_us = 0;
+    decoder->codec_config_pending = decoder->codec_config_size > 0;
+    bool cached = decoder->codec_config_pending;
+    chiaki_mutex_unlock(&decoder->pending_mutex);
+    if(cached) replay_codec_config_locked(decoder);
+    chiaki_mutex_lock(&decoder->pending_mutex);
+    decoder->accepting_input = true;
+    chiaki_mutex_unlock(&decoder->pending_mutex);
 
 	CHIAKI_LOGI(decoder->log, "Video decoder attach: codec created and started on the new surface%s",
-		decoder->codec_config_pending ? " (cached codec config will also precede the next picture)" : "");
+		cached ? " (cached codec config will also precede the next picture)" : "");
 	goto beach;
 
 retry_codec:
@@ -643,164 +674,83 @@ beach:
 	chiaki_mutex_unlock(&decoder->codec_mutex);
 }
 
-// All access units share one FIFO under codec_mutex. Never let a new picture
-// bypass an older queued reference. A partial unit retains its PTS.
-static bool enqueue_pending(AndroidChiakiVideoDecoder *decoder, const uint8_t *data, size_t size,
-        uint32_t flags, uint64_t arrival_us)
+// RX thread only admits complete access units. Codec APIs and codec_mutex are
+// exclusively used by the decoder worker/lifecycle. No vendor call on RX.
+static void enqueue_owned(AndroidChiakiVideoDecoder *d, uint8_t *data, size_t size,
+        uint32_t flags, uint64_t arrival)
 {
-    uint64_t age = arrival_us >= decoder->first_input_us ? arrival_us - decoder->first_input_us : 0;
-    unsigned limit = video_pending_limit(decoder->last_release_us != 0, age);
-    if(decoder->pending_input_count >= limit) {
-        CHIAKI_LOGW(decoder->log, "Video pending FIFO at bound: queued=%u limit=%u first picture=%s startup age=%llu ms",
-            decoder->pending_input_count, limit, decoder->last_release_us ? "released" : "pending", (unsigned long long)(age / 1000));
-        return false;
-    }
-    uint8_t *copy = malloc(size);
-    if(!copy) {
-        CHIAKI_LOGE(decoder->log, "Video pending FIFO allocation failed (%zu bytes)", size);
-        return false;
-    }
-    memcpy(copy, data, size);
-    unsigned i = decoder->pending_input_count++;
-    decoder->pending_input[i] = copy;
-    decoder->pending_input_size[i] = size;
-    decoder->pending_input_arrival_us[i] = arrival_us;
-    decoder->pending_input_flags[i] = flags;
-    return true;
+    unsigned i = d->pending_input_count++;
+    d->pending_input[i] = data;
+    d->pending_input_size[i] = size;
+    d->pending_input_flags[i] = flags;
+    d->pending_input_arrival_us[i] = arrival;
+    d->pending_input_bytes += size;
 }
 
 bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user)
 {
-	bool r = true;
-	uint64_t arrival_us = chiaki_time_now_monotonic_us();
-	AndroidChiakiVideoDecoder *decoder = user;
-	if(__atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))
-		return true; // intentional discard during permanent teardown
-	chiaki_mutex_lock(&decoder->codec_mutex);
-	if(__atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))
-		goto beach;
-
-	cache_codec_config(decoder, buf, buf_size);
-
-	if(!decoder->codec)
-	{
-		// NIXANI v34: the decoder is stopped while the app is in the background (no surface); the session keeps running, so this
-		// happens for every frame. Log the first one and then one per 600 frames (about 10 s).
-		// Return false so the receiver treats the frame as undecoded, waits for an IDR, and does not pretend the picture continued.
-		static unsigned int no_decoder_count = 0;
-		if(no_decoder_count++ % 600 == 0)
-			CHIAKI_LOGW(decoder->log, "Received video data, but there is no video decoder (no surface: app in the background); %u frames skipped so far", no_decoder_count - 1);
-		r = false;
-		chiaki_mutex_unlock(&decoder->codec_mutex);
-		return r; // background: no surface, not a decoder reject
-	}
-
-	if(decoder->pending_input_failed) {
-		decoder->pending_input_failed = false;
-		decoder->codec_config_pending = decoder->codec_config_size > 0;
-		r = false; // propagate asynchronous worker failure to the receiver's IDR path
-		goto beach;
-	}
-	if(!decoder->first_input_us) decoder->first_input_us = arrival_us;
-	__atomic_add_fetch(&decoder->frames_submitted, 1, __ATOMIC_RELAXED);
-	// Home resume and FSR direct fallback both destroy and recreate AMediaCodec. The recovery
-	// IDR is the first picture this instance sees, so the cached VPS/SPS/PPS must precede it.
-	const uint8_t *units[2];
-	size_t unit_sizes[2];
-	uint32_t unit_flags[2];
-	int unit_count = 0;
-	if(decoder->codec_config_pending && decoder->codec_config_size > 0)
-	{
-		bool h265 = chiaki_codec_is_h265(decoder->target_codec);
-		bool sample_has_ps = false;
-		size_t scan = 0, nal_off = 0, nal_len = 0, sc_len = 0;
-		while(next_annexb_nal(buf, buf_size, scan, &nal_off, &nal_len, &sc_len))
-		{
-			if(nal_len > sc_len && nal_is_parameter_set(h265, buf[nal_off + sc_len]))
-				sample_has_ps = true;
-			scan = nal_off + nal_len;
-			if(scan <= nal_off)
-				break;
-		}
-		if(!sample_has_ps)
-		{
-			units[unit_count] = decoder->codec_config;
-			unit_sizes[unit_count] = decoder->codec_config_size;
-			unit_flags[unit_count] = AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG;
-			unit_count++;
-			CHIAKI_LOGI(decoder->log, "Video decoder: cached codec config (%zu bytes) queued immediately before the next picture", decoder->codec_config_size);
-		}
-		decoder->codec_config_pending = false;
-	}
-	units[unit_count] = buf;
-	unit_sizes[unit_count] = buf_size;
-	unit_flags[unit_count] = 0;
-	unit_count++;
-	for(int unit = 0; unit < unit_count; unit++)
-	{
-		const uint8_t *piece = units[unit];
-		size_t piece_size = unit_sizes[unit];
-		const uint32_t piece_flags = unit_flags[unit];
-		const bool config_unit = (piece_flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) != 0;
-		while(piece_size > 0)
-		{
-			if(__atomic_load_n(&decoder->stopping, __ATOMIC_ACQUIRE))
-				goto beach;
-			// The recv thread never waits for a codec buffer. Once a backlog exists,
-			// append all remaining units in order, including cached codec config.
-			ssize_t codec_buf_index = decoder->pending_input_count ? -1 : AMediaCodec_dequeueInputBuffer(decoder->codec, 0);
-			if(codec_buf_index < 0) {
-				if(enqueue_pending(decoder, piece, piece_size, piece_flags, arrival_us))
-					break;
-				if(config_unit) decoder->codec_config_pending = true;
-				// enqueue_pending logged the actual cause; receiver will request an IDR.
-				r = false;
-				goto beach;
-			}
-
-			size_t codec_buf_size;
-			uint8_t *codec_buf = AMediaCodec_getInputBuffer(decoder->codec, (size_t)codec_buf_index, &codec_buf_size);
-			if(!codec_buf || codec_buf_size == 0) // Do not spin forever on an empty input buffer.
-			{
-				CHIAKI_LOGE(decoder->log, "AMediaCodec_getInputBuffer() returned NULL");
-				AMediaCodec_queueInputBuffer(decoder->codec, (size_t)codec_buf_index, 0, 0, 0, 0);
-				if(config_unit) decoder->codec_config_pending = true;
-				r = false;
-				goto beach;
-			}
-			size_t codec_sample_size = piece_size;
-			if(codec_sample_size > codec_buf_size)
-				codec_sample_size = codec_buf_size;
-			memcpy(codec_buf, piece, codec_sample_size);
-			if(!config_unit)
-			{
-				// NIXANI: Latency: remember when this sample went in (looked up again by its timestamp when the output buffer is released)
-				size_t lat_idx = (size_t)decoder->timestamp_cur & 255;
-				decoder->submit_us[lat_idx] = chiaki_time_now_monotonic_us();
-				decoder->submit_pts[lat_idx] = decoder->timestamp_cur;
-				decoder->sample_arrival_us[lat_idx] = arrival_us;
-			}
-			// Buffer fragments of a single access unit must share a PTS and be flagged partial.
-			bool partial = codec_sample_size < piece_size;
-			const uint32_t partial_frame_flag = 8; // MediaCodec BUFFER_FLAG_PARTIAL_FRAME
-			uint32_t flags = piece_flags | (partial ? partial_frame_flag : 0);
-			media_status_t queue_result = AMediaCodec_queueInputBuffer(decoder->codec, (size_t)codec_buf_index, 0, codec_sample_size, config_unit ? 0 : decoder->timestamp_cur, flags);
-			if(!partial && !config_unit) decoder->timestamp_cur++;
-			if(queue_result != AMEDIA_OK)
-			{
-				CHIAKI_LOGE(decoder->log, "AMediaCodec_queueInputBuffer() failed: %d", (int)queue_result);
-				r = false;
-				goto beach;
-			}
-			piece += codec_sample_size;
-			piece_size -= codec_sample_size;
-		}
-	}
-
-beach:
-	if(!r) __atomic_add_fetch(&decoder->input_rejected, 1, __ATOMIC_RELAXED);
-	chiaki_mutex_unlock(&decoder->codec_mutex);
-	return r;
+    (void)frames_lost; (void)frame_recovered;
+    AndroidChiakiVideoDecoder *d = user;
+    uint64_t arrival = chiaki_time_now_monotonic_us();
+    if(__atomic_load_n(&d->stopping, __ATOMIC_ACQUIRE)) return true;
+    if(!buf_size || buf_size > VIDEO_PENDING_BYTES_MAX) {
+        __atomic_add_fetch(&d->input_rejected, 1, __ATOMIC_RELAXED);
+        return false;
+    }
+    // Allocate/copy outside the queue lock. Worker never frees the caller's bytes.
+    uint8_t *picture = malloc(buf_size);
+    if(picture) memcpy(picture, buf, buf_size);
+    bool accepted = false, reject = false;
+    chiaki_mutex_lock(&d->pending_mutex);
+    cache_codec_config(d, buf, buf_size);
+    if(__atomic_load_n(&d->stopping, __ATOMIC_ACQUIRE)) accepted = true;
+    else if(d->accepting_input) {
+        if(d->pending_input_failed) {
+            d->pending_input_failed = false;
+            d->codec_config_pending = d->codec_config_size > 0;
+            reject = true;
+        } else {
+            if(!d->first_input_us) d->first_input_us = arrival;
+            unsigned limit = video_pending_limit(false, arrival - d->first_input_us);
+            size_t config_size = 0;
+            if(d->codec_config_pending && d->codec_config_size) {
+                bool h265 = chiaki_codec_is_h265(d->target_codec);
+                bool sample_has_ps = false;
+                size_t scan=0, nal_off=0, nal_len=0, sc_len=0;
+                while(next_annexb_nal(buf, buf_size, scan, &nal_off, &nal_len, &sc_len)) {
+                    if(nal_len > sc_len && nal_is_parameter_set(h265, buf[nal_off + sc_len])) sample_has_ps = true;
+                    scan = nal_off + nal_len;
+                    if(scan <= nal_off) break;
+                }
+                if(!sample_has_ps) config_size = d->codec_config_size;
+            }
+            if(picture && video_pending_admit(d->pending_input_count, limit, d->pending_input_bytes,
+                       buf_size + config_size, config_size ? 2 : 1)) {
+                uint8_t *config = config_size ? malloc(config_size) : NULL;
+                if(!config_size || config) {
+                    if(config) {
+                        memcpy(config, d->codec_config, config_size);
+                        enqueue_owned(d, config, config_size, AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG, arrival);
+                    }
+                    enqueue_owned(d, picture, buf_size, 0, arrival);
+                    picture = NULL;
+                    d->codec_config_pending = false;
+                    accepted = true;
+                }
+            }
+            reject = !accepted;
+        }
+    }
+    unsigned queued = d->pending_input_count;
+    size_t bytes = d->pending_input_bytes;
+    chiaki_mutex_unlock(&d->pending_mutex);
+    free(picture);
+    if(reject) {
+        __atomic_add_fetch(&d->input_rejected, 1, __ATOMIC_RELAXED);
+        CHIAKI_LOGW(d->log, "Video ingress rejected access unit: queued=%u bytes=%zu; receiver recovery required", queued, bytes);
+    }
+    if(accepted && !__atomic_load_n(&d->stopping, __ATOMIC_ACQUIRE)) __atomic_add_fetch(&d->frames_submitted, 1, __ATOMIC_RELAXED);
+    return accepted;
 }
 
 static bool codec_picture(const AMediaCodecBufferInfo *info)
@@ -886,62 +836,83 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 		}
 		// Bound work per pass so output release and receive/ACK traffic stay responsive.
 		uint64_t drain_now = chiaki_time_now_monotonic_us();
-        uint64_t cold_age = decoder->first_input_us && drain_now >= decoder->first_input_us ? drain_now - decoder->first_input_us : 0;
+        chiaki_mutex_lock(&decoder->pending_mutex);
+        uint64_t first_input = decoder->first_input_us;
+        bool pending = decoder->pending_input_count != 0;
+        chiaki_mutex_unlock(&decoder->pending_mutex);
+        uint64_t cold_age = first_input && drain_now >= first_input ? drain_now - first_input : 0;
         unsigned drain_limit = video_pending_drain_limit(decoder->last_release_us != 0, cold_age);
         // Amlogic may withhold input credits until output is released. Check for
-        // available output before pushing another cold-start burst into the codec.
+        // available output before feeding another low-latency input batch.
         AMediaCodecBufferInfo info;
-        bool output_checked = pending_format_change || (decoder->pending_input_count &&
+        bool output_checked = pending_format_change || (pending &&
             video_pacing_output_first(android_chiaki_low_latency(), cold_age));
         ssize_t status = AMEDIACODEC_INFO_TRY_AGAIN_LATER;
         if(output_checked)
             status = pending_format_change ? AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED : AMediaCodec_dequeueOutputBuffer(codec, &info, 0);
         pending_format_change = false;
         bool input_progress = false;
-        for(unsigned drained = 0; status == AMEDIACODEC_INFO_TRY_AGAIN_LATER && drained < drain_limit && decoder->pending_input_count && decoder->codec; ++drained)
-		{
-			ssize_t pending_index = AMediaCodec_dequeueInputBuffer(decoder->codec, 0);
+        for(unsigned drained = 0; status == AMEDIACODEC_INFO_TRY_AGAIN_LATER && drained < drain_limit && decoder->codec; ++drained)
+        {
+            chiaki_mutex_lock(&decoder->pending_mutex);
+            if(!decoder->pending_input_count) {
+                chiaki_mutex_unlock(&decoder->pending_mutex);
+                break;
+            }
+            size_t pending_size = decoder->pending_input_size[0], codec_buf_size = 0;
+            size_t offset = decoder->pending_head_offset;
+            uint8_t *data = decoder->pending_input[0];
+            uint64_t arrival = decoder->pending_input_arrival_us[0];
+            uint32_t flags = decoder->pending_input_flags[0];
+            chiaki_mutex_unlock(&decoder->pending_mutex);
+            ssize_t pending_index = AMediaCodec_dequeueInputBuffer(decoder->codec, 0);
 			if(pending_index < 0) break;
-			size_t pending_size = decoder->pending_input_size[0], codec_buf_size = 0;
 			uint8_t *codec_buf = AMediaCodec_getInputBuffer(decoder->codec, (size_t)pending_index, &codec_buf_size);
-			uint32_t flags = decoder->pending_input_flags[0];
 			bool config = (flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) != 0;
 			size_t chunk = pending_size < codec_buf_size ? pending_size : codec_buf_size;
 			bool ok = codec_buf && chunk > 0;
 			if(ok) {
-				memcpy(codec_buf, decoder->pending_input[0], chunk);
+				memcpy(codec_buf, data + offset, chunk);
 				if(!config) {
 					size_t idx = (size_t)decoder->timestamp_cur & 255;
 					decoder->submit_us[idx] = chiaki_time_now_monotonic_us();
 					decoder->submit_pts[idx] = decoder->timestamp_cur;
-					decoder->sample_arrival_us[idx] = decoder->pending_input_arrival_us[0];
+					decoder->sample_arrival_us[idx] = arrival;
 				}
 				ok = AMediaCodec_queueInputBuffer(decoder->codec, (size_t)pending_index, 0, chunk,
 					config ? 0 : decoder->timestamp_cur, flags | (chunk < pending_size ? 8u : 0u)) == AMEDIA_OK;
 			} else {
 				AMediaCodec_queueInputBuffer(decoder->codec, (size_t)pending_index, 0, 0, 0, 0);
 			}
-			if(!ok) {
+			chiaki_mutex_lock(&decoder->pending_mutex);
+            if(!ok) {
 				for(unsigned i=0;i<decoder->pending_input_count;i++) { free(decoder->pending_input[i]); decoder->pending_input[i]=NULL; }
 				decoder->pending_input_count = 0;
 				decoder->pending_input_failed = true;
+                decoder->pending_input_bytes = 0;
+                decoder->pending_head_offset = 0;
+                chiaki_mutex_unlock(&decoder->pending_mutex);
 				CHIAKI_LOGW(decoder->log, "Video pending FIFO submission failed; requesting recovery on next sample");
 				break;
 			}
 			input_progress = true;
 			if(chunk < pending_size) {
-				memmove(decoder->pending_input[0], decoder->pending_input[0] + chunk, pending_size - chunk);
-				decoder->pending_input_size[0] -= chunk;
-				continue;
+				decoder->pending_head_offset += chunk;
+                decoder->pending_input_size[0] -= chunk;
+                chiaki_mutex_unlock(&decoder->pending_mutex);
+                continue;
 			}
 			if(!config) decoder->timestamp_cur++;
-			free(decoder->pending_input[0]);
+			decoder->pending_input_bytes -= pending_size + offset;
+            decoder->pending_head_offset = 0;
+            free(decoder->pending_input[0]);
 			decoder->pending_input_count--;
 			memmove(decoder->pending_input, decoder->pending_input + 1, decoder->pending_input_count * sizeof(decoder->pending_input[0]));
 			memmove(decoder->pending_input_size, decoder->pending_input_size + 1, decoder->pending_input_count * sizeof(decoder->pending_input_size[0]));
 			memmove(decoder->pending_input_arrival_us, decoder->pending_input_arrival_us + 1, decoder->pending_input_count * sizeof(decoder->pending_input_arrival_us[0]));
 			memmove(decoder->pending_input_flags, decoder->pending_input_flags + 1, decoder->pending_input_count * sizeof(decoder->pending_input_flags[0]));
 			decoder->pending_input[decoder->pending_input_count] = NULL;
+            chiaki_mutex_unlock(&decoder->pending_mutex);
 		}
 
 		if(!output_checked || (status == AMEDIACODEC_INFO_TRY_AGAIN_LATER && input_progress))
@@ -1025,7 +996,10 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 		{
 			lat_report(decoder, chiaki_time_now_monotonic_us(), false);
 		}
-		uint32_t idle_poll_us = decoder->pending_input_count && android_chiaki_low_latency() ? 500u : OUTPUT_POLL_SLEEP_US;
+		chiaki_mutex_lock(&decoder->pending_mutex);
+        pending = decoder->pending_input_count != 0;
+        chiaki_mutex_unlock(&decoder->pending_mutex);
+        uint32_t idle_poll_us = pending && android_chiaki_low_latency() ? 500u : OUTPUT_POLL_SLEEP_US;
 		if(status == AMEDIACODEC_INFO_TRY_AGAIN_LATER && decoder->timestamp_cur > 0)
 		{
 			const uint64_t pts = decoder->timestamp_cur - 1;
@@ -1033,7 +1007,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 			const uint64_t now_us = chiaki_time_now_monotonic_us();
 			const uint64_t submitted = decoder->submit_us[idx];
 			if(decoder->submit_pts[idx] == pts && submitted && now_us >= submitted && decoder->last_release_us < submitted)
-				idle_poll_us = video_pacing_poll_us(android_chiaki_low_latency(), now_us - submitted, decoder->target_fps, decoder->pending_input_count != 0);
+				idle_poll_us = video_pacing_poll_us(android_chiaki_low_latency(), now_us - submitted, decoder->target_fps, pending);
 		}
 		chiaki_mutex_unlock(&decoder->codec_mutex);
 		// Avoid a fixed 1 ms delay between ready pictures; yield after a bounded burst

@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 // Release on time after a stall. Only delay early frames, never accumulate
 // an unbounded display queue. Mode 0 balanced, 1 ultra low, 2 competition.
 static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint64_t last_release,
@@ -21,19 +22,18 @@ static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint64_
     return earliest - now > delay ? now + delay : earliest;
 }
 
-// Keep bounded startup headroom for the full first second, including after the
-// first picture. A 415 ms post-first-picture burst caused Beta 49.7 to reject a reference.
-// Steady input retains three units to avoid dropping encoded references.
+// Bounded startup-only headroom handles bursts at 300–500 ms, then returns to
+// three units. Byte admission independently limits allocation to 8 MiB.
 static inline unsigned video_pending_limit(bool picture_released, uint64_t first_input_age_us)
 {
     (void)picture_released;
-    return first_input_age_us < 1000000u ? 8u : 3u;
+    return first_input_age_us < 1000000u ? 16u : 3u;
 }
 
 // Drain cold-codec backlog faster, but always yield to output once per pass.
 static inline unsigned video_pending_drain_limit(bool picture_released, uint64_t first_input_age_us)
 {
-    return video_pending_limit(picture_released, first_input_age_us) == 8u ? 4u : 3u;
+    return video_pending_limit(picture_released, first_input_age_us) == 16u ? 4u : 2u;
 }
 
 static inline bool video_pacing_pipeline_old(uint64_t codec_age_us, uint64_t arrival_age_us, uint32_t fps)
@@ -76,11 +76,12 @@ static inline uint32_t video_pacing_poll_us(bool low_latency, uint64_t age_us, u
     return low_latency && fps >= 50 && age_us >= 3000 && age_us <= 1000000u / fps ? 500u : 1000u;
 }
 
-// Favor available output over feeding a cold codec. An empty dequeue falls
+// Favor available output before feeding more input on the low-latency path. An empty dequeue falls
 // through to bounded FIFO drain; no encoded references are discarded.
 static inline bool video_pacing_output_first(bool low_latency, uint64_t cold_age_us)
 {
-    return low_latency && cold_age_us < 1000000u;
+    (void)cold_age_us;
+    return low_latency;
 }
 
 // Bounded cumulative release histogram. Exact count/sum for each bucket;
@@ -115,4 +116,13 @@ static inline uint32_t video_gap_histogram_low(const VideoGapHistogram *h, unsig
     }
     double value = sum > 0 ? (double)n * 1000000000.0 / sum : 0;
     return value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
+}
+
+// A burst may be temporarily queued, but bounded by both access-unit count
+// and allocated bytes. Never split the config/picture admission.
+#define VIDEO_PENDING_BYTES_MAX (8u * 1024u * 1024u)
+static inline bool video_pending_admit(unsigned count, unsigned limit, size_t bytes, size_t added, unsigned units)
+{
+    return count <= limit && units <= limit - count &&
+        bytes <= VIDEO_PENDING_BYTES_MAX && added <= VIDEO_PENDING_BYTES_MAX - bytes;
 }

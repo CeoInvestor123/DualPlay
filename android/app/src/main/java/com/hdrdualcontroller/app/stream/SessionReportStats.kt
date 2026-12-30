@@ -60,7 +60,20 @@ data class SessionReportStats(
 
 	companion object
 	{
-		fun wifiFrequencyMhz(logText: String): Int?
+		fun elapsedDurationMs(rows: List<String>): Long? =
+            rows.mapNotNull { it.substringBefore(',').toLongOrNull()?.takeIf { n -> n >= 0 } }.maxOrNull()
+
+        fun startedAtFromLogName(name: String): Long? {
+            val stamp = Regex("""^chiaki_session_(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3})\.log$""")
+                .matchEntire(name)?.groupValues?.get(1) ?: return null
+            return runCatching {
+                java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", java.util.Locale.US).apply {
+                    isLenient = false
+                }.parse(stamp)?.time
+            }.getOrNull()
+        }
+
+        fun wifiFrequencyMhz(logText: String): Int?
 		{
 			val logged = Regex("freq=(\\d+)").findAll(logText).mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it > 0 }.lastOrNull()
 			return logged
@@ -162,7 +175,7 @@ data class SessionReportStats(
 			return SessionReportStats(
 				consoleName = consoleName,
 				startedAtMs = startedAtMs,
-				durationMs = durationMs,
+				durationMs = elapsedDurationMs(rows) ?: durationMs,
 				avgFps = fps.takeIf { it.isNotEmpty() }?.average(),
 				low1PctFps = releaseLow(2, 100, 0.01),
 				low01PctFps = releaseLow(3, 1000, 0.001),

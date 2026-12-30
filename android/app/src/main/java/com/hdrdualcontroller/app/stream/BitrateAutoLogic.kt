@@ -47,7 +47,9 @@ data class AutoHistory(
 	val avgLossPercent: Double,
 	val lostFramesPerMin: Double,
 	val peakMeasuredKbps: Int,
-	val rttMs: Int
+	val rttMs: Int,
+    val loadedAckSamples: Int = 0,
+    val loadedHighRttSamples: Int = 0
 )
 
 data class AutoDecision(val kbps: Int, val reason: String)
@@ -464,7 +466,19 @@ object BitrateAutoLogic
 			kbps = min(kbps, h.level + 2000)
 			why += "; latency-first LAN: gradual clean-path probe"
 		}
-		val unclamped = kbps
+        // A median can look healthy while repeated ACK delays occur under video demand.
+        // Only train from fresh ACKs sampled alongside substantial delivered traffic.
+        // Sparse tails hold the next request; sustained tails allow a single bounded cut.
+        if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
+            h.loadedAckSamples >= 20 && h.loadedHighRttSamples >= 2 &&
+            h.loadedHighRttSamples <= h.loadedAckSamples) {
+            val fraction = h.loadedHighRttSamples.toDouble() / h.loadedAckSamples
+            val budget = if(fraction >= 0.10 && h.level > floor * 2)
+                max(floor * 2, round500(h.level * 95 / 100)) else h.level
+            kbps = min(kbps, budget)
+            why += "; latency-first LAN: loaded ACK tail ${h.loadedHighRttSamples}/${h.loadedAckSamples} >=12 ms"
+        }
+        val unclamped = kbps
 		kbps = min(max(kbps, floor), maxAllowed)
 		if(kbps != unclamped)
 			why += "; limited to " + kbps + " by " + (if(unclamped > maxAllowed) "the link/away ceiling" else "the floor")
@@ -491,6 +505,8 @@ class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
 	private var lostFramesLast = 0L
 	var rttMs = 0
 	private val recentRtt = java.util.ArrayDeque<Double>()
+    private var loadedAckSamples = 0
+    private var loadedHighRttSamples = 0
 
 	private val goodKbps = ArrayList<Double>()
 	private var prevLostTotal = -1L
@@ -528,7 +544,11 @@ class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
 		lostFramesLast = framesLostTotal
 		// Bounded median of genuine recent ACKs for next-session learning.
 		if(rtt != null && rtt.isFinite() && rtt > 0) {
-			recentRtt.addLast(rtt)
+			if(measuredKbps != null && measuredKbps >= requestedKbps * 0.70) {
+                loadedAckSamples++
+                if(rtt >= 12.0) loadedHighRttSamples++
+            }
+            recentRtt.addLast(rtt)
 			if(recentRtt.size > 120) recentRtt.removeFirst()
 			val sorted = recentRtt.sorted()
 			rttMs = ((sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0).roundToInt().coerceAtLeast(1)
@@ -541,7 +561,7 @@ class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
 	val lostFrames get() = if(lostFramesFirst >= 0) (lostFramesLast - lostFramesFirst).coerceAtLeast(0) else 0L
 	val lostPerMin get() = if(durationSec > 0) lostFrames * 60.0 / durationSec else 0.0
 
-	fun toHistory() = AutoHistory(requestedKbps, durationSec, avgLoss, lostPerMin, peakKbps, rttMs)
+	fun toHistory() = AutoHistory(requestedKbps, durationSec, avgLoss, lostPerMin, peakKbps, rttMs, loadedAckSamples, loadedHighRttSamples)
 }
 
 /** Diagnostic path estimate; only genuine congestion is sent to the console. */

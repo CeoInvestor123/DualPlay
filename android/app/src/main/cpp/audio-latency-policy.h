@@ -106,3 +106,10 @@ static inline double audio_latency_playback_step(bool catching_up, double buffer
     if(buffered <= target + 20.0) return 1.02;
     return buffered > target + 32.0 ? 1.04 : 1.03;
 }
+
+// Repeated emergency trims in one LAN burst can leave too little recovery
+// headroom. Preserve an extra six ms only during that burst; leave WAN unchanged.
+static inline double audio_latency_trim_keep_for_path(double target, bool away, uint64_t since_last_trim_us)
+{
+    return audio_latency_keep_after_trim(target) + (!away && since_last_trim_us < 250000u ? 6.0 : 0.0);
+}

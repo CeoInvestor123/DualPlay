@@ -15,6 +15,7 @@ typedef struct ANativeWindow ANativeWindow;
 typedef struct android_chiaki_video_decoder_t
 {
 	ChiakiLog *log;
+	ChiakiMutex pending_mutex; // RX queue/cache only; never held across MediaCodec calls
 	ChiakiMutex codec_mutex; // guards codec, window, shutdown_output; held only for short calls, never while joining the output thread
 	ChiakiMutex lifecycle_mutex; // NIXANI v42: serializes set_surface / fini (a detach spans an unlocked join; nothing else may build or delete a codec meanwhile)
 	AMediaCodec *codec; // the codec the input path may use; set to NULL (under codec_mutex) BEFORE the codec is stopped and deleted
@@ -68,13 +69,16 @@ typedef struct android_chiaki_video_decoder_t
 	bool codec_config_pending;
 	// Frames accepted from the Takion thread while MediaCodec had no input buffer.
 	// Drained on the decoder output thread so recv/ACK processing is never stalled.
-	uint8_t *pending_input[8];
-	size_t pending_input_size[8];
-	uint64_t pending_input_arrival_us[8];
-	uint32_t pending_input_flags[8];
+	uint8_t *pending_input[16];
+	size_t pending_input_size[16];
+	uint64_t pending_input_arrival_us[16];
+	uint32_t pending_input_flags[16];
 	bool pending_input_failed;
+	bool accepting_input;
+	size_t pending_input_bytes;
+	size_t pending_head_offset;
 	unsigned pending_input_count;
-	uint64_t first_input_us; // first input after codec creation, guarded by codec_mutex
+	uint64_t first_input_us; // first input after codec creation, guarded by pending_mutex
 } AndroidChiakiVideoDecoder;
 
 /** NIXANI: "Low latency mode" (Settings): vendor decoder keys, late-frame dropping, audio buffer trimming. Default on. */

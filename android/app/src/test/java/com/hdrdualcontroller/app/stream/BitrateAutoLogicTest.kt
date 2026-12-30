@@ -462,4 +462,18 @@ class BitrateAutoLogicTest
         repeat(8) { recovered.update(0.0, 0.0, false, 11000.0, 24.0, 17000) }
         assertTrue(recovered.estimateKbps >= 18000)
     }
+
+    @Test fun loadedRttTailHoldsAutoWithoutTreatingIdleOrMissingAckAsCongestion() {
+        val h = AutoHistory(18000, 100, 0.0, 0.0, 15500, 2, 60, 2)
+        val result = BitrateAutoLogic.decide(inputs(history = h).copy(lanRttTargetMs = 2))
+        assertTrue(result.kbps <= 18000)
+        assertTrue(result.reason.contains("loaded ACK tail"))
+        val acc = SessionQualityAccumulator(18000, 0)
+        acc.add(1000, 0.0, 15000.0, 0, 57.0)
+        acc.add(2000, 0.0, 1000.0, 0, 57.0)
+        acc.add(3000, 0.0, 15000.0, 0, null)
+        acc.add(4000, 0.0, 15000.0, 0, 2.0)
+        assertEquals(2, acc.toHistory().loadedAckSamples)
+        assertEquals(1, acc.toHistory().loadedHighRttSamples)
+    }
 }

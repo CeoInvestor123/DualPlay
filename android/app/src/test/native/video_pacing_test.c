@@ -22,18 +22,18 @@ int main(void)
             last = now;
         }
     }
-    assert(video_pending_limit(false, 0) == 8);
-    assert(video_pending_limit(false, 249999) == 8);
-    assert(video_pending_limit(false, 250000) == 8);
-    assert(video_pending_limit(false, 749999) == 8);
-    assert(video_pending_limit(false, 750000) == 8);
+    assert(video_pending_limit(false, 0) == 16);
+    assert(video_pending_limit(false, 249999) == 16);
+    assert(video_pending_limit(false, 250000) == 16);
+    assert(video_pending_limit(false, 749999) == 16);
+    assert(video_pending_limit(false, 750000) == 16);
     assert(video_pending_limit(false, 1000000) == 3);
     assert(video_pending_drain_limit(false, 749999) == 4);
-    assert(video_pending_drain_limit(false, 1000000) == 3);
+    assert(video_pending_drain_limit(false, 1000000) == 2);
     assert(video_pending_drain_limit(true, 415000) == 4);
-    assert(video_pending_drain_limit(true, 1000000) == 3);
-    assert(video_pending_limit(true, 415000) == 8);
-    assert(video_pending_limit(true, 999999) == 8);
+    assert(video_pending_drain_limit(true, 1000000) == 2);
+    assert(video_pending_limit(true, 415000) == 16);
+    assert(video_pending_limit(true, 999999) == 16);
     assert(video_pending_limit(true, 1000000) == 3);
     assert(video_pacing_pipeline_old_for_mode(5000, 35000, 60, 1));
     assert(!video_pacing_pipeline_old_for_mode(5000, 35000, 60, 0));
@@ -61,8 +61,12 @@ int main(void)
     gaps[100] = 100000;
     assert(video_pacing_low1_millifps(gaps, 101) == 13333);
     assert(video_pacing_low1_millifps(gaps, 0) == 0);
+    assert(video_pending_admit(14, 16, 1024, 4096, 2));
+    assert(!video_pending_admit(15, 16, 1024, 4096, 2));
+    assert(!video_pending_admit(0, 16, 1, VIDEO_PENDING_BYTES_MAX, 1));
+    assert(video_pending_admit(0, 3, 0, VIDEO_PENDING_BYTES_MAX, 1));
     assert(video_pacing_output_first(true, 999999));
-    assert(!video_pacing_output_first(true, 1000000));
+    assert(video_pacing_output_first(true, 1000000));
     assert(!video_pacing_output_first(false, 0));
     VideoGapHistogram h = {0};
     assert(video_gap_histogram_low(&h, 100) == 0);

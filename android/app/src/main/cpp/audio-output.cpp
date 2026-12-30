@@ -71,6 +71,9 @@ struct AudioOutput
 	std::atomic<uint64_t> popped_bytes { 0 };
 	uint64_t stage_received_bytes = 0; // audio callback only; includes bytes pulled from the ring
 	std::atomic<uint32_t> trims { 0 };
+    std::atomic<uint32_t> emergency_trims { 0 };
+    std::atomic<uint64_t> emergency_trim_frames { 0 };
+    uint64_t last_trim_us = 0; // callback only
 
 	// NIXANI v33: gradual audio catch-up (audio callback thread only). Samples read from buf wait in stage[] and are
 	// played back with linear interpolation; while catching up the playback step is slightly above 1.0 (faster playback).
@@ -91,8 +94,6 @@ struct AudioOutput
 	std::atomic<uint32_t> underflows { 0 };
 	std::atomic<uint32_t> target_tenths_ms { 350 };
 	uint64_t high_since_us = 0;
-	uint64_t catchup_start_us = 0;
-	double catchup_start_ms = 0.0;
 	uint32_t bytes_per_ms = 192; // 48 kHz stereo 16 bit until settings() says otherwise
 	uint64_t stat_start_us = 0;
 	uint64_t stat_sum_bytes = 0;
@@ -362,8 +363,11 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
 		CHIAKI_LOGI(ao->log, "Latency: audio buffered before the output: avg %.1f ms, max %.1f ms, %u audio catch-up(s) in total, target %.1f ms, underflow callbacks %u (low latency mode %s)",
 			(double)ao->stat_sum_bytes / ao->stat_samples / ao->bytes_per_ms, (double)ao->stat_max_bytes / ao->bytes_per_ms,
 			(unsigned)ao->trims.load(std::memory_order_relaxed), ao->target_tenths_ms.load(std::memory_order_relaxed) / 10.0, (unsigned)ao->underflows.load(std::memory_order_relaxed), android_chiaki_low_latency() ? "on" : "off");
-		ao->stat_start_us = now_us;
-		ao->stat_sum_bytes = 0;
+		CHIAKI_LOGI(ao->log, "Latency: audio emergency trims total %u, trimmed sample frames total %llu (crossfaded; callback logging deferred)",
+            ao->emergency_trims.load(std::memory_order_relaxed),
+            (unsigned long long)ao->emergency_trim_frames.load(std::memory_order_relaxed));
+        ao->stat_start_us = now_us;
+        ao->stat_sum_bytes = 0;
 		ao->stat_max_bytes = 0;
 		ao->stat_samples = 0;
 	}
@@ -463,11 +467,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 				else if(audio_latency_should_catch_up(fill_ms, ao->target_ms, now_us - ao->high_since_us))
 				{
 					ao->catching_up = true;
-					ao->catchup_start_us = now_us;
-					ao->catchup_start_ms = fill_ms;
 					ao->trims.fetch_add(1, std::memory_order_relaxed);
-					CHIAKI_LOGI(ao->log, "Latency: audio catch-up #%u started: buffered %.1f ms for %llu ms, playing up to 4%% faster toward adaptive target (gradual, no cut)",
-						(unsigned)ao->trims.load(std::memory_order_relaxed), fill_ms, (unsigned long long)((now_us - ao->high_since_us) / 1000));
 				}
 			}
 			else
@@ -477,8 +477,6 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		{
 			ao->catching_up = false;
 			ao->high_since_us = 0;
-			CHIAKI_LOGI(ao->log, "Latency: audio catch-up finished: buffered %.1f ms -> %.1f ms in %llu ms (method: adaptive 1–4%% faster playback)",
-				ao->catchup_start_ms, fill_ms, (unsigned long long)((now_us - ao->catchup_start_us) / 1000));
 		}
 	}
 	else
@@ -488,7 +486,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	if(low && (fill_ms >= audio_latency_recovery_high_water(ao->target_ms, away, since_resume_us) || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
-		size_t keep = (size_t)(audio_latency_keep_after_trim(ao->target_ms) * rate / 1000.0);
+		size_t keep = (size_t)(audio_latency_trim_keep_for_path(ao->target_ms, away, ao->last_trim_us ? now_us - ao->last_trim_us : UINT64_MAX) * rate / 1000.0);
 		size_t fade = (size_t)(5.0 * rate / 1000.0);
 		if(avail > keep + fade + 1)
 		{
@@ -508,8 +506,9 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 			ao->stage_len -= (drop - fade) * (size_t)channels;
 			ao->stage_pos = 0.0;
 			ao->trims.fetch_add(1, std::memory_order_relaxed);
-			CHIAKI_LOGW(ao->log, "Latency: audio staging high-water trim: skipped %.1f ms with a 5 ms crossfade",
-				(drop - fade) * 1000.0 / rate);
+			ao->last_trim_us = now_us;
+            ao->emergency_trims.fetch_add(1, std::memory_order_relaxed);
+            ao->emergency_trim_frames.fetch_add(drop - fade, std::memory_order_relaxed);
 		}
 	}
 

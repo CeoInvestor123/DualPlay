@@ -2883,11 +2883,14 @@ class StreamActivity : AppCompatActivity()
 		val logFile = runCatching { com.hdrdualcontroller.app.common.LogManager(this).files.firstOrNull()?.file }.getOrNull()
 		val logText = runCatching { logFile?.takeIf { it.isFile }?.readText() }.getOrNull().orEmpty()
 		val rows = runCatching { com.hdrdualcontroller.app.stream.PerformanceCsv.extract(logText.lineSequence()).toList() }.getOrDefault(emptyList())
-		val started = logFile?.lastModified()?.takeIf { it > 0L } ?: System.currentTimeMillis()
+		val reportNow = System.currentTimeMillis()
+        val measuredDuration = com.hdrdualcontroller.app.stream.SessionReportStats.elapsedDurationMs(rows)
+        val started = logFile?.name?.let { com.hdrdualcontroller.app.stream.SessionReportStats.startedAtFromLogName(it) }
+            ?: (reportNow - (measuredDuration ?: 0L))
 		val liveFreq = runCatching { com.hdrdualcontroller.app.stream.BitrateAuto.readLink(this).freqMhz }.getOrNull()
 		val stats = runCatching {
 			com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(
-				consoleLabel(), started, (System.currentTimeMillis() - started).coerceAtLeast(0L), rows, null, null, logText)
+				consoleLabel(), started, (measuredDuration ?: (reportNow - started).coerceAtLeast(0L)), rows, null, null, logText)
 		}.getOrElse {
 			com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(consoleLabel(), started, 0L, emptyList(), null, null)
 		}
