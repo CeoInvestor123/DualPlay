@@ -15,6 +15,7 @@ import com.hdrdualcontroller.app.ui.theme.AppearancePersistence
 import com.hdrdualcontroller.app.ui.theme.AppearanceStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.PrintWriter
@@ -96,6 +97,7 @@ internal class UniversalSyncEngine(private val context: Context)
 		{
 			Socket().use { socket ->
 				socket.connect(InetSocketAddress(peer.host, peer.port), 2500)
+                socket.soTimeout = 10_000
 				val writer = PrintWriter(socket.getOutputStream(), true)
 				val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
 				writer.println("PAIR $code ${Build.MODEL}")
@@ -397,6 +399,17 @@ internal class UniversalSyncEngine(private val context: Context)
 		override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
 	}
 
+    private fun rememberPeer(peer: Peer) {
+        _state.update { state ->
+            val existing = state.peers.firstOrNull { it.host == peer.host && it.port == peer.port }
+            // Do not alternate labels or order on every UDP heartbeat / NSD callback.
+            val stable = existing?.takeIf { it.name != it.host } ?: peer.copy(name = peer.name.removePrefix("FirstSin-"))
+            val peers = (state.peers.filterNot { it.host == peer.host && it.port == peer.port } + stable)
+                .sortedWith(compareBy<Peer> { it.host }.thenBy { it.port })
+            if(peers == state.peers) state else state.copy(peers = peers)
+        }
+    }
+
 	private val discovery = object: NsdManager.DiscoveryListener
 	{
 		override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
@@ -413,14 +426,13 @@ internal class UniversalSyncEngine(private val context: Context)
 					val host = info.host?.hostAddress ?: return
 					if(host == localAddress()) return
 					val peer = Peer(info.serviceName ?: host, host, info.port)
-					val peers = (_state.value.peers.filterNot { it.host == peer.host } + peer)
-					_state.value = _state.value.copy(peers = peers)
+                    rememberPeer(peer)
 				}
 			})
 		}
 		override fun onServiceLost(serviceInfo: NsdServiceInfo)
 		{
-			_state.value = _state.value.copy(peers = _state.value.peers.filterNot { it.name == serviceInfo.serviceName })
+			_state.value = _state.value.copy(peers = _state.value.peers.filterNot { it.name == serviceInfo.serviceName?.removePrefix("FirstSin-") })
 		}
 	}
 
@@ -483,7 +495,7 @@ internal class UniversalSyncEngine(private val context: Context)
 							if(host == localAddress()) continue
 							val name = text.removePrefix("FS44 ").substringBeforeLast(' ')
 							val peer = Peer(name.ifBlank { host }, host, UniversalSyncProtocol.PORT)
-							_state.value = _state.value.copy(peers = _state.value.peers.filterNot { it.host == host } + peer)
+                            rememberPeer(peer)
 						}
 						catch(_: Throwable) { }
 					}

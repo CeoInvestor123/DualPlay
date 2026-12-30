@@ -91,13 +91,22 @@ fun ConsoleAppearanceSettingsPane()
 
 	LaunchedEffect(Unit) {
 		choices = withContext(Dispatchers.IO) {
-			val local = getDatabase(context).registeredHostDao().getAll().first().map { host ->
-				ConsoleChoice("local:" + host.serverMac, host.serverNickname?.ifBlank { null } ?: ("Console " + host.serverMac), host.target.isPS5)
-			}
-			val remote = runCatching { PsnRemote.listConsoles(context) }.getOrDefault(emptyList()).map { console ->
-				ConsoleChoice(ConsoleAppearanceStore.psnKey(console.duid), console.name, console.isPS5)
-			}
-			(local + remote).distinctBy { it.key }
+            // Use the same console identity policy as Home; keep registrations intact.
+            val local = getDatabase(context).registeredHostDao().getAll().first().map { host ->
+                com.hdrdualcontroller.app.ui.main.HomeConsoleMerge.Local(
+                    "lan:" + host.serverMac, host.serverMac.toString(),
+                    host.serverNickname.orEmpty(), host.target.isPS5,
+                    true, false, null, false, false)
+            }
+            val remote = runCatching { PsnRemote.listConsoles(context) }.getOrDefault(emptyList()).map { console ->
+                com.hdrdualcontroller.app.ui.main.HomeConsoleMerge.Remote(
+                    console.duid, console.name, console.isPS5, true, console.synthetic) // appearance remains editable even if remote play is disabled
+            }
+            val account = com.hdrdualcontroller.app.psn.PsnAccountStore(context).accountId
+            val linked = account?.let { context.getSharedPreferences("firstSinPrimaryPs4Links", 0).getString(it, null) }
+            com.hdrdualcontroller.app.ui.main.HomeConsoleMerge.merge(local, remote, linked).map { card ->
+                ConsoleChoice(card.id.replaceFirst("lan:", "local:"), card.name, card.ps5)
+            }
 		}
 		if(selected == null) choices.firstOrNull()?.let { loadChoice(it) }
 	}
@@ -230,22 +239,34 @@ fun UniversalSyncSettingsPane()
     var sendingLog by remember { mutableStateOf(false) }
     var showPairQr by remember { mutableStateOf(false) }
     var scanError by remember { mutableStateOf<String?>(null) }
+    var pairing by remember { mutableStateOf(false) }
 	var manualHost by remember { mutableStateOf("") }
 	var pairCode by remember { mutableStateOf("") }
     fun acceptPairImage(bitmap: android.graphics.Bitmap?) {
-        if(bitmap == null) return
+        if(bitmap == null || pairing) return
+        pairing = true
         scope.launch {
+            try {
             val decoded = withContext(Dispatchers.Default) {
                 runCatching {
                     val pixels = IntArray(bitmap.width * bitmap.height)
                     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
                     val source = com.google.zxing.RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
                     val binary = com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(source))
-                    com.hdrdualcontroller.app.sync.SyncPairQr.decode(com.google.zxing.qrcode.QRCodeReader().decode(binary).text)
+                    com.hdrdualcontroller.app.sync.SyncPairQr.decode(com.google.zxing.qrcode.QRCodeReader().decode(binary,
+                        mapOf(com.google.zxing.DecodeHintType.TRY_HARDER to true)).text)
                 }.getOrNull()
             }
             if(decoded == null) scanError = "Not a First Sin local pairing QR code"
-            else { manualHost = decoded.first; pairCode = decoded.second; scanError = null }
+            else {
+                manualHost = decoded.first
+                pairCode = decoded.second
+                scanError = null
+                // Scanning a valid First Sin local-only QR is an explicit pairing action.
+                val ok = withContext(Dispatchers.IO) { engine.pairManual(decoded.first, decoded.second) }
+                if(!ok) scanError = "Could not pair. Keep Universal Sync open on the other device, or retry manually."
+            }
+            } finally { pairing = false }
         }
     }
     val cameraScan = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap -> acceptPairImage(bitmap) }
@@ -299,13 +320,16 @@ fun UniversalSyncSettingsPane()
             if(qrBitmap != null) Image(qrBitmap.asImageBitmap(), "First Sin pairing QR", Modifier.size(180.dp))
             else Text("Pairing QR requires a local Wi-Fi address.")
         }
+        if(pairing) Text("Pairing…", style = MaterialTheme.typography.bodySmall)
         scanError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if(state.peers.isEmpty())
 			Text("No peers discovered yet. Stay on the same Wi-Fi, or enter the other device IP.",
 				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 		state.peers.forEachIndexed { index, peer ->
-			TextButton(onClick = { if(pairCode.length == 6) scope.launch(Dispatchers.IO) { engine.pair(peer, pairCode) } },
+            androidx.compose.runtime.key(peer.host, peer.port) {
+			TextButton(onClick = { if(pairCode.length == 6) scope.launch(Dispatchers.IO) { engine.pair(peer, pairCode) } }, enabled = !pairing,
 				modifier = Modifier.then(if(index == 0) Modifier.focusRequester(firstFocus) else Modifier).dpadTarget()) { Text("Pair ${peer.name} (${peer.host})") }
+            }
 		}
 		if(!editCode)
 			Button(onClick = { editCode = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if(state.peers.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier).dpadTarget()) {
@@ -317,7 +341,7 @@ fun UniversalSyncSettingsPane()
 		OutlinedTextField(value = manualHost, onValueChange = { manualHost = it },
 			label = { Text("Manual host IP") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
 		Button(onClick = { scope.launch(Dispatchers.IO) { engine.pairManual(manualHost.trim(), pairCode) } },
-			enabled = manualHost.isNotBlank() && pairCode.length == 6,
+			enabled = !pairing && manualHost.isNotBlank() && pairCode.length == 6,
 			modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Pair manually") }
 		SyncToggle("Appearance & themes", appearance) { appearance = it }
 		SyncToggle("Console names & colors", consoles) { consoles = it }
@@ -333,7 +357,7 @@ fun UniversalSyncSettingsPane()
 			modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
 		) { Text("Sync now") }
 		Text("Session logs", style = MaterialTheme.typography.titleMedium)
-        Text("Both devices must be paired on trusted local Wi-Fi and have Universal Sync open. Only a redacted excerpt of the latest local log is sent; receive is off by default.", style = MaterialTheme.typography.bodySmall)
+        Text("Both devices must be paired on trusted local Wi-Fi and have Universal Sync open. The complete redacted latest local log is sent up to 4 MB. For larger logs, use QR download or Save to Downloads. Receive is off by default.", style = MaterialTheme.typography.bodySmall)
         SyncToggle("Receive session logs", receiveLogs) { receiveLogs = it; engine.receiveSessionLogs = it }
         Button(onClick = {
             sendingLog = true
