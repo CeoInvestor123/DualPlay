@@ -24,7 +24,8 @@ data class LiveSnapshot(
 	val leftX: Float = 0f,
 	val leftY: Float = 0f,
 	val rightX: Float = 0f,
-	val rightY: Float = 0f)
+	val rightY: Float = 0f,
+	val touchPoints: List<Pair<Int, Int>> = emptyList())
 {
 	companion object { val EMPTY = LiveSnapshot() }
 }
@@ -57,7 +58,8 @@ object LiveMath
 		fun axis(v: Int) = (v / STICK_MAX).coerceIn(-1f, 1f)
 		return LiveSnapshot(pressed, magnitude(raw.leftX.toInt(), raw.leftY.toInt()), magnitude(raw.rightX.toInt(), raw.rightY.toInt()),
 			raw.l2State.toInt(), raw.r2State.toInt(),
-			axis(raw.leftX.toInt()), axis(raw.leftY.toInt()), axis(raw.rightX.toInt()), axis(raw.rightY.toInt()))
+			axis(raw.leftX.toInt()), axis(raw.leftY.toInt()), axis(raw.rightX.toInt()), axis(raw.rightY.toInt()),
+			raw.touches.filter { it.id >= 0 }.map { it.x.toInt() to it.y.toInt() })
 	}
 }
 
@@ -79,7 +81,13 @@ class PhysicalInputState(private val keyMap: ButtonMapping)
 	/** Returns true if the key is a controller button this state handles. */
 	fun key(keyCode: Int, down: Boolean): Boolean
 	{
-		val target = keyMap.resolve(keyCode) ?: return false
+		val target = ButtonMapping.DEFAULTS[keyCode] ?: when(keyCode) {
+			KeyEvent.KEYCODE_DPAD_UP -> PsButton.DPAD_UP
+			KeyEvent.KEYCODE_DPAD_DOWN -> PsButton.DPAD_DOWN
+			KeyEvent.KEYCODE_DPAD_LEFT -> PsButton.DPAD_LEFT
+			KeyEvent.KEYCODE_DPAD_RIGHT -> PsButton.DPAD_RIGHT
+			else -> keyMap.resolve(keyCode)
+		} ?: return false
 		when(target.analogTrigger)
 		{
 			1 -> { keyL2 = if(down) 255 else 0; if(!down) axisL2 = 0 }
@@ -125,7 +133,7 @@ object LivePhysicalInput
 	fun onKey(event: KeyEvent): Boolean
 	{
 		val s = state ?: return false
-		if(event.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) == 0)
+		if(!SystemInput.gameController(event.source) && !SystemInput.gameController(event.device?.sources ?: 0) && !KeyEvent.isGamepadButton(event.keyCode))
 			return false
 		if(event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP)
 			return false
@@ -141,7 +149,8 @@ object LivePhysicalInput
 			event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y),
 			event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y),
 			event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ),
-			event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_RTRIGGER))
+			maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE)),
+			maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS)))
 		return true
 	}
 }

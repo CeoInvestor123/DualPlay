@@ -290,6 +290,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	fun shutdown(background: Boolean = true)
 	{
 		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
+		lifecycleHandler.removeCallbacks(startupIdrWatchdog)
 		if(!streamOwnership.markStopping(this)) {
 			_state.value = StreamStateIdle
 			return
@@ -608,6 +609,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 						qualityMonitor = monitor
 						monitor.start()
 					}
+					lifecycleHandler.removeCallbacks(startupIdrWatchdog)
+					lifecycleHandler.postDelayed(startupIdrWatchdog, 2000)
 				}
 
 			}
@@ -707,6 +710,16 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var activeSurfaceAttachment = 0
 	private var pictureRecoveryArmed = false
 	private val idrHandler = Handler(Looper.getMainLooper())
+	/** If the console connects but sends no decoded picture, ask for an IDR and keep asking until one arrives. */
+	private val startupIdrWatchdog = object : Runnable {
+		override fun run() {
+			if(_state.value !is StreamStateConnected) return
+			val decoded = session?.getStreamStats()?.getOrNull(5) ?: 0L
+			if(decoded > 0L) return
+			requestKeyframes("no decoded frame within 2 s of stream connect")
+			lifecycleHandler.postDelayed(this, 2000)
+		}
+	}
 
 	/** The activity left the screen without PiP. The next real surface must rebuild the decoder. */
 	fun armPictureRecovery() { pictureRecoveryArmed = true }
@@ -778,7 +791,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		val target = session ?: return
 		fun send(n: Int)
 		{
-			if(session !== target || _state.value !is StreamStateConnected)
+			if(session !== target || _state.value !is StreamStateConnected || !decoderAttached())
 				return
 			val ok = runCatching { target.requestIdr() }.isSuccess
 			if(n == 1)

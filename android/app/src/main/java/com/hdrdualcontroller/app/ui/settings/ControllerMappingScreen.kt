@@ -109,8 +109,7 @@ fun ControllerMappingScreen(onBack: () -> Unit, onOpenKeyLearning: () -> Unit)
 		}
 	}
 	AppScaffold(title = stringResource(R.string.preferences_button_remap_title), onBack = onBack) { padding ->
-		val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
-		Column(Modifier.padding(padding).then(if(tv) Modifier else Modifier.verticalScroll(rememberScrollState())))
+		Column(Modifier.padding(padding).verticalScroll(rememberScrollState()))
 		{
 			ControllerMappingContent(prefs, live = { physical.snapshot() }, onChanged = { _, _, what -> Log.i("DualPlay", "Button mapping: " + what) },
 				onOpenKeyLearning = onOpenKeyLearning)
@@ -326,10 +325,10 @@ private fun StreamMappingColumns(
 	var previousPressed by remember { mutableStateOf(emptySet<MapSource>()) }
 	LaunchedEffect(live.value.pressed) {
 		val nowPressed = live.value.pressed.filter { it in sources }.toSet()
-		val newly = nowPressed - previousPressed
+		val pressed = PadViewPolicy.newPress(previousPressed, nowPressed, true)
 		previousPressed = nowPressed
-		val pressed = newly.firstOrNull() ?: return@LaunchedEffect
-		if(pressed == MapSource.CROSS) {
+		if(pressed == null) return@LaunchedEffect
+		if(pressed == MapSource.CROSS && focused == MapSource.CROSS) {
 			openFor = focused
 		} else {
 			focused = pressed
@@ -339,10 +338,12 @@ private fun StreamMappingColumns(
 	}
 	LaunchedEffect(firstRowFocus) {
 		kotlinx.coroutines.delay(40)
-		runCatching { (firstRowFocus ?: requesters[sources.first()])?.requestFocus() }
+		// The side panel starts at the live artwork. Only standalone callers
+		// with an explicit initial target should scroll down to the mapping list.
+		if(firstRowFocus != null) runCatching { firstRowFocus.requestFocus() }
 	}
 	Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-		Text("Press a controller button to select its row. Press Cross or Enter again to remap.", style = MaterialTheme.typography.bodySmall)
+		Text("Press any controller button to select its row. Press Enter to remap, or Cross twice to remap Cross.", style = MaterialTheme.typography.bodySmall)
 		rows.forEachIndexed { rowIndex, pair ->
 			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				pair.forEachIndexed { column, source ->
@@ -430,7 +431,7 @@ private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefa
 	val pressed = source in snap.pressed
 	val analog = when(source) { MapSource.L2 -> snap.l2; MapSource.R2 -> snap.r2; else -> 0 }
 	Row(
-		modifier.fillMaxWidth().heightIn(min = 64.dp).onFocusChanged { if(it.isFocused) onFocused() }.tvActivate { open = true }.dpadTarget().padding(start = 10.dp, end = 10.dp),
+		modifier.fillMaxWidth().heightIn(min = 64.dp).onFocusChanged { if(it.isFocused) onFocused() }.dpadTarget().tvActivate { open = true }.padding(start = 10.dp, end = 10.dp),
 		verticalAlignment = Alignment.CenterVertically
 	) {
 		Text(

@@ -181,14 +181,17 @@ object BitrateAuto
 		currentLaunchLink = readLink(context)
 		val tuned = prefs.autoTuneNextKbps.takeIf { it >= 2000 }
 		if(tuned != null) prefs.autoTuneNextKbps = 0
-		val cap = if(away) prefs.bitrateAwayCapKbps else prefs.bitrateHomeCapKbps
+		val pathCap = if(away) prefs.bitrateAwayCapKbps else prefs.bitrateHomeCapKbps
+		val expertCap = if(prefs.expertBitrateControls) pathCap else BitrateAutoLogic.MAX_KBPS
+		val cap = if(away) minOf(expertCap, BitrateAutoLogic.AWAY_MAX_KBPS) else minOf(expertCap, prefs.localAutoCeilingKbps)
 		if(manual != null || tuned != null)
 		{
-			val requested = (tuned ?: manual!!).coerceAtMost(cap)
+			val limit = if(manual != null && tuned == null) pathCap else cap
+			val requested = (tuned ?: manual!!).coerceAtMost(limit)
 			currentClassKey = null
 			currentAwayType = null
 			pendingLog = listOf("Bitrate: " + (if(tuned != null) "Auto-tune" else "manual setting") + " " + requested + " kbps; " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
-				"; ceiling " + cap + " kbps")
+				"; ceiling " + limit + " kbps")
 			return profile.copy(bitrate = requested)
 		}
 		val link = currentLaunchLink ?: readLink(context)
@@ -203,10 +206,10 @@ object BitrateAuto
 		val awayTypeNow = link.family
 		currentAwayType = if(away) awayTypeNow else null
 		val learned = if(away) loadLearned(context, awayTypeNow, scope) else null
-		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned, link.family, prefs.bitrateQualityPriority, cap)
+		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned, link.family, prefs.bitrateQualityPriority, cap, lanRttTargetMs = if(!away && prefs.lowLatency) 2 else 0)
 		val decided = BitrateAutoLogic.decide(inputs)
-		val held = if(prefs.holdBitrate && prefs.bitrateAutoLast > 0) prefs.bitrateAutoLast else decided.kbps
-		val floor = if(prefs.minimumBitrateEnabled) prefs.minimumBitrateKbps else 0
+		val held = if(prefs.expertBitrateControls && prefs.holdBitrate && prefs.bitrateAutoLast > 0) prefs.bitrateAutoLast else decided.kbps
+		val floor = if(prefs.expertBitrateControls && prefs.minimumBitrateEnabled) prefs.minimumBitrateKbps else 0
 		val decision = decided.copy(kbps = maxOf(held, floor).coerceAtMost(cap))
 		prefs.bitrateAutoLast = decision.kbps
 		val lines = ArrayList<String>()

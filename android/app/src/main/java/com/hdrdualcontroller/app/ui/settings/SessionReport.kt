@@ -3,6 +3,9 @@
 package com.hdrdualcontroller.app.ui.settings
 
 import android.content.ClipData
+import android.content.ContentValues
+import android.os.Environment
+import android.provider.MediaStore
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -61,6 +64,34 @@ internal object SessionReport
 			appendLine("Active-motion sample rate: ${if(controller.connected) timing.activeRateHz ?: "Unavailable" else "not live (controller disconnected or idle)"}")
 			appendLine("Sample timing health: ${com.hdrdualcontroller.app.dualsense.ControllerTimingHealth.label(controller.connected, timing, now, timing.lastSampleNs)}")
 			appendLine("Analog processing ceiling is a software limit, not hardware polling.")
+		}
+	}
+
+	/** Same complete redacted bundle for QR download and a local text export. */
+	fun combinedText(files: List<File>): String = files.joinToString("\n\n") { it.readText() }
+
+	fun saveToDownloads(context: Context, files: List<File>): String
+	{
+		require(files.isNotEmpty())
+		val name = "First-Sin-session-${System.currentTimeMillis()}.txt"
+		val resolver = context.contentResolver
+		val values = ContentValues().apply {
+			put(MediaStore.Downloads.DISPLAY_NAME, name)
+			put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+			put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/First Sin")
+			put(MediaStore.Downloads.IS_PENDING, 1)
+		}
+		val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+			?: throw IOException("Could not create Downloads file")
+		try {
+			val output = resolver.openOutputStream(uri) ?: throw IOException("Could not open Downloads file")
+			output.bufferedWriter(Charsets.UTF_8).use { it.write(combinedText(files)) }
+			val published = resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+			if(published != 1) throw IOException("Could not publish Downloads file")
+			return name
+		} catch(t: Exception) {
+			runCatching { resolver.delete(uri, null, null) }
+			throw t
 		}
 	}
 
