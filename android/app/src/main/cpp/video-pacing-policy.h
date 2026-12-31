@@ -30,13 +30,8 @@ static inline unsigned video_pending_limit(bool picture_released, uint64_t first
     return first_input_age_us < 1000000u ? 16u : 3u;
 }
 
-// Permit a brief arrival burst without rejecting a reference frame solely
-// because three access units arrived together. Never expand an aged queue.
-static inline unsigned video_pending_burst_limit(unsigned base, uint64_t oldest_age_us, uint32_t fps)
-{
-    return base == 3u && fps && oldest_age_us <= 2000000u / fps ? 6u : base;
-}
-
+// Drain a full queue promptly rather than increasing the steady-state capacity.
+// Keep the existing three-unit admission bound after startup.
 static inline unsigned video_pending_burst_drain(unsigned base, unsigned queued)
 {
     return queued >= 3u ? 4u : base;

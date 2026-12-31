@@ -712,8 +712,6 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
         } else {
             if(!d->first_input_us) d->first_input_us = arrival;
             unsigned limit = video_pending_limit(false, arrival - d->first_input_us);
-            uint64_t oldest = d->pending_input_count ? d->pending_input_arrival_us[0] : arrival;
-            limit = video_pending_burst_limit(limit, arrival >= oldest ? arrival - oldest : 0, d->target_fps);
             size_t config_size = 0;
             if(d->codec_config_pending && d->codec_config_size) {
                 bool h265 = chiaki_codec_is_h265(d->target_codec);
