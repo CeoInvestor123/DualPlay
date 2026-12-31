@@ -66,10 +66,12 @@ class BitrateAutoLogicTest
 	{
 		val first = BitrateAutoLogic.decide(inputs())
 		assertEquals(20000, first.kbps)
-		val second = BitrateAutoLogic.decide(inputs(history = hist(first.kbps)))
+		val second = BitrateAutoLogic.decide(inputs(history = hist(first.kbps, rtt = 2)))
 		assertEquals(20000, second.kbps)
-		val third = BitrateAutoLogic.decide(inputs(history = hist(second.kbps)))
+		val third = BitrateAutoLogic.decide(inputs(history = hist(second.kbps, rtt = 2)))
 		assertEquals(20000, third.kbps)
+		// A loaded 10 ms RTT is queueing evidence, not the clean low-RTT LAN case.
+		assertEquals(17000, BitrateAutoLogic.decide(inputs(history = hist(first.kbps, rtt = 10))).kbps)
 		val capped = BitrateAutoLogic.decide(inputs(history = hist(45000)))
 		assertEquals(20000, capped.kbps) // stale high-rate history cannot bypass the standard cap
 	}
