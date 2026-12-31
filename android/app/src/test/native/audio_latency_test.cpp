@@ -2,6 +2,12 @@
 #include "audio-latency-policy.h"
 int main()
 {
+    assert(audio_latency_direct_copy_frames(0, 1.0, 256, 128) == 128);
+    assert(audio_latency_direct_copy_frames(4, 1.0, 10, 20) == 6);
+    assert(audio_latency_direct_copy_frames(0.5, 1.0, 256, 128) == 0);
+    assert(audio_latency_direct_copy_frames(0, 1.01, 256, 128) == 0);
+    assert(audio_latency_direct_copy_frames(10, 1.0, 10, 20) == 0);
+    assert(audio_latency_direct_copy_frames(0, 1.0, 10, 0) == 0);
     assert(audio_latency_should_catch_up(77, 22, 300000));
     assert(audio_latency_should_catch_up(45, 22, 500000));
     assert(!audio_latency_should_catch_up(26, 22, 500000));

@@ -28,6 +28,8 @@ internal class FsrOutput(
     private val gl = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean()
+    private val timingPending = AtomicBoolean()
+    private var lastTimingNs = 0L
     private var display = EGL_NO_DISPLAY
     private var egl = EGL_NO_CONTEXT
     private var target = EGL_NO_SURFACE
@@ -208,8 +210,17 @@ internal class FsrOutput(
         frames++
         if (!announced) main.post { if (!closed.get()) log("FSR 1.0 EASU ${width}x$height -> ${w}x$h RCAS $sharp%") }
         announced = true
-        val line = timingLine(cost)
-        main.post { if (!closed.get()) timing(line) }
+        // Sampling and overload fallback still use every frame. Only the
+        // human-facing timing text is rate limited, with at most one pending
+        // main-thread task so it cannot accumulate during gameplay.
+        if (FsrSessionPolicy.timingDue(lastTimingNs, now) && timingPending.compareAndSet(false, true)) {
+            lastTimingNs = now
+            val line = timingLine(cost)
+            if (!main.post {
+                try { if (!closed.get()) timing(line) }
+                finally { timingPending.set(false) }
+            }) timingPending.set(false)
+        }
         if (frames >= fps * 2) {
             val swaps = frames * 1e9 / (now-windowStart).coerceAtLeast(1L)
             val stats = "FSR swaps/s=$swaps " + summaryLine()

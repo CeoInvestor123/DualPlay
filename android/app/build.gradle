@@ -31,8 +31,8 @@ android {
         applicationId "com.hdrdualcontroller.app.v48test"
         minSdk 31
         targetSdk 35
-        versionCode 654
-        versionName "59-Beta49.15" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
+        versionCode 655
+        versionName "59-Beta49.16" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
         resValue "string", "first_sin_build_commit", sourceCommit
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
@@ -106,7 +106,7 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
-            resValue 'string', 'app_name', 'First Sin v59 Beta 49.15'
+            resValue 'string', 'app_name', 'First Sin v59 Beta 49.16'
         }
         release {
             minifyEnabled true

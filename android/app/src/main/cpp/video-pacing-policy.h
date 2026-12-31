@@ -37,11 +37,10 @@ static inline unsigned video_pending_burst_drain(unsigned base, unsigned queued)
     return queued >= 3u ? 4u : base;
 }
 
-// Allow one nonblocking input-credit attempt even with output ready at full
-// steady-state queue pressure; the ready output must still be released this pass.
-static inline bool video_pending_feed_with_ready_output(unsigned queued, unsigned drained, bool output_ready)
+// Keep exact reject counters, but avoid synchronous logging per rejected AU.
+static inline bool video_ingress_log_rejection(uint64_t total)
 {
-    return output_ready && queued >= 3u && drained == 0u;
+    return total == 1u || (total != 0u && total % 64u == 0u);
 }
 
 // Drain cold-codec backlog faster, but always yield to output once per pass.

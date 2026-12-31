@@ -1,11 +1,28 @@
 #include <assert.h>
 #include "video-pacing-policy.h"
+#include "video-annexb-config.h"
 int main(void)
 {
-    assert(video_pending_feed_with_ready_output(3, 0, true));
-    assert(!video_pending_feed_with_ready_output(2, 0, true));
-    assert(!video_pending_feed_with_ready_output(3, 1, true));
-    assert(!video_pending_feed_with_ready_output(3, 0, false));
+    assert(video_ingress_log_rejection(1));
+    assert(!video_ingress_log_rejection(0));
+    assert(!video_ingress_log_rejection(2));
+    assert(video_ingress_log_rejection(64));
+    assert(!video_ingress_log_rejection(65));
+    assert(video_ingress_log_rejection(128));
+
+    uint8_t out[64]; size_t len = 0;
+    const uint8_t hevc[] = {0,0,0,1,0x40,1,0x55, 0,0,1,0x42,1,0x66, 0,0,1,0x26,1,0x77};
+    assert(video_collect_codec_config(true, hevc, sizeof(hevc), out, sizeof(out), &len));
+    assert(len == 13 && memcmp(out, hevc, len) == 0);
+    assert(video_collect_codec_config(true, hevc, sizeof(hevc), out, 6, &len));
+    assert(len == 6 && memcmp(out, hevc + 7, len) == 0);
+    const uint8_t avc[] = {0,0,1,0x67,0x55, 0,0,1,0x68,0x66};
+    assert(video_collect_codec_config(false, avc, sizeof(avc), out, sizeof(out), &len));
+    assert(len == sizeof(avc) && memcmp(out, avc, len) == 0);
+    const uint8_t ordinary[] = {0,0,1,0x65,0x66};
+    assert(!video_collect_codec_config(false, ordinary, sizeof(ordinary), out, sizeof(out), &len) && !len);
+    const uint8_t truncated[] = {0,0,0,1};
+    assert(!video_collect_codec_config(true, truncated, sizeof(truncated), out, sizeof(out), &len) && !len);
 
     assert(video_present_us(12000, 0, 0, 60, 0) == 12000);
     assert(video_present_us(11000, 10000, 10000, 60, 0) == 17000);

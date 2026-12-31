@@ -2,6 +2,7 @@
 
 #include "video-decoder.h"
 #include "video-pacing-policy.h"
+#include "video-annexb-config.h"
 #include <chiaki/awayjitter.h>
 #include <chiaki/beta49_recovery.h>
 #include <sched.h>
@@ -131,115 +132,6 @@ _Static_assert(PENDING_INPUT_MAX <= 16, "pending input arrays in video-decoder.h
 #ifndef AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG
 #define AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG 2
 #endif
-
-/** Annex-B start code at offset, or 0 if none. */
-static size_t annexb_start_len(const uint8_t *buf, size_t size, size_t offset)
-{
-	if(offset + 3 <= size && buf[offset] == 0 && buf[offset + 1] == 0 && buf[offset + 2] == 1)
-		return 3;
-	if(offset + 4 <= size && buf[offset] == 0 && buf[offset + 1] == 0 && buf[offset + 2] == 0 && buf[offset + 3] == 1)
-		return 4;
-	return 0;
-}
-
-static int next_annexb_nal(const uint8_t *buf, size_t size, size_t from, size_t *nal_off, size_t *nal_len, size_t *sc_len)
-{
-	for(size_t i = from; i < size; i++)
-	{
-		size_t sc = annexb_start_len(buf, size, i);
-		if(!sc)
-			continue;
-		size_t start = i;
-		size_t payload = i + sc;
-		size_t end = size;
-		for(size_t j = payload; j < size; j++)
-		{
-			if(annexb_start_len(buf, size, j))
-			{
-				end = j;
-				break;
-			}
-		}
-		*nal_off = start;
-		*sc_len = sc;
-		*nal_len = end - start;
-		return 1;
-	}
-	return 0;
-}
-
-static bool nal_is_parameter_set(bool h265, uint8_t nal_header)
-{
-	if(h265)
-	{
-		unsigned type = (nal_header >> 1) & 0x3f; // HEVC nal_unit_type
-		return type == 32 || type == 33 || type == 34; // VPS / SPS / PPS
-	}
-	unsigned type = nal_header & 0x1f; // H.264 nal_unit_type
-	return type == 7 || type == 8; // SPS / PPS
-}
-
-static bool nal_is_vcl(bool h265, uint8_t nal_header)
-{
-	if(h265)
-	{
-		unsigned type = (nal_header >> 1) & 0x3f;
-		return type <= 31; // HEVC VCL including IDR/CRA/TRAIL
-	}
-	unsigned type = nal_header & 0x1f;
-	return type >= 1 && type <= 5;
-}
-
-/**
- * DUALPLAY: remember the latest parameter sets from the streaminfo profile header and any in-band
- * VPS/SPS/PPS. A brand-new AMediaCodec after Home has never seen these; Amlogic HEVC then accepts
- * IDR input and silently outputs 0 frames.
- */
-static void cache_codec_config(AndroidChiakiVideoDecoder *decoder, const uint8_t *buf, size_t buf_size)
-{
-	if(!buf || buf_size < 4)
-		return;
-	bool h265 = chiaki_codec_is_h265(decoder->target_codec);
-	uint8_t assembled[sizeof(decoder->codec_config)];
-	size_t assembled_size = 0;
-	bool saw_ps = false, saw_vcl = false, saw_nal = false;
-	size_t offset = 0, nal_off = 0, nal_len = 0, sc_len = 0;
-	while(next_annexb_nal(buf, buf_size, offset, &nal_off, &nal_len, &sc_len))
-	{
-		saw_nal = true;
-		if(nal_len > sc_len)
-		{
-			uint8_t header = buf[nal_off + sc_len];
-			if(nal_is_parameter_set(h265, header))
-			{
-				saw_ps = true;
-				if(assembled_size + nal_len <= sizeof(assembled))
-				{
-					memcpy(assembled + assembled_size, buf + nal_off, nal_len);
-					assembled_size += nal_len;
-				}
-			}
-			else if(nal_is_vcl(h265, header))
-				saw_vcl = true;
-		}
-		offset = nal_off + nal_len;
-		if(offset <= nal_off)
-			break;
-	}
-	if(!saw_nal || !saw_ps)
-		return;
-	if(!saw_vcl && buf_size <= sizeof(decoder->codec_config))
-	{
-		memcpy(decoder->codec_config, buf, buf_size);
-		decoder->codec_config_size = buf_size;
-		return;
-	}
-	if(assembled_size > 0)
-	{
-		memcpy(decoder->codec_config, assembled, assembled_size);
-		decoder->codec_config_size = assembled_size;
-	}
-}
 
 /** Queue cached parameter sets with BUFFER_FLAG_CODEC_CONFIG. Caller holds codec_mutex. */
 static bool replay_codec_config_locked(AndroidChiakiVideoDecoder *decoder)
@@ -700,9 +592,18 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
     // Allocate/copy outside the queue lock. Worker never frees the caller's bytes.
     uint8_t *picture = malloc(buf_size);
     if(picture) memcpy(picture, buf, buf_size);
+    // Parse the immutable sample once, outside the decoder FIFO lock. The
+    // codec type is fixed at decoder initialization; commit cache under lock.
+    uint8_t candidate[sizeof(d->codec_config)];
+    size_t candidate_size = 0;
+    bool sample_has_ps = video_collect_codec_config(chiaki_codec_is_h265(d->target_codec),
+        buf, buf_size, candidate, sizeof(candidate), &candidate_size);
     bool accepted = false, reject = false;
     chiaki_mutex_lock(&d->pending_mutex);
-    cache_codec_config(d, buf, buf_size);
+    if(candidate_size) {
+        memcpy(d->codec_config, candidate, candidate_size);
+        d->codec_config_size = candidate_size;
+    }
     if(__atomic_load_n(&d->stopping, __ATOMIC_ACQUIRE)) accepted = true;
     else if(d->accepting_input) {
         if(d->pending_input_failed) {
@@ -713,17 +614,8 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
             if(!d->first_input_us) d->first_input_us = arrival;
             unsigned limit = video_pending_limit(false, arrival - d->first_input_us);
             size_t config_size = 0;
-            if(d->codec_config_pending && d->codec_config_size) {
-                bool h265 = chiaki_codec_is_h265(d->target_codec);
-                bool sample_has_ps = false;
-                size_t scan=0, nal_off=0, nal_len=0, sc_len=0;
-                while(next_annexb_nal(buf, buf_size, scan, &nal_off, &nal_len, &sc_len)) {
-                    if(nal_len > sc_len && nal_is_parameter_set(h265, buf[nal_off + sc_len])) sample_has_ps = true;
-                    scan = nal_off + nal_len;
-                    if(scan <= nal_off) break;
-                }
-                if(!sample_has_ps) config_size = d->codec_config_size;
-            }
+            if(d->codec_config_pending && d->codec_config_size && !sample_has_ps)
+                config_size = d->codec_config_size;
             if(picture && video_pending_admit(d->pending_input_count, limit, d->pending_input_bytes,
                        buf_size + config_size, config_size ? 2 : 1)) {
                 uint8_t *config = config_size ? malloc(config_size) : NULL;
@@ -746,8 +638,10 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
     chiaki_mutex_unlock(&d->pending_mutex);
     free(picture);
     if(reject) {
-        __atomic_add_fetch(&d->input_rejected, 1, __ATOMIC_RELAXED);
-        CHIAKI_LOGW(d->log, "Video ingress rejected access unit: queued=%u bytes=%zu; receiver recovery required", queued, bytes);
+        uint64_t rejected = __atomic_add_fetch(&d->input_rejected, 1, __ATOMIC_RELAXED);
+        if(video_ingress_log_rejection(rejected))
+            CHIAKI_LOGW(d->log, "Video ingress rejected access unit: total=%llu queued=%u bytes=%zu; receiver recovery required",
+                (unsigned long long)rejected, queued, bytes);
     }
     if(accepted && !__atomic_load_n(&d->stopping, __ATOMIC_ACQUIRE)) __atomic_add_fetch(&d->frames_submitted, 1, __ATOMIC_RELAXED);
     return accepted;
@@ -853,7 +747,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
             status = pending_format_change ? AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED : AMediaCodec_dequeueOutputBuffer(codec, &info, 0);
         pending_format_change = false;
         bool input_progress = false;
-        for(unsigned drained = 0; (status == AMEDIACODEC_INFO_TRY_AGAIN_LATER || video_pending_feed_with_ready_output(queued, drained, status >= 0)) && drained < drain_limit && decoder->codec; ++drained)
+        for(unsigned drained = 0; status == AMEDIACODEC_INFO_TRY_AGAIN_LATER && drained < drain_limit && decoder->codec; ++drained)
         {
             chiaki_mutex_lock(&decoder->pending_mutex);
             if(!decoder->pending_input_count) {

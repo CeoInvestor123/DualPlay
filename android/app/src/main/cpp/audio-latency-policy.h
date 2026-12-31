@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 // Pure policy helpers: milliseconds in the application queue, not hardware latency.
 static inline double audio_latency_target_after_underflow(double target)
 {
@@ -120,4 +121,13 @@ static inline double audio_latency_trim_water(double target, bool away, uint64_t
 static inline double audio_latency_trim_keep_for_path(double target, bool away, uint64_t since_last_trim_us)
 {
     return audio_latency_keep_after_trim(target) + (!away && since_last_trim_us < 250000u ? 6.0 : 0.0);
+}
+
+// Exact unity-rate PCM path: no interpolation or rounding needed. The caller
+// still performs normal underflow handling and compaction.
+static inline size_t audio_latency_direct_copy_frames(double pos, double step, size_t available, size_t requested)
+{
+    if(step != 1.0 || pos < 0 || pos >= (double)available || pos != (double)(size_t)pos) return 0;
+    size_t remaining = available - (size_t)pos;
+    return requested < remaining ? requested : remaining;
 }

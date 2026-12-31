@@ -9,6 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FsrSessionPolicyTest {
+    @Test fun displayTimingIsRateLimitedWithoutChangingFrameSampling() {
+        assertTrue(FsrSessionPolicy.timingDue(0, 1))
+        assertFalse(FsrSessionPolicy.timingDue(100, 250_000_099))
+        assertTrue(FsrSessionPolicy.timingDue(100, 250_000_100))
+    }
 	@Test fun stickyDirectFallbackBlocksFsrAfterHomeResume() {
 		assertTrue(FsrSessionPolicy.useFsr(true, false, false, 1920, 1080, 1920, 1080))
 		assertFalse(FsrSessionPolicy.useFsr(true, true, false, 1920, 1080, 1920, 1080))

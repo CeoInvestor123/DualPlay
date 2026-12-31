@@ -532,7 +532,17 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	const double step = audio_latency_playback_step(ao->catching_up, fill_ms_of(ao, channels, rate), ao->target_ms, callback_ms);
 	size_t avail_frames = stage_frames(ao, channels);
 	int32_t produced = 0;
-	for(int32_t i = 0; i < num_frames; i++)
+    // The common unity-rate, integral-position case is bit-identical to
+    // interpolation and avoids per-sample floating point on small TV CPUs.
+    size_t direct = audio_latency_direct_copy_frames(ao->stage_pos, step, avail_frames,
+        num_frames > 0 ? (size_t)num_frames : 0);
+    if(direct) {
+        memcpy(out, ao->stage + (size_t)ao->stage_pos * (size_t)channels,
+            direct * (size_t)channels * sizeof(int16_t));
+        ao->stage_pos += (double)direct;
+        produced = (int32_t)direct;
+    }
+	for(int32_t i = produced; i < num_frames; i++)
 	{
 		size_t idx = (size_t)ao->stage_pos;
 		if(idx + 1 >= avail_frames)
