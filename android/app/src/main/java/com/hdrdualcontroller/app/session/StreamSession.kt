@@ -91,6 +91,17 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
     private var waitingForLargerOutput = false
 	/** After a runtime FSR fallback, stay on direct output for the rest of this session, including Home/resume. */
 	private var fsrDirectForSession = false
+    // Read once per session. The stream profile and HDR path are never changed by the output selector.
+    private val fsrPrefs = context.getSharedPreferences("fsr1", 0)
+    private val fsrEnabled = fsrPrefs.getBoolean("enabled", false)
+    private val fsrSharp = fsrPrefs.getInt("sharp", 40).coerceIn(0, 100)
+    internal val upscaleMode = UpscaleOutputMode.fromValue(fsrPrefs.getString("outputMode", null))
+
+    internal fun fixedUpscaleSize(displayW: Int, displayH: Int): Pair<Int, Int>? {
+        val profile = connectInfo.videoProfile
+        return upscaleMode.fixedSize(fsrEnabled && !fsrDirectForSession,
+            profile.codec.toString().contains("HDR", true), profile.width, profile.height, displayW, displayH)
+    }
     private external fun setPacingMode(mode: Int)
 
 	private fun routeWindow(window: Surface, w: Int, h: Int, retry: Boolean = false) {
@@ -109,23 +120,22 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			decoderSurface = output
 			session?.setSurface(output)
 		}
-		val prefs = context.getSharedPreferences("fsr1", 0)
 		val profile = connectInfo.videoProfile
 		val hdr = profile.codec.toString().contains("HDR", true)
 		val x = profile.width.toInt()
 		val y = profile.height.toInt()
-		val sharp = prefs.getInt("sharp", 40).coerceIn(0, 100)
-		if (!FsrSessionPolicy.useFsr(prefs.getBoolean("enabled", false), fsrDirectForSession, hdr, x, y, w, h, sharp)) {
-			waitingForLargerOutput = !fsrDirectForSession && prefs.getBoolean("enabled", false) &&
+		val sharp = fsrSharp
+		if (!FsrSessionPolicy.useFsr(fsrEnabled, fsrDirectForSession, hdr, x, y, w, h, sharp)) {
+			waitingForLargerOutput = !fsrDirectForSession && fsrEnabled &&
 				x > 0 && y > 0 && !hdr && (w < x || h < y)
 			if (fsrDirectForSession)
 				backgroundLog("FSR staying on direct output for the rest of this session")
-			else if (prefs.getBoolean("enabled", false))
+			else if (fsrEnabled)
 				backgroundLog("FSR direct fallback: codec=${profile.codec} input=${x}x$y output=${w}x$h")
 			attach(window)
 			return
 		}
-		backgroundLog("FSR requested input=${x}x$y output=${w}x$h sharpening=$sharp")
+		backgroundLog("FSR requested client output=${upscaleMode.label}; input=${x}x$y actual surface=${w}x$h sharpening=$sharp")
 		val amlogic32 = FsrDevicePolicy.amlogic32(android.os.Build.SUPPORTED_64_BIT_ABIS, android.os.Build.HARDWARE, android.os.Build.BOARD, android.os.Build.MANUFACTURER)
         scaler = FsrOutput(context, window, x, y, profile.maxFPS.toInt().coerceIn(1, 120),
 			sharp, amlogic32, ::backgroundLog, { ready ->
@@ -146,7 +156,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					}
 				}
 			}
-		}, timing = { line -> fsrTimingLine = line }).also { it.start(w, h) }
+		}, timing = { line -> fsrTimingLine = line },
+            explicitSize = if(upscaleMode == UpscaleOutputMode.DISPLAY) null else upscaleMode.width to upscaleMode.height).also { it.start(w, h) }
 	}
 
 	// Native feedback sender already handles periodic keepalive and history packets.

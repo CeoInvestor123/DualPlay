@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.hdrdualcontroller.app.common.ConsoleAppearance
 import com.hdrdualcontroller.app.common.ConsoleAppearanceStore
+import com.hdrdualcontroller.app.common.Ps4HardwareModel
 import com.hdrdualcontroller.app.common.getDatabase
 import com.hdrdualcontroller.app.psn.PsnRemote
 import com.hdrdualcontroller.app.sync.UniversalSyncEngine
@@ -64,7 +65,7 @@ private val ConsoleSwatches = listOf(
 	0xFFFB7185.toInt(), 0xFF4ADE80.toInt(), 0xFF4FE3E9.toInt()
 )
 
-private data class ConsoleChoice(val key: String, val label: String, val ps5: Boolean)
+private data class ConsoleChoice(val key: String, val label: String, val ps5: Boolean, val modelEditable: Boolean)
 
 @Composable
 fun ConsoleAppearanceSettingsPane()
@@ -78,6 +79,7 @@ fun ConsoleAppearanceSettingsPane()
 	var accent by remember { mutableStateOf<Int?>(null) }
 	var artwork by remember { mutableStateOf(ConsoleAppearance.ARTWORK_AUTO) }
 	var saved by remember { mutableStateOf(false) }
+    var ps4Model by remember { mutableStateOf(Ps4HardwareModel.UNKNOWN) }
 
 	fun loadChoice(choice: ConsoleChoice)
 	{
@@ -86,6 +88,7 @@ fun ConsoleAppearanceSettingsPane()
 		name = look.displayName ?: choice.label
 		accent = look.accentArgb
 		artwork = look.artwork
+        ps4Model = store.ps4ModelOverride(choice.key)
 		saved = false
 	}
 
@@ -105,7 +108,8 @@ fun ConsoleAppearanceSettingsPane()
             val account = com.hdrdualcontroller.app.psn.PsnAccountStore(context).accountId
             val linked = account?.let { context.getSharedPreferences("firstSinPrimaryPs4Links", 0).getString(it, null) }
             com.hdrdualcontroller.app.ui.main.HomeConsoleMerge.merge(local, remote, linked).map { card ->
-                ConsoleChoice(card.id.replaceFirst("lan:", "local:"), card.name, card.ps5)
+                ConsoleChoice(card.id.replaceFirst("lan:", "local:"), card.name, card.ps5,
+                    !card.ps5 && (card.id.startsWith("lan:") || remote.any { !it.synthetic && card.id == "psn:" + it.duid }))
             }
 		}
 		if(selected == null) choices.firstOrNull()?.let { loadChoice(it) }
@@ -146,10 +150,22 @@ fun ConsoleAppearanceSettingsPane()
 							label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
 					}
 			}
+            val modelChoice = selected
+            if(modelChoice?.modelEditable == true) {
+                Text("PS4 hardware model", style = MaterialTheme.typography.titleMedium)
+                Text("Auto uses explicit hardware model information only. If your console reports just PS4, confirm its physical model here. This does not change registration or streaming limits.",
+                    style = MaterialTheme.typography.bodySmall)
+                Ps4HardwareModel.entries.forEach { model ->
+                    FilterChip(selected = ps4Model == model, onClick = { ps4Model = model; saved = false },
+                        label = { Text(if(model == Ps4HardwareModel.UNKNOWN) "Auto · " + store.detectedPs4Model(modelChoice.key).label else model.label + " (confirmed by you)") },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
+                }
+            }
 			Button(
 				onClick = {
 					val choice = selected ?: return@Button
 					store.put(choice.key, ConsoleAppearance(ConsoleAppearanceStore.sanitizeName(name).ifBlank { null }, accent, artwork))
+                    if(choice.modelEditable) store.putPs4ModelOverride(choice.key, ps4Model)
 					saved = true
 				},
 				enabled = selected != null,

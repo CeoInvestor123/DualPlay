@@ -165,7 +165,8 @@ class StreamActivity : AppCompatActivity()
 				samples += com.hdrdualcontroller.app.stream.AutoTune.Sample(rates?.bitrateKbps, rates?.lossPercent?.takeIf { statusLossMeasured }, rates?.rttMs)
 			}
 			val away = viewModel.session.connectInfo.psnDuid != null
-			val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else viewModel.preferences.bitrateHomeCapKbps
+			val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else
+                minOf(viewModel.preferences.bitrateHomeCapKbps, BitrateAutoLogic.STANDARD_LOCAL_KBPS)
 			val result = com.hdrdualcontroller.app.stream.AutoTune.suggest(samples, viewModel.session.connectInfo.videoProfile.bitrate, cap, android.os.SystemClock.elapsedRealtime() - started)
 			autoTuneSuggested = result.suggestedKbps
 			autoTuneStatus = result.message
@@ -278,6 +279,7 @@ class StreamActivity : AppCompatActivity()
 		else if(!xrGlassesOn)
 			logStatus("Latency: Low latency mode is off")
 		viewModel.input.onFnShortcut = { action -> handleFnShortcut(action) }
+		applyXrSurfaceBuffer()
 		viewModel.session.attachToSurfaceView(binding.surfaceView)
 
 		// DUALPLAY: el touchpad del DualSense llega como puntero; con la captura no sale el cursor y entrega los dedos.
@@ -400,9 +402,10 @@ class StreamActivity : AppCompatActivity()
 						onAutoTune = { startAutoTune() },
 						onApplyAutoTune = autoTuneSuggested?.let { suggested -> {
 							val away = viewModel.session.connectInfo.psnDuid != null
-							val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else viewModel.preferences.bitrateHomeCapKbps
+							val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else
+                minOf(viewModel.preferences.bitrateHomeCapKbps, BitrateAutoLogic.STANDARD_LOCAL_KBPS)
 							viewModel.preferences.autoTuneNextKbps = suggested.coerceAtMost(cap)
-							autoTuneStatus = "Saved $suggested kbps for the next session. This stream keeps its starting bitrate."
+							autoTuneStatus = "Saved ${suggested.coerceAtMost(cap)} kbps for the next session (subject to link limits). This stream keeps its starting bitrate."
 							autoTuneSuggested = null
 						} }),
 					onReconnect = ::reconnect,
@@ -1437,7 +1440,8 @@ class StreamActivity : AppCompatActivity()
 				if(!resumedNow || isFinishing || isDestroyed || inPip || isInPictureInPictureMode)
 					return
 				val surface = binding.surfaceView.holder.surface
-				val recovered = viewModel.session.recoverPicture(surface, binding.surfaceView.width, binding.surfaceView.height, reason)
+				val frame = binding.surfaceView.holder.surfaceFrame
+                val recovered = viewModel.session.recoverPicture(surface, frame.width(), frame.height(), reason)
 				if(recovered && !viewModel.session.pictureLost())
 				{
 					pictureStale = false
@@ -2469,8 +2473,13 @@ class StreamActivity : AppCompatActivity()
 		val layout = binding.aspectRatioLayout
 		val holder = binding.surfaceView.holder
 		runCatching {
-			val wanted = if(xrGlassesOn && layout.contentScale < 0.999f && layout.lastUnscaledWidth > 0 && layout.lastUnscaledHeight > 0)
-				layout.lastUnscaledWidth to layout.lastUnscaledHeight else null
+			val mode = display?.mode
+            val upscale = if(::viewModel.isInitialized && mode != null)
+                viewModel.session.fixedUpscaleSize(mode.physicalWidth, mode.physicalHeight) else null
+            // A fixed client render buffer is independent of the view bounds/fit/zoom.
+            // Preserve the existing XR buffer policy when no explicit supported FSR size applies.
+            val wanted = upscale ?: if(xrGlassesOn && layout.contentScale < 0.999f && layout.lastUnscaledWidth > 0 && layout.lastUnscaledHeight > 0)
+                layout.lastUnscaledWidth to layout.lastUnscaledHeight else null
 			if(wanted != xrFixedBuffer) {
 				if(wanted != null) holder.setFixedSize(wanted.first, wanted.second) else holder.setSizeFromLayout()
 				xrFixedBuffer = wanted

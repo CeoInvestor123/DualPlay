@@ -51,6 +51,7 @@ class StreamQualityMonitor(
 	private val csvStartMs = SystemClock.elapsedRealtime()
 	private var previousReleaseCount: Long? = null
 	private var previousStutters: Long? = null
+    private val localProbe = LocalProbeEvidence()
 	@Volatile var advisoryKbps: Int? = null
 		private set
 
@@ -193,6 +194,10 @@ class StreamQualityMonitor(
         val stutters = raw.getOrNull(28)
 		val newStutter = stutters != null && previousStutters?.let { stutters > it } == true
 		previousStutters = stutters
+        if(!away) localProbe.sample(now.timeMs, requestedKbps, rates.bitrateKbps,
+            rates.rttMs.takeIf { newAck && !background }, rates.lossPercent,
+            rates.lostFps, listOf(8, 20, 21, 22, 28, 32).map { raw.getOrNull(it) },
+            !background && !settling && known && !networkChanged && prior != null)
 		val ackSpike = rates.rttMs?.let { it >= 25.0 } == true
 		if(newStutter || ackSpike) {
 			log("Timing: new release stutter=" + newStutter + ", fresh ACK RTT ms=" + (rates.rttMs ?: "unavailable") +
@@ -257,8 +262,11 @@ class StreamQualityMonitor(
 		handler.removeCallbacks(tick)
 		if(acc.samples == 0)
 			return
-		val h = acc.toHistory()
-		val verdict = BitrateAutoLogic.verdict(h, away)
+		val h = acc.toHistory().let {
+            if(away) it else it.copy(localProbeReady = localProbe.ready && !networkChanged,
+                probeNetworkHandle = launchLink?.networkHandle)
+        }
+        val verdict = BitrateAutoLogic.verdict(h, away)
 		log("Bitrate: session summary: " + acc.durationSec + " s, requested " + requestedKbps + " kbps, delivered avg " + acc.avgKbps + " / peak " + acc.peakKbps +
 			" kbps, packet loss avg " + String.format(java.util.Locale.US, "%.2f", acc.avgLoss) + "% (max " + String.format(java.util.Locale.US, "%.2f", acc.maxLoss) +
 			"%), network/assembly lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + acc.rttMs + " ms," + lastExtra + ", verdict " + verdict.name.lowercase() +

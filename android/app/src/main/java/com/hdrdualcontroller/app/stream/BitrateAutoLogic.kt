@@ -49,7 +49,9 @@ data class AutoHistory(
 	val peakMeasuredKbps: Int,
 	val rttMs: Int,
     val loadedAckSamples: Int = 0,
-    val loadedHighRttSamples: Int = 0
+    val loadedHighRttSamples: Int = 0,
+    val localProbeReady: Boolean = false,
+    val probeNetworkHandle: Long? = null
 )
 
 data class AutoDecision(val kbps: Int, val reason: String)
@@ -60,6 +62,11 @@ object BitrateAutoLogic
 {
 	const val MIN_KBPS = 2000
 	const val MAX_KBPS = 100000
+	const val STANDARD_LOCAL_KBPS = 20000
+	const val LOCAL_PROBE_STEP_KBPS = 2000
+
+    fun manualRequestKbps(requested: Int, pathCap: Int): Int =
+        minOf(requested.coerceIn(MIN_KBPS, MAX_KBPS), pathCap.coerceIn(MIN_KBPS, MAX_KBPS))
 
 	/** Highest sensible bitrate for the resolution and frame rate (local network, strong link). */
 	fun ceilingKbps(width: Int, height: Int, fps: Int): Int
@@ -355,135 +362,97 @@ object BitrateAutoLogic
 		return Pair(next, why + "; learned " + next + " kbps (range " + AWAY_MIN_KBPS + "-" + AWAY_MAX_KBPS + ")")
 	}
 
-	fun decide(i: AutoInputs): AutoDecision
-	{
-		if(i.away)
-			return decideAway(i)
-		val baseCeiling = ceilingKbps(i.width, i.height, i.fps)
-		val floor = floorKbps(i.width, i.height, i.fps)
-		val (linkCap, linkText) = linkCapKbps(i, baseCeiling)
-		// Only a link that already reaches the normal ceiling may probe higher.
-		val strongCeiling = localCeilingKbps(i.width, i.height, i.fps).let { base ->
-			if(i.userCapKbps > 50000 && i.height >= 1080 && i.fps >= 50) i.userCapKbps else base
-		}
-		val ceiling = if(linkCap >= baseCeiling) strongCeiling else baseCeiling
-		val maxAllowed = (if(linkCap >= baseCeiling) ceiling else linkCap).let { allowed ->
-			if(i.userCapKbps > 0) min(allowed, i.userCapKbps) else allowed
-		}
-        val first = min(maxAllowed, round500(ceiling * 5 / 6))
-        val step = max(2000, round500(ceiling / 6))
-        val h = i.history
-		var kbps: Int
-		var why: String
-		if(h == null)
-		{
-			kbps = first
-			why = "first session on this kind of network"
-		}
-		else
-		{
-			when(verdict(h, i.away))
-			{
-				AutoVerdict.BAD ->
-				{
-					kbps = if(i.away) round500(h.level * 4 / 5) else round500(h.level * 3 / 4)
-					why = "last session had loss (avg " + fmt1(h.avgLossPercent) + "%, " + fmt1(h.lostFramesPerMin) + " lost frames/min): down from " + h.level
-				}
-				AutoVerdict.GOOD ->
-				{
-					if(i.away && h.lostFramesPerMin > 20.0)
-					{
-						kbps = h.level
-						why = "last session was clean otherwise but had " + fmt1(h.lostFramesPerMin) + " lost frames/min (over 20): not stepping up, keeping " + h.level
-					}
-					else
-					{
-					kbps = h.level + step
-					why = "last session was clean (avg loss " + fmt1(h.avgLossPercent) + "%, peak " + h.peakMeasuredKbps + " kbps): up from " + h.level
-					}
-				}
-				AutoVerdict.NEUTRAL ->
-				{
-					kbps = h.level
-					why = "last session was fine but did not prove more headroom (loss " + fmt1(h.avgLossPercent) + "%, peak " + h.peakMeasuredKbps + " of " + h.level + " kbps): keeping " + h.level
-				}
-				AutoVerdict.TOO_SHORT ->
-				{
-					kbps = h.level
-					why = "last session was too short to judge (" + h.durationSec + " s): keeping " + h.level
-				}
-			}
-		}
-		// never step up when the previous session lost more than 20 frames per minute
-		if(i.away && h != null && h.lostFramesPerMin > 20.0 && kbps > h.level)
-		{
-			kbps = h.level
-			why += "; held at " + h.level + " because the last session lost " + fmt1(h.lostFramesPerMin) + " frames/min (over 20)"
-		}
-		// the console's own target_bitrate fell below the request in the previous away session: do not ask for more than it
-		if(i.away && i.consoleTargetKbps > 0 && h != null && i.consoleTargetKbps < h.level && kbps > i.consoleTargetKbps)
-		{
-			kbps = max(MIN_KBPS, round500(i.consoleTargetKbps))
-			why += "; clamped to the console target_bitrate of the last session (" + i.consoleTargetKbps + " kbps)"
-		}
-		// Clean short/low-demand history must not pin Auto to a stale 2000 kbps request (then the 1080p floor).
-		if(h != null && uninformativeCleanHistory(h) && h.level < first && kbps < first)
-		{
-			kbps = first
-			why = "previous " + h.level + " kbps history is uninformative (duration " + h.durationSec +
-				" s, requested " + h.level + " kbps, received peak " + h.peakMeasuredKbps +
-				" kbps, avg loss " + fmt1(h.avgLossPercent) + "%): using the current-link start " + first
-		}
-		// A previous sustained, high-demand LAN session with high measured RTT can
-		// indicate queue buildup even with little loss. Leave bounded headroom on
-		// the next automatic launch; unknown RTT or quiet video is not evidence.
-		if(!i.qualityPriority && h != null && h.durationSec >= 60 && h.rttMs >= 40 &&
-			h.peakMeasuredKbps >= h.level * 7 / 10 && h.avgLossPercent < 2.0 && h.lostFramesPerMin < 30.0) {
-			val latencyBudget = round500(h.level * 85 / 100)
-			if(kbps > latencyBudget) {
-				kbps = latencyBudget
-				why += "; bounded LAN latency headroom after measured " + h.rttMs + " ms RTT"
-			}
-		}
-		// The launch request is fixed by the protocol. Learn from a sustained, high-demand
-		// LAN session instead of treating scene-limited payload as congestion.
-		if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
-			h.rttMs >= i.lanRttTargetMs * 3 && h.peakMeasuredKbps >= h.level * 7 / 10 &&
-			h.avgLossPercent < 2.0 && h.lostFramesPerMin < 30.0 && h.level > floor * 2) {
-			kbps = min(kbps, max(floor * 2, round500(h.level * 85 / 100)))
-			why += "; latency-first LAN: bounded next-start reduction after ${h.rttMs} ms RTT"
-		} else if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
-            h.rttMs > i.lanRttTargetMs && h.peakMeasuredKbps >= h.level * 7 / 10 &&
-            h.avgLossPercent < 2.0 && h.lostFramesPerMin < 30.0) {
-            // Modest RTT inflation: hold the last level, or make a small next-start
-            // reduction at >=2x target. Never chase quiet scenes or cut below the established floor.
-            val budget = if(h.rttMs >= i.lanRttTargetMs * 2 && h.level > floor * 2)
-                max(floor * 2, round500(h.level * 95 / 100)) else h.level
-            kbps = min(kbps, budget)
-            why += "; latency-first LAN: bounded hold/headroom after ${h.rttMs} ms median RTT"
-        } else if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
-            h.rttMs in 1..i.lanRttTargetMs && kbps > h.level && !uninformativeCleanHistory(h)) {
-			kbps = min(kbps, h.level + 2000)
-			why += "; latency-first LAN: gradual clean-path probe"
-		}
-        // A median can look healthy while repeated ACK delays occur under video demand.
-        // Only train from fresh ACKs sampled alongside substantial delivered traffic.
-        // Sparse tails hold the next request; sustained tails allow a single bounded cut.
-        if(!i.qualityPriority && i.lanRttTargetMs > 0 && h != null && h.durationSec >= 60 &&
-            h.loadedAckSamples >= 20 && h.loadedHighRttSamples >= 2 &&
-            h.loadedHighRttSamples <= h.loadedAckSamples) {
-            val fraction = h.loadedHighRttSamples.toDouble() / h.loadedAckSamples
-            val budget = if(fraction >= 0.10 && h.level > floor * 2)
-                max(floor * 2, round500(h.level * 95 / 100)) else h.level
-            kbps = min(kbps, budget)
-            why += "; latency-first LAN: loaded ACK tail ${h.loadedHighRttSamples}/${h.loadedAckSamples} >=12 ms"
+    /** Invalid/old history is not capacity evidence. Local only: the WAN policy is unchanged. */
+    private fun validLocalHistory(h: AutoHistory?): AutoHistory? = h?.takeIf {
+        it.level in MIN_KBPS..MAX_KBPS && it.durationSec > 0 &&
+            it.avgLossPercent.isFinite() && it.avgLossPercent in 0.0..100.0 &&
+            it.lostFramesPerMin.isFinite() && it.lostFramesPerMin >= 0.0 &&
+            it.peakMeasuredKbps >= 0 && it.rttMs >= 0
+    }
+
+    private fun canProbeLocal(h: AutoHistory?): Boolean = h != null &&
+        h.localProbeReady && h.durationSec >= 120 && h.loadedAckSamples >= 60 &&
+        h.loadedHighRttSamples == 0 && h.rttMs in 1..3 &&
+        h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 &&
+        h.peakMeasuredKbps >= h.level * 7 / 10
+
+    /** Gate higher-rate evidence to a matching active network; keep lower-rate history as a hint. */
+    fun localHistoryForNetwork(history: AutoHistory?, networkHandle: Long?, hasNetworkIdentity: Boolean): AutoHistory? =
+        history?.let {
+            if(hasNetworkIdentity && networkHandle != null && it.probeNetworkHandle == networkHandle) it
+            else it.copy(localProbeReady = false)
         }
-        val unclamped = kbps
-		kbps = min(max(kbps, floor), maxAllowed)
-		if(kbps != unclamped)
-			why += "; limited to " + kbps + " by " + (if(unclamped > maxAllowed) "the link/away ceiling" else "the floor")
-		return AutoDecision(round500(kbps).coerceIn(MIN_KBPS, MAX_KBPS), why + " [link: " + linkText + ", ceiling " + ceiling + ", local]")
-	}
+
+    /** Absolute local Auto launch ceiling, including the explicit, evidence-gated quality mode.
+     * No history, stale migrated history, or a standard Auto selection starts above 20 Mbps.
+     */
+    fun localLaunchLimit(i: AutoInputs): Int {
+        val base = ceilingKbps(i.width, i.height, i.fps)
+        val link = linkCapKbps(i, base).first
+        val strong = localCeilingKbps(i.width, i.height, i.fps)
+        val path = if(link >= base) strong else link
+        val h = validLocalHistory(i.history)
+        val budget = if(i.qualityPriority && canProbeLocal(h))
+            max(STANDARD_LOCAL_KBPS, h!!.level + LOCAL_PROBE_STEP_KBPS)
+        else STANDARD_LOCAL_KBPS
+        return minOf(path, budget, i.userCapKbps.takeIf { it > 0 } ?: MAX_KBPS).coerceAtLeast(MIN_KBPS)
+    }
+
+    fun decide(i: AutoInputs): AutoDecision
+    {
+        if(i.away) return decideAway(i)
+        val base = ceilingKbps(i.width, i.height, i.fps)
+        val linkText = linkCapKbps(i, base).second
+        val maxAllowed = localLaunchLimit(i)
+        val floor = min(floorKbps(i.width, i.height, i.fps), maxAllowed)
+        // Strong 1080p60 starts at 20 Mbps, not five-sixths of the 45 Mbps probe ceiling.
+        val first = min(maxAllowed, min(STANDARD_LOCAL_KBPS, round500(localCeilingKbps(i.width, i.height, i.fps) * 5 / 6)))
+        val h = validLocalHistory(i.history)
+        var kbps = first
+        var why = "conservative local start (no valid history)"
+        if(h != null) {
+            kbps = h.level
+            why = "previous request ${h.level} kbps; hold without sustained fresh evidence"
+            if(verdict(h, false) == AutoVerdict.BAD || h.avgLossPercent > 2.0 || h.lostFramesPerMin > 30.0) {
+                kbps = round500(h.level * 3 / 4)
+                why = "previous session had loss; bounded next-start reduction from ${h.level}"
+            } else if(h.level <= MIN_KBPS && uninformativeCleanHistory(h)) {
+                // Restore the normal conservative start only for a floor trap, not for a
+                // legitimate lower learned rate or as proof that quiet video has headroom.
+                kbps = first
+                why = "previous history is uninformative (requested ${h.level} kbps, received peak ${h.peakMeasuredKbps} kbps); using conservative local start ${first}"
+            } else if(canProbeLocal(h)) {
+                kbps = h.level + LOCAL_PROBE_STEP_KBPS
+                why = "sustained clean loaded ACK evidence; bounded next-session probe"
+            }
+            // LAN queue buildup: reduce on loaded RTT inflation even in quality mode.
+            val target = i.lanRttTargetMs.takeIf { it > 0 } ?: 3
+            if(h.durationSec >= 60 && h.peakMeasuredKbps >= h.level * 7 / 10 &&
+                h.avgLossPercent < 2.0 && h.lostFramesPerMin < 30.0) {
+                if(h.rttMs >= max(6, target * 3) && h.level > floor * 2) {
+                    kbps = min(kbps, max(floor * 2, round500(h.level * 85 / 100)))
+                    why += "; latency headroom after ${h.rttMs} ms RTT"
+                } else if(h.rttMs > target) {
+                    val limit = if(h.rttMs >= target * 2 && h.level > floor * 2)
+                        max(floor * 2, round500(h.level * 95 / 100)) else h.level
+                    kbps = min(kbps, limit)
+                    why += "; loaded RTT hold/headroom"
+                }
+            }
+            if(h.durationSec >= 60 && h.loadedAckSamples >= 20 && h.loadedHighRttSamples >= 2 &&
+                h.loadedHighRttSamples <= h.loadedAckSamples) {
+                val fraction = h.loadedHighRttSamples.toDouble() / h.loadedAckSamples
+                val budget = if(fraction >= 0.10 && h.level > floor * 2)
+                    max(floor * 2, round500(h.level * 95 / 100)) else h.level
+                kbps = min(kbps, budget)
+                why += "; loaded ACK tail ${h.loadedHighRttSamples}/${h.loadedAckSamples} >=12 ms"
+            }
+        }
+        // Do not lift real learned lower rates to the resolution's usual floor.
+        val rate = round500(kbps).coerceIn(MIN_KBPS, maxAllowed)
+        return AutoDecision(rate, why + "; next launch request [link: " + linkText +
+            ", local ceiling " + maxAllowed + " kbps]")
+    }
 
 	fun round500(v: Int) = ((v + 250) / 500) * 500
 

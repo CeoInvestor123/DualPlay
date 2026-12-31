@@ -47,6 +47,31 @@ class ConsoleAppearanceStore(context: Context)
 		editor.apply()
 	}
 
+    // Hardware model is presentation-only, device-local and intentionally separate
+    // from the synced name/artwork and from Remote Play registration/target.
+    fun ps4ModelOverride(consoleKey: String): Ps4HardwareModel =
+        Ps4HardwareModel.fromValue(prefs.getString("$consoleKey.ps4ModelOverride", null))
+
+    fun detectedPs4Model(consoleKey: String): Ps4HardwareModel =
+        Ps4HardwareModel.fromValue(prefs.getString("$consoleKey.ps4ModelDetected", null))
+
+    fun putPs4ModelOverride(consoleKey: String, model: Ps4HardwareModel) {
+        if(consoleKey.isBlank()) return
+        val editor = prefs.edit()
+        if(model == Ps4HardwareModel.UNKNOWN) editor.remove("$consoleKey.ps4ModelOverride")
+        else editor.putString("$consoleKey.ps4ModelOverride", model.value)
+        editor.apply()
+    }
+
+    fun rememberDetectedPs4Model(consoleKey: String, model: Ps4HardwareModel) {
+        if(consoleKey.isBlank() || model == Ps4HardwareModel.UNKNOWN || detectedPs4Model(consoleKey) == model) return
+        prefs.edit().putString("$consoleKey.ps4ModelDetected", model.value).apply()
+    }
+
+    fun hardwareLabel(consoleKey: String, ps5: Boolean, hostType: String? = null): String =
+        Ps4HardwareModel.label(ps5, ps4ModelOverride(consoleKey),
+            Ps4HardwareModel.fromReportedType(hostType), detectedPs4Model(consoleKey))
+
 	fun displayName(consoleKey: String, fallback: String): String =
 		get(consoleKey).displayName ?: fallback
 

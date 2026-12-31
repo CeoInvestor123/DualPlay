@@ -79,6 +79,7 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 			}
 		}
 		Text("Bitrate", style = MaterialTheme.typography.titleMedium)
+        Text("Standard local Auto starts at up to 20 Mbps. Quality-priority probes above that only after sustained clean sessions. Manual settings remain available.", style = MaterialTheme.typography.bodySmall)
 		Text(
 			bitrate?.let { "Manual $it kbps" }
 				?: lastAutoRequest.takeIf { it > 0 }?.let { "Auto, last request $it kbps" }
@@ -136,7 +137,7 @@ internal fun ExpertBitrateSettings() {
 			enabled = it; prefs.expertBitrateControls = it
 		}
 		if(enabled) {
-			SettingSlider("Home Auto ceiling", "Optional limit.", home, 2000f..100000f) { home = it; prefs.bitrateHomeCapKbps = it }
+			SettingSlider("Home Auto ceiling", "Optional upper limit; Auto still respects the link and evidence-based launch budget.", home, 2000f..100000f) { home = it; prefs.bitrateHomeCapKbps = it }
 			SettingSlider("Away Auto ceiling", "Optional limit; respect upload capacity.", away, 2000f..50000f) { away = it; prefs.bitrateAwayCapKbps = it }
 			ToggleRow("Minimum bitrate", "A floor can cause stutter if the path cannot carry it.", minimumOn) { minimumOn = it; prefs.minimumBitrateEnabled = it }
 			if(minimumOn) SettingSlider("Minimum bitrate", "Used only while the floor is enabled.", minimum, 2000f..20000f) { minimum = it; prefs.minimumBitrateKbps = it }

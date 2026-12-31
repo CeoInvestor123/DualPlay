@@ -282,6 +282,7 @@ fun SettingsScreen(
                 val fsr = remember { context.getSharedPreferences("fsr1", 0) }
                 var enabled by remember { mutableStateOf(fsr.getBoolean("enabled", false)) }
                 var sharp by remember { mutableStateOf(fsr.getInt("sharp", 40)) }
+                var outputMode by remember { mutableStateOf(com.hdrdualcontroller.app.session.UpscaleOutputMode.fromValue(fsr.getString("outputMode", null))) }
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("AMD FSR 1.0 (experimental)", Modifier.weight(1f))
                 }
@@ -295,6 +296,15 @@ fun SettingsScreen(
                     }, modifier = Modifier.dpadTarget(androidx.compose.foundation.shape.CircleShape))
                 }
                 if (enabled) {
+                    Text("Upscaled output · next SDR session", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+                    com.hdrdualcontroller.app.session.UpscaleOutputMode.entries.forEach { mode ->
+                        FilterChip(selected = outputMode == mode, onClick = {
+                            outputMode = mode
+                            fsr.edit().putString("outputMode", mode.value).apply()
+                        }, label = { Text(mode.label) }, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().dpadTarget())
+                    }
+                    Text("Client-side rendering only. The console stream stays at its selected resolution. Requires a compatible active display; HDR, unsupported sizes, or slow rendering use the existing safe output path.",
+                        Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
                     Text("Sharpening $sharp% · Next SDR session · Requires at least stream resolution",
                         Modifier.padding(horizontal = 16.dp))
                     androidx.compose.material3.Slider(value = sharp.toFloat(), onValueChange = {

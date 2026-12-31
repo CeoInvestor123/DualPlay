@@ -17,22 +17,22 @@ class BitrateAutoLogicTest
 	@Test fun highMeasuredLanRttLeavesStartupHeadroom() {
 		val h = hist(20000, rtt = 55)
 		assertEquals(17000, BitrateAutoLogic.decide(inputs(history = h)).kbps)
-		assertEquals(20000, BitrateAutoLogic.decide(inputs(history = h).copy(qualityPriority = true)).kbps)
+		assertEquals(17000, BitrateAutoLogic.decide(inputs(history = h).copy(qualityPriority = true)).kbps)
 		assertTrue(BitrateAutoLogic.decide(inputs(history = h.copy(rttMs = 0))).kbps >= 20000)
 	}
 	@Test fun latencyFirstLanUsesFreshSessionEvidenceWithoutEightMegabitTrap() {
 		val h = hist(30000, dur = 121, loss = 0.19, lost = 4.0, peak = 24263, rtt = 6)
 		val i = inputs(history = h).copy(lanRttTargetMs = 2)
-		assertEquals(25500, BitrateAutoLogic.decide(i).kbps)
-		assertTrue(BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 2))).kbps > 30000)
-		assertTrue(BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 0))).kbps >= 30000)
+		assertEquals(20000, BitrateAutoLogic.decide(i).kbps)
+		assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 2))).kbps)
+		assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 0))).kbps)
 	}
     @Test fun latencyFirstLanHoldsAtModerateRttAndLeavesBoundedHeadroom() {
         val h = hist(20000, dur = 167, peak = 16595, rtt = 3)
         val i = inputs(history = h).copy(lanRttTargetMs = 2, userCapKbps = 20000)
         assertEquals(20000, BitrateAutoLogic.decide(i).kbps)
         assertEquals(19000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 4))).kbps)
-        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 4), qualityPriority = true)).kbps)
+        assertEquals(19000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 4), qualityPriority = true)).kbps)
         assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = h.copy(rttMs = 4, peakMeasuredKbps = 1000))).kbps)
     }
 	@Test fun ceilings()
@@ -49,7 +49,7 @@ class BitrateAutoLogicTest
 		assertTrue(capped.kbps <= 20000)
 		val raised = BitrateAutoLogic.decide(inputs(history = hist(40000)).copy(userCapKbps = 40000))
 		assertTrue(raised.kbps <= 40000)
-		assertTrue(raised.kbps > 20000)
+		assertEquals(20000, raised.kbps)
 	}
 
 	@Test fun advisoryCutsInsideTenSecondsStayOneStep()
@@ -62,21 +62,21 @@ class BitrateAutoLogicTest
 		assertTrue(live.update(8.0, 2.0, false, 12000.0, 40.0, null, 12_000L) < 18000)
 	}
 
-	@Test fun localStrongWifiStartsHighAndStepsUpToTheCeiling()
+	@Test fun localStrongWifiStartsAtTwentyAndDoesNotExceedStandardCeiling()
 	{
 		val first = BitrateAutoLogic.decide(inputs())
-		assertEquals(37500, first.kbps)
+		assertEquals(20000, first.kbps)
 		val second = BitrateAutoLogic.decide(inputs(history = hist(first.kbps)))
-		assertEquals(45000, second.kbps)
+		assertEquals(20000, second.kbps)
 		val third = BitrateAutoLogic.decide(inputs(history = hist(second.kbps)))
-		assertEquals(45000, third.kbps)
+		assertEquals(20000, third.kbps)
 		val capped = BitrateAutoLogic.decide(inputs(history = hist(45000)))
-		assertEquals(45000, capped.kbps) // never above the strong-link cap
+		assertEquals(20000, capped.kbps) // stale high-rate history cannot bypass the standard cap
 	}
 
-	@Test fun ethernetCanReachTheCeiling()
+	@Test fun ethernetRespectsTheStandardCeiling()
 	{
-		assertEquals(35500, BitrateAutoLogic.decide(inputs(transport = AutoTransport.ETHERNET, link = null, rssi = null, history = hist(28000))).kbps)
+		assertEquals(20000, BitrateAutoLogic.decide(inputs(transport = AutoTransport.ETHERNET, link = null, rssi = null, history = hist(28000))).kbps)
 	}
 
 	@Test fun weakOrSlowWifiIsLimited()
@@ -113,7 +113,7 @@ class BitrateAutoLogicTest
 	{
 		val h = hist(2000, dur = 41, loss = 0.0, lost = 0.0, peak = 832, rtt = 0)
 		val d = BitrateAutoLogic.decide(inputs(link = 864, rssi = -41, freq = 5560, history = h))
-		assertEquals(37500, d.kbps)
+		assertEquals(20000, d.kbps)
 		assertTrue(d.reason.contains("uninformative"))
 		assertTrue(d.reason.contains("requested 2000 kbps"))
 		assertTrue(d.reason.contains("received peak 832 kbps"))
@@ -225,7 +225,7 @@ class BitrateAutoLogicTest
 	@Test fun v53HomeWifiHistoryWithSeparatedRecoverySkips() {
 		val h = hist(30000, dur = 124, loss = 0.02, lost = 6.0 * 60 / 124, peak = 25352, rtt = 3)
 		assertEquals(AutoVerdict.GOOD, BitrateAutoLogic.verdict(h, false))
-		assertEquals(37500, BitrateAutoLogic.decide(inputs(history = h)).kbps)
+		assertEquals(20000, BitrateAutoLogic.decide(inputs(history = h)).kbps)
 	}
 
 	@Test fun cellularLogRecoveryWithLowMotion() {
@@ -421,7 +421,7 @@ class BitrateAutoLogicTest
         val quiet = hist(15000, dur = 180, loss = 0.0, lost = 0.0, peak = 480, rtt = 28)
         assertTrue(BitrateAutoLogic.uninformativeCleanHistory(quiet))
         val local = BitrateAutoLogic.decide(inputs(history = quiet))
-        assertEquals(37500, local.kbps)
+        assertEquals(15000, local.kbps)
         val away = BitrateAutoLogic.decide(awayInputs(history = quiet, learned = 2000))
         assertEquals(18000, away.kbps)
         assertTrue(away.kbps >= 8000)
@@ -440,7 +440,7 @@ class BitrateAutoLogicTest
         assertEquals(18000, decision.kbps)
         assertTrue(decision.reason.contains("implausible") || decision.kbps >= 10000)
         val local = BitrateAutoLogic.decide(away.copy(away = false))
-        assertEquals(37500, local.kbps)
+        assertEquals(20000, local.kbps)
         assertEquals(null, BitrateAutoLogic.credibleWifiLinkMbps(6, -44, 5540))
         assertEquals(866, BitrateAutoLogic.credibleWifiLinkMbps(866, -50, 5180))
         assertEquals(20, BitrateAutoLogic.credibleWifiLinkMbps(20, -78, 5180))
@@ -476,4 +476,43 @@ class BitrateAutoLogicTest
         assertEquals(2, acc.toHistory().loadedAckSamples)
         assertEquals(1, acc.toHistory().loadedHighRttSamples)
     }
+    @Test fun beta4912QualityOptInRequiresFreshLoadedEvidenceAndRespectsLimits() {
+        val i = inputs().copy(qualityPriority = true)
+        assertEquals(20000, BitrateAutoLogic.decide(i).kbps)
+        val clean = hist(20000, rtt = 2).copy(localProbeReady = true, loadedAckSamples = 60)
+        assertEquals(22000, BitrateAutoLogic.decide(i.copy(history = clean)).kbps)
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = clean, qualityPriority = false)).kbps)
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = clean.copy(localProbeReady = false))).kbps)
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = clean.copy(loadedAckSamples = 0))).kbps)
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = clean.copy(loadedHighRttSamples = 1))).kbps)
+        assertTrue(BitrateAutoLogic.decide(i.copy(history = clean.copy(rttMs = 12))).kbps < 20000)
+        assertTrue(BitrateAutoLogic.decide(i.copy(history = clean.copy(avgLossPercent = 3.0))).kbps < 20000)
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = clean.copy(durationSec = 20))).kbps)
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = clean.copy(peakMeasuredKbps = 1000))).kbps)
+        assertEquals(20550, BitrateAutoLogic.decide(i.copy(history = clean, userCapKbps = 20550)).kbps)
+        assertTrue(BitrateAutoLogic.decide(i.copy(history = clean, linkMbps = 150, rssi = -72)).kbps <= 15000)
+        assertTrue(BitrateAutoLogic.decide(inputs(h = 720)).kbps <= 15000)
+    }
+
+    @Test fun beta4912InvalidHistoryAndLegitimateLowerLearnedRates() {
+        assertEquals(20000, BitrateAutoLogic.decide(inputs(history = hist(-1))).kbps)
+        assertEquals(20000, BitrateAutoLogic.decide(inputs(history = hist(40000, loss = Double.NaN))).kbps)
+        assertEquals(10000, BitrateAutoLogic.decide(inputs(history = hist(10000, peak = 1200, rtt = 2))).kbps)
+        assertEquals(3500, BitrateAutoLogic.decide(inputs(history = hist(3500, rtt = 2))).kbps)
+        assertEquals(100000, BitrateAutoLogic.manualRequestKbps(100000, 100000))
+        assertEquals(35000, BitrateAutoLogic.manualRequestKbps(45000, 35000))
+    }
+
+    @Test fun beta4912HigherQualityEvidenceCannotCrossNetworks() {
+        val clean = hist(20000, rtt = 2).copy(localProbeReady = true, loadedAckSamples = 70, probeNetworkHandle = 123L)
+        val i = inputs().copy(qualityPriority = true)
+        assertEquals(22000, BitrateAutoLogic.decide(i.copy(history =
+            BitrateAutoLogic.localHistoryForNetwork(clean, 123L, true))).kbps)
+        for(h in listOf(BitrateAutoLogic.localHistoryForNetwork(clean, 456L, true),
+            BitrateAutoLogic.localHistoryForNetwork(clean, null, true),
+            BitrateAutoLogic.localHistoryForNetwork(clean, 123L, false))) {
+            assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = h)).kbps)
+        }
+    }
+
 }

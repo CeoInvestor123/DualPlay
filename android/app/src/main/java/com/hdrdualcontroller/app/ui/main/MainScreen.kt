@@ -82,6 +82,8 @@ import com.hdrdualcontroller.app.common.DisplayHost
 import com.hdrdualcontroller.app.common.ConsoleRouteMatcher
 import com.hdrdualcontroller.app.common.ManualDisplayHost
 import com.hdrdualcontroller.app.common.Preferences
+import com.hdrdualcontroller.app.common.Ps4HardwareModel
+import com.hdrdualcontroller.app.common.ConsoleAppearanceStore
 import com.hdrdualcontroller.app.common.ext.viewModelFactory
 import com.hdrdualcontroller.app.common.getDatabase
 import com.hdrdualcontroller.app.lib.ConnectInfo
@@ -499,6 +501,28 @@ fun MainScreen(
     }
     val games = RecentHistoryPolicy.displayGames(RecentHistoryPolicy.merge(recent, localHistory))
     val consoleLooks = remember { com.hdrdualcontroller.app.common.ConsoleAppearanceStore(context) }
+    // Cache only explicit model evidence from registered LAN identities; never
+    // infer a Pro from a user-assigned nickname or successful 1080p negotiation.
+    val discoveredModels = orderedHosts.mapNotNull { host ->
+        if(host.isPS5 || !host.isRegistered) null else {
+            val reported = (host as? DiscoveredDisplayHost)?.discoveredHost?.hostType
+            val model = Ps4HardwareModel.fromReportedType(reported)
+            if(model == Ps4HardwareModel.UNKNOWN) null else ConsoleAppearanceStore.localKey(host) to model
+        }
+    }.distinct()
+    LaunchedEffect(discoveredModels) {
+        discoveredModels.forEach { (key, model) -> consoleLooks.rememberDetectedPs4Model(key, model) }
+    }
+    fun hardwareLabel(id: String, ps5: Boolean): String {
+        val host = orderedHosts.firstOrNull {
+            (it.registeredHost?.serverMac?.toString()?.let { mac -> "lan:$mac" } ?: ("disc:" + (it.id ?: it.host))) == id
+        }
+        val key = if(host != null) ConsoleAppearanceStore.localKey(host)
+            else id.replaceFirst("lan:", "local:").replaceFirst("disc:", "local:")
+        val synthetic = visibleRemote.any { it.synthetic && id == "psn:" + it.duid }
+        if(synthetic && !ps5) return "PS4"
+        return consoleLooks.hardwareLabel(key, ps5, (host as? DiscoveredDisplayHost)?.discoveredHost?.hostType)
+    }
     var pendingLocalRegister by remember { mutableStateOf<DisplayHost?>(null) }
     val mergeLocals = orderedHosts.map { host ->
         val lookName = consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host), host.name.orEmpty())
@@ -665,7 +689,8 @@ fun MainScreen(
 					detailHost?.host ?: "",
 					dualSenseCard.name ?: "No controller",
 					if(dualSenseCard.connected) dualSenseCard.transport else "not connected",
-					games),
+					games,
+                    hardwareModel = hardwareLabel(consoleDetailId ?: "", detailRoute?.ps5 ?: detailHost?.isPS5 ?: false)),
 				onBack = { consoleDetailId = null },
 				onPlayLocal = {
 					val host = detailHost
@@ -752,6 +777,7 @@ fun MainScreen(
                             status = card?.localStatusLine() ?: if(route.local) "Local console" else "PSN · Away",
                             notRegistered = card?.notRegistered == true,
                             localHint = card?.localDisabledReason(),
+                            hardwareModel = hardwareLabel(route.id, route.ps5),
                             artworkPs5 = when(look.artwork) {
                                 com.hdrdualcontroller.app.common.ConsoleAppearance.ARTWORK_PS5 -> true
                                 com.hdrdualcontroller.app.common.ConsoleAppearance.ARTWORK_PS4 -> false
@@ -1254,7 +1280,8 @@ private fun HostCard(
 				{
 					Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
 					Text(
-						stringResource(R.string.main_console_subtitle, stringResource(if(host.isPS5) R.string.console_ps5 else R.string.console_ps4), host.host),
+						stringResource(R.string.main_console_subtitle, ConsoleAppearanceStore(androidx.compose.ui.platform.LocalContext.current)
+                            .hardwareLabel(ConsoleAppearanceStore.localKey(host), host.isPS5, (host as? DiscoveredDisplayHost)?.discoveredHost?.hostType), host.host),
 						style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
 						maxLines = 1, overflow = TextOverflow.Ellipsis)
 				}
@@ -1436,7 +1463,9 @@ private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 				{
 					Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
 					Text(
-						stringResource(R.string.nixani_psn_console_subtitle, stringResource(if(console.isPS5) R.string.console_ps5 else R.string.console_ps4)),
+						stringResource(R.string.nixani_psn_console_subtitle, if(console.synthetic) "PS4" else
+                            ConsoleAppearanceStore(androidx.compose.ui.platform.LocalContext.current)
+                                .hardwareLabel(ConsoleAppearanceStore.psnKey(console.duid), console.isPS5)),
 						style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
 						maxLines = 1, overflow = TextOverflow.Ellipsis)
 				}

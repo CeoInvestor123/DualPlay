@@ -21,7 +21,8 @@ internal class FsrOutput(
     private val width: Int, private val height: Int, private val fps: Int,
     private val sharp: Int, private val strictSixty: Boolean, private val log: (String) -> Unit,
     private val ready: (Surface) -> Unit, private val fallback: (String) -> Unit,
-    private val timing: (String) -> Unit
+    private val timing: (String) -> Unit,
+    private val explicitSize: Pair<Int, Int>? = null
 ) {
     private val thread = HandlerThread("FirstSinFSR").apply { start() }
     private val gl = Handler(thread.looper)
@@ -135,6 +136,13 @@ internal class FsrOutput(
 
     private fun allocate(x: Int, y: Int) {
         check(x >= width && y >= height) { "output smaller than stream" }
+        val limits = IntArray(2)
+        glGetIntegerv(GL_MAX_VIEWPORT_DIMS, limits, 0)
+        check(x <= limits[0] && y <= limits[1]) { "requested output exceeds GL viewport limits" }
+        val maxTexture = IntArray(1)
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, maxTexture, 0)
+        check(x <= maxTexture[0] && y <= maxTexture[0]) { "requested output exceeds GL texture limits" }
+        announced = false
         w = x
         h = y
         if (sharp > 0 || w != width || h != height) {
@@ -179,6 +187,13 @@ internal class FsrOutput(
         }
         if (timerSupported) GLES30.glEndQuery(GL_TIME_ELAPSED_EXT)
         check(glGetError() == GL_NO_ERROR && eglSwapBuffers(display, target)) { "draw or swap failed" }
+        if(!announced && explicitSize == (w to h)) {
+            val actual = IntArray(1)
+            check(eglQuerySurface(display, target, EGL_WIDTH, actual, 0) && actual[0] == w &&
+                eglQuerySurface(display, target, EGL_HEIGHT, actual, 0) && actual[0] == h) {
+                "EGL output size did not match the requested surface"
+            }
+        }
         val gpuNs = readGpuNs()
         val now = System.nanoTime()
         val cost = gpuNs ?: (now - before)
@@ -227,8 +242,8 @@ internal class FsrOutput(
 
     private fun timingLine(costNs: Long): String {
         val ms = costNs / 1e6
-        return if (timerSupported && gpuSamples > 0) "FSR GPU %.2f ms".format(java.util.Locale.US, ms)
-        else "FSR pass wall %.2f ms".format(java.util.Locale.US, ms)
+        return if (timerSupported && gpuSamples > 0) "FSR ${w}x$h GPU %.2f ms".format(java.util.Locale.US, ms)
+        else "FSR ${w}x$h pass wall %.2f ms".format(java.util.Locale.US, ms)
     }
 
     private fun summaryLine(): String {

@@ -186,8 +186,12 @@ object BitrateAuto
 		val cap = if(away) minOf(expertCap, BitrateAutoLogic.AWAY_MAX_KBPS) else expertCap
 		if(manual != null || tuned != null)
 		{
-			val limit = if(manual != null && tuned == null) pathCap else cap
-			val requested = (tuned ?: manual!!).coerceAtMost(limit)
+			val limit = if(manual != null && tuned == null) pathCap else if(away) cap else {
+                val link = currentLaunchLink ?: readLink(context)
+                BitrateAutoLogic.localLaunchLimit(AutoInputs(false, link.transport, link.linkMbps, link.rssi,
+                    link.freqMhz, profile.width, profile.height, profile.maxFPS, null, userCapKbps = minOf(cap, pathCap)))
+            }
+			val requested = BitrateAutoLogic.manualRequestKbps(tuned ?: manual!!, limit)
 			currentClassKey = null
 			currentAwayType = null
 			pendingLog = listOf("Bitrate: " + (if(tuned != null) "Auto-tune" else "manual setting") + " " + requested + " kbps; " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
@@ -200,7 +204,9 @@ object BitrateAuto
 		val networkKey = if(link.transport == AutoTransport.CELLULAR) link.family else (net?.key ?: link.transport.name)
 		val classKey = if(away) awayHistoryKey(networkKey, scope) else "local:" + networkKey
 		currentClassKey = classKey
-		val history = loadHistory(context, classKey)
+		val storedHistory = loadHistory(context, classKey)
+        val history = if(away) storedHistory else
+            BitrateAutoLogic.localHistoryForNetwork(storedHistory, link.networkHandle, net != null)
 		val upload = prefs.homeUploadMbps
 		val consoleTarget = if(away) loadConsoleTarget(context, classKey) else 0
 		val awayTypeNow = link.family
@@ -210,7 +216,8 @@ object BitrateAuto
 		val decided = BitrateAutoLogic.decide(inputs)
 		val held = if(prefs.expertBitrateControls && prefs.holdBitrate && prefs.bitrateAutoLast > 0) prefs.bitrateAutoLast else decided.kbps
 		val floor = if(prefs.expertBitrateControls && prefs.minimumBitrateEnabled) prefs.minimumBitrateKbps else 0
-		val decision = decided.copy(kbps = maxOf(held, floor).coerceAtMost(cap))
+		val launchCap = if(away) cap else BitrateAutoLogic.localLaunchLimit(inputs)
+        val decision = decided.copy(kbps = maxOf(held, floor).coerceAtMost(launchCap))
 		prefs.bitrateAutoLast = decision.kbps
 		val lines = ArrayList<String>()
 		lines += "Bitrate: Auto chose " + decision.kbps + " kbps for " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
@@ -234,13 +241,15 @@ object BitrateAuto
 		val s = prefs.getString(key, null) ?: return null
 		val now = System.currentTimeMillis()
 		val at = prefs.getLong(key + "|historyAt", 0L)
+		if(at == 0L && key.startsWith("local:")) return null
 		if(at == 0L) prefs.edit().putLong(key + "|historyAt", now).apply()
 		else if(now - at !in 0..LEARNED_MAX_AGE_MS) return null
 		val p = s.split('|')
 		if(p.size < 6)
 			return null
 		return runCatching {
-			val history = AutoHistory(p[0].toInt(), p[1].toInt(), p[2].toDouble(), p[3].toDouble(), p[4].toInt(), p[5].toInt(), p.getOrNull(7)?.toIntOrNull() ?: 0, p.getOrNull(8)?.toIntOrNull() ?: 0)
+			val history = AutoHistory(p[0].toInt(), p[1].toInt(), p[2].toDouble(), p[3].toDouble(), p[4].toInt(), p[5].toInt(), p.getOrNull(7)?.toIntOrNull() ?: 0, p.getOrNull(8)?.toIntOrNull() ?: 0,
+                p.getOrNull(9) == "probe49.12", p.getOrNull(10)?.toLongOrNull())
 			// Legacy totals mixed missing frames with keyframe skips. Retain valid history,
 			// but do not penalize a clean LAN from an ambiguous legacy counter.
 			if(key.startsWith("local:") && p.getOrNull(6) != "v53" && history.avgLossPercent < 0.5 && history.lostFramesPerMin > 30.0)
@@ -263,7 +272,7 @@ object BitrateAuto
 	{
 		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
 			.putLong(key + "|historyAt", System.currentTimeMillis())
-			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs + "|v53|" + h.loadedAckSamples + "|" + h.loadedHighRttSamples)
+			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs + "|v53|" + h.loadedAckSamples + "|" + h.loadedHighRttSamples + "|" + (if(h.localProbeReady) "probe49.12" else "hold") + "|" + (h.probeNetworkHandle ?: ""))
 			.apply()
 	}
 }

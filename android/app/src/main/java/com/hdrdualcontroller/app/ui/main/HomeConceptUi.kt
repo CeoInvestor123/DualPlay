@@ -77,7 +77,8 @@ internal data class HomeCarouselItem(
 	val status: String,
 	val notRegistered: Boolean = false,
 	val localHint: String? = null,
-	val artworkPs5: Boolean = ps5
+	val artworkPs5: Boolean = ps5,
+    val hardwareModel: String = if(ps5) "PS5" else "PS4"
 )
 
 @Composable
@@ -236,7 +237,7 @@ private fun ConsoleArtworkCard(item: HomeCarouselItem, index: Int, selected: Boo
             }
         }
         Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(if(item.ps5) "PS5" else "PS4", color = item.accent, style = MaterialTheme.typography.labelLarge)
+        Text(item.hardwareModel, color = item.accent, style = MaterialTheme.typography.labelLarge)
         Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if(item.notRegistered) Text("Not registered", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
