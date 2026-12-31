@@ -7,13 +7,18 @@ static inline double audio_latency_target_after_underflow(double target)
 {
     return target < 70.0 ? target + 10.0 : 80.0;
 }
-// An isolated LAN callback underrun is not evidence for a full 10 ms increase.
+// LAN underflows must not ratchet the queue into the WAN latency range.
+static inline double audio_latency_local_target(double target)
+{
+    return target < 20.0 ? 20.0 : (target > 35.0 ? 35.0 : target);
+}
+// Preserve WAN recovery; allow only small LAN increases within the target range.
 static inline double audio_latency_target_after_path_underflow(double target, bool away, uint64_t since_underflow_us)
 {
-    if(away || since_underflow_us < 250000u) return audio_latency_target_after_underflow(target);
-    return target + 4.0 < 80.0 ? target + 4.0 : 80.0;
+    if(away) return audio_latency_target_after_underflow(target);
+    return audio_latency_local_target(target + (since_underflow_us < 250000u ? 4.0 : 2.0));
 }
-// WAN jitter needs more than the 35 ms LAN start queue. 24 ms RTT starts at 65 ms.
+// WAN jitter needs more than the LAN target; 24 ms RTT starts at 50 ms.
 static inline double audio_latency_target_for_rtt_ms(double rtt_ms)
 {
     if(rtt_ms >= 20.0) return 50.0;
@@ -51,16 +56,19 @@ static inline double audio_latency_high_water_for_path(double target, bool away)
 static inline double audio_latency_recovery_high_water(double target, bool away, uint64_t since_resume_us)
 {
     if(away) return audio_latency_high_water_for_path(target, true);
-    const double floor = since_resume_us < 3000000u ? 70.0 : 75.0;
-    const double headroom = 35.0;
-    return target + headroom > floor ? target + headroom : floor;
+    // This is the emergency watermark, not the target. Preserve short burst
+    // headroom so a single delayed packet does not cause repeated discards.
+    const double floor = since_resume_us < 3000000u ? 45.0 : 50.0;
+    const double water = audio_latency_local_target(target) + 20.0;
+    return water > floor ? water : floor;
 }
 
 // Apply startup seed only once per changed path, on the audio callback thread.
 static inline double audio_latency_apply_seed(double current, double seed, bool away, bool initial, bool starved)
 {
     if(initial && !away && !starved && seed <= 22.0) return 26.0;
-    return current > seed ? current : seed;
+    double target = current > seed ? current : seed;
+    return away ? target : audio_latency_local_target(target);
 }
 
 static inline double audio_latency_keep_after_trim(double target)
@@ -120,7 +128,9 @@ static inline double audio_latency_trim_water(double target, bool away, uint64_t
 // headroom. Preserve an extra six ms only during that burst; leave WAN unchanged.
 static inline double audio_latency_trim_keep_for_path(double target, bool away, uint64_t since_last_trim_us)
 {
-    return audio_latency_keep_after_trim(target) + (!away && since_last_trim_us < 250000u ? 6.0 : 0.0);
+    if(away) return audio_latency_keep_after_trim(target);
+    double local = audio_latency_local_target(target);
+    return local + (since_last_trim_us < 250000u ? 6.0 : 2.0);
 }
 
 // Exact unity-rate PCM path: no interpolation or rounding needed. The caller
@@ -130,4 +140,19 @@ static inline size_t audio_latency_direct_copy_frames(double pos, double step, s
     if(step != 1.0 || pos < 0 || pos >= (double)available || pos != (double)(size_t)pos) return 0;
     size_t remaining = available - (size_t)pos;
     return requested < remaining ? requested : remaining;
+}
+
+// Estimate time from the newest submitted output frame to device presentation.
+// Timestamp and now must share CLOCK_MONOTONIC. Unsupported or implausible
+// samples are unavailable (-1), never reported as zero delay or A/V skew.
+static inline double audio_latency_estimate_output_ms(int64_t frames_written,
+    int64_t frame_position, int64_t timestamp_ns, int64_t now_ns, int32_t rate)
+{
+    if(rate <= 0 || frame_position < 0 || frames_written <= 0 ||
+        frames_written < frame_position || timestamp_ns <= 0 ||
+        now_ns < timestamp_ns || now_ns - timestamp_ns > 2000000000LL)
+        return -1.0;
+    double latency_ms = (double)(frames_written - frame_position) * 1000.0 / rate
+        - (double)(now_ns - timestamp_ns) / 1000000.0;
+    return latency_ms >= 0.0 && latency_ms <= 1000.0 ? latency_ms : -1.0;
 }

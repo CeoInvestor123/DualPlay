@@ -81,8 +81,9 @@ fun SessionReportScreen(
         MetricTile("Raw ACK peak", fmt(stats.nativeAckPeakMs) + " ms", stats.gradeLower(stats.nativeAckPeakMs, 20.0, 40.0))
 		MetricTile("Bitrate", fmt(stats.bitrateKbps) + " kbps", SessionReportStats.Grade.NA)
 		MetricTile("Loss avg / peak", fmt(stats.lossAvgPct) + " / " + fmt(stats.lossPeakPct) + " %", stats.gradeLower(stats.lossAvgPct, 0.5, 2.0))
-		MetricTile("Decode avg / p95", fmt(stats.decodeAvgMs) + " / " + fmt(stats.decodeP95Ms) + " ms", stats.gradeLower(stats.decodeAvgMs, 8.0, 16.0))
-		MetricTile("Audio delay", fmt(stats.audioDelayMs) + " ms", stats.gradeLower(stats.audioDelayMs, 30.0, 50.0))
+		MetricTile(if(stats.nativeDecodeSamples != null) "Decode weighted avg / worst steady p95" else "Decode CSV avg / max p95", fmt(stats.decodeAvgMs) + " / " + fmt(stats.decodeP95Ms) + " ms", stats.gradeLower(stats.decodeAvgMs, 8.0, 16.0))
+		MetricTile("Audio queue / output estimate", fmt(stats.audioDelayMs) + " / " + fmt(stats.audioOutputEstimateMs) + " ms",
+            stats.gradeLower(stats.audioDelayMs, 35.0, 50.0))
 		MetricTile("Controller active-motion rate", fmt(stats.controllerActiveHz) + " Hz", SessionReportStats.Grade.NA)
 		MetricTile("Measured MTU in / out", (stats.mtuIn?.toString() ?: "n/a") + " / " + (stats.mtuOut?.toString() ?: "n/a"), SessionReportStats.Grade.NA)
 		MetricTile("Bluetooth HID read latency avg / max", fmt(stats.bluetoothReadAvgMs) + " / " + fmt(stats.bluetoothReadMaxMs) + " ms",
@@ -118,6 +119,7 @@ fun SessionReportScreen(
 				Text("+${ms} ms", modifier = Modifier.dpadTarget().padding(vertical = 4.dp))
 			}
 		}
+		Text("Audio queue and output estimate are separate averages; output estimate excludes the app queue and external display/audio delay. Decode steady p95 is the worst native window with at least 60 frames, not a session percentile.", style = MaterialTheme.typography.bodySmall)
 		Text("Controller Hz is Android active-motion sample timing, not hardware polling.", style = MaterialTheme.typography.bodySmall)
 		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
 			OutlinedButton(onClick = onOpenLog, modifier = Modifier.weight(1f).heightIn(min = 52.dp).dpadTarget()) { Text("Open log") }

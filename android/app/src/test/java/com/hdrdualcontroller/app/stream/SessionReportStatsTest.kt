@@ -134,4 +134,27 @@ class SessionReportStatsTest
         assertEquals(2.31, stats.startupRttMs!!, 0.01)
         assertNull(SessionReportStats.fromCsv("Console", 0L, 1000L, rows.take(1), null, null).pingMs)
     }
+    @Test fun nativeDecodeWindowsAvoidRepeatedSingleFrameStartupSample() {
+        val rows = listOf("1000,,,,,,179.6,179.6,,", "2000,,,,,,179.6,179.6,,", "3000,,,,,,4.0,5.5,,")
+        val log = "Latency: decode (input queued -> output released): avg 179.6 ms, p95 179.6 ms, max 179.6 ms over 1 frames, 0 late frame(s) dropped\n" +
+            "Latency: decode (input queued -> output released): avg 4.0 ms, p95 5.5 ms, max 9.0 ms over 299 frames, 0 late frame(s) dropped"
+        val stats = SessionReportStats.fromCsv("Console", 0L, 5000L, rows, null, null, log)
+        assertEquals(300L, stats.nativeDecodeSamples)
+        assertEquals((179.6 + 4.0 * 299) / 300, stats.decodeAvgMs!!, 0.001)
+        assertEquals(5.5, stats.decodeP95Ms!!, 0.001)
+        val noSteady = SessionReportStats.fromCsv("Console", 0L, 1000L, rows, null, null, log.substringBefore('\n'))
+        assertEquals(179.6, noSteady.decodeAvgMs!!, 0.001)
+        assertNull(noSteady.decodeP95Ms)
+    }
+
+    @Test fun audioOutputEstimateIsSeparateFromAppQueueAndUnavailableStaysNull() {
+        val row = MutableList(30) { "" }.also { it[0] = "1000"; it[18] = "29.0" }.joinToString(",")
+        val log = "Audio output presentation estimate: 10.0 ms (Oboe timestamp)\n" +
+            "Audio output presentation estimate: unavailable (ErrorUnimplemented)\n" +
+            "Audio output presentation estimate: 14.0 ms (Oboe timestamp)"
+        val stats = SessionReportStats.fromCsv("Console", 0L, 1000L, listOf(row), null, null, log)
+        assertEquals(29.0, stats.audioDelayMs!!, 0.001)
+        assertEquals(12.0, stats.audioOutputEstimateMs!!, 0.001)
+        assertNull(SessionReportStats.fromCsv("Console", 0L, 1000L, listOf(row), null, null, "Audio output presentation estimate: unavailable").audioOutputEstimateMs)
+    }
 }

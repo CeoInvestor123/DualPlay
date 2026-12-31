@@ -585,6 +585,8 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 		goto beach;
 	}
 
+	// Establish Away policy before the audio callback can start, not just on the first stats poll.
+	android_chiaki_audio_output_set_away(session->audio_output, session->session.holepunch_session != NULL || session->session.rudp != NULL);
 	session->java_session = E->NewGlobalRef(env, java_session);
 	session->java_session_class = E->NewGlobalRef(env, E->GetObjectClass(env, session->java_session));
 	session->java_session_event_connected_meth = E->GetMethodID(env, session->java_session_class, "eventConnected", "()V");
@@ -828,6 +830,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 			android_chiaki_audio_output_set_away(session->audio_output, away);
 			if(s->rtt_us > 0)
 				android_chiaki_audio_output_set_path_rtt_ms(session->audio_output, (uint32_t)(s->rtt_us / 1000));
+			android_chiaki_audio_output_poll_latency(session->audio_output);
 		}
 		ChiakiTakion *takion = &s->stream_connection.takion;
 		uint64_t observed = __atomic_load_n(&takion->control_rtt_at_us, __ATOMIC_ACQUIRE);

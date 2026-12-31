@@ -56,6 +56,10 @@ if [ -x "$ARMV7_CC" ]; then
 fi
 
 g++ -std=c++11 -Wall -Wextra -Werror -I"$SRC" "$HERE/audio_latency_test.cpp" -o "$OUT/audio_latency_test"
+
+g++ -std=c++11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror -I"$SRC" \
+  "$HERE/audio_pcm_ring_test.cpp" -o "$OUT/audio_pcm_ring_test" -pthread
+"$OUT/audio_pcm_ring_test"
 "$OUT/audio_latency_test"
 
 gcc -std=c11 -Wall -Wextra -Werror -I"$SRC" "$HERE/video_pacing_test.c" -o "$OUT/video_pacing_test"

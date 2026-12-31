@@ -3,7 +3,7 @@
 #include "audio-output.h"
 #include "audio-latency-policy.h"
 
-#include "circular-buf.hpp"
+#include "audio-pcm-ring.h"
 
 #include <chiaki/log.h>
 #include <chiaki/thread.h>
@@ -15,6 +15,7 @@
 #include <thread>
 #include <chrono>
 #include <string.h>
+#include <time.h>
 #include <chiaki/time.h>
 
 // NIXANI: "Low latency mode" flag lives in video-decoder.c
@@ -46,10 +47,8 @@ extern "C" void android_chiaki_set_audio_volume(int percent)
 	nixani_audio_volume_percent.store(percent, std::memory_order_relaxed);
 }
 
-#define BUFFER_CHUNK_SIZE 1024
-#define BUFFER_CHUNKS_COUNT 32
-
-using AudioBuffer = CircularBuffer<BUFFER_CHUNKS_COUNT, BUFFER_CHUNK_SIZE>;
+static constexpr size_t PCM_RING_CAPACITY = 32 * 1024;
+using AudioBuffer = AudioPcmRing<PCM_RING_CAPACITY>;
 
 class AudioOutput;
 
@@ -75,6 +74,7 @@ struct AudioOutput
 	// NIXANI: Latency: bytes pushed by the decoder thread / taken by the audio callback; their difference is the buffered audio
 	std::atomic<uint64_t> pushed_bytes { 0 };
 	std::atomic<uint64_t> popped_bytes { 0 };
+	std::atomic<uint32_t> pcm_frame_bytes { 2 * sizeof(int16_t) };
 	uint64_t stage_received_bytes = 0; // audio callback only; includes bytes pulled from the ring
 	std::atomic<uint32_t> trims { 0 };
     std::atomic<uint32_t> emergency_trims { 0 };
@@ -98,18 +98,22 @@ struct AudioOutput
 	uint64_t last_target_decay_us = 0;
 	std::atomic<uint64_t> resume_at_us { 0 };
 	std::atomic<uint32_t> underflows { 0 };
+	std::atomic<uint64_t> missing_pcm_frames { 0 };
 	std::atomic<uint32_t> target_tenths_ms { 350 };
 	uint64_t high_since_us = 0;
 	uint32_t bytes_per_ms = 192; // 48 kHz stereo 16 bit until settings() says otherwise
 	uint64_t stat_start_us = 0;
 	uint64_t stat_sum_bytes = 0;
 	uint64_t stat_max_bytes = 0;
+	uint64_t last_pcm_arrival_us = 0;
+	uint64_t stat_max_pcm_gap_us = 0;
 	uint32_t stat_samples = 0;
 
 	AudioOutput() : stream_callback(this) {}
 
 	// NIXANI v38: a phone call disconnects the Oboe/AAudio stream (ErrorDisconnected) and it was never reopened: no audio after the call.
 	std::mutex stream_mutex;          // serialises open / close / reopen (never taken on the audio callback thread)
+	uint64_t last_output_latency_log_us = 0; // guarded by stream_mutex
 	uint32_t cfg_channels = 0;
 	uint32_t cfg_rate = 0;
 	std::atomic<bool> reopen_needed { false };
@@ -152,11 +156,12 @@ static bool audio_output_open_stream(AudioOutput *ao)
             }
         }
 		CHIAKI_LOGI(ao->log, "Audio Output opened Oboe stream");
-		CHIAKI_LOGI(ao->log, "Latency: audio output: %s, %s, burst %d frames, buffer %d of %d frames, staging buffer holds up to %.0f ms",
+		CHIAKI_LOGI(ao->log, "Latency: audio output: %s, %s, burst %d frames, buffer %d of %d frames, PCM ring capacity %.0f ms, stage capacity %.0f ms",
 			ao->stream->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? "low-latency mode" : "normal mode",
 			ao->stream->getSharingMode() == oboe::SharingMode::Exclusive ? "exclusive" : "shared",
 			(int)ao->stream->getFramesPerBurst(), (int)ao->stream->getBufferSizeInFrames(), (int)ao->stream->getBufferCapacityInFrames(),
-			(double)(BUFFER_CHUNKS_COUNT * BUFFER_CHUNK_SIZE) / ao->bytes_per_ms);
+			(double)PCM_RING_CAPACITY / ao->bytes_per_ms, (double)(AudioOutput::STAGE_CAP * sizeof(int16_t)) / ao->bytes_per_ms);
+		CHIAKI_LOGI(ao->log, "Audio policy: Local low-latency target 20-35 ms with bounded burst headroom; Away adaptive recovery unchanged; PCM ring publishes partial chunks immediately");
 	}
 	else
 	{
@@ -307,6 +312,7 @@ extern "C" void android_chiaki_audio_output_settings(uint32_t channels, uint32_t
 	if(ao->bytes_per_ms == 0)
 		ao->bytes_per_ms = 192;
 
+	ao->pcm_frame_bytes.store(channels * sizeof(int16_t), std::memory_order_relaxed);
 	ao->cfg_channels = channels;
 	ao->cfg_rate = rate;
 	{
@@ -325,6 +331,33 @@ extern "C" uint32_t android_chiaki_audio_output_buffered_tenths_ms(void *audio_o
 	if(pushed <= popped || ao->bytes_per_ms == 0)
 		return 0;
 	return (uint32_t)((pushed - popped) * 10 / ao->bytes_per_ms);
+}
+
+// Rate-limited, best-effort output timestamp on the stats polling thread.
+extern "C" void android_chiaki_audio_output_poll_latency(void *audio_output)
+{
+    if(!audio_output) return;
+    auto ao = reinterpret_cast<AudioOutput *>(audio_output);
+    std::unique_lock<std::mutex> lock(ao->stream_mutex, std::try_to_lock);
+    if(!lock.owns_lock() || ao->freed.load() || !ao->stream ||
+        ao->stream->getState() != oboe::StreamState::Started) return;
+    uint64_t now_us = chiaki_time_now_monotonic_us();
+    if(ao->last_output_latency_log_us && now_us - ao->last_output_latency_log_us < 5000000u) return;
+    ao->last_output_latency_log_us = now_us;
+    int64_t position = 0, timestamp_ns = 0;
+    auto result = ao->stream->getTimestamp(CLOCK_MONOTONIC, &position, &timestamp_ns);
+    double latency = -1.0;
+    struct timespec now = {};
+    if(result == oboe::Result::OK && clock_gettime(CLOCK_MONOTONIC, &now) == 0)
+    {
+        int64_t written = ao->stream->getFramesWritten();
+        int64_t now_ns = (int64_t)now.tv_sec * 1000000000LL + now.tv_nsec;
+        latency = audio_latency_estimate_output_ms(written, position, timestamp_ns, now_ns, ao->stream->getSampleRate());
+    }
+    if(latency >= 0.0)
+        CHIAKI_LOGI(ao->log, "Audio output presentation estimate: %.1f ms (Oboe timestamp; excludes app queue and external TV delay)", latency);
+    else
+        CHIAKI_LOGI(ao->log, "Audio output presentation estimate: unavailable (%s)", result == oboe::Result::OK ? "invalid or stale timestamp" : oboe::convertToText(result));
 }
 
 extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_count, void *audio_output)
@@ -358,13 +391,16 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
 	}
 
 	size_t buf_size = samples_count * sizeof(int16_t);
-	size_t pushed = ao->buf.Push(reinterpret_cast<uint8_t *>(buf), buf_size);
+	size_t pushed = ao->buf.Push(reinterpret_cast<uint8_t *>(buf), buf_size, ao->pcm_frame_bytes.load(std::memory_order_relaxed));
 	ao->pushed_bytes.fetch_add(pushed, std::memory_order_relaxed);
 	if(pushed < buf_size)
 		CHIAKI_LOGW(ao->log, "Audio Output Buffer Overflow!");
 
 	// NIXANI: Latency: how much audio is waiting to be played (average / max, every 5 s)
 	uint64_t now_us = chiaki_time_now_monotonic_us();
+	if(ao->last_pcm_arrival_us && now_us >= ao->last_pcm_arrival_us)
+		ao->stat_max_pcm_gap_us = std::max(ao->stat_max_pcm_gap_us, now_us - ao->last_pcm_arrival_us);
+	ao->last_pcm_arrival_us = now_us;
 	uint64_t pushed_now = ao->pushed_bytes.load(std::memory_order_relaxed);
 	uint64_t popped_now = ao->popped_bytes.load(std::memory_order_relaxed);
 	uint64_t fill = pushed_now > popped_now ? pushed_now - popped_now : 0;
@@ -382,6 +418,9 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
 		CHIAKI_LOGI(ao->log, "Latency: audio emergency trims total %u, trimmed sample frames total %llu (crossfaded; callback logging deferred)",
             ao->emergency_trims.load(std::memory_order_relaxed),
             (unsigned long long)ao->emergency_trim_frames.load(std::memory_order_relaxed));
+        CHIAKI_LOGI(ao->log, "Audio delivery: largest decoded PCM arrival gap %.1f ms in window, missing PCM output frames total %llu (not wire loss)",
+            ao->stat_max_pcm_gap_us / 1000.0, (unsigned long long)ao->missing_pcm_frames.load(std::memory_order_relaxed));
+        ao->stat_max_pcm_gap_us = 0;
         ao->stat_start_us = now_us;
         ao->stat_sum_bytes = 0;
 		ao->stat_max_bytes = 0;
@@ -396,12 +435,12 @@ static size_t stage_frames(const AudioOutput *ao, int32_t channels)
 }
 
 /** Move everything that is queued in buf into stage (audio callback thread). */
-static void stage_fill(AudioOutput *ao)
+static void stage_fill(AudioOutput *ao, int32_t channels)
 {
 	while(ao->stage_len < AudioOutput::STAGE_CAP)
 	{
 		size_t room_bytes = (AudioOutput::STAGE_CAP - ao->stage_len) * sizeof(int16_t);
-		size_t got = ao->buf.Pop(reinterpret_cast<uint8_t *>(ao->stage + ao->stage_len), room_bytes);
+		size_t got = ao->buf.Pop(reinterpret_cast<uint8_t *>(ao->stage + ao->stage_len), room_bytes, (size_t)channels * sizeof(int16_t));
 		if(got == 0)
 			break;
 		ao->stage_len += got / sizeof(int16_t);
@@ -450,7 +489,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	int16_t *out = reinterpret_cast<int16_t *>(audio_data);
 	const bool low = android_chiaki_low_latency();
 
-	stage_fill(ao);
+	stage_fill(ao, channels);
 	uint64_t now_us = chiaki_time_now_monotonic_us();
 	double fill_ms = fill_ms_of(ao, channels, rate);
     const bool away = ao->away.load(std::memory_order_relaxed);
@@ -461,6 +500,9 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
         ao->applied_seed_ms = seed;
         ao->applied_seed_away = away;
     }
+	// Clamp even without a seed update, e.g. when returning from Away.
+	if(low && !away)
+		ao->target_ms = audio_latency_local_target(ao->target_ms);
 	if(low && audio_latency_can_decay(fill_ms, ao->target_ms, now_us - ao->last_underflow_us, now_us - ao->last_target_decay_us))
 	{
 		ao->target_ms = audio_latency_target_after_stability(ao->target_ms);
@@ -579,6 +621,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	if(produced < num_frames)
 	{
 		ao->underflows.fetch_add(1, std::memory_order_relaxed);
+		ao->missing_pcm_frames.fetch_add((uint64_t)(num_frames - produced), std::memory_order_relaxed);
 		if(low)
 		{
 			// Back off immediately on starvation; at most one target increase per second.
@@ -587,6 +630,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 			{
 				ao->target_ms = audio_latency_target_after_path_underflow(ao->target_ms, away, now_us - ao->last_underflow_us);
 				ao->last_target_increase_us = now_us;
+				ao->target_tenths_ms.store((uint32_t)(ao->target_ms * 10), std::memory_order_relaxed);
 			}
 			ao->last_underflow_us = now_us;
 			ao->catching_up = false;

@@ -39,7 +39,9 @@ data class SessionReportStats(
 	val wifiNote: String? = null,
 	val releaseCadenceSamples: Long? = null,
     val nativeAckPeakMs: Double? = null,
-    val startupRttMs: Double? = null
+    val startupRttMs: Double? = null,
+    val audioOutputEstimateMs: Double? = null,
+    val nativeDecodeSamples: Long? = null
 )
 {
 	fun gradeFps(value: Double?, target: Double = 60.0) = when
@@ -157,6 +159,25 @@ data class SessionReportStats(
                     .mapNotNull { it.groupValues[1].toDoubleOrNull()?.takeIf { n -> n.isFinite() && n > 0.0 } }.toList()
             val nativePeak = loggedMs("session max ACK RTT=").maxOrNull()
             val startupRtt = loggedMs("startup RTT=").firstOrNull()
+            // Native windows contain disjoint decoded-frame counts. Do not
+            // reweight a one-frame startup measurement once per CSV row.
+            data class DecodeWindow(val avg: Double, val p95: Double, val frames: Long)
+            val nativeDecode = Regex("""Latency: decode \(input queued -> output released\): avg ([0-9.]+) ms, p95 ([0-9.]+) ms, max [0-9.]+ ms over (\d+) frames""")
+                .findAll(logText).mapNotNull { match ->
+                    val avg = csvNumber(match.groupValues[1]) ?: return@mapNotNull null
+                    val p95 = csvNumber(match.groupValues[2]) ?: return@mapNotNull null
+                    val frames = match.groupValues[3].toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+                    DecodeWindow(avg, p95, frames)
+                }.toList()
+            val nativeDecodeSamples = nativeDecode.sumOf { it.frames }.takeIf { it > 0 }
+            val nativeDecodeAvg = nativeDecodeSamples?.let { count -> nativeDecode.sumOf { it.avg * it.frames } / count }
+            // A true session percentile cannot be reconstructed from window
+            // percentiles. Show worst p95 among windows with >=60 frames.
+            val nativeSteadyP95 = nativeDecode.filter { it.frames >= 60 }.maxOfOrNull { it.p95 }
+            val audioOutput = Regex("""Audio output presentation estimate: ([0-9.]+) ms""")
+                .findAll(logText).mapNotNull { csvNumber(it.groupValues[1])?.takeIf { n -> n in 0.0..1000.0 } }
+                .toList().takeIf { it.isNotEmpty() }?.average()
+
 			val loss = nums(2)
 			val stutterGaps = counted.mapNotNull { fields ->
 				val gap = csvNumber(fields.getOrNull(9))
@@ -204,8 +225,8 @@ data class SessionReportStats(
 				bitrateKbps = nums(1).takeIf { it.isNotEmpty() }?.average(),
 				lossAvgPct = loss.takeIf { it.isNotEmpty() }?.average(),
 				lossPeakPct = loss.maxOrNull(),
-				decodeAvgMs = nums(6).takeIf { it.isNotEmpty() }?.average(),
-				decodeP95Ms = nums(7).maxOrNull(),
+				decodeAvgMs = nativeDecodeAvg ?: nums(6).takeIf { it.isNotEmpty() }?.average(),
+				decodeP95Ms = if(nativeDecodeSamples != null) nativeSteadyP95 else nums(7).maxOrNull(),
 				audioDelayMs = nums(18).takeIf { it.isNotEmpty() }?.average(),
 				controllerActiveHz = nums(23).filter { it >= 100.0 }.takeIf { it.isNotEmpty() }?.average(),
 				mtuIn = mtuIn,
@@ -227,7 +248,8 @@ data class SessionReportStats(
 				backgroundPeriods = backgroundPeriods,
 				wifiNote = dfsChannelNote(wifiFrequencyMhz(logText)),
                 releaseCadenceSamples = cadenceCount,
-                nativeAckPeakMs = nativePeak, startupRttMs = startupRtt
+                nativeAckPeakMs = nativePeak, startupRttMs = startupRtt,
+                audioOutputEstimateMs = audioOutput, nativeDecodeSamples = nativeDecodeSamples
 			)
 		}
 	}
