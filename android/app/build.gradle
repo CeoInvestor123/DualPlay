@@ -84,6 +84,11 @@ android {
     testOptions {
         unitTests {
             includeAndroidResources = true
+            all {
+                // Runtime Android SDK downloads are separate from Gradle repository resolution.
+                def runtimeRepo = System.getenv("FIRST_SIN_ROBOLECTRIC_MAVEN")
+                if (runtimeRepo) systemProperty "robolectric.dependency.repo.url", runtimeRepo
+            }
         }
     }
 

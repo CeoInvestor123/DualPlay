@@ -108,7 +108,25 @@ jobs:
           KEY_PASSWORD: ${{ secrets.DUALPLAY_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          set -euo pipefail
+          # Compile/sign once. Run all JVM tests with an explicit runtime SDK repository.
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          if FIRST_SIN_ROBOLECTRIC_MAVEN=https://maven-central.storage-download.googleapis.com/maven2 ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"; then
+            exit 0
+          fi
+          # Retry only when every actual test failure is an SDK download I/O failure.
+          # A real application assertion, compilation error, or missing report fails closed.
+          python3 - <<'PYCODE'
+          import glob, sys, xml.etree.ElementTree as ET
+          failures = []
+          for path in glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"):
+              root = ET.parse(path).getroot()
+              failures += [ET.tostring(f, encoding="unicode") for f in root.findall(".//failure") + root.findall(".//error")]
+          if not failures or not all("MavenArtifactFetcher" in f and ("IOException" in f or "HttpURLConnection" in f) for f in failures):
+              sys.exit("Not an exclusive Robolectric SDK download failure; refusing to retry.")
+          PYCODE
+          echo "::warning::Robolectric SDK download failed; retrying all tests using the approved Maven Central endpoint"
+          FIRST_SIN_ROBOLECTRIC_MAVEN=https://repo.maven.apache.org/maven2 ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
       - name: Verify APK
         env:
           EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
