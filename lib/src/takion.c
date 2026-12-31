@@ -277,6 +277,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	takion->enable_dualsense = info->enable_dualsense;
 	takion->path_rtt_us = info->path_rtt_us;
 	takion->direct_low_rtt_audio = info->direct_low_rtt_audio;
+	chiaki_takion_av_drop_log_init(&takion->av_drop_log, 0);
 	takion->av_reorder_skips = 0;
 	takion->av_reorder_log_at_us = 0;
 	takion->av_reorder_log_prev = 0;
@@ -1168,10 +1169,23 @@ static void takion_data_drop(uint64_t seq_num, void *elem_user, void *cb_user)
 static void takion_av_drop(uint64_t seq_num, void *elem_user, void *cb_user)
 {
 	ChiakiTakion *takion = cb_user;
-	CHIAKI_LOGD(takion->log, "Takion dropping AV packet with index %#llx", (unsigned long long)seq_num);
+	(void)seq_num;
+	chiaki_takion_av_drop_log_record(&takion->av_drop_log);
 	TakionAVPacketEntry *entry = elem_user;
 	free(entry->buf);
 	free(entry);
+}
+
+// Only report aggregated queue discards outside the per-packet drop callback.
+static bool takion_av_drop_log_report(ChiakiTakion *takion, uint64_t now_us, bool final)
+{
+    uint64_t delta, total;
+    if(!chiaki_takion_av_drop_log_take(&takion->av_drop_log, now_us, final, &delta, &total))
+        return false;
+    CHIAKI_LOGD(takion->log, "Takion AV queue drops: %llu since last summary, cumulative %llu%s (queue discards, not wire loss)",
+        (unsigned long long)delta, (unsigned long long)total,
+        final ? " [final, includes shutdown cleanup]" : "");
+    return true;
 }
 
 // Use the same deadline for dispatch and socket wakeup. This avoids a busy
@@ -1400,6 +1414,8 @@ static void *takion_thread_func(void *user)
 	bool crypt_available = takion->gkcrypt_remote ? true : false;
     uint64_t rx_slow_last_log = 0, rx_slow_max_us = 0;
     unsigned rx_slow_count = 0;
+    // The AV queues and their drop callbacks are owned by this receive thread.
+    chiaki_takion_av_drop_log_init(&takion->av_drop_log, chiaki_time_now_monotonic_us());
 
 	while(true)
 	{
@@ -1447,6 +1463,7 @@ static void *takion_thread_func(void *user)
 		if(recv_timeout_ms == 0)
 		{
 			takion_av_queues_flush_with_timeout(takion);
+            takion_av_drop_log_report(takion, chiaki_time_now_monotonic_us(), false);
 			continue;
 		}
 		size_t received_size = 1500;
@@ -1460,6 +1477,7 @@ static void *takion_thread_func(void *user)
 			if(err == CHIAKI_ERR_TIMEOUT)
 			{
 				takion_av_queues_flush_with_timeout(takion);
+                takion_av_drop_log_report(takion, chiaki_time_now_monotonic_us(), false);
 				continue;
 			}
 			break;
@@ -1469,6 +1487,9 @@ static void *takion_thread_func(void *user)
 		uint64_t rx_start = chiaki_time_now_monotonic_us();
         takion_handle_packet(takion, buf, received_size);
         uint64_t rx_end = chiaki_time_now_monotonic_us();
+        // Include the infrequent aggregate log cost in the existing RX timing.
+        if(takion_av_drop_log_report(takion, rx_end, false))
+            rx_end = chiaki_time_now_monotonic_us();
         uint64_t rx_elapsed = rx_end - rx_start;
         if(rx_elapsed >= 4000u) {
             ++rx_slow_count;
@@ -1497,6 +1518,7 @@ static void *takion_thread_func(void *user)
 		chiaki_reorder_queue_fini(&takion->audio_queue);
 		takion->audio_queue_initialized = false;
 	}
+    takion_av_drop_log_report(takion, chiaki_time_now_monotonic_us(), true);
 
 error_reoder_queue:
 	chiaki_reorder_queue_fini(&takion->data_queue);
