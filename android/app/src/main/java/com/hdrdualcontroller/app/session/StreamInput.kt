@@ -102,8 +102,6 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			thermalCheckedAt = now
 			thermalStatus = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
 		}
-		if(preferences.controllerInputFirst)
-			android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
 		val requested = if(recoveryProbe.analogConservative(android.os.SystemClock.elapsedRealtime())) minOf(preferences.controllerProcessingHz.takeIf { it > 0 } ?: 250, 250) else preferences.controllerProcessingHz
 		if (processingCostMs >= 1.0) processingBackoffUntil = now + 5000L
 		effectiveProcessingHz = ControllerProcessingPolicy.ceiling(requested, thermalStatus,
@@ -120,7 +118,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
             return
         }
         if(analogHandler == null) {
-			val worker = android.os.HandlerThread("FirstSinAnalogInput", android.os.Process.THREAD_PRIORITY_FOREGROUND).also { it.start() }
+			val priority = if(preferences.controllerInputFirst) android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY else android.os.Process.THREAD_PRIORITY_FOREGROUND
+            val worker = android.os.HandlerThread("FirstSinAnalogInput", priority).also { it.start() }
 			analogThread = worker
 			analogHandler = android.os.Handler(worker.looper)
 		}

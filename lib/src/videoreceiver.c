@@ -104,7 +104,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receive
 	video_receiver->nixani_frames_total = 0;
 	video_receiver->nixani_idr_requests = 0;
 	video_receiver->nixani_idr_request_ms = 0;
-	video_receiver->last_video_packet_ms = 0;
+	video_receiver->last_video_packet_ms = chiaki_time_now_monotonic_ms();
 	video_receiver->last_silence_probe_ms = 0;
 	video_receiver->nixani_idr_wait_retries = 0;
 	video_receiver->decode_paused = false;

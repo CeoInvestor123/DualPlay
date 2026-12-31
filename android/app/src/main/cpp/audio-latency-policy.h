@@ -107,6 +107,14 @@ static inline double audio_latency_playback_step(bool catching_up, double buffer
     return buffered > target + 32.0 ? 1.04 : 1.03;
 }
 
+// A recently starved LAN queue needs temporary headroom; do not repeatedly
+// discard the packets that restore playback. Hard staging capacity still wins.
+static inline double audio_latency_trim_water(double target, bool away, uint64_t since_resume_us, uint64_t since_underflow_us)
+{
+    double water = audio_latency_recovery_high_water(target, away, since_resume_us);
+    return !away && since_underflow_us < 1000000u ? water + 15.0 : water;
+}
+
 // Repeated emergency trims in one LAN burst can leave too little recovery
 // headroom. Preserve an extra six ms only during that burst; leave WAN unchanged.
 static inline double audio_latency_trim_keep_for_path(double target, bool away, uint64_t since_last_trim_us)

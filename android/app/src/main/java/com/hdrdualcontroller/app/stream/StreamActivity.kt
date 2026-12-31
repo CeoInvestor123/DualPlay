@@ -1848,7 +1848,9 @@ class StreamActivity : AppCompatActivity()
 			f1(if(connected && statusLossMeasured) rates?.lossPercent else null).takeIf { it != unknown },
 			f1(rates?.decodedFps).takeIf { it != unknown },
 			batteryText,
-			networkText)
+			networkText,
+			decodeMs = rawNow?.getOrNull(13)?.takeIf { it > 0 && (rates?.decodedFps ?: 0.0) > 0.0 }
+				?.let { f2(it / 1000.0) })
 		rateLine(statusMiniLines[0], "mini-fps", fpsHealth)
 		rateLine(statusMiniLines[1], "mini-bitrate", bitrateHealth)
 		rateLine(statusMiniLines[2], "mini-rtt", rttHealth)

@@ -60,13 +60,15 @@ internal object MiniOverlayFormat {
 		lossPercent: String?,
 		fps: String?,
 		battery: String?,
-		network: String?
+		network: String?,
+		decodeMs: String? = null
 	): String {
 		val parts = buildList {
 			measured(pipeline)?.let { add(it) }
 			measured(rttMs)?.let { add("RTT $it ms") }
 			measured(bitrateMbps)?.let { add("BT $it Mbps") }
 			measured(lossPercent)?.let { add("Loss $it%") }
+			measured(decodeMs)?.let { add("DT $it ms") }
 			measured(fps)?.let { add("$it FPS") }
 			measured(battery)?.takeIf { it != UNKNOWN }?.let { add("Battery $it") }
 			measured(network)?.takeIf { it != UNKNOWN }?.let { add(it) }

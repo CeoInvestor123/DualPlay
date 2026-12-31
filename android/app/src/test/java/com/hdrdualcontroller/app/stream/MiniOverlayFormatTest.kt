@@ -34,6 +34,10 @@ class MiniOverlayFormatTest {
 		assertEquals("--", MiniOverlayFormat.networkValue(null, null))
 	}
 
+	@Test fun miniShowsMeasuredDecodeTimeWithoutChangingOtherFields() {
+        assertEquals("RTT 2.0 ms | DT 3.76 ms | 59.9 FPS", MiniOverlayFormat.bar(null, "2.0", null, null, "59.9", null, null, "3.76"))
+        assertEquals("59.9 FPS", MiniOverlayFormat.bar(null, null, null, null, "59.9", null, null, "--"))
+    }
 	@Test fun horizontalBarOmitsUnknownFieldsAndNeverWraps() {
 		val bar = MiniOverlayFormat.bar(
 			pipeline = MiniOverlayFormat.pipelineLabel("1080p", "HEVC-HDR", fsr = true, gles = true),

@@ -400,6 +400,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
             ", low latency enabled=" + Preferences(context).lowLatency)
 		PsnHolepunch.setAudioMuted(false) // NIXANI v37: a new session never starts muted by an old auto-pause
 		PsnHolepunch.setAudioVolume(Preferences(context).gameplayVolumePercent)
+        PsnHolepunch.setAudioBufferMs(context.getSharedPreferences("first_sin_audio", 0).getInt("buffer_ms", 20))
 		// NIXANI: UPnP policy for this network (mobile data / known-absent -> skip, known router -> full wait, else short wait)
 		upnpNetwork = null
 		PsnHolepunch.setUpnpPolicy(NetworkProfile.POLICY_UNKNOWN)

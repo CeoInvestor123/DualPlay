@@ -523,7 +523,16 @@ fun SettingsScreen(
             if(shownCategory == SettingsCategory.AUDIO) {
                 var audioBufferMs by remember { mutableStateOf(context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).getInt("buffer_ms", 20)) }
                 var swapStereo by remember { mutableStateOf(context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).getBoolean("swap_stereo", false)) }
-                Text("Audio buffer $audioBufferMs ms", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Text(if(audioBufferMs <= 20) "Audio output buffer · Device minimum" else "Audio output buffer · $audioBufferMs ms requested", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    listOf(20 to "Minimum delay", 40 to "Balanced", 60 to "Stability").forEach { (ms, label) ->
+                        FilterChip(selected = if(ms == 20) audioBufferMs <= 20 else audioBufferMs == ms, onClick = {
+                            audioBufferMs = ms
+                            context.getSharedPreferences("first_sin_audio", 0).edit().putInt("buffer_ms", ms).apply()
+                        }, label = { Text(label) }, modifier = Modifier.dpadTarget())
+                    }
+                    Text("Applies next stream. The audio driver may limit the requested buffer.", style = MaterialTheme.typography.bodySmall)
+                }
                 androidx.compose.material3.Slider(
                     value = audioBufferMs.toFloat(),
                     onValueChange = {

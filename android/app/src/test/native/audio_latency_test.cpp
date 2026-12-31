@@ -47,6 +47,9 @@ int main()
     assert(audio_latency_high_water(80) == 150);
     assert(audio_latency_high_water_for_path(50, true) == 70);
     assert(audio_latency_high_water_for_path(50, false) == 130);
+    assert(audio_latency_trim_water(22, false, 4000000, 500000) == 90);
+    assert(audio_latency_trim_water(22, false, 4000000, 1000000) == 75);
+    assert(audio_latency_trim_water(22, true, 4000000, 500000) == 70);
     assert(audio_latency_keep_after_trim(22) == 28);
     assert(audio_latency_keep_after_trim(80) == 86);
     assert(audio_latency_target_after_stability(80) == 72);

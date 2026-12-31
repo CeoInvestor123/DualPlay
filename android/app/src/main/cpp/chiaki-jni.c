@@ -1765,6 +1765,12 @@ JNIEXPORT void JNICALL JNI_FCN(setLowLatency)(JNIEnv *env, jobject obj, jboolean
 	android_chiaki_set_low_latency(enabled ? true : false);
 }
 
+extern void android_chiaki_set_audio_buffer_ms(int ms);
+JNIEXPORT void JNICALL JNI_FCN(setAudioBufferMs)(JNIEnv *env, jobject obj, jint ms)
+{
+    android_chiaki_set_audio_buffer_ms(ms);
+}
+
 extern void android_chiaki_set_swap_stereo(bool enabled);
 JNIEXPORT void JNICALL JNI_FCN(setSwapStereo)(JNIEnv *env, jobject obj, jboolean enabled)
 {

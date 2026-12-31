@@ -20,6 +20,12 @@
 // NIXANI: "Low latency mode" flag lives in video-decoder.c
 extern "C" bool android_chiaki_low_latency(void);
 static std::atomic<bool> nixani_swap_stereo { false };
+// 20 ms or below retains the device's low-latency default. Larger explicit
+// settings request additional hardware-output headroom, not a fake metric.
+static std::atomic<int> first_sin_audio_buffer_ms { 20 };
+extern "C" void android_chiaki_set_audio_buffer_ms(int ms) {
+    first_sin_audio_buffer_ms.store(ms < 10 ? 10 : ms > 80 ? 80 : ms, std::memory_order_relaxed);
+}
 extern "C" void android_chiaki_set_swap_stereo(bool enabled) { nixani_swap_stereo.store(enabled); }
 extern "C" bool android_chiaki_swap_stereo(void) { return nixani_swap_stereo.load(); }
 
@@ -135,6 +141,16 @@ static bool audio_output_open_stream(AudioOutput *ao)
 	auto result = builder.openManagedStream(ao->stream);
 	if(result == oboe::Result::OK)
 	{
+        const int requested_ms = first_sin_audio_buffer_ms.load(std::memory_order_relaxed);
+        if(requested_ms > 20) {
+            const int32_t capacity = ao->stream->getBufferCapacityInFrames();
+            const int32_t requested_frames = (int32_t)((uint64_t)ao->stream->getSampleRate() * requested_ms / 1000u);
+            if(capacity > 0 && requested_frames > 0) {
+                auto resized = ao->stream->setBufferSizeInFrames(requested_frames < capacity ? requested_frames : capacity);
+                CHIAKI_LOGI(ao->log, "Audio output buffer requested %d ms: %s; actual %d frames",
+                    requested_ms, oboe::convertToText(resized.error()), (int)ao->stream->getBufferSizeInFrames());
+            }
+        }
 		CHIAKI_LOGI(ao->log, "Audio Output opened Oboe stream");
 		CHIAKI_LOGI(ao->log, "Latency: audio output: %s, %s, burst %d frames, buffer %d of %d frames, staging buffer holds up to %.0f ms",
 			ao->stream->getPerformanceMode() == oboe::PerformanceMode::LowLatency ? "low-latency mode" : "normal mode",
@@ -483,7 +499,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		ao->catching_up = false;
 
 	// Bound severe audio backlog with adaptive jitter headroom and a crossfade.
-	if(low && (fill_ms >= audio_latency_recovery_high_water(ao->target_ms, away, since_resume_us) || ao->stage_len >= AudioOutput::STAGE_CAP))
+	if(low && (fill_ms >= audio_latency_trim_water(ao->target_ms, away, since_resume_us, now_us - ao->last_underflow_us) || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
 		size_t keep = (size_t)(audio_latency_trim_keep_for_path(ao->target_ms, away, ao->last_trim_us ? now_us - ao->last_trim_us : UINT64_MAX) * rate / 1000.0);

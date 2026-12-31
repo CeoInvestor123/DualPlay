@@ -7,7 +7,7 @@
 static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint64_t last_release,
                                         uint32_t fps, unsigned mode)
 {
-    if(!previous || !last_release || fps < 50 || fps > 120 || mode >= 1 || now < last_release)
+    if(!previous || !last_release || fps < 50 || fps > 120 || mode >= 2 || now < last_release)
         return now;
     const uint64_t interval = 1000000u / fps;
     const uint64_t gap = now - last_release;
@@ -15,7 +15,7 @@ static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint64_
     const uint64_t spacing = 750000u / fps;
     const uint64_t earliest = previous + spacing;
     if(earliest <= now) return now;
-    const uint64_t cap = gap >= interval / 2 ? 3000u : 6000u;
+    const uint64_t cap = mode == 1 ? 2000u : gap >= interval / 2 ? 3000u : 6000u;
     // A second early frame should not extend a previously scheduled delay indefinitely.
     const uint64_t slack = (interval - gap) / 2;
     const uint64_t delay = slack < cap ? slack : cap;
@@ -28,6 +28,18 @@ static inline unsigned video_pending_limit(bool picture_released, uint64_t first
 {
     (void)picture_released;
     return first_input_age_us < 1000000u ? 16u : 3u;
+}
+
+// Permit a brief arrival burst without rejecting a reference frame solely
+// because three access units arrived together. Never expand an aged queue.
+static inline unsigned video_pending_burst_limit(unsigned base, uint64_t oldest_age_us, uint32_t fps)
+{
+    return base == 3u && fps && oldest_age_us <= 2000000u / fps ? 6u : base;
+}
+
+static inline unsigned video_pending_burst_drain(unsigned base, unsigned queued)
+{
+    return queued >= 3u ? 4u : base;
 }
 
 // Drain cold-codec backlog faster, but always yield to output once per pass.

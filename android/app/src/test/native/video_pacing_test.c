@@ -9,14 +9,14 @@ int main(void)
     assert(video_present_us(27000, 10000, 10000, 60, 0) == 27000);
     assert(video_present_us(90000, 10000, 10000, 60, 0) == 90000);
     assert(video_present_us(11000, 10000, 10000, 30, 0) == 11000);
-    assert(video_present_us(11000, 10000, 10000, 60, 1) == 11000);
+    assert(video_present_us(11000, 10000, 10000, 60, 1) == 13000);
     assert(video_present_us(11000, 10000, 10000, 60, 2) == 11000);
     for(unsigned mode = 0; mode < 3; ++mode) {
         uint64_t prev = 0, last = 0;
         for(unsigned i = 1; i <= 10000; ++i) {
             uint64_t now = last + (i % 41 == 0 ? 121412u : 1u + (i * 721u) % 27000u);
             uint64_t out = video_present_us(now, prev, last, 60, mode);
-            assert(out >= now && out - now <= (mode == 0 ? 6000u : 0u));
+            assert(out >= now && out - now <= (mode == 0 ? 6000u : mode == 1 ? 2000u : 0u));
             if(now - last >= 16666) assert(out == now);
             prev = out;
             last = now;
@@ -61,6 +61,12 @@ int main(void)
     gaps[100] = 100000;
     assert(video_pacing_low1_millifps(gaps, 101) == 13333);
     assert(video_pacing_low1_millifps(gaps, 0) == 0);
+    assert(video_pending_burst_limit(3, 15000, 60) == 6);
+    assert(video_pending_burst_limit(3, 40000, 60) == 3);
+    assert(video_pending_burst_limit(16, 40000, 60) == 16);
+    assert(video_pending_burst_limit(3, 0, 0) == 3);
+    assert(video_pending_burst_drain(2, 2) == 2);
+    assert(video_pending_burst_drain(2, 3) == 4);
     assert(video_pending_admit(14, 16, 1024, 4096, 2));
     assert(!video_pending_admit(15, 16, 1024, 4096, 2));
     assert(!video_pending_admit(0, 16, 1, VIDEO_PENDING_BYTES_MAX, 1));
