@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -27,6 +29,20 @@ import com.hdrdualcontroller.app.stream.SessionReportStats
 import com.hdrdualcontroller.app.ui.dpadTarget
 import java.text.DateFormat
 import java.util.Date
+
+@Composable
+fun SessionReportLoadingScreen(onClose: () -> Unit)
+{
+	Column(
+		Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.safeDrawing),
+		verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+		horizontalAlignment = Alignment.CenterHorizontally
+	) {
+		CircularProgressIndicator()
+		Text("Preparing session report…")
+		Button(onClick = onClose, modifier = Modifier.dpadTarget()) { Text("Close") }
+	}
+}
 
 @Composable
 fun SessionReportScreen(

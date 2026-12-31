@@ -76,6 +76,8 @@ import com.hdrdualcontroller.app.ui.stream.StreamStatusInfo
 import com.hdrdualcontroller.app.ui.stream.StreamXrInfo
 import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.launchIn
@@ -114,6 +116,9 @@ class StreamActivity : AppCompatActivity()
 	// Estado del overlay en Compose.
 	private var panelOpen by mutableStateOf(false)
 	private var sessionReport by mutableStateOf<com.hdrdualcontroller.app.stream.SessionReportStats?>(null)
+	private var sessionReportLoading by mutableStateOf(false)
+	private var sessionReportJob: Job? = null
+	private fun reportActive() = sessionReportLoading || sessionReport != null
 	private var sessionReachedConnected = false
 	private var controllerRecoverStatus by mutableStateOf<String?>(null)
 	private var controllerCardState by mutableStateOf(DualSenseCardMonitor.State())
@@ -328,6 +333,10 @@ class StreamActivity : AppCompatActivity()
 				val state by viewModel.session.state.observeAsState(StreamStateIdle)
 				val onScreenControls by viewModel.onScreenControlsEnabled.observeAsState(true)
 				val touchpadOnly by viewModel.touchpadOnlyEnabled.observeAsState(false)
+				if(sessionReportLoading) {
+					com.hdrdualcontroller.app.ui.stream.SessionReportLoadingScreen(onClose = { finish() })
+					return@DualPlayTheme
+				}
 				sessionReport?.let { report ->
 					com.hdrdualcontroller.app.ui.stream.SessionReportScreen(
 						stats = report,
@@ -746,7 +755,7 @@ class StreamActivity : AppCompatActivity()
 		runCatching { stopKeepAwake("session ended") }
 		runCatching { StreamBackground.stop(this) }
 		serviceStarted = false
-		if(sessionReport == null)
+		if(!reportActive())
 			finishAndRemoveTask()
 	}
 
@@ -1390,7 +1399,7 @@ class StreamActivity : AppCompatActivity()
 			micEnabled = false // only a new session starts muted; preserve the existing mic state across PiP
 		applyControlsOpacity()
 		hideSystemUI()
-		if(sessionReport == null && (viewModel.session.state.value === StreamStateIdle || viewModel.session.state.value === StreamStateConnecting))
+		if(!reportActive() && (viewModel.session.state.value === StreamStateIdle || viewModel.session.state.value === StreamStateConnecting))
 			viewModel.session.resume()
 		updatePointerCapture("resumed")
 		restorePipFocus("onResume")
@@ -1504,6 +1513,7 @@ class StreamActivity : AppCompatActivity()
 
 	override fun onDestroy()
 	{
+		sessionReportJob?.cancel()
 		if(!isChangingConfigurations && ::viewModel.isInitialized) LiveStream.release()
 		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		reminderHandler.removeCallbacks(reminderTick)
@@ -1896,6 +1906,9 @@ class StreamActivity : AppCompatActivity()
 
 	private fun reconnect()
 	{
+		sessionReportJob?.cancel()
+		sessionReportJob = null
+		sessionReportLoading = false
 		sessionReport = null
 		sessionReachedConnected = false
 		viewModel.session.shutdown()
@@ -2669,7 +2682,7 @@ class StreamActivity : AppCompatActivity()
 		return super.dispatchKeyEvent(event)
 	}
 
-	private fun overlayCapturesInput() = panelOpen || mappingOpen || lightbarOpen || autoPauseInfo != null || sessionReport != null
+	private fun overlayCapturesInput() = panelOpen || mappingOpen || lightbarOpen || autoPauseInfo != null || reportActive()
 
 	private var panelStickDirection = KeyEvent.KEYCODE_UNKNOWN
 
@@ -2762,7 +2775,7 @@ class StreamActivity : AppCompatActivity()
 			StreamBackPolicy.Result.EXIT ->
 			{
 				tvBackArmedAt = 0L
-				if(sessionReport != null)
+				if(reportActive())
 					finish()
 				else if(sessionReachedConnected)
 				{
@@ -2891,29 +2904,35 @@ class StreamActivity : AppCompatActivity()
 
 	private fun showSessionReport()
 	{
-		if(sessionReport != null) return
-		val logFile = runCatching { com.hdrdualcontroller.app.common.LogManager(this).files.firstOrNull()?.file }.getOrNull()
-		val logText = runCatching { logFile?.takeIf { it.isFile }?.readText() }.getOrNull().orEmpty()
-		val rows = runCatching { com.hdrdualcontroller.app.stream.PerformanceCsv.extract(logText.lineSequence()).toList() }.getOrDefault(emptyList())
+		if(reportActive() || isFinishing || isDestroyed) return
+		val context = applicationContext
+		val console = consoleLabel()
 		val reportNow = System.currentTimeMillis()
-        val measuredDuration = com.hdrdualcontroller.app.stream.SessionReportStats.elapsedDurationMs(rows)
-        val started = logFile?.name?.let { com.hdrdualcontroller.app.stream.SessionReportStats.startedAtFromLogName(it) }
-            ?: (reportNow - (measuredDuration ?: 0L))
-		val liveFreq = runCatching { com.hdrdualcontroller.app.stream.BitrateAuto.readLink(this).freqMhz }.getOrNull()
-		val stats = runCatching {
-			com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(
-				consoleLabel(), started, (measuredDuration ?: (reportNow - started).coerceAtLeast(0L)), rows, null, null, logText)
-		}.getOrElse {
-			com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(consoleLabel(), started, 0L, emptyList(), null, null)
-		}
-		sessionReport = if(stats.wifiNote == null)
-			stats.copy(wifiNote = com.hdrdualcontroller.app.stream.SessionReportStats.dfsChannelNote(liveFreq))
-		else stats
-		syncOverlayInput("session report shown")
-		if(isTvDevice && ::binding.isInitialized)
-		{
-			binding.composeOverlay.isFocusable = true
-			binding.composeOverlay.post { if(sessionReport != null && !isFinishing) binding.composeOverlay.requestFocus() }
+		sessionReportLoading = true
+		syncOverlayInput("session report loading")
+		focusComposeOverlayForTv("session report loading") { reportActive() }
+		sessionReportJob = lifecycleScope.launch {
+			val stats = withContext(Dispatchers.IO) {
+				val logFile = runCatching { com.hdrdualcontroller.app.common.LogManager(context).files.firstOrNull()?.file }.getOrNull()
+				val logText = runCatching { logFile?.takeIf { it.isFile }?.readText() }.getOrNull().orEmpty()
+				val rows = runCatching { PerformanceCsv.extract(logText.lineSequence()).toList() }.getOrDefault(emptyList())
+				val measuredDuration = SessionReportStats.elapsedDurationMs(rows)
+				val started = logFile?.name?.let { SessionReportStats.startedAtFromLogName(it) }
+					?: (reportNow - (measuredDuration ?: 0L))
+				val liveFreq = runCatching { BitrateAuto.readLink(context).freqMhz }.getOrNull()
+				val report = runCatching {
+					SessionReportStats.fromCsv(console, started, measuredDuration ?: (reportNow - started).coerceAtLeast(0L), rows, null, null, logText)
+				}.getOrElse {
+					SessionReportStats.fromCsv(console, started, 0L, emptyList(), null, null)
+				}
+				if(report.wifiNote == null) report.copy(wifiNote = SessionReportStats.dfsChannelNote(liveFreq)) else report
+			}
+			if(!isFinishing && !isDestroyed) {
+				sessionReport = stats
+				sessionReportLoading = false
+				syncOverlayInput("session report shown")
+				focusComposeOverlayForTv("session report shown") { reportActive() }
+			}
 		}
 	}
 }

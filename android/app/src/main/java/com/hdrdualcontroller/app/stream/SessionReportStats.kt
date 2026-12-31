@@ -94,19 +94,27 @@ data class SessionReportStats(
 			return match.groupValues[1].toDouble() to match.groupValues[2].toDouble()
 		}
 
+		// CSV telemetry is decimal numeric data. Avoid the per-cell Kotlin regex
+		// validation that dominated the session-report ANR, and reject non-finite values.
+		private fun csvNumber(value: String?): Double? {
+			if(value.isNullOrEmpty()) return null
+			return try { java.lang.Double.parseDouble(value).takeIf { it.isFinite() } }
+			catch(_: NumberFormatException) { null }
+		}
+
 		fun fromCsv(consoleName: String, startedAtMs: Long, durationMs: Long, rows: List<String>, mtuIn: Int?, mtuOut: Int?, logText: String = ""): SessionReportStats
 		{
 			val parsed = rows.mapNotNull { row ->
 				val f = row.split(',')
 				if(f.size < 10) null else f
 			}
-			fun nums(index: Int) = parsed.mapNotNull { it.getOrNull(index)?.toDoubleOrNull() }
+			fun nums(index: Int) = parsed.mapNotNull { csvNumber(it.getOrNull(index)) }
 			fun background(fields: List<String>) = fields.getOrNull(29) == "1"
 			val foreground = parsed.filterNot { background(it) }
-			val firstFrameMs = foreground.firstOrNull { (it.getOrNull(4)?.toDoubleOrNull() ?: 0.0) > 0.0 || (it.getOrNull(5)?.toDoubleOrNull() ?: 0.0) > 0.0 }
+			val firstFrameMs = foreground.firstOrNull { (csvNumber(it.getOrNull(4)) ?: 0.0) > 0.0 || (csvNumber(it.getOrNull(5)) ?: 0.0) > 0.0 }
 				?.getOrNull(0)?.toLongOrNull()
 			val gameplay = (if(firstFrameMs == null) foreground else foreground.filter { (it.getOrNull(0)?.toLongOrNull() ?: 0L) >= firstFrameMs })
-			val fps = gameplay.mapNotNull { it.getOrNull(4)?.toDoubleOrNull() }
+			val fps = gameplay.mapNotNull { csvNumber(it.getOrNull(4)) }
 			val backgroundPeriods = ArrayList<String>()
 			var bgStart: Long? = null
 			var bgEnd: Long? = null
@@ -151,7 +159,7 @@ data class SessionReportStats(
             val startupRtt = loggedMs("startup RTT=").firstOrNull()
 			val loss = nums(2)
 			val stutterGaps = counted.mapNotNull { fields ->
-				val gap = fields.getOrNull(9)?.toDoubleOrNull()
+				val gap = csvNumber(fields.getOrNull(9))
 				val elapsed = fields.getOrNull(0)?.toLongOrNull()
 				if(gap != null && gap > 50.0 && elapsed != null) elapsed else null
 			}
@@ -168,7 +176,7 @@ data class SessionReportStats(
 			}
 			for(fields in counted) {
 				val elapsed = fields.getOrNull(0)?.toLongOrNull() ?: continue
-				val pct = fields.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+				val pct = csvNumber(fields.getOrNull(2)) ?: 0.0
 				if(pct >= 3.0) {
 					if(lossStart == null) lossStart = elapsed
 					lossEnd = elapsed
@@ -179,6 +187,7 @@ data class SessionReportStats(
 			val fsrGpu = Regex("FSR GPU time avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
 			val fsrWall = Regex("FSR pass wall avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
 			val fsrTiming = fsrGpu ?: fsrWall
+			val bluetooth = bluetoothLatency(logText)
 			return SessionReportStats(
 				consoleName = consoleName,
 				startedAtMs = startedAtMs,
@@ -201,8 +210,8 @@ data class SessionReportStats(
 				controllerActiveHz = nums(23).filter { it >= 100.0 }.takeIf { it.isNotEmpty() }?.average(),
 				mtuIn = mtuIn,
 				mtuOut = mtuOut,
-				bluetoothReadAvgMs = bluetoothLatency(logText).first,
-				bluetoothReadMaxMs = bluetoothLatency(logText).second,
+				bluetoothReadAvgMs = bluetooth.first,
+				bluetoothReadMaxMs = bluetooth.second,
 				lateKeyDecrypted = keyWindow?.groupValues?.get(1)?.toIntOrNull(),
 				lateKeyDropped = keyWindow?.groupValues?.get(2)?.toIntOrNull(),
 				fsrGpuAvgMs = fsrTiming?.groupValues?.get(1)?.toDoubleOrNull(),

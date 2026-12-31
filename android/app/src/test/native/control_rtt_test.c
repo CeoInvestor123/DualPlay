@@ -4,6 +4,9 @@
 int main(void)
 {
     assert(chiaki_audio_reorder_budget_v20(40000, 2412, 2700) == 20000);
+    assert(chiaki_audio_reorder_budget_v20_pressure(40000, 2412, 2700, 100, 1000) == 40000);
+    assert(chiaki_audio_reorder_budget_v20_pressure(40000, 2412, 2700, 1000, 1000) == 20000);
+    assert(chiaki_audio_reorder_budget_v20_pressure(80000, 24000, 25000, 1000, 1000) == 80000);
     assert(chiaki_audio_reorder_budget_v20(40000, 2412, 47000) == 40000);
     assert(chiaki_audio_reorder_budget_v20(40000, 0, 2700) == 40000);
     assert(chiaki_audio_reorder_budget_v20(40000, 2412, 0) == 40000);

@@ -853,7 +853,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
             status = pending_format_change ? AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED : AMediaCodec_dequeueOutputBuffer(codec, &info, 0);
         pending_format_change = false;
         bool input_progress = false;
-        for(unsigned drained = 0; status == AMEDIACODEC_INFO_TRY_AGAIN_LATER && drained < drain_limit && decoder->codec; ++drained)
+        for(unsigned drained = 0; (status == AMEDIACODEC_INFO_TRY_AGAIN_LATER || video_pending_feed_with_ready_output(queued, drained, status >= 0)) && drained < drain_limit && decoder->codec; ++drained)
         {
             chiaki_mutex_lock(&decoder->pending_mutex);
             if(!decoder->pending_input_count) {

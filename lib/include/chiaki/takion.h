@@ -169,6 +169,7 @@ typedef struct chiaki_takion_t
 	uint64_t av_reorder_skips; // client-side reorder timeouts, not wire loss
 	uint64_t av_reorder_log_at_us;
 	uint64_t av_reorder_log_prev;
+	uint64_t audio_reorder_pressure_until_us; // receive-thread-owned, temporary V20 audio wait recovery
 	ChiakiTakionSendBuffer send_buffer;
 	uint64_t control_rtt_us;
 	uint64_t control_rtt_at_us;

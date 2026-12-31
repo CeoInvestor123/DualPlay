@@ -2,6 +2,11 @@
 #include "video-pacing-policy.h"
 int main(void)
 {
+    assert(video_pending_feed_with_ready_output(3, 0, true));
+    assert(!video_pending_feed_with_ready_output(2, 0, true));
+    assert(!video_pending_feed_with_ready_output(3, 1, true));
+    assert(!video_pending_feed_with_ready_output(3, 0, false));
+
     assert(video_present_us(12000, 0, 0, 60, 0) == 12000);
     assert(video_present_us(11000, 10000, 10000, 60, 0) == 17000);
     assert(video_present_us(20000, 10000, 10000, 60, 0) == 22500);

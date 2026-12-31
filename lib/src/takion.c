@@ -280,6 +280,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	takion->av_reorder_skips = 0;
 	takion->av_reorder_log_at_us = 0;
 	takion->av_reorder_log_prev = 0;
+	takion->audio_reorder_pressure_until_us = 0;
 	takion->audio_queue_initialized = false;
 	takion->audio_queue_head_wait_start_us = 0;
 	takion->audio_queue_head_wait_seq_num = 0;
@@ -1199,7 +1200,7 @@ static uint32_t takion_av_reorder_budget(ChiakiTakion *takion, uint64_t queued, 
         uint64_t at = __atomic_load_n(&takion->control_rtt_at_us, __ATOMIC_ACQUIRE);
         uint64_t ack = at && now_us >= at && now_us - at < 3000000u
             ? __atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED) : 0;
-        budget_us = chiaki_audio_reorder_budget_v20(budget_us, takion->path_rtt_us, ack);
+        budget_us = chiaki_audio_reorder_budget_v20_pressure(budget_us, takion->path_rtt_us, ack, now_us, takion->audio_reorder_pressure_until_us);
     }
     return budget_us;
 }
@@ -1298,6 +1299,11 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 			break;
 
 		takion->av_reorder_skips += skipped;
+        // Only affect direct V20 audio, and only after a short deadline actually
+        // expired. Do not extend the hold on every fallback-budget timeout.
+        if(queue == &takion->audio_queue && takion->version >= 20 &&
+            takion->direct_low_rtt_audio && budget_us <= 20000u)
+            takion->audio_reorder_pressure_until_us = (uint64_t)now + 1000000u;
         // Keep loss accounting exact, but avoid synchronous per-gap logging on the receive thread.
         if(!takion->av_reorder_log_at_us || (uint64_t)now - takion->av_reorder_log_at_us >= 1000000u)
         {

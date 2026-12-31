@@ -7,6 +7,23 @@ import org.junit.Test
 
 class SessionReportStatsTest
 {
+	@Test fun longReportIgnoresMalformedAndNonFiniteTelemetry()
+	{
+		val rows = (1..600).map { n ->
+			MutableList(30) { "" }.also {
+				it[0] = (n * 1000).toString()
+				it[3] = if(n % 3 == 0) "NaN" else "3.5"
+				it[4] = if(n % 2 == 0) "Infinity" else "60.0"
+				it[6] = if(n % 2 == 0) "invalid" else "5.0"
+			}.joinToString(",")
+		}
+		val stats = SessionReportStats.fromCsv("PS5", 0L, 0L, rows, null, null)
+		assertEquals(600000L, stats.durationMs)
+		assertEquals(60.0, stats.avgFps!!, 0.001)
+		assertEquals(3.5, stats.latencyAvgMs!!, 0.001)
+		assertEquals(5.0, stats.decodeAvgMs!!, 0.001)
+	}
+
 	@Test fun missingRowsStayUnmeasured()
 	{
 		val stats = SessionReportStats.fromCsv("BLUE-LOCK", 0L, 1000L, emptyList(), null, null)

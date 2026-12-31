@@ -75,6 +75,16 @@ static inline uint32_t chiaki_audio_reorder_budget_v20(uint32_t fallback_us, uin
     return fallback_us < 20000u ? fallback_us : 20000u;
 }
 
+// Keep the existing fallback budget briefly after a short audio deadline
+// expired. Avoid flapping between 20 and 40 ms during a receive burst.
+static inline uint32_t chiaki_audio_reorder_budget_v20_pressure(uint32_t fallback_us,
+    uint64_t path_rtt_us, uint64_t fresh_ack_us, uint64_t now_us, uint64_t pressure_until_us)
+{
+    if(now_us < pressure_until_us)
+        return fallback_us;
+    return chiaki_audio_reorder_budget_v20(fallback_us, path_rtt_us, fresh_ack_us);
+}
+
 static inline uint32_t chiaki_video_reorder_budget(uint32_t adaptive_us, uint64_t queued_span)
 {
 	return chiaki_video_reorder_budget_for_path(adaptive_us, queued_span, 0);
