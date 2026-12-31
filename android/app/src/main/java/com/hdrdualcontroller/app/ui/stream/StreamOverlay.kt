@@ -976,7 +976,8 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
 	val textSize = when(size) { 0 -> 11.sp; 2 -> 17.sp; else -> 13.sp }
 	val titleSize = when(size) { 2 -> 19.sp; else -> 14.sp }
 	val pad = when(size) { 0 -> 6.dp; 2 -> 18.dp; else -> 12.dp }
-	val maxWidth = when(size) { 0 -> 210.dp; 2 -> 440.dp; else -> 320.dp }
+	val wideStatus = rememberTelevision() && size != 0 && LocalConfiguration.current.screenWidthDp >= 720
+	val maxWidth = if(wideStatus) (LocalConfiguration.current.screenWidthDp * 0.78f).dp else when(size) { 0 -> 210.dp; 2 -> 440.dp; else -> 320.dp }
 	val shape = RoundedCornerShape(if(size == 0) 8.dp else 12.dp)
 	val hint = stringResource(R.string.first_sin_status_scroll_hint)
 	val scroll = rememberScrollState()
@@ -1000,11 +1001,13 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
 			Text(hint, color = Color.LightGray, fontSize = 10.sp)
 			Spacer(Modifier.height(if(size == 2) 12.dp else 8.dp))
 		}
-		for(line in lines) {
+		val renderLines: @Composable (List<String>) -> Unit = { values ->
+        for(line in values) {
             val rating = ratings[line]
             Text(if(rating == null) line else line + " · " + rating.label(), color = rating?.color() ?: LocalAppearancePalette.current.onOverlay.toComposeColor(), fontSize = textSize)
         }
-        if(size != 0) {
+        }
+        val controllerMetrics: @Composable () -> Unit = {
         var timing by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
         var submissionRate by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())) }
         var dispatchLatency by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs()) }
@@ -1039,6 +1042,16 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
             Text("Pad samples / jitter: Unavailable", color = MetricHealth.UNKNOWN.color(), fontSize = textSize)
         }
         Text("Pad samples in window: " + timing.samples, color = Color.White, fontSize = textSize)
+        }
+        if(wideStatus) {
+            val split = (lines.size + 1) / 2
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.weight(1f)) { renderLines(lines.take(split)) }
+                Column(Modifier.weight(1f)) { renderLines(lines.drop(split)); controllerMetrics() }
+            }
+        } else {
+            renderLines(lines)
+            if(size != 0) controllerMetrics()
         }
         if(size == 0) Text(hint, color = Color.LightGray, fontSize = 10.sp)
 	}

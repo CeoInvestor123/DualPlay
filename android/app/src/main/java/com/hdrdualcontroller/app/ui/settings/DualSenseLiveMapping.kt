@@ -169,8 +169,8 @@ fun DualSenseLivePad(
                 style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
 		}
 		val pressedNow = snap.pressed.firstOrNull { edge || !it.name.startsWith("EDGE_") }
-		if(pressedNow != null)
-			Text(liveSourceLabel(pressedNow) + " → " + liveTargetLabel(profile.target(pressedNow)),
+		if(pressedNow != null || tv)
+			Text(pressedNow?.let { liveSourceLabel(it) + " → " + liveTargetLabel(profile.target(it)) } ?: "Press a button",
 				style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = padView == PadView.FRONT, onClick = { padView = PadView.FRONT; rear = false; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Front", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
@@ -276,8 +276,8 @@ fun DualSenseLivePad(
 				modifier = Modifier.fillMaxWidth()
 			)
 		}
-		if(snap.touchPoints.isNotEmpty())
-            Text("Touchpad: " + snap.touchPoints.joinToString(" · ") { (x, y) -> "$x, $y" }, style = MaterialTheme.typography.bodySmall)
+		if(snap.touchPoints.isNotEmpty() || tv)
+            Text("Touchpad: " + snap.touchPoints.joinToString(" · ") { (x, y) -> "$x, $y" }.ifEmpty { "—" }, style = MaterialTheme.typography.bodySmall)
         Text("Press a physical button or tap the artwork to remap.",
 			style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	}

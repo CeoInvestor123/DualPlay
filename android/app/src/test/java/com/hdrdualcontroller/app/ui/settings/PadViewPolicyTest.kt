@@ -13,6 +13,15 @@ class PadViewPolicyTest
 		assertEquals(null, PadViewPolicy.newPress(emptySet(), setOf(MapSource.EDGE_LEFT_BACK), false))
 	}
 
+    @Test fun mappingPressNeverStealsNavigationOrOpenMenu() {
+        val navigation = setOf(MapSource.DPAD_UP, MapSource.DPAD_DOWN, MapSource.DPAD_LEFT,
+            MapSource.DPAD_RIGHT, MapSource.CROSS, MapSource.MOON)
+        assertEquals(null, PadViewPolicy.directRemapPress(emptySet(), navigation, false))
+        assertEquals(MapSource.L1, PadViewPolicy.directRemapPress(emptySet(), navigation + MapSource.L1, false))
+        assertEquals(null, PadViewPolicy.directRemapPress(emptySet(), setOf(MapSource.L1), true))
+        assertEquals(null, PadViewPolicy.directRemapPress(setOf(MapSource.L1), setOf(MapSource.L1), false))
+    }
+
 	@Test fun shouldersAndRearMatchButtons()
 	{
 		assertEquals(PadView.SHOULDERS, PadViewPolicy.viewFor(MapSource.L1))

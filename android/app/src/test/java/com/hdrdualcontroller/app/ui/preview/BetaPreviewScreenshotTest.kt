@@ -77,8 +77,8 @@ class BetaPreviewScreenshotTvTest
 		val logs = compose.onNodeWithContentDescription("Session Logs")
 		val wifi = compose.onNodeWithContentDescription(context.getString(com.hdrdualcontroller.app.R.string.action_discover))
 		val music = compose.onNodeWithContentDescription(context.getString(com.hdrdualcontroller.app.R.string.first_sin_music_turn_on))
-		org.junit.Assert.assertTrue(logs.fetchSemanticsNode().boundsInRoot.left < wifi.fetchSemanticsNode().boundsInRoot.left)
-		org.junit.Assert.assertTrue(wifi.fetchSemanticsNode().boundsInRoot.left < music.fetchSemanticsNode().boundsInRoot.left)
+		wifi.assertDoesNotExist() // TV discovery is automatic; the redundant header icon was removed.
+		org.junit.Assert.assertTrue(logs.fetchSemanticsNode().boundsInRoot.left < music.fetchSemanticsNode().boundsInRoot.left)
 		logs.performClick()
 		compose.runOnIdle { org.junit.Assert.assertTrue(opened) }
 		compose.saveShot("tv-home-log-shortcut")
@@ -437,7 +437,8 @@ class BetaPreviewScreenshotPhoneTest
 		}
 		compose.waitForIdle()
 		compose.saveShot("phone-connection-settings")
-		compose.onNodeWithText("Local Auto ceiling").performScrollTo()
+		compose.onNodeWithText("Local Auto ceiling").assertDoesNotExist()
+		compose.onNodeWithText("Auto bitrate").performScrollTo()
 		compose.waitForIdle()
 		compose.onNodeWithText("Try home first").performScrollTo()
 		compose.waitForIdle()
