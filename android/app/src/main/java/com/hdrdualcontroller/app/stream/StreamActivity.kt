@@ -410,6 +410,7 @@ class StreamActivity : AppCompatActivity()
 						} }),
 					onReconnect = ::reconnect,
 					onQuit = { finish() },
+                    onEndSession = { endSession("stream options") },
 					onSubmitPin = { viewModel.session.setLoginPin(it) },
 					connectNote = viewModel.session.connectNote,
 					status = StreamStatusInfo(
@@ -737,9 +738,10 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		StreamBackground.log("ending the session: " + reason)
 		runCatching { releaseAllControls("session ended: " + reason) }
-		if(sessionReachedConnected)
-			showSessionReport()
-		runCatching { viewModel.session.shutdown() }
+		panelOpen = false
+        runCatching { viewModel.session.shutdown() }
+        if(sessionReachedConnected)
+            showSessionReport()
 		runCatching { restoreXrPocketBlackout("session ended") }
 		runCatching { stopKeepAwake("session ended") }
 		runCatching { StreamBackground.stop(this) }

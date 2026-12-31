@@ -242,6 +242,7 @@ fun ControllerMappingContent(
 		val change = { source: MapSource, target: PsButton? ->
 			update(profile.withTarget(source, target), source.name + " -> " + (target?.name ?: "Nothing"))
 		}
+		val changeFocus = remember { androidx.compose.ui.focus.FocusRequester() }
 		DualSenseLivePad(
 			layout = layout,
 			profile = profile,
@@ -250,12 +251,12 @@ fun ControllerMappingContent(
 			onChange = change,
 			productId = connected?.productId ?: 0,
 			descriptor = connected?.descriptor,
-			controllerName = connected?.name)
+			controllerName = connected?.name, changeFocus = changeFocus)
 		if(streamSheet)
 		{
 			val sources = FACE + SHOULDERS + STICKS + SYSTEM +
 				if(connected?.let { DualSenseEdge.isEdge(it.vendorId, it.productId, it.name) } == true || connected == null) EDGE else emptyList()
-			StreamMappingColumns(sources, layout, profile, snapshot, change, firstRowFocus, doneFocus)
+			StreamMappingColumns(sources, layout, profile, snapshot, change, firstRowFocus, if(tv) changeFocus else doneFocus)
 		}
 		else if(!compact)
 		{
@@ -320,7 +321,8 @@ private fun StreamMappingColumns(
 	doneFocus: androidx.compose.ui.focus.FocusRequester?
 )
 {
-	val rows = sources.chunked(2)
+	val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
+    val rows = sources.chunked(2)
 	val requesters = remember(sources) { sources.associateWith { androidx.compose.ui.focus.FocusRequester() } }
 	var focused by remember { mutableStateOf(sources.firstOrNull()) }
 	var openFor by remember { mutableStateOf<MapSource?>(null) }
@@ -332,7 +334,7 @@ private fun StreamMappingColumns(
 		previousPressed = nowPressed
         // Directional input is UI navigation, not a request to jump to a D-pad
         // mapping row. Cross activates the focused row, Circle remains Back.
-        if(pressed == null) return@LaunchedEffect
+        if(tv || pressed == null) return@LaunchedEffect
         focused = pressed
         val index = sources.indexOf(pressed)
         if(index >= 0) {
@@ -347,7 +349,7 @@ private fun StreamMappingColumns(
 		if(firstRowFocus != null) runCatching { firstRowFocus.requestFocus() }
 	}
 	Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-		Text("Select a row and press OK to remap. Other physical buttons open their mapping directly.", style = MaterialTheme.typography.bodySmall)
+		Text(if(tv) "Select a row and press OK to remap." else "Select a row and press OK to remap. Other physical buttons open their mapping directly.", style = MaterialTheme.typography.bodySmall)
 		rows.forEachIndexed { rowIndex, pair ->
 			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				pair.forEachIndexed { column, source ->

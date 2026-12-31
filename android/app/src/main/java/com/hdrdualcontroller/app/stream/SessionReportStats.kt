@@ -37,7 +37,9 @@ data class SessionReportStats(
 	val timeToFirstFrameMs: Long? = null,
 	val backgroundPeriods: List<String> = emptyList(),
 	val wifiNote: String? = null,
-	val releaseCadenceSamples: Long? = null
+	val releaseCadenceSamples: Long? = null,
+    val nativeAckPeakMs: Double? = null,
+    val startupRttMs: Double? = null
 )
 {
 	fun gradeFps(value: Double?, target: Double = 60.0) = when
@@ -141,7 +143,12 @@ data class SessionReportStats(
                 if(cadenceCount == null) percentileLow(legacy)
                 else if(cadenceCount < minimum) null
                 else cadence?.groupValues?.get(index)?.toLongOrNull()?.takeIf { it > 0 }?.div(1000.0)
-            val rtt = nums(3)
+            val rtt = nums(3).filter { it.isFinite() && it > 0.0 }
+            fun loggedMs(label: String): List<Double> =
+                Regex(Regex.escape(label) + """([0-9]+(?:\.[0-9]+)?) ms""").findAll(logText)
+                    .mapNotNull { it.groupValues[1].toDoubleOrNull()?.takeIf { n -> n.isFinite() && n > 0.0 } }.toList()
+            val nativePeak = loggedMs("session max ACK RTT=").maxOrNull()
+            val startupRtt = loggedMs("startup RTT=").firstOrNull()
 			val loss = nums(2)
 			val stutterGaps = counted.mapNotNull { fields ->
 				val gap = fields.getOrNull(9)?.toDoubleOrNull()
@@ -210,7 +217,8 @@ data class SessionReportStats(
 				timeToFirstFrameMs = firstFrameMs,
 				backgroundPeriods = backgroundPeriods,
 				wifiNote = dfsChannelNote(wifiFrequencyMhz(logText)),
-                releaseCadenceSamples = cadenceCount
+                releaseCadenceSamples = cadenceCount,
+                nativeAckPeakMs = nativePeak, startupRttMs = startupRtt
 			)
 		}
 	}

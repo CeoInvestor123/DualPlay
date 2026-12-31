@@ -59,9 +59,10 @@ fun SessionReportScreen(
 		MetricTile("Frames skipped", stats.framesSkipped?.toString() ?: "n/a", stats.gradeLower(stats.framesSkipped?.toDouble(), 5.0, 30.0))
 		}
 		val details: @Composable () -> Unit = {
-		MetricTile("Latency avg / p99 / worst", listOf(fmt(stats.latencyAvgMs), fmt(stats.latencyP99Ms), fmt(stats.latencyWorstMs)).joinToString(" / ") + " ms",
+		MetricTile("Sampled RTT avg / p99 / worst", listOf(fmt(stats.latencyAvgMs), fmt(stats.latencyP99Ms), fmt(stats.latencyWorstMs)).joinToString(" / ") + " ms",
 			stats.gradeLower(stats.latencyAvgMs, 20.0, 40.0))
-		MetricTile("Ping", fmt(stats.pingMs) + " ms", stats.gradeLower(stats.pingMs, 15.0, 35.0))
+		MetricTile("Startup RTT", fmt(stats.startupRttMs) + " ms", stats.gradeLower(stats.startupRttMs, 15.0, 35.0))
+        MetricTile("Raw ACK peak", fmt(stats.nativeAckPeakMs) + " ms", stats.gradeLower(stats.nativeAckPeakMs, 20.0, 40.0))
 		MetricTile("Bitrate", fmt(stats.bitrateKbps) + " kbps", SessionReportStats.Grade.NA)
 		MetricTile("Loss avg / peak", fmt(stats.lossAvgPct) + " / " + fmt(stats.lossPeakPct) + " %", stats.gradeLower(stats.lossAvgPct, 0.5, 2.0))
 		MetricTile("Decode avg / p95", fmt(stats.decodeAvgMs) + " / " + fmt(stats.decodeP95Ms) + " ms", stats.gradeLower(stats.decodeAvgMs, 8.0, 16.0))

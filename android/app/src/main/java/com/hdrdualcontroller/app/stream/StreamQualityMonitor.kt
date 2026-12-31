@@ -46,7 +46,14 @@ class StreamQualityMonitor(
 	private var renderDropped = 0L
 	private var cleanSegmentSamples = 0
 	private var previousConsoleTarget = 0L
-	private var previousAckAt = 0L
+	private val ackGate = AckSampleGate()
+    private var reportAckCount = 0
+    private var reportAckPeak: Double? = null
+    private val reportRecentAck = java.util.ArrayDeque<Double>()
+    private fun recentReportMedian(): Double? {
+        val sorted = reportRecentAck.sorted()
+        return if(sorted.isEmpty()) null else (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0
+    }
 	private val diagnosticAckWindow = java.util.ArrayDeque<Double>()
 	private val csvStartMs = SystemClock.elapsedRealtime()
 	private var previousReleaseCount: Long? = null
@@ -86,8 +93,7 @@ class StreamQualityMonitor(
 		val ackAt = raw.getOrNull(24) ?: 0L
 		// JNI already gates raw[0] to a fresh genuine ACK. Display that sample even if
 		// the same ACK is still the newest one; hiding it made every CSV RTT blank.
-		val newAck = ackAt > 0 && ackAt != previousAckAt
-		previousAckAt = ackAt
+		val newAck = ackGate.observe(raw[0], raw.getOrNull(25), ackAt)
 		val now = StreamStatsSample(
 			timeMs = SystemClock.elapsedRealtime(), rttUs = if(raw[0] > 0L) raw[0] else 0L, videoBytes = raw[1], framesAssembled = raw[2], framesLost = networkLost,
 			framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6],
@@ -102,7 +108,13 @@ class StreamQualityMonitor(
 			(releaseCount - oldRelease) * 1000.0 / (now.timeMs - prior.timeMs) else null
 		previousReleaseCount = releaseCount
 		prev = now
-		acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs.takeIf { newAck && !background })
+		if(newAck) rates.rttMs?.takeIf { it.isFinite() && it > 0.0 }?.let {
+            reportAckCount++
+            reportAckPeak = maxOf(reportAckPeak ?: it, it)
+            reportRecentAck.addLast(it)
+            if(reportRecentAck.size > 120) reportRecentAck.removeFirst()
+        }
+        acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs.takeIf { newAck && !background })
 		ticks++
 		val link = runCatching { BitrateAuto.readLink(context) }.getOrNull()
 		val old = previousLink
@@ -160,7 +172,7 @@ class StreamQualityMonitor(
 				if(rates.lossPercent >= 1.0 || (rates.lostFps ?: 0.0) >= 1.0)
 					livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, false, null, null, null, now.timeMs)
 				else livePath.estimateKbps
-			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs, raw.getOrNull(16), now.timeMs)
+			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs.takeIf { newAck && !background }, raw.getOrNull(16), now.timeMs)
 		else livePath.estimateKbps
 		advisoryKbps = if(classKey != null) estimate else null
 		if(raw.size >= 33) {
@@ -197,8 +209,9 @@ class StreamQualityMonitor(
         if(!away) localProbe.sample(now.timeMs, requestedKbps, rates.bitrateKbps,
             rates.rttMs.takeIf { newAck && !background }, rates.lossPercent,
             rates.lostFps, listOf(8, 20, 21, 22, 28, 32).map { raw.getOrNull(it) },
-            !background && !settling && known && !networkChanged && prior != null)
-		val ackSpike = rates.rttMs?.let { it >= 25.0 } == true
+            !background && !settling && known && !networkChanged && prior != null,
+            raw.getOrNull(26)?.takeIf { it > 0L }?.div(1000.0))
+		val ackSpike = newAck && rates.rttMs?.let { it >= 25.0 } == true
 		if(newStutter || ackSpike) {
 			log("Timing: new release stutter=" + newStutter + ", fresh ACK RTT ms=" + (rates.rttMs ?: "unavailable") +
 				", release window max ms=" + (raw.getOrNull(29)?.div(1000.0) ?: "unavailable") +
@@ -216,7 +229,7 @@ class StreamQualityMonitor(
 		if(consoleTarget > 0 && (minConsoleTarget == 0 || consoleTarget < minConsoleTarget))
 			minConsoleTarget = consoleTarget.toInt()
 		fecFailedLast = if(raw.size > 8) raw[8] else 0L
-		lastExtra = " ACK observations=" + (raw.getOrNull(25) ?: 0L) + ", session max ACK RTT=" + (raw.getOrNull(26)?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f ms", it / 1000.0) } ?: "unavailable") + ", new control ACK RTT=" + (rates.rttMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ", startup RTT=" + (raw.getOrNull(23)?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f ms", it / 1000.0) } ?: "unavailable") + ", network=" + (link?.label ?: "unknown") + ", cellular downstream link hint=" +
+		lastExtra = " ACK observations=" + (raw.getOrNull(25) ?: 0L) + ", session max ACK RTT=" + (raw.getOrNull(26)?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f ms", it / 1000.0) } ?: "unavailable") + ", latest control ACK RTT=" + (rates.rttMs?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ", startup RTT=" + (raw.getOrNull(23)?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f ms", it / 1000.0) } ?: "unavailable") + ", network=" + (link?.label ?: "unknown") + ", cellular downstream link hint=" +
 			(link?.takeIf { it.transport == AutoTransport.CELLULAR }?.linkMbps?.let { "$it Mbps" } ?: "unknown") + ", console target_bitrate=" + (if(consoleTarget > 0) "$consoleTarget kbps" else "unknown") + ", fec recovered " + (if(raw.size > 7) raw[7] else 0) + " / failed " + (if(raw.size > 8) raw[8] else 0) +
 			", keyframe requests " + idrRequests + ", recovery skips " + recoverySkipped + ", decoder input rejects " + decoderRejected + ", late render drops " + renderDropped + ", video demand=" +
 			(if(rates.bitrateKbps == null) "unknown" else if(rates.lossPercent < 0.5 && consoleTarget > 0 && consoleTarget < requestedKbps * 0.7) "console target below launch request; capacity unproven" else if(rates.lossPercent < 0.5 && rates.bitrateKbps < requestedKbps * 0.7) "low payload (scene or console limited; capacity unproven)" else "active or impaired")
@@ -269,7 +282,7 @@ class StreamQualityMonitor(
         val verdict = BitrateAutoLogic.verdict(h, away)
 		log("Bitrate: session summary: " + acc.durationSec + " s, requested " + requestedKbps + " kbps, delivered avg " + acc.avgKbps + " / peak " + acc.peakKbps +
 			" kbps, packet loss avg " + String.format(java.util.Locale.US, "%.2f", acc.avgLoss) + "% (max " + String.format(java.util.Locale.US, "%.2f", acc.maxLoss) +
-			"%), network/assembly lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + acc.rttMs + " ms," + lastExtra + ", verdict " + verdict.name.lowercase() +
+			"%), network/assembly lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + (recentReportMedian()?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + " (recent unique ACK median; n=" + reportAckCount + ", sampled peak=" + (reportAckPeak?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ")," + lastExtra + ", verdict " + verdict.name.lowercase() +
 			(if(classKey == null) " (manual bitrate, not stored)" else if(networkChanged) " (Auto bitrate, mixed-path summary not stored)" else " (stored for the next Auto decision on this network)"))
 		if(networkChanged) {
 			previousLink?.let { saveCellularSegment(it.family) }

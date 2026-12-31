@@ -267,7 +267,9 @@ internal fun ConsoleConnectBar(
 	onAway: () -> Unit,
 	onDetails: (() -> Unit)? = null,
 	localFocus: FocusRequester? = null,
-	awayFocus: FocusRequester? = null
+	awayFocus: FocusRequester? = null,
+    television: Boolean = false,
+    detailsFocus: FocusRequester? = null
 )
 {
 	if(item == null) return
@@ -280,7 +282,7 @@ internal fun ConsoleConnectBar(
 			Button(
 				onClick = onLocal,
 				enabled = item.localAvailable,
-				modifier = Modifier.weight(1f).heightIn(min = 48.dp).then(if(localFocus != null) Modifier.focusRequester(localFocus) else Modifier).tvConfirm(enabled = item.localAvailable, onClick = onLocal).dpadTarget(),
+				modifier = Modifier.weight(1f).heightIn(min = 48.dp).then(if(localFocus != null) Modifier.focusRequester(localFocus) else Modifier).focusProperties { if(television && item.awayAvailable && awayFocus != null) right = awayFocus else if(television && detailsFocus != null) right = detailsFocus }.tvConfirm(enabled = item.localAvailable, onClick = onLocal).dpadTarget(),
 				colors = ButtonDefaults.buttonColors()
 			) { Text("Local") }
 			OutlinedButton(
@@ -288,10 +290,15 @@ internal fun ConsoleConnectBar(
 				enabled = item.awayAvailable,
 				modifier = Modifier.weight(1f).heightIn(min = 48.dp)
 					.then(if(awayFocus != null) Modifier.focusRequester(awayFocus) else Modifier)
-					.tvConfirm(enabled = item.awayAvailable, onClick = onAway).dpadTarget()
+					.focusProperties { if(television && item.localAvailable && localFocus != null) left = localFocus; if(television && detailsFocus != null) right = detailsFocus }.tvConfirm(enabled = item.awayAvailable, onClick = onAway).dpadTarget()
 			) { Text("Away (PSN)") }
-		}
-		if(onDetails != null)
+            if(television && onDetails != null)
+                OutlinedButton(onClick = onDetails, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .then(if(detailsFocus != null) Modifier.focusRequester(detailsFocus) else Modifier)
+                    .focusProperties { if(item.awayAvailable && awayFocus != null) left = awayFocus else if(item.localAvailable && localFocus != null) left = localFocus }
+                    .tvConfirm(enabled = true, onClick = onDetails).dpadTarget()) { Text("Console details") }
+        }
+        if(!television && onDetails != null)
 			OutlinedButton(onClick = onDetails, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
 				Text("Console details")
 			}

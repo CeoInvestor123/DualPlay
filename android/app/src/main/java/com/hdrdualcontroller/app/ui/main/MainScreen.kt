@@ -787,22 +787,11 @@ fun MainScreen(
                     }
                     val localChoiceFocus = remember { FocusRequester() }
                     val awayChoiceFocus = remember { FocusRequester() }
-                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv, railFocus = if(tv) railFocus else null,
-                        selectedFocus = if(tv) selectedConsoleFocus else null,
-                        onOpenChoice = { item ->
-                            selectedConsoleId = item.id
-                            scope.launch {
-                                kotlinx.coroutines.delay(40)
-                                runCatching { (if(item.localAvailable) localChoiceFocus else if(item.awayAvailable) awayChoiceFocus else return@launch).requestFocus() }
-                            }
-                        })
+                    val detailsChoiceFocus = remember { FocusRequester() }
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
                     val selectedCard = mergedCards.find { it.id == selectedRoute.id }
-                    if(hiddenConsoles.isNotEmpty())
-                        TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.dpadTarget()) {
-                            Text(if(showHidden) "Hide hidden consoles" else "Show hidden consoles")
-                        }
-                    ConsoleConnectBar(selectedItem, localFocus = localChoiceFocus, awayFocus = awayChoiceFocus, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
+                    val connectBar: @Composable () -> Unit = {
+                    ConsoleConnectBar(selectedItem, television = tv, detailsFocus = detailsChoiceFocus, localFocus = localChoiceFocus, awayFocus = awayChoiceFocus, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
                         val host = orderedHosts.firstOrNull { h ->
                             (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == selectedRoute.id
                         }
@@ -815,6 +804,22 @@ fun MainScreen(
                         val remote = selectedCard?.remoteDuid?.let { duid -> visibleRemote.firstOrNull { it.duid == duid } }
                         if(remote != null) connectRemote(remote)
                     })
+                    }
+                    if(tv) connectBar()
+                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv, railFocus = if(tv) railFocus else null,
+                        selectedFocus = if(tv) selectedConsoleFocus else null,
+                        onOpenChoice = { item ->
+                            selectedConsoleId = item.id
+                            scope.launch {
+                                kotlinx.coroutines.delay(40)
+                                runCatching { (if(item.localAvailable) localChoiceFocus else if(item.awayAvailable) awayChoiceFocus else detailsChoiceFocus).requestFocus() }
+                            }
+                        })
+                    if(hiddenConsoles.isNotEmpty())
+                        TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.dpadTarget()) {
+                            Text(if(showHidden) "Hide hidden consoles" else "Show hidden consoles")
+                        }
+                    if(!tv) connectBar()
                     if(tv) OutlinedButton(onClick = { fabExpanded = true },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Add console") }
                     if(linkAccount != null && primaryRoute != null && selectedCard != null && selectedCard.remoteDuid == primaryRoute.duid) {

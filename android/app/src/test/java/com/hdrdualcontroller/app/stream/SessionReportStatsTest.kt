@@ -106,4 +106,15 @@ class SessionReportStatsTest
         assertNull(SessionReportStats.startedAtFromLogName("invalid.log"))
         assertTrue(SessionReportStats.startedAtFromLogName("chiaki_session_2026-12-30_03-41-30-502.log") != null)
     }
+
+    @Test fun rawPeakAndStartupAreSeparateFromSampledRtt() {
+        val rows = listOf("1000,,,0,,,,,,", "2000,,,2.5,,,,,,", "3000,,,3.5,,,,,,")
+        val stats = SessionReportStats.fromCsv("Console", 0L, 3000L, rows, null, null,
+            "session max ACK RTT=156.41 ms, startup RTT=2.31 ms")
+        assertEquals(3.0, stats.latencyAvgMs!!, 0.01)
+        assertEquals(3.5, stats.latencyWorstMs!!, 0.01)
+        assertEquals(156.41, stats.nativeAckPeakMs!!, 0.01)
+        assertEquals(2.31, stats.startupRttMs!!, 0.01)
+        assertNull(SessionReportStats.fromCsv("Console", 0L, 1000L, rows.take(1), null, null).pingMs)
+    }
 }

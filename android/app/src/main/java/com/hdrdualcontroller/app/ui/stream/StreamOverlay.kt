@@ -173,6 +173,7 @@ fun StreamOverlay(
 	onQuit: () -> Unit,
 	onSubmitPin: (String) -> Unit,
 	connectNote: String? = null,
+    onEndSession: () -> Unit = onQuit,
 	status: StreamStatusInfo? = null, // NIXANI: status overlay
 	mapping: StreamMappingInfo? = null, // NIXANI v29: button mapping sheet
 	pip: StreamPipInfo? = null, // NIXANI v34: picture-in-picture button
@@ -203,7 +204,7 @@ fun StreamOverlay(
 						.align(if(miniTop) Alignment.TopCenter else Alignment.BottomCenter)
 						.windowInsetsPadding(WindowInsets.safeDrawing)
 						.padding(horizontal = xrInsetH, vertical = xrInsetV)
-						.padding(horizontal = 8.dp, vertical = 4.dp))
+						.padding(horizontal = 8.dp, vertical = if(miniTop) 1.dp else 7.dp))
 			}
 			else
 			{
@@ -281,7 +282,7 @@ fun StreamOverlay(
 			ConnectingScreen(consoleName, onCancel = onQuit, note = connectNote)
 
 		if(panelOpen)
-			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr)
+			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onEndSession, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr)
 
 		// Mapping and lightbar open inside the options panel. These sheets remain only if the panel is not showing them.
 		if(mapping != null && mapping.visible && !panelOpen && state is StreamStateConnected)

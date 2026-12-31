@@ -181,6 +181,8 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
                     else -> R.drawable.dualsense_standard_front_white
                 }),
 				contentDescription = stringResource(R.string.dualsense_card_icon_description),
+                colorFilter = if(state.edge && (if(liveArtwork) liveShell == com.hdrdualcontroller.app.ui.settings.ControllerShellStore.BLACK else colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK))
+                    androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.67f, 0.67f, 0.67f, 1f) }) else null,
 				contentScale = ContentScale.Fit,
 				modifier = Modifier.width(if(tv || liveArtwork) 96.dp else 68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
 			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
@@ -209,7 +211,7 @@ fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () 
                 modifier = Modifier.weight(1f).dpadTarget()) {
                 Text(if(expanded && !tv) "Hide live controls" else "Live controls")
             }
-            OutlinedButton(onClick = { diagnostics = true }, modifier = Modifier.dpadTarget()) { Text("Diagnostics") }
+            OutlinedButton(onClick = { diagnostics = true }, modifier = (if(tv) Modifier.weight(1f) else Modifier).dpadTarget()) { Text("Diagnostics") }
         }
         if(expanded && !tv) {
             com.hdrdualcontroller.app.ui.settings.HomeLiveMappingPanel()

@@ -12,7 +12,7 @@ internal class LocalProbeEvidence {
         (runStart?.let { lastAt - it >= 59_000L } == true)
 
     fun sample(at: Long, request: Int, received: Double?, freshRtt: Double?, loss: Double,
-        lostFps: Double?, counters: List<Long?>, eligible: Boolean) {
+        lostFps: Double?, counters: List<Long?>, eligible: Boolean, rawPeakMs: Double?) {
         val old = previousCounters
         previousCounters = counters
         val gap = if(lastAt == 0L) 0L else at - lastAt
@@ -22,8 +22,10 @@ internal class LocalProbeEvidence {
         val counterChange = complete && old != counters
         val unhealthy = counterChange || loss >= 0.5 || (lostFps != null && lostFps > 0.0) ||
             (freshRtt != null && freshRtt > 5.0)
-        if(eligible && unhealthy) bad = true
-        val clean = eligible && complete && !unhealthy && gap in 500L..2000L &&
+        // Raw ACK maximum can expose spikes between one-second polls. A single raw
+        // outlier prevents a higher launch probe, but does not cut the current rate.
+        if((eligible && unhealthy) || (rawPeakMs != null && rawPeakMs >= 12.0)) bad = true
+        val clean = eligible && rawPeakMs != null && rawPeakMs.isFinite() && rawPeakMs >= 0.01 && rawPeakMs < 12.0 && complete && !unhealthy && gap in 500L..2000L &&
             received != null && received.isFinite() && received >= request * 0.70 &&
             freshRtt != null && freshRtt.isFinite() && freshRtt in 0.01..3.0 &&
             loss.isFinite() && loss >= 0.0 && loss < 0.5 && lostFps == 0.0

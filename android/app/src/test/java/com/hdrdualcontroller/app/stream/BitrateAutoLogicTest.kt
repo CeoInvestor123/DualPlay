@@ -517,4 +517,29 @@ class BitrateAutoLogicTest
         }
     }
 
+
+    @org.junit.Test fun uniqueAckCounterAndLegacyFallback() {
+        val gate = AckSampleGate()
+        org.junit.Assert.assertTrue(gate.observe(2600, 10, 100))
+        org.junit.Assert.assertFalse(gate.observe(2600, 10, 101))
+        org.junit.Assert.assertTrue(gate.observe(2700, 13, 101))
+        org.junit.Assert.assertFalse(gate.observe(0, 14, 102))
+        org.junit.Assert.assertFalse(gate.observe(2700, 14, 102))
+        org.junit.Assert.assertFalse(gate.observe(0, 0, 0))
+        org.junit.Assert.assertTrue(gate.observe(2000, 1, 103))
+        val legacy = AckSampleGate()
+        org.junit.Assert.assertTrue(legacy.observe(2000, null, 100))
+        org.junit.Assert.assertFalse(legacy.observe(2000, null, 100))
+    }
+
+    @org.junit.Test fun unavailableAndSampledAckSummary() {
+        val a = SessionQualityAccumulator(20000, 0)
+        a.add(1000, 0.0, 15000.0, 0, null)
+        org.junit.Assert.assertNull(a.recentAckMedianMs)
+        a.add(2000, 0.0, 15000.0, 0, 2.47)
+        a.add(3000, 0.0, 15000.0, 0, 3.53)
+        org.junit.Assert.assertEquals(2, a.freshAckCount)
+        org.junit.Assert.assertEquals(3.0, a.recentAckMedianMs!!, 0.001)
+        org.junit.Assert.assertEquals(3.53, a.sampledAckPeakMs!!, 0.001)
+    }
 }

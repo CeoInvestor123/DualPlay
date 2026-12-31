@@ -460,6 +460,22 @@ object BitrateAutoLogic
 }
 
 /** Aggregates the 5-second samples of one session into the numbers stored for the next Auto decision. */
+/** JNI publishes a cumulative ACK observation counter and monotonic timestamp.
+ * A poll can represent only the newest ACK, not every ACK since the last poll. */
+internal class AckSampleGate {
+    private var lastCount = 0L
+    private var lastTimestamp = 0L
+    fun observe(rttUs: Long, count: Long?, timestamp: Long?): Boolean {
+        val c = count ?: 0L
+        val at = timestamp ?: 0L
+        val fresh = if(count != null) c > 0L && c != lastCount else at > 0L && at != lastTimestamp
+        // Consume even an unavailable sample so a later repeat cannot become evidence.
+        lastCount = c
+        lastTimestamp = at
+        return fresh && rttUs > 0L
+    }
+}
+
 class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
 {
 	private val startMs = startMs
@@ -474,6 +490,12 @@ class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
 	private var lostFramesLast = 0L
 	var rttMs = 0
 	private val recentRtt = java.util.ArrayDeque<Double>()
+    var freshAckCount = 0
+        private set
+    var sampledAckPeakMs: Double? = null
+        private set
+    var recentAckMedianMs: Double? = null
+        private set
     private var loadedAckSamples = 0
     private var loadedHighRttSamples = 0
 
@@ -520,7 +542,11 @@ class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
             recentRtt.addLast(rtt)
 			if(recentRtt.size > 120) recentRtt.removeFirst()
 			val sorted = recentRtt.sorted()
-			rttMs = ((sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0).roundToInt().coerceAtLeast(1)
+			freshAckCount++
+            sampledAckPeakMs = maxOf(sampledAckPeakMs ?: rtt, rtt)
+            val median = (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0
+            recentAckMedianMs = median
+            rttMs = median.roundToInt().coerceAtLeast(1)
 		}
 	}
 
