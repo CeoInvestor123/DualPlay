@@ -52,6 +52,45 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	// DUALPLAY: efectos de gatillo hacia el DualSense (solo si se activó en Ajustes).
 	private var triggerFeedback: ControllerFeedback? = null
 	private var hapticLogged = false
+    @Volatile var liveHaptics = true
+        private set
+
+    fun setQuickHaptics(enabled: Boolean) {
+        liveHaptics = enabled
+        triggerFeedback?.setLiveHaptics(enabled)
+        if(!enabled) _rumbleState.postValue(RumbleEvent(0U, 0U))
+        backgroundLog("Quick menu: haptics " + if(enabled) "enabled" else "disabled (adaptive triggers unchanged)")
+    }
+
+    fun setQuickLightbar(enabled: Boolean) {
+        triggerFeedback?.setLiveLightbar(enabled)
+        backgroundLog("Quick menu: lightbar requested " + if(enabled) "on" else "off")
+    }
+
+    fun quickPsButton() {
+        val active = session ?: return
+        if(!input.gameInputSuppressed || state.value !== StreamStateConnected) return
+        submitInput(ControllerState(buttons = ControllerState.BUTTON_PS), explicitMenuPs = true)
+        Handler(Looper.getMainLooper()).postDelayed({
+            if(session === active && input.gameInputSuppressed) submitInput(ControllerState())
+        }, 100)
+        backgroundLog("Quick menu: deliberate PS button tap")
+    }
+
+    fun quickSleep(): Boolean {
+        if(state.value !== StreamStateConnected || !input.gameInputSuppressed) return false
+        val sent = session?.goToBed() == true
+        backgroundLog("Quick menu: rest mode command sent=" + sent)
+        return sent
+    }
+
+    fun quickPacing(mode: Int) {
+        val value = mode.coerceIn(0, 2)
+        context.getSharedPreferences("streamTools", 0).edit().putInt("pacing", value).apply()
+        setPacingMode(value)
+        backgroundLog("Quick menu: video pacing " + listOf("Balanced", "Ultra Low", "Competition")[value] +
+            "; decoder configuration and audio unchanged")
+    }
 	private val autoClassKey = BitrateAuto.currentClassKey
 	private val autoAway = BitrateAuto.currentAway
 	private val autoLaunchLink = BitrateAuto.currentLaunchLink
@@ -167,7 +206,9 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var lastSubmittedState: ControllerState? = null
 	private var inputSubmissions = 0L
 	private var recoverySubmissionPending = false
-	private fun submitInput(state: ControllerState): Unit = synchronized(inputSubmitLock) {
+	private fun submitInput(requested: ControllerState, explicitMenuPs: Boolean = false): Unit = synchronized(inputSubmitLock) {
+        // Re-check suppression at the final submission boundary as analog and HID work can race the UI.
+        val state = if(input.gameInputSuppressed && !explicitMenuPs) ControllerState() else requested
 		val active = session ?: return@synchronized
 		if(lastSubmittedSession !== active || lastSubmittedState != state) {
 			active.setControllerState(state, com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.sourceAgeUs())
@@ -567,7 +608,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			_state.value = StreamStateConnecting
 			// events of a session that was already shut down (e.g. its QUIT after reconnect) must not touch the new state
 			session.eventCallback = { if(this.session === session) eventCallback(session, it) }
-			if(triggerFeedback == null) // NIXANI lightbar: also created (lightbar only) when the DualSense features are off
+			liveHaptics = true
+            if(triggerFeedback == null) // NIXANI lightbar: also created (lightbar only) when the DualSense features are off
 			{
 				triggerFeedback = ControllerFeedback(
 					context, connectInfo.enableHdHaptics,

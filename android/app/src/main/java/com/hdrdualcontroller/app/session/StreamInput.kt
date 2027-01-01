@@ -1101,6 +1101,12 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			synchronized(hatByDevice) { hatByDevice.clear() }
 			padControllerState.buttons = 0U
 			polledBits = 0
+            // Do not replay stick/hat/touch samples collected while navigating the overlay.
+            releaseAll("overlay closed: clear cached input")
+            hidState = null
+            hidLatest = null
+            lastHidKey = null
+            controllerStateChangedCallback?.invoke(ControllerState())
 			gameInputSuppressed = false
 			touchLog("Button mapping: game input ON, held buttons cleared, sticks L=(" + motionControllerState.leftX + "," + motionControllerState.leftY +
 				") R=(" + motionControllerState.rightX + "," + motionControllerState.rightY + ") (" + reason + ")")

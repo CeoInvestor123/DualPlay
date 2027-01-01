@@ -150,7 +150,21 @@ class StreamOptions(
 	val onXrMode: (Boolean) -> Unit = {},
 	val autoTuneStatus: String = "",
 	val onAutoTune: (() -> Unit)? = null,
-	val onApplyAutoTune: (() -> Unit)? = null
+	val onApplyAutoTune: (() -> Unit)? = null,
+    val onPsButton: () -> Unit = {},
+    val onSleep: () -> Unit = {},
+    val haptics: Boolean = true,
+    val onHaptics: (Boolean) -> Unit = {},
+    val lightbarEnabled: Boolean = true,
+    val onLightbarEnabled: (Boolean) -> Unit = {},
+    val bitrateLabel: String = "",
+    val onChooseBitrate: (Int?) -> Unit = {},
+    val colorLabel: String = "",
+    val onChooseColor: (Preferences.Codec) -> Unit = {},
+    val pacing: Int = 0,
+    val onPacing: (Int) -> Unit = {},
+    val muteOpensMenu: Boolean = false,
+    val onMuteShortcut: (Boolean) -> Unit = {}
 )
 
 class StreamXrInfo(
@@ -383,11 +397,14 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	val firstActionFocus = remember { FocusRequester() }
 	var controllerDetails by remember { mutableStateOf(false) }
 	var section by remember { mutableStateOf(StreamOptionsSection.QUICK) }
+    var quickChoice by remember { mutableStateOf<String?>(null) }
+    val choiceFocus = remember { FocusRequester() }
 	fun stepBack() {
 		when {
 			mapping?.visible == true -> mapping.onClose()
 			lightbar?.visible == true -> lightbar.onClose()
 			controllerDetails -> controllerDetails = false
+            quickChoice != null -> quickChoice = null
 			section != StreamOptionsSection.QUICK -> section = StreamOptionsSection.QUICK
 			else -> onClose()
 		}
@@ -404,8 +421,8 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	}
 	BackHandler { stepBack() }
 	val currentBack by rememberUpdatedState(newValue = { stepBack(); true })
-	DisposableEffect(controllerDetails, section, mapping?.visible, lightbar?.visible) {
-		StreamOptionsNav.nested = controllerDetails || section != StreamOptionsSection.QUICK ||
+	DisposableEffect(controllerDetails, section, quickChoice, mapping?.visible, lightbar?.visible) {
+		StreamOptionsNav.nested = controllerDetails || quickChoice != null || section != StreamOptionsSection.QUICK ||
 			mapping?.visible == true || lightbar?.visible == true
 		StreamOptionsNav.onBack = { currentBack() }
 		onDispose {
@@ -413,11 +430,11 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 			StreamOptionsNav.onBack = null
 		}
 	}
-	LaunchedEffect(isTv, controllerDetails, section, mapping?.visible, lightbar?.visible) {
-		if(isTv && !controllerDetails) {
+	LaunchedEffect(isTv, controllerDetails, section, quickChoice, mapping?.visible, lightbar?.visible) {
+		if(!controllerDetails) {
 			// The root action disappears when a submenu opens. Never request an
 			// unattached requester; the persistent header is the submenu entry point.
-			val target = if(section == StreamOptionsSection.QUICK && lightbar?.visible != true && mapping?.visible != true) firstActionFocus else doneFocus
+			val target = if(quickChoice != null) choiceFocus else if(section == StreamOptionsSection.QUICK && lightbar?.visible != true && mapping?.visible != true) firstActionFocus else doneFocus
 			runCatching { target.requestFocus() }
 		}
 	}
@@ -461,10 +478,10 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 							StreamOptionsSection.QUICK -> stringResource(R.string.stream_options_title)
 						},
 						style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = { stepBack() }, modifier = Modifier.heightIn(min = 48.dp).focusRequester(doneFocus).tvConfirm { stepBack() }.dpadTarget()) { Text(stringResource(if(mapping?.visible == true || lightbar?.visible == true || controllerDetails || section != StreamOptionsSection.QUICK) R.string.action_back else R.string.action_done)) }
+					TextButton(onClick = { stepBack() }, modifier = Modifier.heightIn(min = 48.dp).focusRequester(doneFocus).tvConfirm { stepBack() }.dpadTarget()) { Text(stringResource(if(mapping?.visible == true || lightbar?.visible == true || controllerDetails || quickChoice != null || section != StreamOptionsSection.QUICK) R.string.action_back else R.string.action_done)) }
 				}
 
-                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, section, mapping?.visible, lightbar?.visible) { rememberScrollState() })) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, section, quickChoice, mapping?.visible, lightbar?.visible) { rememberScrollState() })) {
 				if(mapping?.visible == true) {
 					ControllerMappingContent(Preferences(panelContext), live = mapping.live, onChanged = mapping.onChanged, streamSheet = true, doneFocus = doneFocus)
 				} else if(controllerDetails) {
@@ -473,10 +490,56 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 					}
 				} else if(lightbar?.visible == true) {
 					LightbarPanelBody()
+                } else if(quickChoice != null) {
+                    val current = quickChoice
+                    QuickRow("Cancel / Back", Modifier.focusRequester(choiceFocus)) { quickChoice = null }
+                    when(current) {
+                        "color" -> {
+                            Text("Color format · Next new connection", style = MaterialTheme.typography.titleMedium)
+                            Text("HDR negotiation cannot be changed safely during the stream.")
+                            QuickRow("H.265 SDR") { options.onChooseColor(Preferences.Codec.CODEC_H265); quickChoice = null }
+                            QuickRow("H.265 HDR10") { options.onChooseColor(Preferences.Codec.CODEC_H265_HDR); quickChoice = null }
+                            QuickRow("H.264 SDR") { options.onChooseColor(Preferences.Codec.CODEC_H264); quickChoice = null }
+                        }
+                        "bitrate" -> {
+                            Text("Bitrate · Next new connection", style = MaterialTheme.typography.titleMedium)
+                            Text("Current stream unchanged; network caps still apply.")
+                            QuickRow("Auto") { options.onChooseBitrate(null); quickChoice = null }
+                            for(mbps in listOf(10, 15, 20, 25, 29, 58, 92))
+                                QuickRow("Manual · " + mbps + " Mbps") { options.onChooseBitrate(mbps * 1000); quickChoice = null }
+                        }
+                        "pacing" -> {
+                            Text("Video frame pacing", style = MaterialTheme.typography.titleMedium)
+                            Text("Only presentation pacing changes live on low-latency output; decoder and audio configuration are unchanged.")
+                            listOf("Balanced", "Ultra Low", "Competition").forEachIndexed { index, label ->
+                                QuickRow(label) { options.onPacing(index); quickChoice = null }
+                            }
+                        }
+                        "sleep" -> {
+                            Text("Put console into rest mode?", style = MaterialTheme.typography.titleMedium)
+                            Text("This may end the current streaming session.")
+                            QuickRow("Confirm sleep") { quickChoice = null; options.onSleep() }
+                        }
+                        "disconnect" -> {
+                            Text("End the current streaming session?", style = MaterialTheme.typography.titleMedium)
+                            QuickRow("Confirm disconnect") { quickChoice = null; onQuit() }
+                        }
+                    }
 				} else if(section == StreamOptionsSection.QUICK) {
                     Text("Quick settings", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                    if(status != null) QuickRow("Performance overlay") { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() }
-                    QuickRow("Picture size", Modifier.focusRequester(firstActionFocus)) { section = StreamOptionsSection.PICTURE }
+                    QuickRow("Resume game", Modifier.focusRequester(firstActionFocus), onClick = onClose)
+                    QuickRow("PS button", onClick = options.onPsButton)
+                    QuickRow("Microphone: " + if(options.microphone) "On" else "Off") { options.onMicrophone(!options.microphone) }
+                    if(status != null) QuickRow("Performance overlay: " + if(status.visible) "On" else "Off") { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() }
+                    QuickRow("Haptics: " + if(options.haptics) "On" else "Off") { options.onHaptics(!options.haptics) }
+                    QuickRow("Lightbar: " + if(options.lightbarEnabled) "On" else "Off") { options.onLightbarEnabled(!options.lightbarEnabled) }
+                    QuickRow("Color: " + options.colorLabel) { quickChoice = "color" }
+                    QuickRow("Bitrate: " + options.bitrateLabel) { quickChoice = "bitrate" }
+                    QuickRow("Video pacing: " + listOf("Balanced", "Ultra Low", "Competition")[options.pacing]) { quickChoice = "pacing" }
+                    QuickRow("Sleep console") { quickChoice = "sleep" }
+                    QuickRow("Disconnect") { quickChoice = "disconnect" }
+                    QuickRow("Mute button opens menu: " + if(options.muteOpensMenu) "On" else "Off") { options.onMuteShortcut(!options.muteOpensMenu) }
+                    QuickRow("Picture size") { section = StreamOptionsSection.PICTURE }
                     QuickRow(if(options.xrEnabled) "XR glasses: On" else "XR glasses: Off") { options.onXrMode(!options.xrEnabled) }
                     if(options.xrEnabled) Text(options.xrOutputStatus, style = MaterialTheme.typography.bodySmall)
                     QuickRow("Audio") { section = StreamOptionsSection.AUDIO }
@@ -488,7 +551,6 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                         title = { Text("Gear button position") },
                         text = { Column { GearPositionControls() } },
                         confirmButton = { TextButton(onClick = { gearDialog = false }, modifier = Modifier.dpadTarget()) { Text("Done") } })
-                    QuickRow("Resume game", onClick = onClose)
                     QuickRow(if(panelLeft) "Panel side: Left" else "Panel side: Right") {
                         panelLeft = !panelLeft
                         panelPrefs.streamPanelOnLeft = panelLeft

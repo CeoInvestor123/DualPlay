@@ -125,6 +125,29 @@ class StreamActivity : AppCompatActivity()
 	private var controllerRouteState by mutableStateOf("android")
 	private var physicalMicPressed = false
 	private var micEnabled by mutableStateOf(false)
+    private var quickHaptics by mutableStateOf(true)
+    private var quickLightbar by mutableStateOf(true)
+    private var quickPacing by mutableIntStateOf(0)
+    private var quickBitrate by mutableStateOf<String>("")
+    private var quickColor by mutableStateOf<String>("")
+    private var muteOpensQuickMenu by mutableStateOf(false)
+
+    private fun refreshQuickMenuSettings() {
+        val prefs = viewModel.preferences
+        quickPacing = getSharedPreferences("streamTools", 0).getInt("pacing", 0).coerceIn(0, 2)
+        quickBitrate = prefs.bitrate?.let { "Manual " + it / 1000.0 + " Mbps (next)" } ?: "Auto (next)"
+        quickColor = getString(prefs.codec.title) + " (next)"
+        muteOpensQuickMenu = getSharedPreferences("streamTools", 0).getBoolean("mute_opens_menu", false)
+    }
+
+    private fun toggleQuickMenu() {
+        if(!QuickMenuPolicy.canToggle(viewModel.session.state.value === StreamStateConnected, autoPauseInfo != null, mappingOpen, lightbarOpen, reportActive())) return
+        panelOpen = !panelOpen
+        syncOverlayInput("quick menu " + if(panelOpen) "opened" else "closed")
+        updatePointerCapture("quick menu toggled")
+        if(panelOpen) focusOptionsPanelForTv("quick menu opened")
+        else binding.surfaceView.post { binding.surfaceView.requestFocus() }
+    }
 	private var displayMode by mutableStateOf(TransformMode.FIT)
 	private var controlsOpacity by mutableIntStateOf(100)
 	private var systemBarsWereHidden = false
@@ -327,6 +350,7 @@ class StreamActivity : AppCompatActivity()
 		statusSize = Preferences(this).statusOverlaySize
 		statusCorner = Preferences(this).statusOverlayCorner
 		viewModel.session.sessionStartedCallback = { uiVisibilityHandler.post { flushStatusLog() } }
+        refreshQuickMenuSettings()
 		binding.composeOverlay.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
 		binding.composeOverlay.setContent {
 			DualPlayTheme {
@@ -369,6 +393,30 @@ class StreamActivity : AppCompatActivity()
 						onScreenControls = onScreenControls,
 						touchpadOnly = touchpadOnly,
 						microphone = micEnabled,
+                            onPsButton = { viewModel.session.quickPsButton() },
+                            onSleep = {
+                                if(!viewModel.session.quickSleep()) Toast.makeText(this@StreamActivity, "Rest mode request failed", Toast.LENGTH_SHORT).show()
+                            },
+                            haptics = quickHaptics,
+                            onHaptics = {
+                                quickHaptics = it
+                                viewModel.session.setQuickHaptics(it)
+                                if(!it) (getSystemService(VIBRATOR_SERVICE) as Vibrator).cancel()
+                            },
+                            lightbarEnabled = quickLightbar,
+                            onLightbarEnabled = { quickLightbar = it; viewModel.session.setQuickLightbar(it) },
+                            bitrateLabel = quickBitrate,
+                            onChooseBitrate = { viewModel.preferences.bitrate = it; refreshQuickMenuSettings(); logStatus("Quick menu: saved next connection bitrate " + quickBitrate) },
+                            colorLabel = quickColor,
+                            onChooseColor = { viewModel.preferences.codec = it; refreshQuickMenuSettings(); logStatus("Quick menu: saved next connection color " + quickColor) },
+                            pacing = quickPacing,
+                            onPacing = { quickPacing = it; viewModel.session.quickPacing(it) },
+                            muteOpensMenu = muteOpensQuickMenu,
+                            onMuteShortcut = {
+                                getSharedPreferences("streamTools", 0).edit().putBoolean("mute_opens_menu", it).apply()
+                                muteOpensQuickMenu = it
+                                logStatus("Quick menu: Mute shortcut " + if(it) "enabled (microphone via menu)" else "disabled")
+                            },
 						displayMode = displayMode,
 						controlsOpacityPercent = controlsOpacity,
 						onOnScreenControls = {
@@ -474,6 +522,7 @@ class StreamActivity : AppCompatActivity()
 		{
 			val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
 			viewModel.session.rumbleState.observe(this, Observer {
+				if(!quickHaptics) { vibrator.cancel(); return@Observer }
 				if(viewModel.session.controllerHandlesRumble)
 					return@Observer
 				val amplitude = min(255, (it.left.toInt() + it.right.toInt()) / 2)
@@ -1075,11 +1124,13 @@ class StreamActivity : AppCompatActivity()
 
 	// NIXANI: DualSense Edge extra buttons; only polled while the stream is on screen and a mapping is set.
 	private val edgeMonitor by lazy { DualSenseEdgeMonitor(this, { bits ->
-		viewModel.input.onEdgeButtons(bits)
+		viewModel.input.onEdgeButtons(QuickMenuPolicy.gameplayBits(bits, com.hdrdualcontroller.app.input.MapSource.MUTE.polledBit, muteOpensQuickMenu))
 		runOnUiThread {
 			val pressed = bits and com.hdrdualcontroller.app.input.MapSource.MUTE.polledBit != 0
-			if(pressed && !physicalMicPressed && viewModel.input.windowInputActive && resumedNow && !mappingOpen && !lightbarOpen && !isFinishing)
-				setMicrophone(!micEnabled)
+			if(pressed && !physicalMicPressed && viewModel.input.windowInputActive && resumedNow && !mappingOpen && !lightbarOpen && !isFinishing) {
+                if(muteOpensQuickMenu) toggleQuickMenu()
+                else if(!panelOpen) setMicrophone(!micEnabled)
+            }
 			physicalMicPressed = pressed
 		}
 	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || pipFocusRecoveryPending || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
@@ -1400,8 +1451,10 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.log("resumed (stream kept running: " + (if(viewModel.session.session != null) "yes" else "no, reconnecting") + ", " + displayDescription() + ")")
 		uiVisibilityHandler.removeCallbacks(inputDiagRunnable)
 		uiVisibilityHandler.postDelayed(inputDiagRunnable, INPUT_DIAG_MS)
-		if(viewModel.session.session == null)
+		if(viewModel.session.session == null) {
 			micEnabled = false // only a new session starts muted; preserve the existing mic state across PiP
+            quickHaptics = true; quickLightbar = true; refreshQuickMenuSettings()
+        }
 		applyControlsOpacity()
 		hideSystemUI()
 		if(!reportActive() && (viewModel.session.state.value === StreamStateIdle || viewModel.session.state.value === StreamStateConnecting))
@@ -2726,7 +2779,7 @@ class StreamActivity : AppCompatActivity()
 
 	private fun focusComposeOverlayForTv(reason: String, stillOpen: () -> Boolean)
 	{
-		if(!isTvDevice || !::binding.isInitialized)
+		if(!::binding.isInitialized)
 			return
 		binding.composeOverlay.isFocusable = true
 		binding.composeOverlay.isFocusableInTouchMode = true
@@ -2895,13 +2948,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		when(action)
 		{
-			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.OVERLAY -> {
-				panelOpen = !panelOpen
-				syncOverlayInput("controller toggled options")
-				updatePointerCapture("controller toggled options")
-				if(panelOpen) focusOptionsPanelForTv("controller opened options")
-				else binding.surfaceView.post { binding.surfaceView.requestFocus() }
-			}
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.OVERLAY -> toggleQuickMenu()
 			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.SESSION_REPORT -> showSessionReport()
 			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.TOGGLE_OVERLAY_STATS -> statusOverlayOn = !statusOverlayOn
 			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.BITRATE_UP,

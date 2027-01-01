@@ -129,6 +129,7 @@ private class ChiakiNative
 		@JvmStatic external fun sessionJoin(ptr: Long): Int
 		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?)
 		@JvmStatic external fun sessionHasVideoDecoder(ptr: Long): Boolean
+		@JvmStatic external fun sessionGoToBed(ptr: Long): Int
 		@JvmStatic external fun sessionRequestIdr(ptr: Long) // NIXANI v34
 		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState, sourceAgeUs: Long)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
@@ -583,6 +584,8 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, h
 	fun updateRttWifiSnapshot(rssi: Int?, linkMbps: Int?, freqMhz: Int?) {
         handle.use(Unit) { ChiakiNative.sessionUpdateRttWifiSnapshot(it, rssi ?: -32768, linkMbps ?: -1, freqMhz ?: -1) }
     }
+
+	fun goToBed(): Boolean = handle.use(false) { ChiakiNative.sessionGoToBed(it) == 0 }
 
     fun requestIdr()
 	{

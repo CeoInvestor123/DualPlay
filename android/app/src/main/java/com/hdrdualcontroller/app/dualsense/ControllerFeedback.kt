@@ -110,7 +110,31 @@ class ControllerFeedback(
     /** PS5 vibration factor (Settings: follow the PS5's intensity). 1 = unchanged. */
     private fun vibrationFactor(): Float = if (triggerSettings().followPs5) ps5Haptic.factor else 1f
 
-    private fun applyVibrationScale() { hdStreamer?.gainScale = vibrationFactor() }
+    @Volatile private var vibrationEnabled = true
+    @Volatile private var lightbarEnabled = true
+    private var desiredLightbar: Int? = null
+
+    private fun applyVibrationScale() { hdStreamer?.gainScale = if(vibrationEnabled) vibrationFactor() else 0f }
+
+    fun setLiveHaptics(enabled: Boolean) {
+        vibrationEnabled = enabled
+        applyVibrationScale()
+        if(!enabled) {
+            synthLeft = 0
+            synthRight = 0
+            hdStreamer?.discardBufferedFrames()
+            // Queue motor stop on the existing output executor. Keep trigger effects intact.
+            if(hdStreamer == null) {
+                pending.updateAndGet { Pending(it?.triggers, 0, 0) }
+                submit()
+            } else pending.updateAndGet { it?.triggers?.let { effect -> Pending(effect, null, null) } }
+        }
+    }
+
+    @Synchronized fun setLiveLightbar(enabled: Boolean) {
+        lightbarEnabled = enabled
+        applyLightbar(if(enabled) desiredLightbar ?: LightbarLogic.DEFAULT_COLOR else 0)
+    }
 
     /** Sends the last effect the game asked for again, with the current settings (a held resistance stays until the game changes it). */
     private fun reapplyTriggers()
@@ -169,7 +193,7 @@ class ControllerFeedback(
         if (route == Route.USB) usbOut.close()
         if (hdHaptics && hdStreamer == null)
             hdStreamer = HdHapticsStreamer(sender, sender::nextSequence, hdGain * intensity.hdGain, hdControllerBuffer, hdSingleBlock,
-                intensity.hdExponent, hapticsBoost) { log(it) }.also { it.gainScale = vibrationFactor() }
+                intensity.hdExponent, hapticsBoost) { log(it) }.also { it.gainScale = if(vibrationEnabled) vibrationFactor() else 0f }
         route = Route.BLUETOOTH
         rumbleDedupe.reset()
         nextMotorMs = 0L
@@ -308,7 +332,7 @@ class ControllerFeedback(
     /** heavy (left) and light (right) motor strength 0..255, before the intensity shaping. */
     fun onRumble(heavy: Int, light: Int = heavy)
     {
-        if(hapticsIsolated()) return
+        if(!vibrationEnabled || hapticsIsolated()) return
         val replaced = pending.getAndUpdate { Pending(it?.triggers, heavy, light) }
         rumbleCandidates.incrementAndGet()
         if(replaced?.rumble != null) rumbleCoalesced.incrementAndGet()
@@ -332,7 +356,7 @@ class ControllerFeedback(
      */
     fun onClassicRumble(left: Int, right: Int)
     {
-        if(hapticsIsolated()) return
+        if(!vibrationEnabled || hapticsIsolated()) return
         classicRumbleEvents++
         if (classicRumbleLogged < 8 && (left > 0 || right > 0))
         {
@@ -390,7 +414,7 @@ class ControllerFeedback(
     /** Raw PS5 haptics (stereo int16, 3 kHz); only arrives in HD haptics mode. */
     fun onHapticFrame(pcm: ByteArray)
     {
-        if(hapticsIsolated()) return
+        if(!vibrationEnabled || hapticsIsolated()) return
         val streamer = hdStreamer
         if (route == Route.BLUETOOTH && streamer != null)
         {
@@ -501,9 +525,14 @@ class ControllerFeedback(
     private var lightbarLastProbe = 0L
 
     /** Sets the colour to write and sends it (merged into the output report state, so trigger and rumble reports keep it). */
-    fun setLightbar(rgb: Int?)
-    {
-        if (rgb == null || closed) return
+    @Synchronized fun setLightbar(rgb: Int?) {
+        if(rgb == null || closed) return
+        desiredLightbar = rgb and 0xFFFFFF
+        if(lightbarEnabled) applyLightbar(desiredLightbar!!)
+    }
+
+    private fun applyLightbar(rgb: Int) {
+        if(closed) return
         lightbar = rgb and 0xFFFFFF
         lightbarDirty.set(true)
         submitLightbar()
@@ -608,7 +637,7 @@ class ControllerFeedback(
         // NIXANI: intensity curve applied once here, so Bluetooth, USB and the vibrator all get the same shaped strength.
         val isolated = hapticsIsolated()
         val change = Pending(raw.triggers?.let { tuneTriggers(it) },
-            if (isolated) null else shapedRumble(raw.rumble), if (isolated) null else shapedRumble(raw.rumbleLight))
+            if (!vibrationEnabled) raw.rumble?.let { 0 } else if (isolated) null else shapedRumble(raw.rumble), if (!vibrationEnabled) raw.rumbleLight?.let { 0 } else if (isolated) null else shapedRumble(raw.rumbleLight))
         if (change.triggers == null && change.rumble == null && change.rumbleLight == null) return
         logRumbleStats()
         if (change.triggers != null) triggerEvents++
