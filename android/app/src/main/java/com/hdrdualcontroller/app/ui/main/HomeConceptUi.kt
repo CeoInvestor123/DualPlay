@@ -190,7 +190,7 @@ internal fun ConsoleCarousel(
                 itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                     ConsoleArtworkCard(
                         item, index, item.id == selectedId,
-                        Modifier.width(220.dp).height(220.dp)
+                        Modifier.width((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * .24f).coerceIn(150f, 260f).dp).height(230.dp)
                             .focusRequester(cardFocus[index])
                             .focusProperties {
                                 if(index == 0 && railFocus != null) left = railFocus
@@ -236,7 +236,7 @@ private fun ConsoleArtworkCard(item: HomeCarouselItem, index: Int, selected: Boo
                 Text("${index + 1}", color = Color.Black, fontWeight = FontWeight.Bold)
             }
         }
-        Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(item.hardwareModel, color = item.accent, style = MaterialTheme.typography.labelLarge)
         Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)

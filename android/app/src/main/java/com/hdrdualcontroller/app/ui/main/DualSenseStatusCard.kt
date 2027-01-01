@@ -187,7 +187,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
                 colorFilter = if(state.edge && (if(liveArtwork) liveShell == com.hdrdualcontroller.app.ui.settings.ControllerShellStore.BLACK else colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK))
                     androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.67f, 0.67f, 0.67f, 1f) }) else null,
 				contentScale = ContentScale.Fit,
-				modifier = Modifier.width(if(tv || liveArtwork) 96.dp else 68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
+				modifier = Modifier.width(if(tv || liveArtwork) (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * .10f).coerceIn(52f, 96f).dp else 68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
 			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
 			Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
 				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -206,11 +206,12 @@ fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () 
     val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
     var expanded by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf(false) }
+    var inputRateTest by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = expanded) { expanded = false }
     val shape = RoundedCornerShape(18.dp)
     Column(modifier.then(if(tv) Modifier.background(Color(0xF218181F), shape).border(1.dp, Color(0x667C5DBA), shape).padding(4.dp) else Modifier),
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        DualSenseStatusCard(state, Modifier.fillMaxWidth().height(if(tv) 66.dp else DualSenseCardHeight),
+        DualSenseStatusCard(state, Modifier.fillMaxWidth().height(if(tv) 82.dp else DualSenseCardHeight),
             onOpenDiagnostics = { if(tv) onOpenMapping() else expanded = !expanded }, liveArtwork = true, interactive = !tv)
         val openLive: () -> Unit = { if(tv) onOpenMapping() else expanded = !expanded }
         val openDiagnostics: () -> Unit = { diagnostics = true }
@@ -235,9 +236,13 @@ fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () 
     if(diagnostics) {
         AlertDialog(onDismissRequest = { diagnostics = false },
             title = { Text("Controller diagnostics") },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { DualSenseDiagnosticsContent(state, requestInitialFocus = tv) } },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                DualSenseDiagnosticsContent(state, requestInitialFocus = tv)
+                TextButton(onClick = { diagnostics = false; inputRateTest = true }, modifier = Modifier.dpadTarget()) { Text("Input rate test · 10 s") }
+            } },
             confirmButton = { TextButton(onClick = { diagnostics = false }, modifier = Modifier.tvConfirm { diagnostics = false }.dpadTarget()) { Text("Close") } })
     }
+    if(inputRateTest) InputRateTestDialog(state.transport) { inputRateTest = false }
 }
 
 /** Shared controller details; in-game callers keep the existing activity window and scroll parent. */
@@ -275,7 +280,7 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
 					" · " + batteryHealth.label(), color = batteryHealth.color(),
 					modifier = Modifier)
 				val batterySource = when(state.source) {
-					DualSenseCardMonitor.Source.BT_REPORT -> "Bluetooth HID report (10% steps)"
+					DualSenseCardMonitor.Source.BT_REPORT -> "Bluetooth HID estimate (10% bucket midpoint)"
 					DualSenseCardMonitor.Source.ANDROID_BATTERY -> "Android controller battery estimate"
 					DualSenseCardMonitor.Source.NONE -> "Unavailable"
 				}

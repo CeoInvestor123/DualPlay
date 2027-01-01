@@ -21,6 +21,7 @@ internal object ConsoleDisplayName
 		val value = name?.trim().orEmpty()
 		return value.isNotEmpty() &&
 			!value.equals(PinlessRegistration.MAIN_PS4_NAME, ignoreCase = true) &&
+			!value.equals("Main", ignoreCase = true) &&
 			!value.equals("PS4", ignoreCase = true) &&
 			!value.equals("PS5", ignoreCase = true) &&
 			!value.equals("Console", ignoreCase = true)

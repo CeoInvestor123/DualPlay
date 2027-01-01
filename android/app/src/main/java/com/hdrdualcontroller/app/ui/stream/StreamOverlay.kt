@@ -474,7 +474,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	var layout by remember { mutableStateOf(panelPrefs.streamQuickLayout) }
     val centerQuick = layout == 1 && section == StreamOptionsSection.QUICK && mapping?.visible != true && lightbar?.visible != true && !controllerDetails
 	val sidePanel = isTv || landscape
-	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH, vertical = xrInsetV),
+	androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH, vertical = xrInsetV),
 		contentAlignment = when {
 			layout == 1 -> Alignment.Center
             sidePanel && layout == 0 -> Alignment.CenterStart
@@ -482,9 +482,11 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 			else -> Alignment.BottomCenter
 		})
 	{
+        val panelWidth = if(maxWidth < 600.dp) 0.96f else if(centerQuick || mapping?.visible == true || layout == 1) 0.70f else 0.46f
+        val tileColumns = if(maxWidth < 600.dp) 2 else if(sidePanel) 4 else 3
 		Surface(
 			modifier = Modifier
-				.then(if(centerQuick) Modifier.fillMaxWidth(if(sidePanel) 0.70f else 0.96f).fillMaxHeight(0.68f) else if(sidePanel) Modifier.fillMaxWidth(if(mapping?.visible == true || layout == 1) 0.62f else 0.36f).fillMaxHeight() else Modifier.fillMaxWidth().fillMaxHeight(0.65f))
+				.then(if(centerQuick) Modifier.fillMaxWidth(panelWidth).fillMaxHeight(0.88f) else if(sidePanel) Modifier.fillMaxWidth(panelWidth).fillMaxHeight() else Modifier.fillMaxWidth().fillMaxHeight(0.86f))
 				.padding(8.dp)
 				.focusProperties { exit = { FocusRequester.Cancel } }
 				.focusGroup()
@@ -535,17 +537,12 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                     val disconnectLabel = stringResource(R.string.stream_disconnect)
                     val actions = buildList {
                         add(QuickMenuAction("Resume", "▶", focus = firstActionFocus, click = onClose))
-                        if(quick != null) add(QuickMenuAction(psLabel, "PS", click = quick.onPs))
                         add(QuickMenuAction("Mic " + if(options.microphone) "on" else "off", "Mic",
                             color = if(options.microphone) Color(0xFF55E69C) else Color(0xFFFF7777),
                             click = { options.onMicrophone(!options.microphone) }))
                         if(status != null) add(QuickMenuAction("Performance", if(!status.visible) "Off" else if(status.mini) "Mini" else "Full",
                             click = status.onMini, hold = status.onToggle))
                         if(quick != null) {
-                            add(QuickMenuAction(colorLabel, "HDR", focus = colorFocus,
-                                click = { openSection(StreamOptionsSection.COLOR, colorFocus) }))
-                            add(QuickMenuAction(timingLabel, "BT", focus = timingFocus,
-                                click = { openSection(StreamOptionsSection.TIMING, timingFocus) }))
                             add(QuickMenuAction("Haptics", if(quick.hapticsEnabled) "On" else "Off", click = { quick.onHaptics(!quick.hapticsEnabled) }))
                             add(QuickMenuAction("Lightbar", if(lightbarState.enabled) "On" else "Off", focus = lightFocus,
                                 click = { returnFocus = lightFocus; lightbar?.onOpen?.invoke() },
@@ -555,13 +552,11 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                             click = { returnFocus = mappingFocus; mapping.onOpen() }))
                         if(quick != null) add(QuickMenuAction("Sleep console", "Zz", focus = sleepFocus,
                             click = { openSection(StreamOptionsSection.SLEEP, sleepFocus) }))
-                        add(QuickMenuAction(disconnectLabel, "×", focus = disconnectFocus,
-                            click = { openSection(StreamOptionsSection.DISCONNECT, disconnectFocus) }))
                         add(QuickMenuAction(moreLabel, "⋯", focus = moreFocus,
                             click = { openSection(StreamOptionsSection.MORE, moreFocus) }))
                     }
                     if(centerQuick) {
-                        val count = if(sidePanel) 4 else 3
+                        val count = tileColumns
                         actions.chunked(count).forEach { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 row.forEach { action -> QuickActionTile(action, Modifier.weight(1f), true) }
@@ -1312,8 +1307,9 @@ private fun CategorizedMini(status: StreamStatusInfo, modifier: Modifier) {
     FlowRow(modifier.background(Color(0xB8000000), RoundedCornerShape(12.dp))
         .combinedClickable(onClick = status.onToggle, onLongClick = status.onMoveCorner)
         .focusPropertiesOff().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        listOf("Video" to status.miniLines.take(2), "Network" to status.miniLines.drop(2).take(2),
-            "Device" to status.miniLines.drop(4)).forEach { (label, values) ->
+        listOf("Video" to (status.miniLines.take(2) + status.miniLines.drop(7).take(1)),
+            "Network" to (status.miniLines.drop(2).take(2) + status.miniLines.drop(6).take(1)),
+            "Device" to status.miniLines.drop(4).take(2)).forEach { (label, values) ->
             Column {
                 Text(label, color = Color(0xFF73DFFF), style = MaterialTheme.typography.labelSmall)
                 values.forEach { Text(it, color = Color.White, fontSize = 12.sp) }

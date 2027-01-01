@@ -72,8 +72,17 @@ class ConsoleAppearanceStore(context: Context)
         Ps4HardwareModel.label(ps5, ps4ModelOverride(consoleKey),
             Ps4HardwareModel.fromReportedType(hostType), detectedPs4Model(consoleKey))
 
-	fun displayName(consoleKey: String, fallback: String): String =
-		get(consoleKey).displayName ?: fallback
+	fun displayName(consoleKey: String, fallback: String): String {
+        val remembered = prefs.getString("$consoleKey.discoveredNickname", null)
+        val observed = com.hdrdualcontroller.app.ui.main.ConsoleDisplayName.prefer(fallback, remembered)
+        return com.hdrdualcontroller.app.ui.main.ConsoleDisplayName.prefer(get(consoleKey).displayName, observed)
+    }
+
+    fun rememberDiscoveredNickname(consoleKey: String, name: String?) {
+        if(!com.hdrdualcontroller.app.ui.main.ConsoleDisplayName.isReal(name) ||
+            !consoleKey.startsWith("local:") || prefs.getString("$consoleKey.discoveredNickname", null) == name) return
+        prefs.edit().putString("$consoleKey.discoveredNickname", name).apply()
+    }
 
 	companion object
 	{

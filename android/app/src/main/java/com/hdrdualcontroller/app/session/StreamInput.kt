@@ -831,15 +831,21 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			.firstOrNull { it.vendorId == VENDOR_SONY && it.sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null && it.sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null }
 			?.sensorManager
 
-	private val controllerGyroTiming = com.hdrdualcontroller.app.dualsense.ControllerTimingWindow()
+	private val controllerAccelTiming = com.hdrdualcontroller.app.dualsense.ControllerTimingWindow()
+    private val controllerGyroTiming = com.hdrdualcontroller.app.dualsense.ControllerTimingWindow()
 	private val controllerSensorListener = object: SensorEventListener {
 		override fun onSensorChanged(event: SensorEvent)
 		{
 			when(event.sensor.type)
 			{
-				Sensor.TYPE_ACCELEROMETER -> for(i in 0..2) lastAccelG[i] = event.values[i] / SensorManager.GRAVITY_EARTH
+				Sensor.TYPE_ACCELEROMETER -> {
+                    controllerAccelTiming.record(event.timestamp)
+                    com.hdrdualcontroller.app.dualsense.AndroidInputRateDiagnostics.sensors.record(false, event.timestamp)
+                    for(i in 0..2) lastAccelG[i] = event.values[i] / SensorManager.GRAVITY_EARTH
+                }
 				Sensor.TYPE_GYROSCOPE -> {
 					controllerGyroTiming.record(event.timestamp)
+                    com.hdrdualcontroller.app.dualsense.AndroidInputRateDiagnostics.sensors.record(true, event.timestamp)
 					// El giroscopio marca el ritmo: cada muestra de giro actualiza el filtro con el último acelerómetro.
 					orientationTracker.update(
 						event.values[0], event.values[1], event.values[2],
@@ -1135,7 +1141,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			return
 		val noJoystick = k > diagKeys && m == diagMotion && !gameInputSuppressed
 		touchLog("DualSense: input [5 s] joystick events=" + (m - diagMotion) + ", key events=" + (k - diagKeys) + ", input candidates=" + (s - diagSent) +
-			", Android event age at app avg ms=" + (synchronized(androidEventAge) { androidEventAge.averageMs(android.os.SystemClock.uptimeMillis() * 1_000_000L) } ?: "unavailable") + ", controller gyro delivered Hz=" + (controllerGyroTiming.snapshot(android.os.SystemClock.elapsedRealtimeNanos()).rateHz ?: "unavailable") + ", historical samples offered=" + (historicalOffered - diagHistoricalOffered) + ", historical samples processed=" + (historicalSamples - diagHistorical) + ", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
+			", Android event age at app avg ms=" + (synchronized(androidEventAge) { androidEventAge.averageMs(android.os.SystemClock.uptimeMillis() * 1_000_000L) } ?: "unavailable") + ", controller gyro delivered Hz=" + (controllerGyroTiming.snapshot(android.os.SystemClock.elapsedRealtimeNanos()).rateHz ?: "unavailable") + ", controller accel delivered Hz=" + (controllerAccelTiming.snapshot(android.os.SystemClock.elapsedRealtimeNanos()).rateHz ?: "unavailable") + ", historical samples offered=" + (historicalOffered - diagHistoricalOffered) + ", historical samples processed=" + (historicalSamples - diagHistorical) + ", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
 			rawPhysical().l2State + "/" + rawPhysical().r2State + " buttons=0x" + Integer.toHexString(rawPhysical().buttons.toInt()) +
 			" polled=0x" + Integer.toHexString(polledBits) + " | ownership=" + inputRoute() + ", routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +
 			", HID bridge=" + pipRouting.feedHid + ", HID report cached=" + (hidLatest != null) + ", HID report age ms=" +

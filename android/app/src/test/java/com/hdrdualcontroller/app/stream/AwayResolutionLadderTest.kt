@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+package com.hdrdualcontroller.app.stream
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class AwayResolutionLadderTest {
+    @Test fun downAfterTwoSecondsFloorAndRecoverAfterFive() {
+        val l = AwayResolutionLadder(1080, 10000)
+        fun sample(t: Long, h: Int, b: Double?, loss: Double?, rtt: Double?) = l.observe(t, h, b, loss, rtt, 10000, true)
+        assertNull(sample(0,1080,9000.0,0.1,28.0))
+        assertNull(sample(1000,1080,4000.0,3.0,120.0))
+        assertNull(sample(2000,1080,4000.0,3.0,120.0))
+        assertEquals(720,sample(3000,1080,4000.0,3.0,120.0)!!.height)
+        assertNull(sample(4000,720,null,null,280.0))
+        assertNull(sample(5000,720,null,null,280.0))
+        assertEquals(540,sample(6000,720,null,null,280.0)!!.height)
+        for(i in 7L..9L) assertNull(sample(i*1000,540,1300.0,3.0,280.0))
+        for(i in 10L..14L) assertNull(sample(i*1000,540,1300.0,0.1,28.0))
+        assertEquals(720,sample(15000,540,1300.0,0.1,28.0)!!.height)
+        for(i in 16L..20L) assertNull(sample(i*1000,720,6500.0,0.1,28.0))
+        assertEquals(1080,sample(21000,720,6500.0,0.1,28.0)!!.height)
+    }
+    @Test fun noAdaptationForDisabledOrMissingEvidenceAndNoBlindStaticDownshift() {
+        val l = AwayResolutionLadder(1080, 10000)
+        for(i in 0L..10L) assertNull(l.observe(i*1000,1080,100.0,0.0,28.0,null,true))
+        for(i in 11L..20L) assertNull(l.observe(i*1000,1080,200.0,100.0,280.0,null,false))
+        for(i in 21L..31L) assertNull(l.observe(i*1000,1080,null,null,null,null,true))
+    }
+    @Test fun userCeilingAndSafeBitrate() {
+        val l = AwayResolutionLadder(720, 6300)
+        for(i in 0L..5L) assertNull(l.observe(i*1000,720,6200.0,0.0,22.0,10000,true))
+        l.observe(6000,720,1000.0,10.0,100.0,null,true)
+        l.observe(7000,720,1000.0,10.0,100.0,null,true)
+        val next = l.observe(8000,720,1000.0,10.0,100.0,null,true)!!
+        assertEquals(540,next.height); assertEquals(4000,next.kbps)
+    }
+    @Test fun frozenCountersAndAckAgeAreStaleAfterTwoSeconds() {
+        val f = AwayTelemetryFreshness()
+        assertTrue(f.observe(0,100,300,10,1,0,25.0,1).rtt)
+        val changed = f.observe(1000,100,300,10,2,0,29.0,2)
+        assertEquals(4.0,changed.variation!!,.001); assertTrue(changed.pcmFresh)
+        val stale = f.observe(3000,100,300,10,2,2000,29.0,2)
+        assertFalse(stale.rtt); assertFalse(stale.video); assertFalse(stale.decode)
+        assertFalse(stale.packets); assertNull(stale.variation); assertFalse(stale.pcmFresh)
+        val recovered = f.observe(4000,200,500,20,3,0,28.0)
+        assertTrue(recovered.rtt); assertTrue(recovered.video); assertTrue(recovered.decode)
+    }
+}

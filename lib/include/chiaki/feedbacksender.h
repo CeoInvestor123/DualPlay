@@ -43,6 +43,7 @@ typedef struct chiaki_feedback_sender_t
     uint64_t source_state_us; // latest changed analog state; zero if no measured Android event
     uint64_t source_delay_sum_us, source_delay_max_us;
     uint32_t source_sends;
+    uint32_t source_delay_histogram[1002]; // 1 ms upper-bound bins; overflow >1000 ms
 	uint64_t lat_stat_start_us;
 	uint32_t lat_changes;
 	uint64_t lat_interval_sum_us;

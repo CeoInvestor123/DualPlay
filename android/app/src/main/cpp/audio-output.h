@@ -20,6 +20,8 @@ void android_chiaki_audio_output_set_away(void *audio_output, bool away);
 void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_count, void *audio_output);
 /** NIXANI v36: audio waiting to be played, in tenths of a millisecond (0 if unknown). */
 uint32_t android_chiaki_audio_output_buffered_tenths_ms(void *audio_output);
+/** Read-only Away PCM excess-gap measurement (not network transit jitter). */
+uint32_t android_chiaki_audio_output_away_jitter(void *audio_output, uint32_t *samples);
 /** Best-effort output presentation estimate; logs periodically on stats thread. */
 void android_chiaki_audio_output_poll_latency(void *audio_output);
 

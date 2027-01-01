@@ -52,9 +52,32 @@ private const val LOCAL_REPORTED_LOSS_MAX = 0.05
 private const val TEARDOWN_RETRY_MS = 250L
 private val streamOwnership = StreamOwnership()
 
-class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logManager: LogManager, val logVerbose: Boolean, val input: StreamInput)
+class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManager: LogManager, val logVerbose: Boolean, val input: StreamInput)
 {
-	// DUALPLAY: efectos de gatillo hacia el DualSense (solo si se activó en Ajustes).
+    @Volatile var connectInfo: ConnectInfo = connectInfo
+        private set
+    private val adaptivePreferences by lazy { Preferences(context) }
+    private val awayLadder = com.hdrdualcontroller.app.stream.AwayResolutionLadder(connectInfo.videoProfile.height, connectInfo.videoProfile.bitrate)
+    // Use existing Away PS5 Auto/Adaptive launch and teardown; never replace a live native session.
+    fun adaptiveAwayEnabled(): Boolean = autoAway && connectInfo.psnDuid != null && connectInfo.ps5 &&
+        !connectInfo.autoRegist && (adaptivePreferences.let { it.bitrate == null || it.bitrateAdaptive })
+    fun considerAwayResolution(now: Long, rates: com.hdrdualcontroller.app.stream.StreamRates?, measuredLoss: Boolean, allowed: Boolean): Boolean {
+        if(!adaptiveAwayEnabled()) return false
+        val request = awayLadder.observe(now, connectInfo.videoProfile.height, rates?.bitrateKbps,
+            rates?.lossPercent?.takeIf { measuredLoss }, rates?.rttMs, advisoryKbps,
+            allowed && _state.value === StreamStateConnected && session != null) ?: return false
+        val old = connectInfo.videoProfile
+        backgroundLog("Away ladder: requested " + old.height + "p -> " + request.height + "p at " + request.kbps +
+            " kbps; " + request.reason + "; delivered=" + rates?.bitrateKbps + " kbps; RTT=" + rates?.rttMs +
+            " ms loss=" + rates?.lossPercent + "%; clean reconnect (audio stops only during reconnect)")
+        shutdown()
+        connectInfo = connectInfo.copy(videoProfile = old.copy(
+            width = request.height * 16 / 9, height = request.height, bitrate = request.kbps))
+        resume()
+        return true
+    }
+
+    // DUALPLAY: efectos de gatillo hacia el DualSense (solo si se activó en Ajustes).
 	private var triggerFeedback: ControllerFeedback? = null
 	private var hapticLogged = false
 	private val autoClassKey = BitrateAuto.currentClassKey

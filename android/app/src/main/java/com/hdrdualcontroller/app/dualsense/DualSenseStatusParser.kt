@@ -62,7 +62,7 @@ object DualSenseStatusParser
 		{
 			Charge.FULL -> 100
 			// Shown as level x 10, like the Senshi card (level 7 -> 70).
-			Charge.DISCHARGING, Charge.CHARGING -> if(level <= 10) level * 10 else null
+			Charge.DISCHARGING, Charge.CHARGING -> if(level <= 10) (level * 10 + 5).coerceAtMost(100) else null
 			else -> null
 		}
 		return Status(

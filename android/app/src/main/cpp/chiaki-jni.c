@@ -825,7 +825,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	// NIXANI v36: [7..15] performance stats for the status overlay (older callers only read the first 7)
-	jlong results[39] = { 0 }; // append Away recovery + separate reorder counts
+	jlong results[42] = { 0 }; // append Away recovery + separate reorder counts
 	if(session)
 	{
 		ChiakiSession *s = &session->session;
@@ -838,10 +838,16 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 				android_chiaki_audio_output_set_path_rtt_ms(session->audio_output, (uint32_t)(s->rtt_us / 1000));
 			android_chiaki_audio_output_poll_latency(session->audio_output);
 			android_chiaki_audio_decoder_poll(&session->audio_decoder);
+            if(away) {
+                uint32_t samples = 0;
+                results[40] = (jlong)android_chiaki_audio_output_away_jitter(session->audio_output, &samples);
+                results[41] = (jlong)samples;
+            }
 		}
 		ChiakiTakion *takion = &s->stream_connection.takion;
 		uint64_t observed = __atomic_load_n(&takion->control_rtt_at_us, __ATOMIC_ACQUIRE);
 		uint64_t now = chiaki_time_now_monotonic_us();
+        results[39] = observed && observed <= now ? (jlong)((now - observed) / 1000) : -1;
 		if(chiaki_control_rtt_fresh(observed, now))
 			results[0] = (jlong)__atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED);
 		results[24] = (jlong)observed;
@@ -912,9 +918,9 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	}
 	if(session)
 		results[16] = (jlong)__atomic_load_n(&session->session.stream_connection.nixani_target_bitrate, __ATOMIC_RELAXED) / 1000;
-	jlongArray ret = (*env)->NewLongArray(env, 39);
+	jlongArray ret = (*env)->NewLongArray(env, 42);
 	if(ret)
-		(*env)->SetLongArrayRegion(env, ret, 0, 39, results);
+		(*env)->SetLongArrayRegion(env, ret, 0, 42, results);
 	return ret;
 }
 

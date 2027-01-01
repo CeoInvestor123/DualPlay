@@ -501,7 +501,14 @@ fun MainScreen(
         localHistory = withContext(Dispatchers.IO) { rememberLocalGames(context, observedGames) }
     }
     val games = RecentHistoryPolicy.displayGames(RecentHistoryPolicy.merge(recent, localHistory))
-    val consoleLooks = remember { com.hdrdualcontroller.app.common.ConsoleAppearanceStore(context) }
+    var appearanceRevision by remember { mutableStateOf(0) }
+    androidx.compose.runtime.DisposableEffect(context) {
+        val prefs = context.getSharedPreferences(ConsoleAppearanceStore.PREFS, 0)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> appearanceRevision++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val consoleLooks = remember(appearanceRevision, context) { ConsoleAppearanceStore(context) }
     // Cache only explicit model evidence from registered LAN identities; never
     // infer a Pro from a user-assigned nickname or successful 1080p negotiation.
     val discoveredModels = orderedHosts.mapNotNull { host ->
@@ -525,8 +532,13 @@ fun MainScreen(
         return consoleLooks.hardwareLabel(key, ps5, (host as? DiscoveredDisplayHost)?.discoveredHost?.hostType)
     }
     var pendingLocalRegister by remember { mutableStateOf<DisplayHost?>(null) }
+    val discoveredNicknames = orderedHosts.filter { it is DiscoveredDisplayHost && it.isRegistered }
+        .map { ConsoleAppearanceStore.localKey(it) to ConsoleDisplayName.prefer(it.name, it.registeredHost?.serverNickname) }
+    LaunchedEffect(discoveredNicknames) {
+        discoveredNicknames.forEach { (key, name) -> consoleLooks.rememberDiscoveredNickname(key, name) }
+    }
     val mergeLocals = orderedHosts.map { host ->
-        val lookName = consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host), host.name.orEmpty())
+        val lookName = consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host), ConsoleDisplayName.prefer(host.name, host.registeredHost?.serverNickname))
         HomeConsoleMerge.Local(
             id = host.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (host.id ?: host.host)),
             hostId = host.id,
@@ -768,7 +780,7 @@ fun MainScreen(
                         val look = consoleLooks.get(lookKey)
                         HomeCarouselItem(
                             id = route.id,
-                            name = look.displayName ?: route.name,
+                            name = route.name,
                             ps5 = route.ps5,
                             localAvailable = card?.localEnabled == true,
                             awayAvailable = card?.awayAvailable == true,
@@ -1279,7 +1291,7 @@ private fun HostCard(
 
 	val look = com.hdrdualcontroller.app.common.ConsoleAppearanceStore(androidx.compose.ui.platform.LocalContext.current)
 		.get(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host))
-	val title = look.displayName ?: host.name ?: host.host
+	val title = ConsoleDisplayName.prefer(look.displayName, host.name ?: host.host)
 	val accent = look.accentArgb?.let { androidx.compose.ui.graphics.Color(it) } ?: MaterialTheme.colorScheme.primary
 	val appName = (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName
 
@@ -1464,7 +1476,7 @@ private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 {
 	val look = com.hdrdualcontroller.app.common.ConsoleAppearanceStore(androidx.compose.ui.platform.LocalContext.current)
 		.get(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.psnKey(console.duid))
-	val title = look.displayName ?: console.name
+	val title = ConsoleDisplayName.prefer(look.displayName, console.name)
 	val accent = look.accentArgb?.let { androidx.compose.ui.graphics.Color(it) } ?: MaterialTheme.colorScheme.primary
 	Card(
 		Modifier.fillMaxWidth().dpadTarget(RoundedCornerShape(24.dp), includeChildren = true),

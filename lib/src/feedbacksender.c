@@ -47,6 +47,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *
 	feedback_sender->lat_last_change_us = 0;
     feedback_sender->source_state_us = feedback_sender->source_delay_sum_us = feedback_sender->source_delay_max_us = 0;
     feedback_sender->source_sends = 0;
+    memset(feedback_sender->source_delay_histogram, 0, sizeof(feedback_sender->source_delay_histogram));
 	feedback_sender->lat_stat_start_us = 0;
 	feedback_sender->lat_changes = 0;
 	feedback_sender->lat_interval_sum_us = 0;
@@ -427,6 +428,8 @@ static void *feedback_sender_thread_func(void *user)
                 if(elapsed > ab_source_max) ab_source_max = elapsed;
                 feedback_sender->source_sends++;
                 feedback_sender->source_delay_sum_us += elapsed;
+                uint64_t bin = elapsed / 1000 + (elapsed % 1000 != 0);
+                feedback_sender->source_delay_histogram[bin <= 1000 ? bin : 1001]++;
                 if(elapsed > feedback_sender->source_delay_max_us) feedback_sender->source_delay_max_us = elapsed;
             }
             if(lat_pending_us && (state_sent || history_sent))
@@ -449,10 +452,22 @@ static void *feedback_sender_thread_func(void *user)
 						feedback_sender->lat_sends ? (double)feedback_sender->lat_delay_sum_us / feedback_sender->lat_sends / 1000.0 : 0.0,
 						feedback_sender->lat_delay_max_us / 1000.0, (unsigned)feedback_sender->lat_sends);
 				}
-				if(feedback_sender->source_sends)
-                    CHIAKI_LOGI(feedback_sender->log, "Controller: Android joystick event to state packet sent avg %.2f ms max %.2f ms (%u measured sends; uptime ms resolution, no wire/console delay)",
+				if(feedback_sender->source_sends) {
+                    uint64_t rank = ((uint64_t)feedback_sender->source_sends * 99 + 99) / 100;
+                    uint64_t count = 0;
+                    unsigned int bin = 0;
+                    for(; bin < 1001; bin++) {
+                        count += feedback_sender->source_delay_histogram[bin];
+                        if(count >= rank) break;
+                    }
+                    CHIAKI_LOGI(feedback_sender->log, "Controller: Android joystick event to state packet sent avg %.2f ms p99 %s%u ms max %.2f ms (%u measured sends; 1 ms histogram upper bound, no wire/console delay)",
                         (double)feedback_sender->source_delay_sum_us / feedback_sender->source_sends / 1000.0,
+                        bin == 1001 ? ">" : "<=", bin == 1001 ? 1000 : bin,
                         feedback_sender->source_delay_max_us / 1000.0, feedback_sender->source_sends);
+                } else {
+                    CHIAKI_LOGI(feedback_sender->log, "Controller: Android event to state packet sent unavailable (0 measured sends)");
+                }
+                memset(feedback_sender->source_delay_histogram, 0, sizeof(feedback_sender->source_delay_histogram));
                 feedback_sender->source_delay_sum_us = feedback_sender->source_delay_max_us = 0;
                 feedback_sender->source_sends = 0;
                 feedback_sender->lat_stat_start_us = now_us;

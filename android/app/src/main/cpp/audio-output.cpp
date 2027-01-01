@@ -358,6 +358,13 @@ extern "C" void android_chiaki_audio_output_settings(uint32_t channels, uint32_t
 	}
 }
 
+extern "C" uint32_t android_chiaki_audio_output_away_jitter(void *audio_output, uint32_t *samples)
+{
+    auto *ao = static_cast<AudioOutput *>(audio_output);
+    if(samples) *samples = ao ? ao->away_jitter_samples.load(std::memory_order_acquire) : 0;
+    return ao ? ao->away_jitter_tenths_ms.load(std::memory_order_relaxed) : 0;
+}
+
 extern "C" uint32_t android_chiaki_audio_output_buffered_tenths_ms(void *audio_output)
 {
 	if(!audio_output)

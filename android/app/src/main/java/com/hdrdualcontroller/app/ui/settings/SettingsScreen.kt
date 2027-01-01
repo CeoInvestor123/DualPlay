@@ -158,6 +158,8 @@ fun SettingsScreen(
 
     var inputRate by remember { mutableStateOf(prefs.controllerProcessingHz) }
     var showInputRate by remember { mutableStateOf(false) }
+    var showMeasuredInputRate by remember { mutableStateOf(false) }
+    if(showMeasuredInputRate) com.hdrdualcontroller.app.ui.main.InputRateTestDialog("Bluetooth (confirm controller is wireless)") { showMeasuredInputRate = false }
     var swapCrossMoon by remember { mutableStateOf(prefs.swapCrossMoon) }
 	var rumble by remember { mutableStateOf(prefs.rumbleEnabled) }
 	var motion by remember { mutableStateOf(prefs.motionEnabled) }
@@ -411,11 +413,15 @@ fun SettingsScreen(
 
             }
             if(shownCategory == SettingsCategory.CONTROLLER) {
+                TextButton(onClick = { showMeasuredInputRate = true }, modifier = Modifier.padding(horizontal = 8.dp).dpadTarget()) {
+                    Text("Input rate test · 10 s")
+                }
+                Text("Android-delivered samples, not controller hardware polling.", modifier = Modifier.padding(horizontal = 16.dp))
                 Text("Controller input processing", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 TextButton(onClick = { showInputRate = true }, modifier = Modifier.padding(horizontal = 8.dp).dpadTarget()) {
                     Text(if(inputRate == 0) "Automatic" else "$inputRate Hz" + if(inputRate == 1000) " (experimental)" else "")
                 }
-                Text("Analog processing ceiling, not hardware polling. All modes request unbuffered joystick delivery when stable. Thermal and recovery safeguards apply. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
+                Text("Analog processing ceiling, not hardware polling. Unbuffered delivery follows the input rate test A/B setting when stable. Thermal and recovery safeguards apply. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
                 var localInterval by remember { mutableStateOf(prefs.localFeedbackIntervalMs) }
                 Text("Local controller feedback A/B test", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -757,7 +763,7 @@ fun SettingsScreen(
         if(tv) {
             val railFocus = remember { FocusRequester() }
             Row(Modifier.padding(padding).fillMaxSize()) {
-                Column(Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp),
+                Column(Modifier.width((LocalConfiguration.current.screenWidthDp * 0.26f).coerceIn(132f, 240f).dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
                     FilterChip(selected = false, onClick = onOpenLogs, label = { Text(stringResource(R.string.preferences_logs_title)) },

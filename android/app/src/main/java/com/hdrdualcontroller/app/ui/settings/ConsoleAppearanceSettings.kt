@@ -76,7 +76,7 @@ private val ConsoleSwatches = listOf(
 
 private data class ConsoleChoice(val key: String, val label: String, val ps5: Boolean, val modelEditable: Boolean)
 
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ConsoleAppearanceSettingsPane()
 {
@@ -154,18 +154,18 @@ fun ConsoleAppearanceSettingsPane()
 				}
 			}
 			Text("Hardware artwork", style = MaterialTheme.typography.titleMedium)
-			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-				listOf(ConsoleAppearance.ARTWORK_PS5 to "PS5", ConsoleAppearance.ARTWORK_PS4 to "PS4")
+			androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				listOf(ConsoleAppearance.ARTWORK_AUTO to "Auto", ConsoleAppearance.ARTWORK_PS5 to "PS5", ConsoleAppearance.ARTWORK_PS4 to "PS4")
 					.forEach { (id, label) ->
-						FilterChip(selected = artwork == id || (artwork == ConsoleAppearance.ARTWORK_AUTO && ((id == ConsoleAppearance.ARTWORK_PS5) == (selected?.ps5 == true))),
+						FilterChip(selected = artwork == id,
 							onClick = { artwork = id; saved = false },
 							label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
 					}
 			}
             val modelChoice = selected
             if(modelChoice?.modelEditable == true) {
-                Text("PS4 hardware model", style = MaterialTheme.typography.titleMedium)
-                Text("Auto uses explicit hardware model information only. If your console reports just PS4, confirm its physical model here. This does not change registration or streaming limits.",
+                Text("PS4 hardware model / artwork", style = MaterialTheme.typography.titleMedium)
+                Text("Auto uses explicit hardware model information only. If your console reports just PS4, confirm its physical model here. The confirmed model selects the matching PS4 or PS4 Pro artwork. This does not change registration or streaming limits.",
                     style = MaterialTheme.typography.bodySmall)
                 Ps4HardwareModel.entries.forEach { model ->
                     FilterChip(selected = ps4Model == model, onClick = { ps4Model = model; saved = false },
