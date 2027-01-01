@@ -25,6 +25,15 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1"
+      - name: Cache pinned Robolectric Android SDKs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/first-sin-robolectric-4.14.1
+          key: first-sin-robolectric-4.14.1-api34-api35-i7-v1
+      - name: Prefetch and verify Robolectric SDKs
+        run: |
+          bash android/ci/prefetch-robolectric-sdk.sh "$HOME/.cache/first-sin-robolectric-4.14.1"
+          echo "FIRST_SIN_ROBOLECTRIC_SDK_DIR=$HOME/.cache/first-sin-robolectric-4.14.1" >> "$GITHUB_ENV"
       - name: Run unit tests
         working-directory: android
         run: |

@@ -31,7 +31,7 @@ android {
         applicationId "com.hdrdualcontroller.app.v48test"
         minSdk 31
         targetSdk 35
-        versionCode 664
+        versionCode 665
         versionName "59-Beta49.22" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
         resValue "string", "first_sin_build_commit", sourceCommit
         ndk {
@@ -88,6 +88,12 @@ android {
                 // Runtime Android SDK downloads are separate from Gradle repository resolution.
                 def runtimeRepo = System.getenv("FIRST_SIN_ROBOLECTRIC_MAVEN")
                 if (runtimeRepo) systemProperty "robolectric.dependency.repo.url", runtimeRepo
+                // CI prefetches the pinned SDK jars from Maven Central and verifies their checksums.
+                def runtimeDir = System.getenv("FIRST_SIN_ROBOLECTRIC_SDK_DIR")
+                if (runtimeDir) {
+                    systemProperty "robolectric.dependency.dir", runtimeDir
+                    systemProperty "robolectric.offline", "true"
+                }
             }
         }
     }

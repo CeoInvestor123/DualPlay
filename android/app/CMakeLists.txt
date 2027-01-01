@@ -20,7 +20,13 @@ target_link_libraries(chiaki-jni chiaki-lib)
 find_library(ANDROID_LIB_LOG log)
 find_library(ANDROID_LIB_MEDIANDK mediandk)
 find_library(ANDROID_LIB_ANDROID android)
-target_link_libraries(chiaki-jni "${ANDROID_LIB_LOG}" "${ANDROID_LIB_MEDIANDK}" "${ANDROID_LIB_ANDROID}")
+# HDR10 dataspace is a public API 28+ symbol in libnativewindow, not libandroid.
+# App minSdk is 31; fail configuration if the pinned NDK lacks this library.
+find_library(ANDROID_LIB_NATIVEWINDOW nativewindow)
+if(NOT ANDROID_LIB_NATIVEWINDOW)
+    message(FATAL_ERROR "NDK libnativewindow is required for the HDR10 surface dataspace API")
+endif()
+target_link_libraries(chiaki-jni "${ANDROID_LIB_LOG}" "${ANDROID_LIB_MEDIANDK}" "${ANDROID_LIB_ANDROID}" "${ANDROID_LIB_NATIVEWINDOW}")
 
 find_package (oboe REQUIRED CONFIG)
 target_link_libraries(chiaki-jni oboe::oboe)

@@ -100,6 +100,15 @@ jobs:
           JAVA
           java "$RUNNER_TEMP/ValidateSigning.java" "$tmp"
           mv -f "$tmp" "$HOME/.android/dualplay.jks"
+      - name: Cache pinned Robolectric Android SDKs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/first-sin-robolectric-4.14.1
+          key: first-sin-robolectric-4.14.1-api34-api35-i7-v1
+      - name: Prefetch and verify Robolectric SDKs
+        run: |
+          bash android/ci/prefetch-robolectric-sdk.sh "$HOME/.cache/first-sin-robolectric-4.14.1"
+          echo "FIRST_SIN_ROBOLECTRIC_SDK_DIR=$HOME/.cache/first-sin-robolectric-4.14.1" >> "$GITHUB_ENV"
       - name: Build APK
         working-directory: android
         env:
@@ -111,28 +120,13 @@ jobs:
           set -euo pipefail
           # Compile/sign once. Run all JVM tests with an explicit runtime SDK repository.
           ./gradlew :app:assembleDebug --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-          if FIRST_SIN_ROBOLECTRIC_MAVEN=https://maven-central.storage-download.googleapis.com/maven2 ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"; then
-            exit 0
-          fi
-          # Retry only when every actual test failure is an SDK download I/O failure.
-          # A real application assertion, compilation error, or missing report fails closed.
-          python3 - <<'PYCODE'
-          import glob, sys, xml.etree.ElementTree as ET
-          failures = []
-          for path in glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"):
-              root = ET.parse(path).getroot()
-              failures += [ET.tostring(f, encoding="unicode") for f in root.findall(".//failure") + root.findall(".//error")]
-          if not failures or not all("MavenArtifactFetcher" in f and ("IOException" in f or "HttpURLConnection" in f) for f in failures):
-              sys.exit("Not an exclusive Robolectric SDK download failure; refusing to retry.")
-          PYCODE
-          echo "::warning::Robolectric SDK download failed; retrying all tests using the approved Maven Central endpoint"
-          FIRST_SIN_ROBOLECTRIC_MAVEN=https://repo.maven.apache.org/maven2 ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace -Pandroid.injected.testOnly=false -Pandroid.injected.signing.store.file="$HOME/.android/dualplay.jks" -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" -Pandroid.injected.signing.key.alias="$KEY_ALIAS" -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
       - name: Verify APK
         env:
           EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
         run: |
           bash android/ci/verify-v59-beta1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/First-Sin-v59-Beta49.22.apk arm64-v8a armeabi-v7a
-          printf 'checkout_commit=%s\nhead_commit=%s\nversion=59-Beta49.22\nversionCode=664\n' "$(git rev-parse HEAD)" "${{ github.event.pull_request.head.sha || github.sha }}" > verified/BUILD-INFO.txt
+          printf 'checkout_commit=%s\nhead_commit=%s\nversion=59-Beta49.22\nversionCode=665\n' "$(git rev-parse HEAD)" "${{ github.event.pull_request.head.sha || github.sha }}" > verified/BUILD-INFO.txt
           mkdir -p verified/symbols
           find android/app/build/intermediates -name 'libchiaki-jni.so' -print -exec cp --parents {} verified/symbols/ \;
           llvm-nm -n verified/symbols/android/app/build/intermediates/*/arm64-v8a/libchiaki-jni.so > verified/symbols/libchiaki-jni-arm64.nm.txt || true

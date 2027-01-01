@@ -500,7 +500,10 @@ class BitrateAutoLogicTest
         assertEquals(20000, BitrateAutoLogic.decide(inputs(history = hist(-1))).kbps)
         assertEquals(20000, BitrateAutoLogic.decide(inputs(history = hist(40000, loss = Double.NaN))).kbps)
         assertEquals(10000, BitrateAutoLogic.decide(inputs(history = hist(10000, peak = 1200, rtt = 2))).kbps)
-        assertEquals(3500, BitrateAutoLogic.decide(inputs(history = hist(3500, rtt = 2))).kbps)
+        // Revision 4 deliberately supersedes the former clean 5 GHz lower-rate hold.
+        assertEquals(10000, BitrateAutoLogic.decide(inputs(history = hist(3500, rtt = 2))).kbps)
+        assertEquals(3500, BitrateAutoLogic.decide(inputs(freq = 2437, history = hist(3500, rtt = 2))).kbps)
+        assertEquals(3500, BitrateAutoLogic.decide(inputs(history = hist(3500, rtt = 2)).copy(userCapKbps = 3500)).kbps)
         assertEquals(100000, BitrateAutoLogic.manualRequestKbps(100000, 100000))
         assertEquals(35000, BitrateAutoLogic.manualRequestKbps(45000, 35000))
     }
