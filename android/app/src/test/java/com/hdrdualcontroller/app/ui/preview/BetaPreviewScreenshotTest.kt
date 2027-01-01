@@ -206,6 +206,7 @@ class BetaPreviewScreenshotTvTest
 		compose.saveShot("tv-session-logs")
 	}
 
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test fun universalLogSyncControllerConfirmAvailableWithoutSessionLogs() {
         val context = RuntimeEnvironment.getApplication()
         File(context.filesDir, "session_logs").listFiles()?.forEach { it.delete() }
