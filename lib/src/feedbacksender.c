@@ -341,6 +341,7 @@ static void *feedback_sender_thread_func(void *user)
         __atomic_load_n(&local_feedback_interval_ms, __ATOMIC_RELAXED));
 	CHIAKI_LOGI(feedback_sender->log, "Controller feedback minimum state interval: %llu ms (event-driven; history unchanged)", (unsigned long long)min_state_interval_ms);
 	uint64_t last_feedback_state_ms = chiaki_time_now_monotonic_ms();
+    uint64_t ab_state_sends = 0, ab_history_sends = 0, ab_source_sends = 0, ab_source_sum = 0, ab_source_max = 0;
 	while(true)
 	{
 		if(feedback_sender->controller_state_changed && feedback_sender->history_packet_len == 0)
@@ -411,6 +412,8 @@ static void *feedback_sender_thread_func(void *user)
 		bool state_sent = send_feedback_state && feedback_sender_send_state(feedback_sender, &state_now) == CHIAKI_ERR_SUCCESS;
         uint64_t state_sent_us = state_sent && source_us ? chiaki_time_now_monotonic_us() : 0;
 		bool history_sent = send_feedback_history && feedback_sender_send_history_packet(feedback_sender, history_buf, history_buf_size) == CHIAKI_ERR_SUCCESS;
+        if(state_sent) ++ab_state_sends;
+        if(history_sent) ++ab_history_sends;
 
 		err = chiaki_mutex_lock(&feedback_sender->state_mutex);
 		if(err != CHIAKI_ERR_SUCCESS)
@@ -420,6 +423,8 @@ static void *feedback_sender_thread_func(void *user)
 			uint64_t now_us = chiaki_time_now_monotonic_us();
 			if(state_sent_us && state_sent_us >= source_us) {
                 uint64_t elapsed = state_sent_us - source_us;
+                ab_source_sends++; ab_source_sum += elapsed;
+                if(elapsed > ab_source_max) ab_source_max = elapsed;
                 feedback_sender->source_sends++;
                 feedback_sender->source_delay_sum_us += elapsed;
                 if(elapsed > feedback_sender->source_delay_max_us) feedback_sender->source_delay_max_us = elapsed;
@@ -471,6 +476,9 @@ static void *feedback_sender_thread_func(void *user)
 	}
 
 	chiaki_mutex_unlock(&feedback_sender->state_mutex);
+    CHIAKI_LOGI(feedback_sender->log, "Feedback A/B native session: effective guard=%llu ms, state sends=%llu, history sends=%llu, joystick timestamp samples=%llu, event-to-send avg_us=%llu max_us=%llu (0 samples means unavailable)",
+        (unsigned long long)min_state_interval_ms, (unsigned long long)ab_state_sends, (unsigned long long)ab_history_sends,
+        (unsigned long long)ab_source_sends, (unsigned long long)(ab_source_sends ? ab_source_sum / ab_source_sends : 0), (unsigned long long)ab_source_max);
 
 	return NULL;
 }

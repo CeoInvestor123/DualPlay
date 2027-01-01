@@ -542,4 +542,10 @@ class BitrateAutoLogicTest
         org.junit.Assert.assertEquals(3.0, a.recentAckMedianMs!!, 0.001)
         org.junit.Assert.assertEquals(3.53, a.sampledAckPeakMs!!, 0.001)
     }
+    @Test fun explicitManualBeatsPendingAutoTuneAndPreservesManualCap() {
+        assertEquals(null, BitrateAutoLogic.pendingAutoTune(15000, 10000))
+        assertEquals(10000, BitrateAutoLogic.pendingAutoTune(null, 10000))
+        assertEquals(15000, BitrateAutoLogic.manualRequestKbps(15000, 50000))
+        assertEquals(10000, BitrateAutoLogic.manualRequestKbps(15000, 10000))
+    }
 }

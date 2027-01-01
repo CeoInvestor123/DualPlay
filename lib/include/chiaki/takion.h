@@ -183,6 +183,9 @@ typedef struct chiaki_takion_t
 	uint64_t control_rtt_at_us;
 	uint64_t control_rtt_samples;
 	uint64_t control_rtt_max_us;
+	// RX-thread diagnostic context, not subtracted from ACK RTT.
+	uint64_t last_slow_rx_at_us, last_slow_rx_duration_us;
+	uint64_t wifi_snapshot_packed, wifi_snapshot_at_us; // atomically published diagnostics only
 
 	ChiakiTakionCallback cb;
 	void *cb_user;

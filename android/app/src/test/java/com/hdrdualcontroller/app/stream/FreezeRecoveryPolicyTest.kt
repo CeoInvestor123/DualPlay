@@ -56,4 +56,10 @@ class FreezeRecoveryPolicyTest
         org.junit.Assert.assertEquals(PictureProgressWatchdog.Action.NONE, watch.sample(31000, 1, 100, false))
         org.junit.Assert.assertEquals(PictureProgressWatchdog.Action.NONE, watch.sample(32000, 1, 200, true))
     }
+    @Test fun silentIngressDoesNotTriggerKeyframeStorm() {
+        val watch = PictureProgressWatchdog()
+        for(t in 0L..12000L step 1000L)
+            org.junit.Assert.assertEquals(PictureProgressWatchdog.Action.NONE, watch.sample(t, 1, 100, true))
+        org.junit.Assert.assertEquals(PictureProgressWatchdog.Action.KEYFRAME, watch.sample(13000, 1, 400, true))
+    }
 }

@@ -413,8 +413,13 @@ class StreamActivity : AppCompatActivity()
 							val away = viewModel.session.connectInfo.psnDuid != null
 							val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else
                 minOf(viewModel.preferences.bitrateHomeCapKbps, BitrateAutoLogic.STANDARD_LOCAL_KBPS)
-							viewModel.preferences.autoTuneNextKbps = suggested.coerceAtMost(cap)
-							autoTuneStatus = "Saved ${suggested.coerceAtMost(cap)} kbps for the next session (subject to link limits). This stream keeps its starting bitrate."
+							if(viewModel.preferences.bitrate == null) {
+                                viewModel.preferences.autoTuneNextKbps = suggested.coerceAtMost(cap)
+                                autoTuneStatus = "Saved ${suggested.coerceAtMost(cap)} kbps for the next session (subject to link limits). This stream keeps its starting bitrate."
+                            } else {
+                                viewModel.preferences.autoTuneNextKbps = 0
+                                autoTuneStatus = "Manual bitrate is selected; Auto-tune was not saved. Manual request remains ${viewModel.preferences.bitrate} kbps."
+                            }
 							autoTuneSuggested = null
 						} }),
 					onReconnect = ::reconnect,

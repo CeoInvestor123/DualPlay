@@ -83,7 +83,8 @@ internal class PictureProgressWatchdog {
             lastAction = now
             return Action.REBUILD
         }
-        if (requests < 4 || now - lastAction >= 10000) {
+        // A silent source is not evidence that MediaCodec needs an IDR.
+        if ((ingressFresh && (requests < 4 || now - lastAction >= 10000)) || (released == 0L && requests < 2)) {
             requests++
             lastAction = now
             return Action.KEYFRAME

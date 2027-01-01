@@ -12,3 +12,12 @@ internal class BluetoothRumbleDedupe {
         if(h != null && l != null) { heavy = h; light = l; at = now }
     }
 }
+
+/** Pure scheduling policy: rate-limit motor reports, without delaying trigger-only reports. */
+internal object BluetoothMotorCadence {
+    const val INTERVAL_MS = 16L
+    fun motorDue(now: Long, next: Long) = now >= next
+    fun nextDeadline(now: Long) = now + INTERVAL_MS
+    fun deferMotor(bluetooth: Boolean, hasMotor: Boolean, now: Long, next: Long) =
+        bluetooth && hasMotor && !motorDue(now, next)
+}

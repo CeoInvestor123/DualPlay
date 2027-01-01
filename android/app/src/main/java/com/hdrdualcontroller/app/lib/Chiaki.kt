@@ -134,6 +134,7 @@ private class ChiakiNative
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun sessionLog(ptr: Long, level: Int, text: String) // NIXANI
 		@JvmStatic external fun sessionGetStreamStats(ptr: Long): LongArray? // NIXANI: status overlay
+        @JvmStatic external fun sessionUpdateRttWifiSnapshot(ptr: Long, rssi: Int, linkMbps: Int, freqMhz: Int)
 		@JvmStatic external fun sessionMicConnect(ptr: Long) // DUALPLAY
 		@JvmStatic external fun sessionMicToggle(ptr: Long, muted: Boolean) // DUALPLAY
 		@JvmStatic external fun sessionMicFrame(ptr: Long, pcm: ShortArray) // DUALPLAY
@@ -579,7 +580,11 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, h
 		handle.use(Unit) { ChiakiNative.syncAudioAfterResume(it, why) }
 	}
 
-	fun requestIdr()
+	fun updateRttWifiSnapshot(rssi: Int?, linkMbps: Int?, freqMhz: Int?) {
+        handle.use(Unit) { ChiakiNative.sessionUpdateRttWifiSnapshot(it, rssi ?: -32768, linkMbps ?: -1, freqMhz ?: -1) }
+    }
+
+    fun requestIdr()
 	{
 		handle.use(Unit) { ChiakiNative.sessionRequestIdr(it) }
 	}

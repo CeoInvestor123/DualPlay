@@ -17,7 +17,8 @@ class StreamQualityMonitor(
 	private val log: (String) -> Unit,
 	private val launchLink: BitrateAuto.Link? = BitrateAuto.currentLaunchLink,
 	private val statsProvider: () -> LongArray?,
-	private val backgrounded: () -> Boolean = { false }
+	private val backgrounded: () -> Boolean = { false },
+    private val linkSnapshot: (BitrateAuto.Link?) -> Unit = {}
 )
 {
 	private val handler = Handler(Looper.getMainLooper())
@@ -63,6 +64,7 @@ class StreamQualityMonitor(
     }
     private val diagnosticAckWindow = java.util.ArrayDeque<Double>()
 	private val csvStartMs = SystemClock.elapsedRealtime()
+    private val configuredFeedbackInterval = com.hdrdualcontroller.app.common.Preferences(context).localFeedbackIntervalMs
 	private var previousReleaseCount: Long? = null
 	private var previousStutters: Long? = null
     private val localProbe = LocalProbeEvidence()
@@ -85,6 +87,7 @@ class StreamQualityMonitor(
 		if(running || finished)
 			return
 		running = true
+        log("Feedback A/B: configured arm=" + configuredFeedbackInterval + " ms; native feedback log reports actual guard (Away/high RTT may use 4 ms). Separate same-game runs required.")
 		handler.post(tick)
 	}
 
@@ -124,7 +127,8 @@ class StreamQualityMonitor(
         acc.add(now.timeMs, rates.lossPercent, rates.bitrateKbps, now.framesLost, rates.rttMs.takeIf { newAck && !background })
 		ticks++
 		val link = runCatching { BitrateAuto.readLink(context) }.getOrNull()
-		val old = previousLink
+		runCatching { linkSnapshot(link) }
+        val old = previousLink
 		val fecNow = raw.getOrNull(8) ?: 0L
 		val changed = link?.networkHandle != old?.networkHandle || link?.family != old?.family
 		if(changed) {
@@ -218,7 +222,11 @@ class StreamQualityMonitor(
             rates.lostFps, listOf(8, 20, 21, 22, 28, 32).map { raw.getOrNull(it) },
             !background && !settling && known && !networkChanged && prior != null,
             raw.getOrNull(26)?.takeIf { it > 0L }?.div(1000.0))
-		val ackSpike = newAck && rates.rttMs?.let { it >= 25.0 } == true
+		val ackSpike = newAck && rates.rttMs?.let { it > 10.0 } == true
+        if(ackSpike) log("RTT spike context: elapsed=" + (now.timeMs - csvStartMs) + " ms, ACK monotonic us=" + ackAt +
+            ", RTT=" + rates.rttMs + " ms, network=" + (link?.label ?: "unknown") + ", RSSI=" + (link?.rssi ?: "unknown") +
+            " dBm, link=" + (link?.linkMbps ?: "unknown") + " Mbps, freq=" + (link?.freqMhz ?: "unknown") +
+            " MHz, handover=" + changed + ", background=" + background + "; Wi-Fi snapshot is correlation, not cause")
 		if(newStutter || ackSpike) {
 			log("Timing: new release stutter=" + newStutter + ", fresh ACK RTT ms=" + (rates.rttMs ?: "unavailable") +
 				", release window max ms=" + (raw.getOrNull(29)?.div(1000.0) ?: "unavailable") +
@@ -287,6 +295,9 @@ class StreamQualityMonitor(
                 probeNetworkHandle = launchLink?.networkHandle)
         }
         val verdict = BitrateAutoLogic.verdict(h, away)
+        log("Feedback A/B session: configured arm=" + configuredFeedbackInterval + " ms, duration=" + acc.durationSec +
+            " s, requested=" + requestedKbps + " kbps, ACK samples=" + reportAckCount + ", recent median=" + (recentReportMedian() ?: "unavailable") +
+            recentAckDetails() + ", sampled max=" + (reportAckPeak ?: "unavailable") + "; compare to other arm only with matching game/settings")
 		log("Bitrate: session summary: " + acc.durationSec + " s, requested " + requestedKbps + " kbps, delivered avg " + acc.avgKbps + " / peak " + acc.peakKbps +
 			" kbps, packet loss avg " + String.format(java.util.Locale.US, "%.2f", acc.avgLoss) + "% (max " + String.format(java.util.Locale.US, "%.2f", acc.maxLoss) +
 			"%), network/assembly lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + (recentReportMedian()?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + " (recent unique ACK median; n=" + reportAckCount + ", sampled peak=" + (reportAckPeak?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ")," + recentAckDetails() + "," + lastExtra + ", verdict " + verdict.name.lowercase() +

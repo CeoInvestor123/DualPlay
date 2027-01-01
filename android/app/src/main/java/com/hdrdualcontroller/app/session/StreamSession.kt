@@ -628,12 +628,16 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					if(qualityMonitor == null && session != null)
 					{
 						val monitor = StreamQualityMonitor(context, connectInfo.videoProfile.bitrate, autoClassKey, autoAway,
-							{ line -> runCatching { session?.log(0, line) } }, autoLaunchLink, { session?.getStreamStats() }, { pictureLost() })
+							{ line -> runCatching { session?.log(0, line) } }, autoLaunchLink, { session?.getStreamStats() }, { pictureLost() },
+                            { link -> session?.updateRttWifiSnapshot(link?.takeIf { it.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI }?.let { it.rssi },
+                                link?.takeIf { it.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI }?.linkMbps,
+                                link?.takeIf { it.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI }?.freqMhz) })
 						qualityMonitor = monitor
 						monitor.start()
 					}
 					lifecycleHandler.removeCallbacks(startupIdrWatchdog)
 					pictureProgress.reset()
+                    priorPictureStats = null
 					lifecycleHandler.postDelayed(startupIdrWatchdog, 1000)
 				}
 
@@ -735,6 +739,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var pictureRecoveryArmed = false
 	private val idrHandler = Handler(Looper.getMainLooper())
 	private val pictureProgress = com.hdrdualcontroller.app.stream.PictureProgressWatchdog()
+    private var priorPictureStats: LongArray? = null
+    private fun pictureStallDetails(stats: LongArray?, prior: LongArray?): String {
+        fun delta(i: Int): String = if(stats != null && prior != null && i < stats.size && i < prior.size && stats[i] >= prior[i]) (stats[i] - prior[i]).toString() else "unknown"
+        return "bytes=" + delta(1) + ", assembled=" + delta(2) + ", submitted=" + delta(4) + ", decoded=" + delta(5) + ", released=" + delta(27) + ", recovery skips=" + delta(20) + ", rejects=" + delta(21) + ", release failures=" + delta(32) + ", FSR=" + (scaler != null)
+    }
 	/** Monitor ongoing picture progress, including a stall after the first released frame. */
 	private val startupIdrWatchdog = object : Runnable {
 		override fun run() {
@@ -743,16 +752,19 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val target = surface?.takeIf { it.isValid }
 			val eligible = stats != null && stats.size > 27 && target != null &&
 				!surfaceLost && !pictureRecoveryArmed && surfaceWidth > 0 && surfaceHeight > 0 && decoderAttached()
+			val prior = priorPictureStats
+            priorPictureStats = if(eligible) stats else null
 			when(pictureProgress.sample(android.os.SystemClock.elapsedRealtime(),
 				stats?.getOrNull(27) ?: 0L, stats?.getOrNull(1) ?: 0L, eligible)) {
 				com.hdrdualcontroller.app.stream.PictureProgressWatchdog.Action.KEYFRAME ->
-					requestKeyframes("picture release stalled")
+					{ backgroundLog("Picture stall watchdog: " + pictureStallDetails(stats, prior)); requestKeyframes("picture release stalled", retryBurst = false) }
 				com.hdrdualcontroller.app.stream.PictureProgressWatchdog.Action.REBUILD -> {
-					// Reuse the normal surface recovery path. Do not reconnect or submit synthetic input.
+					backgroundLog("Picture stall rebuild: " + pictureStallDetails(stats, prior))
+                    // Reuse the normal surface recovery path. Do not reconnect or submit synthetic input.
                     if(scaler == null) {
 					pictureRecoveryArmed = true
 					recoverPicture(target, surfaceWidth, surfaceHeight, "video ingress continued without picture release")
-                    } else requestKeyframes("picture release stalled on FSR output")
+                    } else requestKeyframes("picture release stalled on FSR output", retryBurst = false)
 				}
 				else -> Unit
 			}
@@ -824,11 +836,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	}
 
 	/** Asks the console for a keyframe, now and twice more shortly after (the first request can arrive before the new decoder is ready). */
-	private fun requestKeyframes(why: String)
+	private fun requestKeyframes(why: String, retryBurst: Boolean = true)
 	{
 		idrHandler.removeCallbacksAndMessages(null)
 		val target = session ?: return
-		val baseline = runCatching { target.getStreamStats()?.getOrNull(27) }.getOrNull()
+		val baseline = if(retryBurst) runCatching { target.getStreamStats()?.getOrNull(27) }.getOrNull() else null
 		fun send(n: Int)
 		{
 			if(session !== target || _state.value !is StreamStateConnected || !decoderAttached())
@@ -840,8 +852,10 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				backgroundLog("keyframe requested (" + why + ")" + if(ok) "" else ", request failed")
 		}
 		send(1)
-		idrHandler.postDelayed({ send(2) }, 400)
-		idrHandler.postDelayed({ send(3) }, 1200)
+		if(retryBurst) {
+            idrHandler.postDelayed({ send(2) }, 400)
+            idrHandler.postDelayed({ send(3) }, 1200)
+        }
 	}
 
 	private fun applyOutputSurface(surface: Surface, width: Int, height: Int, attachment: Int = activeSurfaceAttachment)

@@ -342,7 +342,7 @@ class Preferences(context: Context)
 	val bitrateKey get() = resources.getString(R.string.preferences_bitrate_key)
 	var bitrate
 		get() = sharedPreferences.getInt(bitrateKey, 0).let { if(it == 0) null else validateBitrate(it) }
-		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).apply() }
+		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).remove("auto_tune_next_kbps").apply() }
 	var bitrateQualityPriority: Boolean
 		get() = sharedPreferences.getBoolean("bitrate_quality_priority", false)
 		set(value) { sharedPreferences.edit().putBoolean("bitrate_quality_priority", value).apply() }

@@ -909,6 +909,17 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	return ret;
 }
 
+JNIEXPORT void JNICALL JNI_FCN(sessionUpdateRttWifiSnapshot)(JNIEnv *env, jobject obj, jlong ptr, jint rssi, jint link_mbps, jint freq_mhz)
+{
+    (void)env; (void)obj;
+    AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+    if(!session) return;
+    ChiakiTakion *takion = &session->session.stream_connection.takion;
+    uint64_t packed = (uint16_t)rssi | ((uint64_t)(uint16_t)link_mbps << 16) | ((uint64_t)(uint16_t)freq_mhz << 32);
+    __atomic_store_n(&takion->wifi_snapshot_packed, packed, __ATOMIC_RELAXED);
+    __atomic_store_n(&takion->wifi_snapshot_at_us, chiaki_time_now_monotonic_us(), __ATOMIC_RELEASE);
+}
+
 JNIEXPORT void JNICALL JNI_FCN(sessionLog)(JNIEnv *env, jobject obj, jlong ptr, jint level, jstring text)
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;

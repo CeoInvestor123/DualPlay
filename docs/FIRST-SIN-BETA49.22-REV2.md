@@ -1,0 +1,27 @@
+# First Sin v59 Beta 49.22 — revision 2
+**Version name:** 59-Beta49.22. **Version code:** 662 (in-place update from 661).
+Source baseline: tested merge bef5fcd048362d12c964ab9799425db039d28180, PR #27 head 742068aaf59d2e21b4235f3526ba7dd17ba69d71.
+No merge into v59-test; signed build and JVM tests must pass before field testing.
+
+## Field baseline (user-supplied analysis; not raw log)
+15-minute Bluetooth run with adaptive triggers + rumble; requested by Auto 10 Mbps, delivered about 4 Mbps (video review), not a manual 15 Mbps test.
+- Packet loss 0%; ACK median 2.66 ms, p90 4.74 ms, max 84 ms. Eight samples >10 ms at 11, 34, 48, 127, 352, 393, 639, 672 s.
+- Audio 22.6 ms. Preserve Beta 49.21 encoded/PCM audio and haptics path.
+- Picture stalls at ~512 and ~832–836 s, six IDR requests, 294 recovery skips. Recovery skips are not wire loss. Initial stall cause is not established by summary.
+- ~14 joystick events/s average, ~20/s during active rumble (review also reports 34/s overall peak). Android event delivery is not hardware polling rate.
+- 219/2479 rumble updates deduplicated (~8.8%), not proof that rumble caused all input delay.
+- No controlled 1 vs 4 ms comparison can be claimed from a single arm.
+
+## Changes
+1. Manual selection wins over a pending one-shot Auto-tune; setting bitrate clears the pending tune. In-stream Auto-tune apply explains that manual is still selected. Explicit manual Home/Away maximum remains honored. Manual bitrate applies at connection launch, not a midstream encoder command. Auto logs effective launch ceiling, link budget, history request and expert cap. Standard local Auto ceiling is 20 Mbps, but lower link-health/resolution/cap/history constraints apply. A 10 Mbps Wi-Fi budget can result from the one-third tier of 30 Mbps for 1080p60; this is a hypothesis, not a verified explanation for this run without its launch lines.
+2. Foreground picture watchdog sends one request per eligible stall action, rather than a three-IDR burst; requires recent incoming assembled picture progress for ongoing stalls (two bounded attempts if no first picture). Existing real surface-resume recovery retry burst and native reference recovery remain. Logs deltas for assembled bytes/frames, decoder submissions/outputs/releases, recovery skips, rejects and release failures, plus FSR state. These distinguish ingress/reference/decoder/output issues but do not yet establish why the original two stalls occurred.
+3. Bluetooth classic motor updates independently capped at one report attempt per 16 ms (62.5/s ceiling, not actual report or input rate); pending latest motor state wins. When trigger effects arrive mixed with rate-limited rumble, send triggers without the blocked motor state and retain that motor state for its next deadline. Original 8 ms output gate maintained; native joystick feedback remains separate from Bluetooth motor executor. No cap change to USB, vibrator or HD PCM haptics. Summary reports received motor candidates, coalesced replacements, dedup, successful/failed BT motor sends. The average 2479/900 = ~2.75 updates/s means the cap affects bursts, not all time; hardware/Android behavior must be tested.
+4. Feedback A/B startup identifies configured arm and native effective guard; full-session native summary measures successful state and history sends and measured Android timestamp-to-state-send sample count, mean, max. Session quality report includes ACK sample count, recent median/p90 and sampled max. Compare two separate matched sessions; no winner is fabricated.
+5. Every qualifying native original-transmission ACK >10 ms logs monotonic receive timestamp, actual RTT, per-packet pre-send MAC lock wait, post-dequeue ACK processing interval, recent preceding slow RX handler, and cached Wi-Fi RSSI/PHY/frequency + sample age. Slow key-reservation waits logged separately. Java sampled spike context adds elapsed time, network change, loss and rendering timing. Wi-Fi snapshots are approximate, kernel arrival, console delay and actual airtime remain unobserved. Logging does not subtract delays from the RTT.
+
+## Preservation and tests
+Application ID com.hdrdualcontroller.app.v48test, signing workflow/certificate checks, version name, PIN/authentication, native audio decoder/output and local V20 ordering, PS4/PS5 and Away continue unchanged. Version code increased only to allow update installation.
+Added JVM regression tests for manual precedence/cap, silent-source watchdog and motor cadence. Host native regression suite passed with ASAN_OPTIONS=detect_leaks=0 (LeakSanitizer unavailable under sandbox ptrace; CI retains normal sanitizer settings). Native changed C sources passed GCC syntax checks, control RTT host test passed. Android/JVM/signed APK build requires GitHub Actions; no on-device performance or A/B winner has been verified.
+
+## Pocket TV Pro test
+Use same game, scene, controller, network and 1080p60 HEVC. Select manual 15000 kbps, verify manual Home cap >=15000, reconnect, confirm launch log says manual 15000. Keep triggers and rumble active, 10–15 minutes each with feedback 1 ms then 4 ms; short additional matched rumble-off run. Compare unique sampled RTT p50/p90/max, >10 ms spike contexts, frame recovery/skips, Android joystick events & history, native event-to-send, motor candidates/replacements/successes and audio queue. Aim for 0% loss, ~20–35 ms audio, no stalls, lower RTT tail and improved Android input delivery. Targets are not guarantees.

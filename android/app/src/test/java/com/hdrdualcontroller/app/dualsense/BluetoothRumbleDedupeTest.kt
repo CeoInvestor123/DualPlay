@@ -14,4 +14,12 @@ class BluetoothRumbleDedupeTest {
         d.reset()
         assertFalse(d.duplicate(30, 50, 20))
     }
+    @Test fun motorCapDoesNotApplyToTriggerOnlyOrOtherRoutes() {
+        val next = BluetoothMotorCadence.nextDeadline(100)
+        org.junit.Assert.assertEquals(116L, next)
+        org.junit.Assert.assertTrue(BluetoothMotorCadence.deferMotor(true, true, 115, next))
+        org.junit.Assert.assertFalse(BluetoothMotorCadence.deferMotor(true, true, 116, next))
+        org.junit.Assert.assertFalse(BluetoothMotorCadence.deferMotor(true, false, 101, next))
+        org.junit.Assert.assertFalse(BluetoothMotorCadence.deferMotor(false, true, 101, next))
+    }
 }

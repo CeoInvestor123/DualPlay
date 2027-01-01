@@ -179,8 +179,9 @@ object BitrateAuto
 		val manual = prefs.bitrate
 		currentAway = away
 		currentLaunchLink = readLink(context)
-		val tuned = prefs.autoTuneNextKbps.takeIf { it >= 2000 }
-		if(tuned != null) prefs.autoTuneNextKbps = 0
+		val queuedTune = prefs.autoTuneNextKbps.takeIf { it >= 2000 }
+		val tuned = BitrateAutoLogic.pendingAutoTune(manual, queuedTune)
+		if(queuedTune != null) prefs.autoTuneNextKbps = 0
 		val pathCap = if(away) prefs.bitrateAwayCapKbps else prefs.bitrateHomeCapKbps
 		val expertCap = if(prefs.expertBitrateControls) pathCap else BitrateAutoLogic.MAX_KBPS
 		val cap = if(away) minOf(expertCap, BitrateAutoLogic.AWAY_MAX_KBPS) else expertCap
@@ -195,7 +196,8 @@ object BitrateAuto
 			currentClassKey = null
 			currentAwayType = null
 			pendingLog = listOf("Bitrate: " + (if(tuned != null) "Auto-tune" else "manual setting") + " " + requested + " kbps; " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
-				"; ceiling " + limit + " kbps")
+				"; ceiling " + limit + " kbps; manual preference=" + (manual ?: "Auto") +
+                (if(manual != null && queuedTune != null) "; ignored stale Auto-tune " + queuedTune + " kbps" else ""))
 			return profile.copy(bitrate = requested)
 		}
 		val link = currentLaunchLink ?: readLink(context)
@@ -225,6 +227,8 @@ object BitrateAuto
 		lines += "Bitrate: inputs: link=" + link.transport.name.lowercase() + " radio=" + link.radio + " linkSpeed=" + (link.linkMbps ?: -1) + " Mbps rssi=" + (link.rssi ?: 0) + " dBm freq=" + (link.freqMhz ?: 0) +
 			" MHz; history=" + (if(history == null) "none for this network" else ("last " + history.level + " kbps, " + history.durationSec + " s, avg loss " +
 			String.format(java.util.Locale.US, "%.2f", history.avgLossPercent) + "%, " + String.format(java.util.Locale.US, "%.1f", history.lostFramesPerMin) + " lost frames/min, peak " + history.peakMeasuredKbps + " kbps, rtt " + history.rttMs + " ms"))
+		lines += "Bitrate: Auto ceiling " + launchCap + " kbps; link budget " + BitrateAutoLogic.linkCapKbps(inputs, BitrateAutoLogic.ceilingKbps(profile.width, profile.height, profile.maxFPS)).first +
+            " kbps; prior request " + (history?.level ?: "none") + "; expert cap " + cap + " kbps; manual preference=Auto"
 		lines += "Bitrate: reason: " + decision.reason + (if(scope != null) "; console-specific history" else "")
 		if(away)
 			lines += "Bitrate: home upload speed setting: " + (if(upload == null) "not set (Auto uses path evidence and a conservative startup request)" else String.format(java.util.Locale.US, "%.1f", upload) + " Mbps, 70% = " + (upload * 700.0).toInt() + " kbps cap") +

@@ -65,6 +65,9 @@ object BitrateAutoLogic
 	const val STANDARD_LOCAL_KBPS = 20000
 	const val LOCAL_PROBE_STEP_KBPS = 2000
 
+    // Explicit manual selection takes precedence over a pending one-shot tune.
+    fun pendingAutoTune(manual: Int?, queued: Int?): Int? = queued?.takeIf { manual == null && it >= MIN_KBPS }
+
     fun manualRequestKbps(requested: Int, pathCap: Int): Int =
         minOf(requested.coerceIn(MIN_KBPS, MAX_KBPS), pathCap.coerceIn(MIN_KBPS, MAX_KBPS))
 

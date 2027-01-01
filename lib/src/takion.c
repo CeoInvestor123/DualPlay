@@ -270,6 +270,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	__atomic_store_n(&takion->control_rtt_at_us, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&takion->control_rtt_samples, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&takion->control_rtt_max_us, 0, __ATOMIC_RELAXED);
+	takion->last_slow_rx_at_us = takion->last_slow_rx_duration_us = 0;
+	__atomic_store_n(&takion->wifi_snapshot_packed, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&takion->wifi_snapshot_at_us, 0, __ATOMIC_RELEASE);
 
 	takion->enable_crypt = info->enable_crypt;
 	takion->postponed_packets = NULL;
@@ -529,7 +532,9 @@ CHIAKI_EXPORT void chiaki_takion_close(ChiakiTakion *takion)
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_crypt_advance_key_pos(ChiakiTakion *takion, size_t data_size, uint64_t *key_pos)
 {
 	data_size += data_size % CHIAKI_GKCRYPT_BLOCK_SIZE;
+	uint64_t lock_start_us = chiaki_time_now_monotonic_us();
 	ChiakiErrorCode err = chiaki_mutex_lock(&takion->gkcrypt_local_mutex);
+	uint64_t lock_wait_us = chiaki_time_now_monotonic_us() - lock_start_us;
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
 
@@ -549,6 +554,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_crypt_advance_key_pos(ChiakiTakion *
 		*key_pos = 0;
 
 	chiaki_mutex_unlock(&takion->gkcrypt_local_mutex);
+	if(lock_wait_us >= 4000u) CHIAKI_LOGI(takion->log, "Takion crypto key reservation: monotonic_us=%llu lock_wait_us=%llu (pre-send, not ACK RTT)", (unsigned long long)lock_start_us, (unsigned long long)lock_wait_us);
 	return CHIAKI_ERR_SUCCESS;
 }
 
@@ -745,20 +751,22 @@ static ChiakiErrorCode takion_packet_mac_ext(ChiakiGKCrypt *crypt, uint8_t *buf,
 	return CHIAKI_ERR_SUCCESS;
 }
 
-static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos, uint64_t *sent_us);
+static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos, uint64_t *sent_us, uint64_t *mac_lock_wait_us);
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, uint64_t key_pos)
 {
-	return takion_send_ext(takion, buf, buf_size, 0, key_pos, NULL);
+	return takion_send_ext(takion, buf, buf_size, 0, key_pos, NULL, NULL);
 }
 
 /**
  * Like chiaki_takion_send, for a packet built with ext bytes reserved after the type byte.
  * ext is the caller's snapshot of takion->ext_size, so a version switch can't change the layout mid-packet.
  */
-static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos, uint64_t *sent_us)
+static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos, uint64_t *sent_us, uint64_t *mac_lock_wait_us)
 {
+	uint64_t lock_start_us = mac_lock_wait_us ? chiaki_time_now_monotonic_us() : 0;
 	ChiakiErrorCode err = chiaki_mutex_lock(&takion->gkcrypt_local_mutex);
+	if(mac_lock_wait_us) *mac_lock_wait_us = chiaki_time_now_monotonic_us() - lock_start_us;
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
 	uint8_t mac[CHIAKI_GKCRYPT_GMAC_SIZE];
@@ -810,8 +818,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data(ChiakiTakion *taki
 	*(msg_payload + 8) = 0;
 	memcpy(msg_payload + 9, buf, buf_size);
 
-	uint64_t sent_us = 0;
-	err = takion_send_ext(takion, packet_buf, packet_size, 0, key_pos, &sent_us); // will alter packet_buf with gmac
+	uint64_t sent_us = 0, mac_lock_wait_us = 0;
+	err = takion_send_ext(takion, packet_buf, packet_size, 0, key_pos, &sent_us, &mac_lock_wait_us); // will alter packet_buf with gmac
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(takion->log, "Takion failed to send data packet: %s", chiaki_error_string(err));
@@ -820,7 +828,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data(ChiakiTakion *taki
 		return err;
 	}
 
-	chiaki_takion_send_buffer_push_timed(&takion->send_buffer, seq_num_val, packet_buf, packet_size, sent_us);
+	chiaki_takion_send_buffer_push_diagnostic(&takion->send_buffer, seq_num_val, packet_buf, packet_size, sent_us, mac_lock_wait_us);
 	chiaki_mutex_unlock(&takion->seq_num_local_mutex);
 
 	if(seq_num)
@@ -863,8 +871,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data_cont(ChiakiTakion 
 	*((chiaki_unaligned_uint16_t *)(msg_payload + 6)) = 0;
 	memcpy(msg_payload + 8, buf, buf_size);
 
-	uint64_t sent_us = 0;
-	err = takion_send_ext(takion, packet_buf, packet_size, 0, key_pos, &sent_us); // will alter packet_buf with gmac
+	uint64_t sent_us = 0, mac_lock_wait_us = 0;
+	err = takion_send_ext(takion, packet_buf, packet_size, 0, key_pos, &sent_us, &mac_lock_wait_us); // will alter packet_buf with gmac
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(takion->log, "Takion failed to send data packet: %s", chiaki_error_string(err));
@@ -873,7 +881,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data_cont(ChiakiTakion 
 		return err;
 	}
 
-	chiaki_takion_send_buffer_push_timed(&takion->send_buffer, seq_num_val, packet_buf, packet_size, sent_us);
+	chiaki_takion_send_buffer_push_diagnostic(&takion->send_buffer, seq_num_val, packet_buf, packet_size, sent_us, mac_lock_wait_us);
 	chiaki_mutex_unlock(&takion->seq_num_local_mutex);
 
 	if(seq_num)
@@ -932,7 +940,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_congestion(ChiakiTakion *takion
 	}
 	else
 		chiaki_takion_format_congestion(buf, packet, key_pos);
-	return takion_send_ext(takion, buf, CHIAKI_TAKION_CONGESTION_PACKET_SIZE + ext, ext, key_pos, NULL);
+	return takion_send_ext(takion, buf, CHIAKI_TAKION_CONGESTION_PACKET_SIZE + ext, ext, key_pos, NULL, NULL);
 }
 
 /**
@@ -1549,6 +1557,8 @@ static void *takion_thread_func(void *user)
             rx_end = chiaki_time_now_monotonic_us();
         uint64_t rx_elapsed = rx_end - rx_start;
         if(rx_elapsed >= 4000u) {
+            takion->last_slow_rx_at_us = rx_end;
+            takion->last_slow_rx_duration_us = rx_elapsed;
             ++rx_slow_count;
             if(rx_elapsed > rx_slow_max_us) rx_slow_max_us = rx_elapsed;
         }
