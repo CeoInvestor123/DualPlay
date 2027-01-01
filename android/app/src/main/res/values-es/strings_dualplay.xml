@@ -25,8 +25,10 @@
     <string name="psn_login_paste_submit">Obtener Account ID</string>
     <string name="regist_get_account_id_from_psn">Obtener el Account ID de PSN</string>
     <string name="regist_account_id_filled">Account ID rellenado desde tu cuenta PSN</string>
-    <string name="preferences_codec_title_h265_hdr">H265 HDR (solo PS5, pantalla HDR10)</string>
-    <string name="stream_hdr_unavailable">El HDR no está disponible en este teléfono o pantalla. Se usa H265 SDR.</string>
+    <string name="preferences_codec_title_h265_hdr">H265 HDR10 (solo PS5)</string>
+    <string name="stream_hdr_unavailable">No se detecta un decodificador HEVC Main10 compatible. Se usa H265 SDR.</string>
+    <string name="preferences_force_hdr_title">Forzar HDR10</string>
+    <string name="preferences_force_hdr_summary">Con H265 HDR10, intenta HDR aunque el decodificador HEVC de hardware no anuncie Main10. Se aplica a la próxima sesión; usa SDR si falla.</string>
     <string name="preferences_dualsense_features_title">Gatillos adaptativos del DualSense</string>
     <string name="preferences_dualsense_features_summary">Envía los efectos de gatillo del juego a un DualSense por Bluetooth. Necesita el permiso de Bluetooth y el mando conectado como dispositivo de entrada. Puede cambiar cómo se entrega la vibración.</string>
     <string name="preferences_dualsense_features_denied">Permiso de Bluetooth denegado; los gatillos adaptativos siguen desactivados.</string>

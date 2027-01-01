@@ -157,4 +157,10 @@ class SessionReportStatsTest
         assertEquals(12.0, stats.audioOutputEstimateMs!!, 0.001)
         assertNull(SessionReportStats.fromCsv("Console", 0L, 1000L, listOf(row), null, null, "Audio output presentation estimate: unavailable").audioOutputEstimateMs)
     }
+    @Test fun reportReadsNewOutputDequeueDefinition() {
+        val log = "Latency: decode (input queued -> output dequeued): avg 4.3 ms, p95 5.9 ms, max 8.0 ms over 300 frames, 0 late frame(s) dropped"
+        val stats = SessionReportStats.fromCsv("Console", 0L, 5000L, listOf("1000,,,,,,4.3,5.9,,"), null, null, log)
+        assertEquals(300L, stats.nativeDecodeSamples)
+        assertEquals(4.3, stats.decodeAvgMs!!, 0.001)
+    }
 }

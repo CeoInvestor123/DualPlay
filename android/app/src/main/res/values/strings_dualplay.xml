@@ -30,8 +30,10 @@
     <string name="regist_get_account_id_from_psn">Get Account ID from PSN</string>
     <string name="regist_account_id_filled">Account ID filled from your PSN account</string>
 
-    <string name="preferences_codec_title_h265_hdr">H265 HDR (PS5 only, HDR10 display)</string>
-    <string name="stream_hdr_unavailable">HDR is not available on this phone or display. Using H265 SDR.</string>
+    <string name="preferences_codec_title_h265_hdr">H265 HDR10 (PS5 only)</string>
+    <string name="stream_hdr_unavailable">No eligible hardware HEVC Main10 decoder reported. Using H265 SDR.</string>
+    <string name="preferences_force_hdr_title">Force HDR10</string>
+    <string name="preferences_force_hdr_summary">When H265 HDR10 is selected, attempt HDR with a hardware HEVC decoder even if Main10 is not advertised. Display reports are advisory. Applies next session; use SDR if output fails.</string>
 
     <string name="preferences_dualsense_features_key" translatable="false">dualsense_features</string>
     <string name="preferences_dualsense_features_title">DualSense adaptive triggers</string>

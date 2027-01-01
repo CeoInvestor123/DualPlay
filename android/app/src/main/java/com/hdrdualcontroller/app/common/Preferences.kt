@@ -406,6 +406,9 @@ class Preferences(context: Context)
 	private val _bitrateAutoFlow by lazy { MutableStateFlow(bitrateAuto) }
 	val bitrateAutoFlow: StateFlow<Int> get() = _bitrateAutoFlow.asStateFlow()
 
+	var forceHdr: Boolean
+        get() = sharedPreferences.getBoolean("force_hdr10", false)
+        set(value) { sharedPreferences.edit().putBoolean("force_hdr10", value).apply() }
 	val codecKey get() = resources.getString(R.string.preferences_codec_key)
 	var codec
 		get() = sharedPreferences.getString(codecKey, codecDefault.value)?.let { value ->

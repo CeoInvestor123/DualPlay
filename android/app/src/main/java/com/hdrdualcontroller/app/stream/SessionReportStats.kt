@@ -162,7 +162,7 @@ data class SessionReportStats(
             // Native windows contain disjoint decoded-frame counts. Do not
             // reweight a one-frame startup measurement once per CSV row.
             data class DecodeWindow(val avg: Double, val p95: Double, val frames: Long)
-            val nativeDecode = Regex("""Latency: decode \(input queued -> output released\): avg ([0-9.]+) ms, p95 ([0-9.]+) ms, max [0-9.]+ ms over (\d+) frames""")
+            val nativeDecode = Regex("""Latency: decode \(input queued -> output (?:released|dequeued)\): avg ([0-9.]+) ms, p95 ([0-9.]+) ms, max [0-9.]+ ms over (\d+) frames""")
                 .findAll(logText).mapNotNull { match ->
                     val avg = csvNumber(match.groupValues[1]) ?: return@mapNotNull null
                     val p95 = csvNumber(match.groupValues[2]) ?: return@mapNotNull null

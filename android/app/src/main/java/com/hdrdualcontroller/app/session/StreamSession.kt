@@ -544,6 +544,9 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
                 session.log(0, "First Sin build: version=${packageInfo.versionName}, versionCode=${packageInfo.longVersionCode}, commit=${source.take(16)}, revision=$source")
             }.onFailure { session.log(0, "First Sin build: identity unavailable") }
             session.log(0, "Takion compatibility: PS5 v20 offer=${useTakionV20}; legacy PS5 v12 / PS4 v9 retained; actual version negotiated by console")
+			for(line in com.hdrdualcontroller.app.stream.HdrSupport.pendingLog) session.log(0, line)
+            com.hdrdualcontroller.app.stream.HdrSupport.pendingLog = emptyList()
+            session.log(0, "HDR: actual launch codec=" + connectInfo.videoProfile.codec + "; HEVC HDR requests PS5 HDR10, not Dolby Vision")
 			for(line in BitrateAuto.pendingLog)
 				session.log(0, line)
 			BitrateAuto.pendingLog = emptyList()

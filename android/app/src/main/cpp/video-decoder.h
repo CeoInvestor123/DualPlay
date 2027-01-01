@@ -58,6 +58,11 @@ typedef struct android_chiaki_video_decoder_t
 	// NIXANI v36: status overlay: the last reported decode latency (avg / p95, microseconds) and the decoded picture size (atomic)
 	uint32_t nixani_lat_avg_us;
 	uint32_t nixani_lat_p95_us;
+	// Recent matched output dequeues, separate from 5-second/report windows.
+	uint32_t recent_decode_us[60], recent_decode_count, recent_decode_cursor;
+	uint64_t recent_decode_sum_us, recent_decode_at_us;
+	uint32_t recent_decode_avg_us, recent_decode_published_count;
+	uint32_t hdr_output_state; // 0 unknown, 1 non-PQ/BT2020 or unconfirmed, 2 BT2020/PQ reported
 	int32_t nixani_out_width;
 	int32_t nixani_out_height;
 	// DUALPLAY: latest HEVC VPS/SPS/PPS or H.264 SPS/PPS. Survives surface detach so a

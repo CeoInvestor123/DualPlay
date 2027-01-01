@@ -8,6 +8,8 @@
 #include <sched.h>
 #ifdef __ANDROID__
 #include <sys/resource.h>
+#include <android/data_space.h>
+#include <android/native_window.h>
 #endif
 
 #include <jni.h>
@@ -58,14 +60,46 @@ static int lat_cmp_u32(const void *a, const void *b)
 	return x < y ? -1 : (x > y ? 1 : 0);
 }
 
-/** NIXANI: Latency: decode latency = time from the sample being queued into the codec to its output buffer being released. Every 5 s. */
+/** Decode age: timestamp immediately before the final input queue call to the matching successful
+ * output dequeue, before release/pacing. Includes codec queue/worker scheduling, not display scanout. */
+static void decode_live_reset(AndroidChiakiVideoDecoder *decoder)
+{
+    decoder->recent_decode_count = decoder->recent_decode_cursor = 0;
+    decoder->recent_decode_sum_us = 0;
+    __atomic_store_n(&decoder->recent_decode_avg_us, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&decoder->recent_decode_published_count, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&decoder->recent_decode_at_us, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&decoder->hdr_output_state, 0, __ATOMIC_RELAXED);
+}
+static void hdr_surface_hint(AndroidChiakiVideoDecoder *decoder, ANativeWindow *window)
+{
+#ifdef __ANDROID__
+    if(window && chiaki_codec_is_hdr(decoder->target_codec)) {
+        int32_t result = ANativeWindow_setBuffersDataSpace(window, ADATASPACE_BT2020_ITU_PQ);
+        CHIAKI_LOGI(decoder->log, "HDR10 surface: BT2020/PQ limited dataspace request result=%d (0=accepted; physical display HDR not verified)", (int)result);
+    }
+#else
+    (void)decoder; (void)window;
+#endif
+}
 static void lat_record(AndroidChiakiVideoDecoder *decoder, int64_t pts, uint64_t now_us)
 {
 	size_t idx = (size_t)pts & 255;
 	if(pts >= 0 && decoder->submit_pts[idx] == (uint64_t)pts && decoder->submit_us[idx] && now_us >= decoder->submit_us[idx])
 	{
-		if(decoder->lat_count < 1024)
-			decoder->lat_us[decoder->lat_count++] = (uint32_t)(now_us - decoder->submit_us[idx]);
+		uint64_t age = now_us - decoder->submit_us[idx];
+        uint32_t sample = age > UINT32_MAX ? UINT32_MAX : (uint32_t)age;
+        if(decoder->lat_count < 1024)
+            decoder->lat_us[decoder->lat_count++] = sample;
+        uint32_t slot = decoder->recent_decode_cursor;
+        if(decoder->recent_decode_count == 60) decoder->recent_decode_sum_us -= decoder->recent_decode_us[slot];
+        else decoder->recent_decode_count++;
+        decoder->recent_decode_us[slot] = sample;
+        decoder->recent_decode_sum_us += sample;
+        decoder->recent_decode_cursor = (slot + 1) % 60;
+        __atomic_store_n(&decoder->recent_decode_avg_us, (uint32_t)(decoder->recent_decode_sum_us / decoder->recent_decode_count), __ATOMIC_RELAXED);
+        __atomic_store_n(&decoder->recent_decode_published_count, decoder->recent_decode_count, __ATOMIC_RELAXED);
+        __atomic_store_n(&decoder->recent_decode_at_us, now_us, __ATOMIC_RELEASE);
 	}
 	decoder->lat_total_frames++;
 }
@@ -90,7 +124,7 @@ static void lat_report(AndroidChiakiVideoDecoder *decoder, uint64_t now_us, bool
 		}
 		uint32_t p95 = decoder->lat_us[(decoder->lat_count * 95) / 100 >= decoder->lat_count ? decoder->lat_count - 1 : (decoder->lat_count * 95) / 100];
 		uint32_t max = decoder->lat_us[decoder->lat_count - 1];
-		CHIAKI_LOGI(decoder->log, "Latency: decode (input queued -> output released): avg %.1f ms, p95 %.1f ms, max %.1f ms over %u frames, %u late frame(s) dropped (low latency mode %s)",
+		CHIAKI_LOGI(decoder->log, "Latency: decode (input queued -> output dequeued): avg %.1f ms, p95 %.1f ms, max %.1f ms over %u frames, %u late frame(s) dropped (low latency mode %s)",
 			(double)sum / decoder->lat_count / 1000.0, p95 / 1000.0, max / 1000.0, (unsigned)decoder->lat_count,
 			(unsigned)decoder->lat_dropped, android_chiaki_low_latency() ? "on" : "off");
 	}
@@ -208,6 +242,7 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	decoder->lat_total_frames = 0;
 	decoder->nixani_lat_avg_us = 0;
 	decoder->nixani_lat_p95_us = 0;
+	decode_live_reset(decoder);
 	decoder->nixani_out_width = 0;
 	decoder->nixani_out_height = 0;
 	decoder->codec_config_size = 0;
@@ -281,6 +316,7 @@ static void kill_decoder_locked(AndroidChiakiVideoDecoder *decoder)
 	chiaki_mutex_unlock(&decoder->codec_mutex);
 	chiaki_thread_join(&decoder->output_thread, NULL);
 	decoder->output_codec = NULL;
+    decode_live_reset(decoder);
 	AMediaCodec_stop(codec);
 	AMediaCodec_delete(codec);
 	if(window)
@@ -352,7 +388,8 @@ static void set_surface_locked(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, 
 		}
 		if(new_window)
 		{
-			media_status_t result = AMediaCodec_setOutputSurface(decoder->codec, new_window);
+			hdr_surface_hint(decoder, new_window);
+            media_status_t result = AMediaCodec_setOutputSurface(decoder->codec, new_window);
 			if(result == AMEDIA_OK)
 			{
 				if(decoder->window) ANativeWindow_release(decoder->window);
@@ -376,6 +413,7 @@ static void set_surface_locked(AndroidChiakiVideoDecoder *decoder, JNIEnv *env, 
 	if(!decoder->window)
 		goto beach;
 
+	hdr_surface_hint(decoder, decoder->window);
 	const char *mime = chiaki_codec_is_h265(decoder->target_codec) ? "video/hevc" : "video/avc";
 	CHIAKI_LOGI(decoder->log, "Initializing decoder with mime %s (codec %s)", mime, chiaki_codec_name(decoder->target_codec));
 
@@ -483,6 +521,8 @@ create_codec:
 	{
 		// DUALPLAY: HDR10 = BT.2020 + PQ (SMPTE ST 2084) + rango limitado. Son pistas para el decoder; los valores
 		// reales vienen en el VUI/SEI del stream HEVC Main10 de la PS5.
+		// Main10 hint on normal attempts; compatibility attempt retains HDR color metadata but omits optional profile.
+        if(attempt < 3) AMediaFormat_setInt32(format, "profile", 2); // HEVCProfileMain10
 		AMediaFormat_setInt32(format, "color-standard", 6); // MediaFormat.COLOR_STANDARD_BT2020
 		AMediaFormat_setInt32(format, "color-transfer", 6); // MediaFormat.COLOR_TRANSFER_ST2084
 		AMediaFormat_setInt32(format, "color-range", 2); // MediaFormat.COLOR_RANGE_LIMITED
@@ -657,7 +697,6 @@ static void release_picture(AndroidChiakiVideoDecoder *decoder, AMediaCodec *cod
 	uint64_t now = chiaki_time_now_monotonic_us();
 	if(picture)
 	{
-		lat_record(decoder, info->presentationTimeUs, now);
 		__atomic_add_fetch(&decoder->frames_decoded, 1, __ATOMIC_RELAXED);
 	}
 	bool request_render = picture && render;
@@ -814,6 +853,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
             status = AMediaCodec_dequeueOutputBuffer(codec, &info, 0);
 		if(status >= 0)
 		{
+            if(codec_picture(&info)) lat_record(decoder, info.presentationTimeUs, chiaki_time_now_monotonic_us());
 			if(android_chiaki_low_latency() && decoder->last_release_us)
 			{
 				// v50: do not discard healthy frames merely because they arrived in a burst.
@@ -836,7 +876,8 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 						pending_format_change = next_status == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED;
 						break;
 					}
-					// Only replace a stale picture with a genuinely newer picture, never metadata or EOS.
+					if(codec_picture(&next)) lat_record(decoder, next.presentationTimeUs, chiaki_time_now_monotonic_us());
+                    // Only replace a stale picture with a genuinely newer picture, never metadata or EOS.
 					bool replace = codec_picture(&next) && !(next.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
 						&& next.presentationTimeUs > info.presentationTimeUs;
 					release_picture(decoder, codec, status, &info, !replace);
@@ -870,6 +911,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 				AMediaFormat_getInt32(out, "color-standard", &standard);
 				AMediaFormat_getInt32(out, "color-transfer", &transfer);
 				AMediaFormat_getInt32(out, "color-range", &range);
+                __atomic_store_n(&decoder->hdr_output_state, standard == 6 && transfer == 6 ? 2 : 1, __ATOMIC_RELAXED);
 				AMediaFormat_getInt32(out, AMEDIAFORMAT_KEY_WIDTH, &w);
 				AMediaFormat_getInt32(out, AMEDIAFORMAT_KEY_HEIGHT, &h);
 				// NIXANI v36: the decoded picture size for the status overlay (the crop rectangle when the decoder reports one)
@@ -884,6 +926,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 				}
 				CHIAKI_LOGI(decoder->log, "Video decoder output format: %dx%d color-standard=%d color-transfer=%d color-range=%d",
 						(int)w, (int)h, (int)standard, (int)transfer, (int)range);
+                CHIAKI_LOGI(decoder->log, "HDR10 decoder output: requested=%d BT2020/PQ=%d (decoder metadata, not proof of HDMI signaling)", chiaki_codec_is_hdr(decoder->target_codec), standard == 6 && transfer == 6);
 				AMediaFormat_delete(out);
 			}
 		}

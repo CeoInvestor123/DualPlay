@@ -193,6 +193,7 @@ fun SettingsScreen(
 	var resolution by remember { mutableStateOf(prefs.resolution) }
 	var fps by remember { mutableStateOf(prefs.fps) }
 	var codec by remember { mutableStateOf(prefs.codec) }
+    var forceHdr by remember { mutableStateOf(prefs.forceHdr) }
 	var bitrate by remember { mutableStateOf(prefs.bitrate) }
 	var qualityPriority by remember { mutableStateOf(prefs.bitrateQualityPriority) }
 	var showPerformancePreset by remember { mutableStateOf(false) }
@@ -322,6 +323,9 @@ fun SettingsScreen(
 				qualityPriority = it; prefs.bitrateQualityPriority = it
 			}
 			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title) + " · Restarts on the next stream") { showCodec = true }
+            SwitchItem(R.drawable.ic_codec, R.string.preferences_force_hdr_title, R.string.preferences_force_hdr_summary, forceHdr) {
+                forceHdr = it; prefs.forceHdr = it
+            }
 			ClickItem(
 				R.drawable.ic_bitrate, R.string.preferences_home_upload_title,
 				homeUpload.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }?.let {

@@ -54,4 +54,16 @@ class MiniOverlayFormatTest {
 		assertEquals("RTT 12 ms | 59.8 FPS", partial)
 		assertTrue(MiniOverlayFormat.intactBar(partial))
 	}
+    @Test fun decodeUsesFreshMatchedSamplesAndNeverFallsBackToOldStartupWindow() {
+        assertEquals(null, MiniOverlayFormat.liveDecodeMs(114190L, 1L, 60.0))
+        assertEquals(null, MiniOverlayFormat.liveDecodeMs(null, 60L, 60.0))
+        assertEquals(null, MiniOverlayFormat.liveDecodeMs(4300L, 60L, 0.0))
+        assertEquals(4.3, MiniOverlayFormat.liveDecodeMs(4300L, 60L, 60.0)!!, 0.001)
+        assertEquals(51.32, MiniOverlayFormat.liveDecodeMs(51320L, 60L, 60.0)!!, 0.001)
+    }
+    @Test fun hdrLabelRequiresDecoderOutputMetadata() {
+        assertEquals("HEVC HDR requested", MiniOverlayFormat.hdrCodecLabel(0L))
+        assertEquals("HEVC HDR unconfirmed", MiniOverlayFormat.hdrCodecLabel(1L))
+        assertEquals("HEVC+HDR", MiniOverlayFormat.hdrCodecLabel(2L))
+    }
 }

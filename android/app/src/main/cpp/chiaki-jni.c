@@ -825,7 +825,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	// NIXANI v36: [7..15] performance stats for the status overlay (older callers only read the first 7)
-	jlong results[33] = { 0 };
+	jlong results[36] = { 0 };
 	if(session)
 	{
 		ChiakiSession *s = &session->session;
@@ -875,6 +875,12 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 		results[12] = (jlong)__atomic_load_n(&session->video_decoder.nixani_out_height, __ATOMIC_RELAXED);
 		results[13] = (jlong)__atomic_load_n(&session->video_decoder.nixani_lat_avg_us, __ATOMIC_RELAXED);
 		results[14] = (jlong)__atomic_load_n(&session->video_decoder.nixani_lat_p95_us, __ATOMIC_RELAXED);
+        uint64_t decode_at = __atomic_load_n(&session->video_decoder.recent_decode_at_us, __ATOMIC_ACQUIRE);
+        if(decode_at && now >= decode_at && now - decode_at <= 1000000u) {
+            results[33] = (jlong)__atomic_load_n(&session->video_decoder.recent_decode_avg_us, __ATOMIC_RELAXED);
+            results[34] = (jlong)__atomic_load_n(&session->video_decoder.recent_decode_published_count, __ATOMIC_RELAXED);
+        }
+        results[35] = (jlong)__atomic_load_n(&session->video_decoder.hdr_output_state, __ATOMIC_RELAXED);
 		results[15] = (jlong)android_chiaki_audio_output_buffered_tenths_ms(session->audio_output);
 		results[4] = (jlong)__atomic_load_n(&session->video_decoder.frames_submitted, __ATOMIC_RELAXED);
 		results[5] = (jlong)__atomic_load_n(&session->video_decoder.frames_decoded, __ATOMIC_RELAXED);
@@ -903,9 +909,9 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	}
 	if(session)
 		results[16] = (jlong)__atomic_load_n(&session->session.stream_connection.nixani_target_bitrate, __ATOMIC_RELAXED) / 1000;
-	jlongArray ret = (*env)->NewLongArray(env, 33);
+	jlongArray ret = (*env)->NewLongArray(env, 36);
 	if(ret)
-		(*env)->SetLongArrayRegion(env, ret, 0, 33, results);
+		(*env)->SetLongArrayRegion(env, ret, 0, 36, results);
 	return ret;
 }
 

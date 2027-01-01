@@ -237,7 +237,7 @@ class StreamActivity : AppCompatActivity()
 		}
 
 		// DUALPLAY: sin COLOR_MODE_HDR la ventana se compone en SDR y el HDR10 sale lavado. Solo si el stream es HDR
-		// (el perfil ya pasó por HdrSupport.adjust, así que la pantalla lo soporta).
+		// The decoder gate allows HDR even if the display report is incomplete; actual output is logged.
 		if(connectInfo.videoProfile.codec == Codec.CODEC_H265_HDR)
 			window.colorMode = ActivityInfo.COLOR_MODE_HDR
 
@@ -1852,7 +1852,7 @@ class StreamActivity : AppCompatActivity()
 		val codecLabel = when(profile.codec) {
 			Codec.CODEC_H264 -> "H264"
 			Codec.CODEC_H265 -> "HEVC"
-			else -> "HEVC-HDR"
+			else -> MiniOverlayFormat.hdrCodecLabel(rawNow?.getOrNull(35))
 		}
 		val pipeline = MiniOverlayFormat.pipelineLabel(
 			resolution, codecLabel, viewModel.session.fsrActive(), viewModel.session.fsrActive())
@@ -1864,8 +1864,8 @@ class StreamActivity : AppCompatActivity()
 			f1(rates?.decodedFps).takeIf { it != unknown },
 			batteryText,
 			networkText,
-			decodeMs = rawNow?.getOrNull(13)?.takeIf { it > 0 && (rates?.decodedFps ?: 0.0) > 0.0 }
-				?.let { f2(it / 1000.0) })
+			decodeMs = MiniOverlayFormat.liveDecodeMs(rawNow?.getOrNull(33), rawNow?.getOrNull(34), rates?.decodedFps)
+                ?.let { f2(it) })
 		rateLine(statusMiniLines[0], "mini-fps", fpsHealth)
 		rateLine(statusMiniLines[1], "mini-bitrate", bitrateHealth)
 		rateLine(statusMiniLines[2], "mini-rtt", rttHealth)

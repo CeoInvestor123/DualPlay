@@ -38,7 +38,16 @@ internal object MiniOverlayFormat {
 		return if(h == 1080 || h == 720 || h == 2160) "${h}p" else "${w}x$h"
 	}
 
-	fun pipelineLabel(resolution: String?, codec: String?, fsr: Boolean, gles: Boolean): String? {
+	fun hdrCodecLabel(output: Long?): String = when(output) {
+        2L -> "HEVC+HDR"
+        1L -> "HEVC HDR unconfirmed"
+        else -> "HEVC HDR requested"
+    }
+
+    fun liveDecodeMs(avgUs: Long?, samples: Long?, fps: Double?): Double? =
+        avgUs?.takeIf { it > 0 && (samples ?: 0L) >= 5L && (fps ?: 0.0) > 0.0 }?.div(1000.0)
+
+    fun pipelineLabel(resolution: String?, codec: String?, fsr: Boolean, gles: Boolean): String? {
 		val res = measured(resolution)
 		val tags = buildList {
 			if(gles) add("GLES")
