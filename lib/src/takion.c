@@ -193,6 +193,7 @@ typedef struct
 	uint8_t *buf;
 	size_t buf_size;
 	ChiakiTakionAVPacket packet;
+	uint64_t audio_enqueue_us; // sampled only; 0 for video/unsampled
 } TakionAVPacketEntry;
 
 typedef struct chiaki_takion_postponed_packet_t
@@ -1177,14 +1178,34 @@ static void takion_av_drop(uint64_t seq_num, void *elem_user, void *cb_user)
 }
 
 // Only report aggregated queue discards outside the per-packet drop callback.
+static void takion_av_drop_reasons(ChiakiTakion *takion, const char *type, const ChiakiReorderQueue *q)
+{
+    CHIAKI_LOGD(takion->log, "Takion %s discard reasons cumulative: duplicate=%llu late=%llu capacity=%llu ambiguous=%llu explicit=%llu cleanup=%llu",
+        type, (unsigned long long)q->drop_duplicate, (unsigned long long)q->drop_late, (unsigned long long)q->drop_capacity,
+        (unsigned long long)q->drop_ambiguous, (unsigned long long)q->drop_explicit, (unsigned long long)q->drop_cleanup);
+}
+
 static bool takion_av_drop_log_report(ChiakiTakion *takion, uint64_t now_us, bool final)
 {
+    bool traced = false;
+    if(takion->audio_reorder_trace_count && (final || now_us - takion->audio_reorder_trace_at_us >= 5000000u)) {
+        CHIAKI_LOGD(takion->log, "Audio AV reorder residence: %llu sampled packets avg %.2f ms max %.2f ms (queue entry to dispatch)",
+            (unsigned long long)takion->audio_reorder_trace_count,
+            takion->audio_reorder_trace_sum_us / (1000.0 * takion->audio_reorder_trace_count),
+            takion->audio_reorder_trace_max_us / 1000.0);
+        takion->audio_reorder_trace_at_us = now_us;
+        takion->audio_reorder_trace_count = takion->audio_reorder_trace_sum_us = takion->audio_reorder_trace_max_us = 0;
+        traced = true;
+    }
     uint64_t delta, total;
     if(!chiaki_takion_av_drop_log_take(&takion->av_drop_log, now_us, final, &delta, &total))
-        return false;
+        return traced;
     CHIAKI_LOGD(takion->log, "Takion AV queue drops: %llu since last summary, cumulative %llu%s (queue discards, not wire loss)",
         (unsigned long long)delta, (unsigned long long)total,
         final ? " [final, includes shutdown cleanup]" : "");
+    if(takion->audio_queue_initialized) takion_av_drop_reasons(takion, "audio", &takion->audio_queue);
+    if(takion->video_queue_initialized) takion_av_drop_reasons(takion, "video", &takion->video_queue);
+
     return true;
 }
 
@@ -1251,6 +1272,16 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 				}
 				*head_wait_start_us = 0;
 			}
+            if(entry->audio_enqueue_us) {
+                uint64_t t = chiaki_time_now_monotonic_us();
+                if(t >= entry->audio_enqueue_us) {
+                    uint64_t residence = t - entry->audio_enqueue_us;
+                    ++takion->audio_reorder_trace_count;
+                    takion->audio_reorder_trace_sum_us += residence;
+                    if(residence > takion->audio_reorder_trace_max_us)
+                        takion->audio_reorder_trace_max_us = residence;
+                }
+            }
 			if(takion->cb)
 			{
 				ChiakiTakionEvent event = { 0 };
@@ -1416,6 +1447,8 @@ static void *takion_thread_func(void *user)
     unsigned rx_slow_count = 0;
     // The AV queues and their drop callbacks are owned by this receive thread.
     chiaki_takion_av_drop_log_init(&takion->av_drop_log, chiaki_time_now_monotonic_us());
+    takion->audio_reorder_trace_at_us = chiaki_time_now_monotonic_us();
+    takion->audio_reorder_trace_count = takion->audio_reorder_trace_sum_us = takion->audio_reorder_trace_max_us = 0;
 
 	while(true)
 	{
@@ -1511,11 +1544,13 @@ static void *takion_thread_func(void *user)
 	if(takion->video_queue_initialized)
 	{
 		chiaki_reorder_queue_fini(&takion->video_queue);
+		takion_av_drop_reasons(takion, "video final", &takion->video_queue);
 		takion->video_queue_initialized = false;
 	}
 	if(takion->audio_queue_initialized)
 	{
 		chiaki_reorder_queue_fini(&takion->audio_queue);
+		takion_av_drop_reasons(takion, "audio final", &takion->audio_queue);
 		takion->audio_queue_initialized = false;
 	}
     takion_av_drop_log_report(takion, chiaki_time_now_monotonic_us(), true);
@@ -2084,6 +2119,7 @@ static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uin
 	entry->buf = buf;
 	entry->buf_size = buf_size;
 	entry->packet = packet;
+	entry->audio_enqueue_us = !is_video && (packet.packet_index % 8u) == 0u ? chiaki_time_now_monotonic_us() : 0;
 
 	chiaki_reorder_queue_push(queue, packet.packet_index, entry);
 	takion_av_queue_flush_with_timeout(takion, queue, head_wait, head_wait_seq_num);

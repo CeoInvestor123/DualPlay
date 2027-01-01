@@ -29,6 +29,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private var lastSensorSubmissionNs = 0L
 	private var analogThread: android.os.HandlerThread? = null
 	private var analogHandler: android.os.Handler? = null
+	@Volatile private var localImmediateInput = false
 	private var analogPending = false
 	private var analogQueuedNs = 0L
 	private var scheduledAtNs = 0L
@@ -85,8 +86,24 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	// Only actual incoming analog events schedule work. No busy loop or fabricated reports.
 	// Buttons, hats, releases and ownership changes remain synchronous.
 	private fun queueAnalog(allowInline: Boolean) {
-		if(!pipRouting.allowsGameplay || gameInputSuppressed || autoPaused) return
-		if(analogPending) {
+        if(!pipRouting.allowsGameplay || gameInputSuppressed || autoPaused) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if(now - thermalCheckedAt >= 1000L) {
+            thermalCheckedAt = now
+            thermalStatus = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
+        }
+        if(allowInline && ControllerProcessingPolicy.immediateLocal(localImmediateInput, preferences.controllerProcessingHz,
+            thermalStatus, processingCostMs, now < processingBackoffUntil, recoveryProbe.analogConservative(android.os.SystemClock.elapsedRealtime()))) {
+            cancelAnalog()
+            val start = android.os.SystemClock.elapsedRealtimeNanos()
+            lastAnalogAt = now
+            effectiveProcessingHz = 1000
+            com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observeFrom(start) { controllerStateUpdated() }
+            processingCostMs = processingCostMs * 0.85 + (android.os.SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0 * 0.15
+            analogRuns.record(start)
+            return
+        }
+        if(analogPending) {
 			// The pending task consumes the newest stick state. Measure from that event.
 			analogQueuedNs = android.os.SystemClock.elapsedRealtimeNanos()
 			// A fresh real sample can dispatch a due worker job inline; never bypass pacing.
@@ -96,11 +113,6 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				runAnalog(task)
 			}
 			return
-		}
-		val now = android.os.SystemClock.uptimeMillis()
-		if(now - thermalCheckedAt >= 1000L) {
-			thermalCheckedAt = now
-			thermalStatus = runCatching { context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0 }.getOrDefault(0)
 		}
 		val requested = if(recoveryProbe.analogConservative(android.os.SystemClock.elapsedRealtime())) minOf(preferences.controllerProcessingHz.takeIf { it > 0 } ?: 250, 250) else preferences.controllerProcessingHz
 		if (processingCostMs >= 1.0) processingBackoffUntil = now + 5000L
@@ -584,8 +596,9 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	}
 
 	/** Called when the native session exists: starts a new "first press" round and flushes the queued Touch controls lines. */
-	fun onSessionStarted()
+	fun onSessionStarted(localImmediate: Boolean = false)
 	{
+		localImmediateInput = localImmediate
 		loggedPresses.clear()
 		mergeModeLogged = false
 		logMergeMode()

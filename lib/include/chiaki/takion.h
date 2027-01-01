@@ -168,6 +168,7 @@ typedef struct chiaki_takion_t
 	bool direct_low_rtt_audio;
 	uint32_t video_reorder_timeout_us; // adaptive bounded loss deadline, owned by Takion thread
 	ChiakiTakionAvDropLog av_drop_log; // receive-thread-owned AV queue discards
+	uint64_t audio_reorder_trace_count, audio_reorder_trace_sum_us, audio_reorder_trace_max_us, audio_reorder_trace_at_us;
 	uint64_t av_reorder_skips; // client-side reorder timeouts, not wire loss
 	uint64_t av_reorder_log_at_us;
 	uint64_t av_reorder_log_prev;

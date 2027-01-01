@@ -35,6 +35,10 @@ typedef struct android_chiaki_audio_decoder_t
     AudioInputQueue input_queue;
     uint64_t input_max_wait_us, input_last_log_us;
     uint64_t input_misses; // input worker or synchronous Away path only
+    // Sampled compressed-frame arrival at the sink -> codec output association.
+    // input_mutex guards the map and aggregates; no lock held over MediaCodec.
+    struct { uint64_t pts, arrived_us, submitted_us; } trace[64];
+    uint64_t trace_samples, trace_queue_sum_us, trace_codec_sum_us, trace_total_max_us;
 
 	AndroidChiakiAudioDecoderSettingsCallback settings_cb;
 	AndroidChiakiAudioDecoderFrameCallback frame_cb;

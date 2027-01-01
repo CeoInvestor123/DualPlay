@@ -34,6 +34,8 @@ typedef struct chiaki_reorder_queue_t
 	ChiakiReorderQueueEntry *queue;
 	uint64_t begin;
 	uint64_t count;
+	// Queue-owner diagnostics; classify discards without altering sequence or loss feedback.
+	uint64_t drop_duplicate, drop_late, drop_capacity, drop_ambiguous, drop_cleanup, drop_explicit;
 	ChiakiReorderQueueSeqNumGt seq_num_gt;
 	ChiakiReorderQueueSeqNumLt seq_num_lt;
 	ChiakiReorderQueueSeqNumAdd seq_num_add;

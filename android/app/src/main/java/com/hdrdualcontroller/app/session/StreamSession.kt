@@ -583,7 +583,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val surface = decoderSurface
 			if(surface != null)
 				session.setSurface(surface)
-			input.onSessionStarted()
+			input.onSessionStarted(localImmediate = !autoAway && connectInfo.psnDuid == null)
 			sessionStartedCallback?.invoke()
 		}
 		catch(e: CreateError)

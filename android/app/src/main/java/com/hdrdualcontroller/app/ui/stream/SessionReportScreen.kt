@@ -52,9 +52,10 @@ fun SessionReportScreen(
 	onClose: () -> Unit
 )
 {
+	val television = com.hdrdualcontroller.app.ui.rememberTelevision()
 	Column(
-		Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(horizontal = if(com.hdrdualcontroller.app.ui.rememberTelevision()) 32.dp else 20.dp, vertical = 20.dp),
-		verticalArrangement = Arrangement.spacedBy(12.dp)
+		Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(horizontal = if(television) 24.dp else 20.dp, vertical = if(television) 8.dp else 20.dp),
+		verticalArrangement = Arrangement.spacedBy(if(television) 4.dp else 12.dp)
 	) {
 		Text(stats.consoleName, style = MaterialTheme.typography.headlineSmall)
 		Text(DateFormat.getDateTimeInstance().format(Date(stats.startedAtMs)) + " · " + formatDuration(stats.durationMs),
@@ -75,6 +76,10 @@ fun SessionReportScreen(
 		MetricTile("Frames skipped", stats.framesSkipped?.toString() ?: "n/a", stats.gradeLower(stats.framesSkipped?.toDouble(), 5.0, 30.0))
 		}
 		val details: @Composable () -> Unit = {
+        MetricTile("Audio queue / output estimate", fmt(stats.audioDelayMs) + " / " + fmt(stats.audioOutputEstimateMs) + " ms",
+            stats.gradeLower(stats.audioDelayMs, 35.0, 50.0))
+        MetricTile("Audio combined estimate (excludes TV)", if(stats.audioDelayMs != null && stats.audioOutputEstimateMs != null)
+            fmt(stats.audioDelayMs + stats.audioOutputEstimateMs) + " ms" else "n/a", SessionReportStats.Grade.NA)
 		MetricTile("Sampled RTT avg / p99 / worst", listOf(fmt(stats.latencyAvgMs), fmt(stats.latencyP99Ms), fmt(stats.latencyWorstMs)).joinToString(" / ") + " ms",
 			stats.gradeLower(stats.latencyAvgMs, 20.0, 40.0))
 		MetricTile("Startup RTT", fmt(stats.startupRttMs) + " ms", stats.gradeLower(stats.startupRttMs, 15.0, 35.0))
@@ -82,8 +87,7 @@ fun SessionReportScreen(
 		MetricTile("Bitrate", fmt(stats.bitrateKbps) + " kbps", SessionReportStats.Grade.NA)
 		MetricTile("Loss avg / peak", fmt(stats.lossAvgPct) + " / " + fmt(stats.lossPeakPct) + " %", stats.gradeLower(stats.lossAvgPct, 0.5, 2.0))
 		MetricTile(if(stats.nativeDecodeSamples != null) "Decode weighted avg / worst steady p95" else "Decode CSV avg / max p95", fmt(stats.decodeAvgMs) + " / " + fmt(stats.decodeP95Ms) + " ms", stats.gradeLower(stats.decodeAvgMs, 8.0, 16.0))
-		MetricTile("Audio queue / output estimate", fmt(stats.audioDelayMs) + " / " + fmt(stats.audioOutputEstimateMs) + " ms",
-            stats.gradeLower(stats.audioDelayMs, 35.0, 50.0))
+
 		MetricTile("Controller active-motion rate", fmt(stats.controllerActiveHz) + " Hz", SessionReportStats.Grade.NA)
 		MetricTile("Measured MTU in / out", (stats.mtuIn?.toString() ?: "n/a") + " / " + (stats.mtuOut?.toString() ?: "n/a"), SessionReportStats.Grade.NA)
 		MetricTile("Bluetooth HID read latency avg / max", fmt(stats.bluetoothReadAvgMs) + " / " + fmt(stats.bluetoothReadMaxMs) + " ms",
@@ -98,7 +102,7 @@ fun SessionReportScreen(
 			(stats.lateKeyDecrypted?.toString() ?: "n/a") + " / " + (stats.lateKeyDropped?.toString() ?: "n/a"),
 			SessionReportStats.Grade.NA)
 		}
-		if(com.hdrdualcontroller.app.ui.rememberTelevision()) {
+		if(television) {
 			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
 				Column(Modifier.weight(1f)) { overview() }
 				Column(Modifier.weight(1f)) { details() }
@@ -138,9 +142,10 @@ private fun MetricTile(label: String, value: String, grade: SessionReportStats.G
 		SessionReportStats.Grade.POOR -> Color(0xFFFF8A8A)
 		SessionReportStats.Grade.NA -> MaterialTheme.colorScheme.onSurface
 	}
-	Column(Modifier.fillMaxWidth().dpadTarget().padding(10.dp)) {
+	val compact = com.hdrdualcontroller.app.ui.rememberTelevision()
+	Column(Modifier.fillMaxWidth().dpadTarget().padding(horizontal = 8.dp, vertical = if(compact) 3.dp else 10.dp)) {
 		Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-		Text(value, style = MaterialTheme.typography.titleLarge, color = color)
+		Text(value, style = if(compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, color = color)
 	}
 }
 

@@ -15,6 +15,15 @@ class ControllerProcessingPolicyTest {
         assertEquals(125, ControllerProcessingPolicy.ceiling(1000, 3, 0.1, false))
         assertEquals(125, ControllerProcessingPolicy.ceiling(125, 2, 0.1, true))
     }
+    @Test fun immediateLocalRequiresHealthyAuto() {
+        assertTrue(ControllerProcessingPolicy.immediateLocal(true, 0, 0, 0.1, false, false))
+        assertFalse(ControllerProcessingPolicy.immediateLocal(false, 0, 0, 0.1, false, false))
+        assertFalse(ControllerProcessingPolicy.immediateLocal(true, 125, 0, 0.1, false, false))
+        assertFalse(ControllerProcessingPolicy.immediateLocal(true, 0, 1, 0.1, false, false))
+        assertFalse(ControllerProcessingPolicy.immediateLocal(true, 0, 0, 0.65, false, false))
+        assertFalse(ControllerProcessingPolicy.immediateLocal(true, 0, 0, 0.1, true, false))
+        assertFalse(ControllerProcessingPolicy.immediateLocal(true, 0, 0, 0.1, false, true))
+    }
     @Test fun eventDeliveryIsIndependentOfProcessingCeiling() {
         assertTrue(ControllerProcessingPolicy.unbufferedAllowed(0, false))
         assertTrue(ControllerProcessingPolicy.unbufferedAllowed(2, false))

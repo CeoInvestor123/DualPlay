@@ -320,16 +320,21 @@ static void *feedback_sender_thread_func(void *user)
 	if(err != CHIAKI_ERR_SUCCESS)
 		return NULL;
 
+	// Keep the legacy minimum on Away/high RTT paths. A healthy direct LAN
+	// can dispatch changed stick state after a 1 ms guard rather than 4 ms.
+	const uint64_t min_state_interval_ms = feedback_sender->takion->direct_low_rtt_audio &&
+		feedback_sender->takion->path_rtt_us > 0 && feedback_sender->takion->path_rtt_us <= 8000 ? 1 : FEEDBACK_STATE_TIMEOUT_MIN_MS;
+	CHIAKI_LOGI(feedback_sender->log, "Controller feedback minimum state interval: %llu ms (event-driven; history unchanged)", (unsigned long long)min_state_interval_ms);
 	uint64_t last_feedback_state_ms = chiaki_time_now_monotonic_ms();
 	while(true)
 	{
 		if(feedback_sender->controller_state_changed && feedback_sender->history_packet_len == 0)
 		{
 			uint64_t elapsed = chiaki_time_now_monotonic_ms() - last_feedback_state_ms;
-			if(elapsed < FEEDBACK_STATE_TIMEOUT_MIN_MS)
+			if(elapsed < min_state_interval_ms)
 			{
 				err = chiaki_cond_timedwait_pred(&feedback_sender->state_cond, &feedback_sender->state_mutex,
-					FEEDBACK_STATE_TIMEOUT_MIN_MS - elapsed, urgent_feedback_pending, feedback_sender);
+					min_state_interval_ms - elapsed, urgent_feedback_pending, feedback_sender);
 				if(err != CHIAKI_ERR_SUCCESS && err != CHIAKI_ERR_TIMEOUT)
 					break;
 			}
@@ -360,7 +365,7 @@ static void *feedback_sender_thread_func(void *user)
 		uint8_t history_buf[CHIAKI_FEEDBACK_HISTORY_PACKET_BUF_SIZE];
 		size_t history_buf_size = 0;
 
-		if(feedback_sender->controller_state_changed && now_ms - last_feedback_state_ms >= FEEDBACK_STATE_TIMEOUT_MIN_MS)
+		if(feedback_sender->controller_state_changed && now_ms - last_feedback_state_ms >= min_state_interval_ms)
 		{
 			feedback_sender->controller_state_changed = false;
 			send_feedback_state = true;

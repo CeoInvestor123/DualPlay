@@ -12,6 +12,12 @@ internal object ControllerProcessingPolicy {
         }
         return minOf(target, cap)
     }
+    // Local Auto delivers a fresh real sample immediately only while healthy.
+    // Explicit rate limits, thermal/load safeguards and recovery still apply.
+    fun immediateLocal(local: Boolean, requested: Int, thermal: Int, costMs: Double,
+        backoff: Boolean, recovering: Boolean): Boolean =
+        local && requested == 0 && thermal == 0 && costMs < 0.65 && !backoff && !recovering
+
     // Android event batching is independent of the app submission ceiling. Even a 125 Hz
     // ceiling should receive fresh events immediately; severe thermal/recovery can opt out.
     fun unbufferedAllowed(thermal: Int, recovering: Boolean): Boolean = thermal < 3 && !recovering

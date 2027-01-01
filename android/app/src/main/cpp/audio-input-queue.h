@@ -10,7 +10,7 @@
 // Local encoded Opus frames are normally 10 ms. Bound queued work by both
 // count and age. The owner supplies a short queue mutex; no codec/sink calls
 // or allocation may run while it is held.
-#define AUDIO_INPUT_QUEUE_CAPACITY 4
+#define AUDIO_INPUT_QUEUE_CAPACITY 16 // burst storage, not a 160 ms playback target
 #define AUDIO_INPUT_MAX_BYTES 1500
 #define AUDIO_INPUT_MAX_AGE_US 40000u
 typedef struct {
@@ -20,7 +20,7 @@ typedef struct {
 } AudioInputFrame;
 typedef struct {
     AudioInputFrame frames[AUDIO_INPUT_QUEUE_CAPACITY];
-    size_t head, count;
+    size_t head, count, peak_count;
     uint64_t overflow, stale, rejected, reset_drops;
 } AudioInputQueue;
 
@@ -37,6 +37,13 @@ static inline bool audio_input_queue_push(AudioInputQueue *q, const uint8_t *dat
         if(size) ++q->rejected;
         return false;
     }
+    // Discard expired queued work before making room for fresh burst arrivals.
+    while(q->count && arrived_us >= q->frames[q->head].arrived_us &&
+            arrived_us - q->frames[q->head].arrived_us > AUDIO_INPUT_MAX_AGE_US) {
+        q->head = (q->head + 1) % AUDIO_INPUT_QUEUE_CAPACITY;
+        --q->count;
+        ++q->stale;
+    }
     if(q->count == AUDIO_INPUT_QUEUE_CAPACITY) {
         q->head = (q->head + 1) % AUDIO_INPUT_QUEUE_CAPACITY;
         --q->count;
@@ -47,6 +54,7 @@ static inline bool audio_input_queue_push(AudioInputQueue *q, const uint8_t *dat
     f->size = size;
     f->arrived_us = arrived_us;
     ++q->count;
+    if(q->count > q->peak_count) q->peak_count = q->count;
     return true;
 }
 

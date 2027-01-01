@@ -116,6 +116,7 @@ struct AudioOutput
 
 	// NIXANI v38: a phone call disconnects the Oboe/AAudio stream (ErrorDisconnected) and it was never reopened: no audio after the call.
 	std::mutex stream_mutex;          // serialises open / close / reopen (never taken on the audio callback thread)
+	bool local_exclusive_attempted = false; // stream_mutex; one trial per stream session
 	uint64_t last_output_latency_log_us = 0; // guarded by stream_mutex
 	uint32_t cfg_channels = 0;
 	uint32_t cfg_rate = 0;
@@ -133,13 +134,13 @@ struct AudioOutput
 };
 
 /** Opens (or reopens) the Oboe stream of ao with the stored channel count and rate. Caller holds stream_mutex. */
-static bool audio_output_open_stream(AudioOutput *ao)
+static bool audio_output_try_open_stream(AudioOutput *ao, oboe::SharingMode sharing)
 {
 	uint32_t channels = ao->cfg_channels;
 	uint32_t rate = ao->cfg_rate;
 	oboe::AudioStreamBuilder builder;
 	builder.setPerformanceMode(oboe::PerformanceMode::LowLatency)
-		->setSharingMode(oboe::SharingMode::Shared) // exclusive streams are disconnected when the audio route changes (phone call)
+		->setSharingMode(sharing)
 		->setFormat(oboe::AudioFormat::I16)
 		->setChannelCount(channels)
 		->setSampleRate(rate)
@@ -149,11 +150,14 @@ static bool audio_output_open_stream(AudioOutput *ao)
 	if(result == oboe::Result::OK)
 	{
         const int requested_ms = first_sin_audio_buffer_ms.load(std::memory_order_relaxed);
-        if(requested_ms > 20) {
+        if(requested_ms > 20 || !ao->away.load(std::memory_order_relaxed)) {
             const int32_t capacity = ao->stream->getBufferCapacityInFrames();
             const int32_t requested_frames = (int32_t)((uint64_t)ao->stream->getSampleRate() * requested_ms / 1000u);
+            // Do not force below two hardware bursts. Report the actual negotiated buffer.
+            const int32_t stable_frames = !ao->away.load(std::memory_order_relaxed) && 2 * ao->stream->getFramesPerBurst() > requested_frames
+                ? 2 * ao->stream->getFramesPerBurst() : requested_frames;
             if(capacity > 0 && requested_frames > 0) {
-                auto resized = ao->stream->setBufferSizeInFrames(requested_frames < capacity ? requested_frames : capacity);
+                auto resized = ao->stream->setBufferSizeInFrames(stable_frames < capacity ? stable_frames : capacity);
                 CHIAKI_LOGI(ao->log, "Audio output buffer requested %d ms: %s; actual %d frames",
                     requested_ms, oboe::convertToText(resized.error()), (int)ao->stream->getBufferSizeInFrames());
             }
@@ -178,9 +182,28 @@ static bool audio_output_open_stream(AudioOutput *ao)
 	else
 	{
 		CHIAKI_LOGE(ao->log, "Audio Output failed to start Oboe stream: %s", oboe::convertToText(result));
+		ao->stream->close();
+		ao->stream = nullptr;
 		return false;
 	}
 	return true;
+}
+
+// Try exclusive only for Local. Route changes/reopens use the established shared
+// path; a failed exclusive open/start never leaves the session without fallback.
+static bool audio_output_open_stream(AudioOutput *ao)
+{
+    if(!ao->away.load(std::memory_order_relaxed) && !ao->local_exclusive_attempted) {
+        ao->local_exclusive_attempted = true;
+        CHIAKI_LOGI(ao->log, "Audio output: Local exclusive trial; shared fallback on failure or reopen");
+        if(audio_output_try_open_stream(ao, oboe::SharingMode::Exclusive)) return true;
+        if(ao->stream) {
+            ao->stream->close();
+            ao->stream = nullptr;
+        }
+        CHIAKI_LOGI(ao->log, "Audio output: falling back to shared mode");
+    }
+    return audio_output_try_open_stream(ao, oboe::SharingMode::Shared);
 }
 
 /** Reopens the stream on a separate thread (closing a disconnected stream may block). */

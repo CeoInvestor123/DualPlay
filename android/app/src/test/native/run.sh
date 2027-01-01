@@ -112,3 +112,7 @@ gcc -g -O1 -Wall -Wextra -I"$LIB/include" "$HERE/audio_fec_order_test.c" "$LIB/s
   "$LIB/src/packetstats.c" "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" \
   -o "$OUT/audio_fec_order_test" -lpthread
 "$OUT/audio_fec_order_test"
+
+# Verify reason counters without changing AV reorder policy or wire-loss feedback.
+gcc -std=gnu11 -Wall -Wextra -I"$LIB/include" "$HERE/reorder_discard_reasons_test.c" "$LIB/src/reorderqueue.c" -o "$OUT/reorder_discard_reasons_test"
+"$OUT/reorder_discard_reasons_test"

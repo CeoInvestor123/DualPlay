@@ -13,6 +13,10 @@ struct AMediaCodec { uint8_t input[1500]; };
 struct AMediaFormat { int unused; };
 static atomic_bool configured, hold_codec, entered_codec, rx_returned;
 static atomic_uint input_submissions;
+static atomic_bool output_pending;
+static atomic_uint_fast64_t output_pts;
+static uint8_t output_pcm[1920];
+
 static pthread_t caller;
 
 AMediaCodec *AMediaCodec_createDecoderByType(const char *mime) { (void)mime; return calloc(1, sizeof(AMediaCodec)); }
@@ -38,15 +42,28 @@ ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c, int64_t timeout_us)
 uint8_t *AMediaCodec_getInputBuffer(AMediaCodec *c, size_t idx, size_t *size)
 { (void)idx; *size = sizeof(c->input); return c->input; }
 media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *c, size_t idx, int32_t off, size_t size, uint64_t time, uint32_t flags)
-{ (void)c; (void)idx; (void)off; (void)size; (void)time; (void)flags; atomic_fetch_add(&input_submissions,1); return AMEDIA_OK; }
+{ (void)c; (void)idx; (void)off; (void)flags;
+  atomic_fetch_add(&input_submissions,1);
+  if(size==100 && time % 8u == 0u) {
+      atomic_store(&output_pts,time);
+      atomic_store(&output_pending,true);
+  }
+  return AMEDIA_OK; }
 ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *c, AMediaCodecBufferInfo *info, int64_t timeout_us)
-{ (void)c; (void)info; (void)timeout_us; usleep(1000); return AMEDIACODEC_INFO_TRY_AGAIN_LATER; }
+{ (void)c; (void)timeout_us;
+  if(atomic_exchange(&output_pending,false)) {
+      *info=(AMediaCodecBufferInfo){.offset=0,.size=sizeof(output_pcm),.presentationTimeUs=(int64_t)atomic_load(&output_pts)};
+      return 0;
+  }
+  usleep(1000); return AMEDIACODEC_INFO_TRY_AGAIN_LATER; }
 uint8_t *AMediaCodec_getOutputBuffer(AMediaCodec *c, size_t idx, size_t *size)
-{ (void)c; (void)idx; *size=0; return NULL; }
+{ (void)c; (void)idx; *size=sizeof(output_pcm); return output_pcm; }
 media_status_t AMediaCodec_releaseOutputBuffer(AMediaCodec *c, size_t idx, bool render)
 { (void)c; (void)idx; (void)render; return AMEDIA_OK; }
 static void settings(uint32_t channels, uint32_t rate, void *user)
 { (void)user; assert(channels==2 && rate==48000); atomic_store(&configured,true); }
+
+static void frame(int16_t *buf, size_t samples, void *user) { (void)buf; (void)user; assert(samples==sizeof(output_pcm)/2); }
 
 static void wait_flag(atomic_bool *flag)
 {
@@ -67,7 +84,7 @@ int main(void)
     AndroidChiakiAudioDecoder decoder={0};
     assert(android_chiaki_audio_decoder_init(&decoder,NULL)==CHIAKI_ERR_SUCCESS);
     android_chiaki_audio_decoder_set_async(&decoder,true);
-    android_chiaki_audio_decoder_set_cb(&decoder,settings,NULL,NULL);
+    android_chiaki_audio_decoder_set_cb(&decoder,settings,frame,NULL);
     ChiakiAudioSink sink;
     android_chiaki_audio_decoder_get_sink(&decoder,&sink);
     ChiakiAudioHeader header={.channels=2,.bits=16,.rate=48000,.frame_size=480};
@@ -83,9 +100,17 @@ int main(void)
     wait_flag(&rx_returned); // codec remains stalled; RX must return independently
     pthread_join(rx,NULL);
     chiaki_mutex_lock(&decoder.input_mutex);
-    assert(decoder.input_queue.count==4 && decoder.input_queue.overflow==8);
+    assert(decoder.input_queue.count==12 && decoder.input_queue.overflow==0 && decoder.input_queue.peak_count==12);
     chiaki_mutex_unlock(&decoder.input_mutex);
     atomic_store(&hold_codec,false);
+    bool traced=false;
+    for(int i=0;i<2000 && !traced;++i) {
+        chiaki_mutex_lock(&decoder.input_mutex);
+        traced=decoder.trace_samples>0;
+        chiaki_mutex_unlock(&decoder.input_mutex);
+        if(!traced) usleep(1000);
+    }
+    assert(traced); // matching codec output was associated with an actual compressed input
     android_chiaki_audio_decoder_fini(&decoder);
     // Away keeps its original synchronous setup and input submission.
     atomic_store(&configured,false);
