@@ -1070,10 +1070,10 @@ internal fun HomeHeaderBar(
         val diagnosticFocus = remember { FocusRequester() }
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconToggleButton(checked = musicEnabled, onCheckedChange = { onToggleMusic() }, modifier = Modifier.dpadTarget(CircleShape)) {
-                Icon(painter = androidx.compose.ui.res.painterResource(if(musicEnabled) R.drawable.ic_home_music_on else R.drawable.ic_home_music_off), contentDescription = "Home music")
+                Icon(painter = androidx.compose.ui.res.painterResource(if(musicEnabled) R.drawable.ic_home_music_on else R.drawable.ic_home_music_off), contentDescription = stringResource(if(musicEnabled) R.string.first_sin_music_turn_off else R.string.first_sin_music_turn_on))
             }
             IconButton(onClick = onOpenLogs, modifier = Modifier.focusRequester(logFocus).focusProperties { right = liveFocus }.tvConfirm(onClick = onOpenLogs).dpadTarget(CircleShape)) {
-                DrawableIcon(R.drawable.ic_log, "Session Logs")
+                DrawableIcon(R.drawable.ic_log, stringResource(R.string.preferences_logs_title))
             }
             HomeLiveControllerCard(controller, onOpenMapping, onOpenControllerSettings, Modifier.weight(1f), logFocus, liveFocus, diagnosticFocus)
         }
@@ -1090,7 +1090,7 @@ internal fun HomeHeaderBar(
 			modifier = Modifier.padding(start = 10.dp).weight(1f))
         }
 		IconButton(onClick = onOpenLogs, modifier = Modifier.tvConfirm(onClick = onOpenLogs).dpadTarget(CircleShape)) {
-			DrawableIcon(R.drawable.ic_log, "Session Logs")
+			DrawableIcon(R.drawable.ic_log, stringResource(R.string.preferences_logs_title))
 		}
         if(tv) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
         else {

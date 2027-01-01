@@ -33,6 +33,7 @@ import com.hdrdualcontroller.app.input.ControllerProfile
 import com.hdrdualcontroller.app.input.LiveSnapshot
 import com.hdrdualcontroller.app.input.MapSource
 import com.hdrdualcontroller.app.session.StreamStateConnected
+import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.stream.TransformMode
 import com.hdrdualcontroller.app.ui.main.ConsoleCarousel
 import com.hdrdualcontroller.app.ui.main.ConsoleActionRow
@@ -66,7 +67,7 @@ class BetaPreviewScreenshotTvTest
 {
 	@get:Rule val compose = createAndroidComposeRule<PreviewHostActivity>()
 
-	@Test fun homeHeaderLogsFirst()
+	@Test fun homeHeaderMusicThenLogs()
 	{
 		var opened = false
 		compose.setContent {
@@ -78,11 +79,11 @@ class BetaPreviewScreenshotTvTest
 		}
 		compose.waitForIdle()
 		val context = RuntimeEnvironment.getApplication()
-		val logs = compose.onNodeWithContentDescription("Session Logs")
+		val logs = compose.onNodeWithContentDescription(context.getString(R.string.preferences_logs_title))
 		val wifi = compose.onNodeWithContentDescription(context.getString(com.hdrdualcontroller.app.R.string.action_discover))
 		val music = compose.onNodeWithContentDescription(context.getString(com.hdrdualcontroller.app.R.string.first_sin_music_turn_on))
 		wifi.assertDoesNotExist() // TV discovery is automatic; the redundant header icon was removed.
-		org.junit.Assert.assertTrue(logs.fetchSemanticsNode().boundsInRoot.left < music.fetchSemanticsNode().boundsInRoot.left)
+		org.junit.Assert.assertTrue(music.fetchSemanticsNode().boundsInRoot.left < logs.fetchSemanticsNode().boundsInRoot.left)
 		logs.performClick()
 		compose.runOnIdle { org.junit.Assert.assertTrue(opened) }
 		compose.saveShot("tv-home-log-shortcut")
@@ -189,14 +190,13 @@ class BetaPreviewScreenshotTvTest
 		seedLogs()
 		compose.setContent { DualPlayTheme { LogsScreen(onBack = {}) } }
 		compose.waitForIdle()
-		compose.onNodeWithText("Send Report").assertExists()
-		compose.onNodeWithText("QR download").assertExists()
-		compose.onNodeWithText("Save to Downloads").assertExists()
-		val qr = compose.onNodeWithText("QR download").fetchSemanticsNode().boundsInRoot
-		val send = compose.onNodeWithText("Send Report").fetchSemanticsNode().boundsInRoot
-		val save = compose.onNodeWithText("Save to Downloads").fetchSemanticsNode().boundsInRoot
-		val copy = compose.onNodeWithText(compose.activity.getString(com.hdrdualcontroller.app.R.string.first_sin_copy_report)).fetchSemanticsNode().boundsInRoot
-		org.junit.Assert.assertTrue(qr.left < send.left && save.left < copy.left && qr.top < save.top)
+		val qr = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_qr_download)).fetchSemanticsNode().boundsInRoot
+		val save = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_save_to_downloads)).fetchSemanticsNode().boundsInRoot
+		val send = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_send_report)).fetchSemanticsNode().boundsInRoot
+		val copy = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_copy_report)).fetchSemanticsNode().boundsInRoot
+		// TV: all four actions occupy one row in the requested order.
+		org.junit.Assert.assertTrue(qr.left < save.left && save.left < send.left && send.left < copy.left)
+		org.junit.Assert.assertTrue(maxOf(qr.top, save.top, send.top, copy.top) < minOf(qr.bottom, save.bottom, send.bottom, copy.bottom))
 		compose.saveShot("tv-session-logs")
 	}
 
@@ -288,11 +288,27 @@ class BetaPreviewScreenshotTvTest
 		}
 		compose.waitForIdle()
 		compose.saveShot("tv-stream-quick-settings")
-        compose.onNodeWithText("PS button").performScrollTo().performClick()
+        fun clickLabel(id: Int) = compose.onNodeWithText(compose.activity.getString(id)).performScrollTo().performClick()
+        clickLabel(R.string.action_more)
+        clickLabel(R.string.ps_button_ps)
         compose.runOnIdle { org.junit.Assert.assertEquals(1, ps) }
-        compose.onNodeWithText("Disconnect", substring = false).performScrollTo().performClick()
+
+        clickLabel(R.string.stream_color_mode)
+        compose.onNodeWithText("Current stream: CODEC_H265").assertExists()
+        compose.onNodeWithText("HDR10 · HEVC").assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.action_back)).performClick()
+
+        clickLabel(R.string.stream_bitrate_latency)
+        compose.onNodeWithText("Current launch request: 15.0 Mbps").assertExists()
+        compose.onNodeWithText("Latency profile", substring = true).assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.action_back)).performClick()
+
+        clickLabel(R.string.stream_disconnect)
         compose.runOnIdle { org.junit.Assert.assertEquals(0, ended) }
-        compose.onNodeWithText("Confirm disconnect").performScrollTo().performClick()
+        clickLabel(R.string.action_cancel)
+        compose.runOnIdle { org.junit.Assert.assertEquals(0, ended) }
+        clickLabel(R.string.stream_disconnect)
+        clickLabel(R.string.stream_confirm_disconnect)
         compose.runOnIdle { org.junit.Assert.assertEquals(1, ended) }
 	}
 
@@ -432,14 +448,13 @@ class BetaPreviewScreenshotPhoneTest
 		seedLogs()
 		compose.setContent { DualPlayTheme { LogsScreen(onBack = {}) } }
 		compose.waitForIdle()
-		compose.onNodeWithText("Send Report").assertExists()
-		compose.onNodeWithText("QR download").assertExists()
-		compose.onNodeWithText("Save to Downloads").assertExists()
-		val qr = compose.onNodeWithText("QR download").fetchSemanticsNode().boundsInRoot
-		val send = compose.onNodeWithText("Send Report").fetchSemanticsNode().boundsInRoot
-		val save = compose.onNodeWithText("Save to Downloads").fetchSemanticsNode().boundsInRoot
-		val copy = compose.onNodeWithText(compose.activity.getString(com.hdrdualcontroller.app.R.string.first_sin_copy_report)).fetchSemanticsNode().boundsInRoot
-		org.junit.Assert.assertTrue(qr.left < send.left && save.left < copy.left && qr.top < save.top)
+		val qr = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_qr_download)).fetchSemanticsNode().boundsInRoot
+		val save = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_save_to_downloads)).fetchSemanticsNode().boundsInRoot
+		val send = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_send_report)).fetchSemanticsNode().boundsInRoot
+		val copy = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_copy_report)).fetchSemanticsNode().boundsInRoot
+		// Phone: wrap into two rows, preserving the TV reading order.
+		org.junit.Assert.assertTrue(qr.left < save.left && send.left < copy.left)
+		org.junit.Assert.assertTrue(maxOf(qr.bottom, save.bottom) < minOf(send.top, copy.top))
 		compose.saveShot("phone-session-logs")
 	}
 
@@ -500,7 +515,7 @@ class BetaPreviewScreenshotPhoneTest
 		compose.waitForIdle()
 		compose.saveShot("phone-connection-settings")
 		compose.onNodeWithText("Local Auto ceiling").assertDoesNotExist()
-		compose.onNodeWithText("Auto bitrate").performScrollTo()
+		compose.onNodeWithText(compose.activity.getString(R.string.preferences_bitrate_mode)).performScrollTo()
 		compose.waitForIdle()
 		compose.onNodeWithText("Try home first").performScrollTo()
 		compose.waitForIdle()

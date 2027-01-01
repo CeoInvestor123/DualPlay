@@ -411,10 +411,10 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
     val sleepFocus = remember { FocusRequester() }
     val moreFocus = remember { FocusRequester() }
     var returnFocus by remember { mutableStateOf(firstActionFocus) }
-    var disconnectFromMore by remember { mutableStateOf(false) }
+    var sectionFromMore by remember { mutableStateOf(false) }
     fun openSection(next: StreamOptionsSection, focus: FocusRequester) {
         returnFocus = focus
-        disconnectFromMore = false
+        sectionFromMore = false
         section = next
     }
 	fun stepBack() {
@@ -422,8 +422,8 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 			mapping?.visible == true -> mapping.onClose()
 			lightbar?.visible == true -> lightbar.onClose()
 			controllerDetails -> controllerDetails = false
-			section == StreamOptionsSection.DISCONNECT && disconnectFromMore -> {
-                disconnectFromMore = false; section = StreamOptionsSection.MORE
+			sectionFromMore -> {
+                sectionFromMore = false; section = StreamOptionsSection.MORE
             }
             section != StreamOptionsSection.QUICK -> section = StreamOptionsSection.QUICK
 			else -> onClose()
@@ -496,10 +496,10 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 						if(mapping?.visible == true) "Controller mapping" else if(lightbar?.visible == true) "Lightbar" else if(controllerDetails) stringResource(R.string.first_sin_controller_details) else when(section) {
 							StreamOptionsSection.PICTURE -> "Picture size"
 							StreamOptionsSection.AUDIO -> "Audio"
-                            StreamOptionsSection.COLOR -> "Color mode"
-                            StreamOptionsSection.TIMING -> "Bitrate and latency"
+                            StreamOptionsSection.COLOR -> stringResource(R.string.stream_color_mode)
+                            StreamOptionsSection.TIMING -> stringResource(R.string.stream_bitrate_latency)
                             StreamOptionsSection.SLEEP -> "Sleep console"
-                            StreamOptionsSection.DISCONNECT -> "Disconnect"
+                            StreamOptionsSection.DISCONNECT -> stringResource(R.string.stream_disconnect)
 							StreamOptionsSection.MORE -> stringResource(R.string.title_settings)
 							StreamOptionsSection.QUICK -> stringResource(R.string.stream_options_title)
 						},
@@ -519,6 +519,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 				} else if(section == StreamOptionsSection.QUICK) {
                     val quick = options.quick
                     val lightbarState by com.hdrdualcontroller.app.dualsense.LightbarController.state.collectAsState()
+                    val moreLabel = stringResource(R.string.action_more)
                     val actions = buildList {
                         add(QuickMenuAction("Resume", "▶", focus = firstActionFocus, click = onClose))
                         add(QuickMenuAction("Mic " + if(options.microphone) "on" else "off", "Mic",
@@ -536,7 +537,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                             click = { returnFocus = mappingFocus; mapping.onOpen() }))
                         if(quick != null) add(QuickMenuAction("Sleep console", "Zz", focus = sleepFocus,
                             click = { openSection(StreamOptionsSection.SLEEP, sleepFocus) }))
-                        add(QuickMenuAction("More options", "⋯", focus = moreFocus,
+                        add(QuickMenuAction(moreLabel, "⋯", focus = moreFocus,
                             click = { openSection(StreamOptionsSection.MORE, moreFocus) }))
                     }
                     if(centerQuick) {
@@ -557,14 +558,27 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                     QuickRow("Cancel") { stepBack() }
                     QuickRow("Confirm sleep") { options.quick?.onSleep?.invoke(); onClose() }
                 } else if(section == StreamOptionsSection.DISCONNECT) {
-                    Text("End this Remote Play session? The console will stay on.")
-                    QuickRow("Cancel") { stepBack() }
-                    QuickRow("Confirm disconnect", onClick = onQuit)
+                    Text(stringResource(R.string.stream_disconnect_message))
+                    QuickRow(stringResource(R.string.action_cancel)) { stepBack() }
+                    QuickRow(stringResource(R.string.stream_confirm_disconnect), onClick = onQuit)
                 } else if(section == StreamOptionsSection.PICTURE) {
                     PictureControls(options)
                 } else if(section == StreamOptionsSection.AUDIO) {
                     AudioControls(options)
                 } else {
+                    // Keep the compact root menu; restore connected-session controls here.
+                    options.quick?.let { quick ->
+                        QuickRow(stringResource(R.string.ps_button_ps), onClick = quick.onPs)
+                        QuickRow(stringResource(R.string.stream_color_mode)) {
+                            sectionFromMore = true; section = StreamOptionsSection.COLOR
+                        }
+                        QuickRow(stringResource(R.string.stream_bitrate_latency)) {
+                            sectionFromMore = true; section = StreamOptionsSection.TIMING
+                        }
+                    }
+                    QuickRow(stringResource(R.string.stream_disconnect)) {
+                        sectionFromMore = true; section = StreamOptionsSection.DISCONNECT
+                    }
                     PictureControls(options)
                     AudioControls(options)
                     QuickRow(if(options.xrEnabled) "XR glasses: On" else "XR glasses: Off") { options.onXrMode(!options.xrEnabled) }
@@ -589,7 +603,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                     QuickRow("Controller diagnostics") { controllerDetails = true }
                     PanelToggles(options)
 					DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight), onOpenDiagnostics = { controllerDetails = true })
-					PanelPicture(options, { disconnectFromMore = true; section = StreamOptionsSection.DISCONNECT }, status, mapping, pip, lightbar)
+					PanelPicture(options, status, mapping, pip, lightbar)
 				}
                 }
 			}
@@ -627,6 +641,7 @@ private fun QuickColorControls(prefs: Preferences, quick: StreamQuickActions) {
 @Composable
 private fun QuickTimingControls(prefs: Preferences, quick: StreamQuickActions) {
     var requested by remember { mutableStateOf(prefs.bitrate) }
+    var adaptive by remember { mutableStateOf(prefs.bitrateAdaptive) }
     var quality by remember { mutableStateOf(prefs.bitrateQualityPriority) }
     var pendingHigh by remember { mutableStateOf<Int?>(null) }
     val context = LocalContext.current
@@ -639,6 +654,8 @@ private fun QuickTimingControls(prefs: Preferences, quick: StreamQuickActions) {
         QuickRow("Cancel", Modifier.focusRequester(cancelFocus)) { pendingHigh = null }
         QuickRow("Use ${high / 1000} Mbps") {
             prefs.bitrateHomeCapKbps = com.hdrdualcontroller.app.stream.ManualBitratePolicy.confirmedHomeMaximum(prefs.bitrateHomeCapKbps, high)
+            prefs.bitrateAdaptive = false
+            adaptive = false
             prefs.bitrate = high
             requested = prefs.bitrate
             pendingHigh = null
@@ -649,6 +666,7 @@ private fun QuickTimingControls(prefs: Preferences, quick: StreamQuickActions) {
     Text("Current launch request: ${quick.launchBitrateKbps / 1000f} Mbps")
     Text("Bitrate changes apply to the next new stream; received bitrate is shown in the performance overlay.", style = MaterialTheme.typography.bodySmall)
     QuickRow(if(requested == null) "Auto bitrate ✓" else "Select Auto bitrate") {
+        prefs.bitrateAdaptive = false; adaptive = false
         prefs.bitrate = null; requested = null
     }
     if(requested == null) {
@@ -659,14 +677,14 @@ private fun QuickTimingControls(prefs: Preferences, quick: StreamQuickActions) {
     val presets = (listOf(10000, 15000, 20000, 25000, 30000) +
         com.hdrdualcontroller.app.stream.ManualBitratePolicy.qualityPresetsKbps).distinct().sorted()
     presets.forEach { kbps ->
-        FilterChip(selected = requested == kbps, onClick = {
+        FilterChip(selected = !adaptive && requested == kbps, onClick = {
             if(com.hdrdualcontroller.app.stream.ManualBitratePolicy.requiresWarning(kbps)) pendingHigh = kbps
-            else { prefs.bitrate = kbps; requested = prefs.bitrate }
+            else { prefs.bitrateAdaptive = false; adaptive = false; prefs.bitrate = kbps; requested = prefs.bitrate }
         }, label = { Text("Manual ${kbps / 1000} Mbps" +
             if(com.hdrdualcontroller.app.stream.ManualBitratePolicy.requiresWarning(kbps)) " · Experimental" else "") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
     }
-    if(requested != null && requested !in presets)
-        Text("Saved manual request: ${requested!! / 1000f} Mbps")
+    if(requested != null && (adaptive || requested !in presets))
+        Text("Saved ${if(adaptive) "adaptive" else "manual"} request: ${requested!! / 1000f} Mbps")
     Text("Latency profile" + if(quick.pacingLive) " · Live" else " · Next session", style = MaterialTheme.typography.titleMedium)
     com.hdrdualcontroller.app.stream.LatencyProfile.entries.forEach { value ->
         FilterChip(selected = profile == value, onClick = { profile = value; quick.onLatency(value) },
@@ -789,7 +807,7 @@ private fun PanelToggles(options: StreamOptions)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null)
+private fun PanelPicture(options: StreamOptions, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null)
 {
 	val prefs = LocalContext.current.getSharedPreferences("streamTools", 0)
     val defaults = StreamToolOrder.current
@@ -950,9 +968,6 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		SwitchRow(stringResource(R.string.stream_xr_pocket_blackout), options.pocketBlackout, onChange = options.onPocketBlackout)
 	}
 
-	OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
-		Text(stringResource(R.string.stream_end_session))
-	}
 }
 
 @OptIn(ExperimentalLayoutApi::class)

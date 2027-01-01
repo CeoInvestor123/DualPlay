@@ -171,10 +171,10 @@ fun LogsScreen(onBack: () -> Unit)
                         }
 				}
                 val actions = listOf<Pair<String, () -> Unit>>(
-                    "QR download" to { showInAppShare() },
-                    "Save to Downloads" to { exportReport(true) },
-                    "Send Report" to sendReport,
-                    "Copy to Clipboard" to copyReport
+                    stringResource(R.string.first_sin_qr_download) to { showInAppShare() },
+                    stringResource(R.string.first_sin_save_to_downloads) to { exportReport(true) },
+                    stringResource(R.string.first_sin_send_report) to sendReport,
+                    stringResource(R.string.first_sin_copy_report) to copyReport
                 )
                 val columns = if(com.hdrdualcontroller.app.ui.rememberTelevision()) 4 else 2
                 actions.chunked(columns).forEach { row ->

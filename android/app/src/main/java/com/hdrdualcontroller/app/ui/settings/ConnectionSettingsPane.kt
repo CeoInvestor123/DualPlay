@@ -22,7 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.common.getDatabase
 import com.hdrdualcontroller.app.stream.HomeAddressStore
@@ -87,7 +89,7 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 				?: "Auto",
 			style = MaterialTheme.typography.bodyMedium)
 		Button(onClick = { bitrateAuto = runCatching { prefs.bitrateAuto }.getOrDefault(0); showBitrate = true }, modifier = Modifier.dpadTarget()) {
-			Text("Bitrate mode")
+			Text(stringResource(R.string.preferences_bitrate_mode))
 		}
 		Button(onClick = { showResetBandwidth = true }, modifier = Modifier.dpadTarget()) { Text("Reset learned bandwidth") }
 		if(bitrate != null) {
