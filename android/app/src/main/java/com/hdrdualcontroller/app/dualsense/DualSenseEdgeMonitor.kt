@@ -163,6 +163,7 @@ class DualSenseEdgeMonitor(
 				{
 					liveHidResponseTiming.reset()
 					timingTransport = ""
+                    latencies.clear(); latencyLogged = false
 					if(detectedId != -1) {
 						if(lastBits != 0) { lastBits = 0; onButtons(0) }
 						clearState(); clearTouch()
@@ -283,7 +284,7 @@ class DualSenseEdgeMonitor(
 					sleep(HidPollCadence.failureDelayMs(failures, recoveringInput()))
 					continue
 				}
-				if(timingTransport != transport) { liveHidResponseTiming.reset(); timingTransport = transport }
+				if(timingTransport != transport) { liveHidResponseTiming.reset(); timingTransport = transport; latencies.clear(); latencyLogged = false }
 				if(interactivePolling()) {
 					val stamp = SystemClock.elapsedRealtimeNanos()
 					liveHidResponseTiming.record(stamp)
@@ -306,7 +307,7 @@ class DualSenseEdgeMonitor(
 					if(latencies.size >= 20)
 					{
 						latencyLogged = true
-						log("DualSense Edge: input report read latency over " + transport + ": avg " + latencies.average().toInt() + " ms, max " + latencies.max() + " ms (20 reads)")
+						log("DualSense Edge: input report read latency over " + transport + ": avg " + String.format(java.util.Locale.US, "%.1f", latencies.average()) + " ms, max " + latencies.max() + " ms (20 successful reads; GET_REPORT transaction timing over Bluetooth, not controller-to-app delay)")
 					}
 				}
 				if(onState != null)

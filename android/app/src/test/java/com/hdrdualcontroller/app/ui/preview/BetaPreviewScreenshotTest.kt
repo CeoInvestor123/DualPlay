@@ -502,23 +502,14 @@ class BetaPreviewScreenshotTvTest
 		compose.waitForIdle()
 		compose.saveShot("tv-stream-quick-settings")
         fun clickLabel(id: Int) = compose.onNodeWithText(compose.activity.getString(id)).performScrollTo().performClick()
-        // Direct quick actions and their existing More options routes must both work.
-        clickLabel(R.string.ps_button_ps)
-        compose.runOnIdle { org.junit.Assert.assertEquals(1, ps) }
-        clickLabel(R.string.stream_color_mode)
-        compose.onNodeWithText("Current stream: CODEC_H265").assertExists()
-        compose.onNodeWithText(compose.activity.getString(R.string.action_back)).performClick()
-        clickLabel(R.string.stream_bitrate_latency)
-        compose.onNodeWithText("Current launch request: 15.0 Mbps").assertExists()
-        compose.onNodeWithText(compose.activity.getString(R.string.action_back)).performClick()
-        clickLabel(R.string.stream_disconnect)
-        compose.runOnIdle { org.junit.Assert.assertEquals(0, ended) }
-        clickLabel(R.string.action_cancel)
-        compose.runOnIdle { org.junit.Assert.assertEquals(0, ended) }
-
+        // The compact root no longer shows these actions. They remain functional under More.
+        listOf(R.string.ps_button_ps, R.string.stream_color_mode, R.string.stream_bitrate_latency, R.string.stream_disconnect).forEach { id ->
+            compose.onNodeWithText(compose.activity.getString(id)).assertDoesNotExist()
+        }
+        compose.onNodeWithText("Resume").assertExists()
         clickLabel(R.string.action_more)
         clickLabel(R.string.ps_button_ps)
-        compose.runOnIdle { org.junit.Assert.assertEquals(2, ps) }
+        compose.runOnIdle { org.junit.Assert.assertEquals(1, ps) }
 
         clickLabel(R.string.stream_color_mode)
         compose.onNodeWithText("Current stream: CODEC_H265").assertExists()
@@ -538,6 +529,30 @@ class BetaPreviewScreenshotTvTest
         clickLabel(R.string.stream_confirm_disconnect)
         compose.runOnIdle { org.junit.Assert.assertEquals(1, ended) }
 	}
+
+    @Test fun adaptiveBitrateShowsAutomaticResolutionFloor() {
+        val prefs = com.hdrdualcontroller.app.common.Preferences(compose.activity)
+        val originalResolution = prefs.resolution
+        val originalFloor = prefs.adaptiveAwayResolutionFloor
+        try {
+            prefs.resolution = com.hdrdualcontroller.app.common.Preferences.Resolution.RES_1080P
+            prefs.adaptiveAwayResolutionFloor = 540
+            compose.setContent {
+                DualPlayTheme {
+                    com.hdrdualcontroller.app.ui.settings.BitrateDialog(null, 10000, {}, {})
+                }
+            }
+            compose.onNodeWithText("Adaptive").performScrollTo().performClick()
+            compose.onNodeWithText("Away adaptive resolution").assertExists()
+            compose.onNodeWithText("1080p → 720p → 540p", substring = true).assertExists()
+            compose.onNodeWithText("360p").performScrollTo().performClick()
+            compose.onNodeWithText("1080p → 720p → 540p → 360p", substring = true).assertExists()
+            org.junit.Assert.assertEquals(540, prefs.adaptiveAwayResolutionFloor)
+        } finally {
+            prefs.resolution = originalResolution
+            prefs.adaptiveAwayResolutionFloor = originalFloor
+        }
+    }
 
 	@Test fun controllerDiagnostics()
 	{

@@ -95,9 +95,9 @@ fun SessionReportScreen(
         val controllerDetails: @Composable () -> Unit = {
 		MetricTile("Controller active-motion rate", fmt(stats.controllerActiveHz) + " Hz", SessionReportStats.Grade.NA)
 		MetricTile("Measured MTU in / out", (stats.mtuIn?.toString() ?: "n/a") + " / " + (stats.mtuOut?.toString() ?: "n/a"), SessionReportStats.Grade.NA)
-		MetricTile("Bluetooth HID read latency avg / max", fmt(stats.bluetoothReadAvgMs) + " / " + fmt(stats.bluetoothReadMaxMs) + " ms",
-			stats.gradeLower(stats.bluetoothReadAvgMs, 40.0, 80.0))
-		Text("Bluetooth latency is the HID GET_REPORT round trip, not the controller polling rate.", style = MaterialTheme.typography.bodySmall)
+		MetricTile("Bluetooth HID GET_REPORT transaction avg / max", fmt(stats.bluetoothReadAvgMs) + " / " + fmt(stats.bluetoothReadMaxMs) + " ms",
+			SessionReportStats.Grade.NA)
+		Text("First 20 successful HID reads: device lookup, transport lock, Android request/callback and scheduling. Not hardware polling, button-to-app delay or network-send latency.", style = MaterialTheme.typography.bodySmall)
 		MetricTile(
 			if(stats.fsrTimingKind == "GPU") "FSR GPU time avg / max" else "FSR added time avg / max",
 			if(stats.fsrGpuAvgMs == null) "off or n/a" else fmt(stats.fsrGpuAvgMs) + " / " + fmt(stats.fsrGpuMaxMs) + " ms" +

@@ -57,24 +57,52 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
     @Volatile var connectInfo: ConnectInfo = connectInfo
         private set
     private val adaptivePreferences by lazy { Preferences(context) }
-    private val awayLadder = com.hdrdualcontroller.app.stream.AwayResolutionLadder(connectInfo.videoProfile.height, connectInfo.videoProfile.bitrate)
+    // Snapshot the Adaptive floor when opening a new Away session. Local never consults it.
+    private val adaptiveFloorAtLaunch = if(connectInfo.psnDuid != null && connectInfo.ps5 &&
+        adaptivePreferences.bitrateAdaptive) adaptivePreferences.adaptiveAwayResolutionFloor else 540
+    private val awayCeilingAtLaunch = connectInfo.videoProfile.height
+    private val awayLadder = com.hdrdualcontroller.app.stream.AwayResolutionLadder(
+        awayCeilingAtLaunch, connectInfo.videoProfile.bitrate, adaptiveFloorAtLaunch)
     // Use existing Away PS5 Auto/Adaptive launch and teardown; never replace a live native session.
     fun adaptiveAwayEnabled(): Boolean = autoAway && connectInfo.psnDuid != null && connectInfo.ps5 &&
         !connectInfo.autoRegist && (adaptivePreferences.let { it.bitrate == null || it.bitrateAdaptive })
+    private val awayRetry = com.hdrdualcontroller.app.stream.AwayRetryWindow()
+    private var lastAwayRate: Double? = null
+    private var lastAwaySampleMs = 0L
+    private val retryAway = Runnable { if(awayRetry.active) resume() }
+    private fun reconnectAway(reason: String, request: com.hdrdualcontroller.app.stream.AwayResolutionLadder.Request?, begin: Boolean): Boolean {
+        if(!adaptiveAwayEnabled()) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if(begin) awayRetry.begin(now)
+        if(!awayRetry.canRetry(now)) { awayRetry.clear(); return false }
+        val line = "Away recovery: " + reason + "; " + (request?.let { "${it.height}p / ${it.kbps} kbps" } ?: "retry current profile") + "; retry window 15 s"
+        backgroundLog(line)
+        PsnDiag.log(line)
+        shutdown(preserveAwayRetry = true)
+        if(request != null) {
+            val old = connectInfo.videoProfile
+            connectInfo = connectInfo.copy(videoProfile = old.copy(width = request.height * 16 / 9,
+                height = request.height, bitrate = request.kbps))
+        }
+        lastAwayRate = null
+        lastAwaySampleMs = 0L
+        connectNote = "Recovering Away connection…"
+        _state.value = StreamStateConnecting
+        lifecycleHandler.postDelayed(retryAway, 1000)
+        return true
+    }
     fun considerAwayResolution(now: Long, rates: com.hdrdualcontroller.app.stream.StreamRates?, measuredLoss: Boolean, allowed: Boolean): Boolean {
         if(!adaptiveAwayEnabled()) return false
+        lastAwayRate = rates?.bitrateKbps
+        lastAwaySampleMs = now
         val request = awayLadder.observe(now, connectInfo.videoProfile.height, rates?.bitrateKbps,
             rates?.lossPercent?.takeIf { measuredLoss }, rates?.rttMs, advisoryKbps,
-            allowed && _state.value === StreamStateConnected && session != null) ?: return false
+            allowed && _state.value === StreamStateConnected && session != null, connectInfo.videoProfile.bitrate) ?: return false
         val old = connectInfo.videoProfile
         backgroundLog("Away ladder: requested " + old.height + "p -> " + request.height + "p at " + request.kbps +
-            " kbps; " + request.reason + "; delivered=" + rates?.bitrateKbps + " kbps; RTT=" + rates?.rttMs +
+            " kbps; minimum requested=" + awayLadder.effectiveFloor + "p; " + request.reason + "; delivered=" + rates?.bitrateKbps + " kbps; RTT=" + rates?.rttMs +
             " ms loss=" + rates?.lossPercent + "%; clean reconnect (audio stops only during reconnect)")
-        shutdown()
-        connectInfo = connectInfo.copy(videoProfile = old.copy(
-            width = request.height * 16 / 9, height = request.height, bitrate = request.kbps))
-        resume()
-        return true
+        return reconnectAway(request.reason, request, begin = true)
     }
 
     // DUALPLAY: efectos de gatillo hacia el DualSense (solo si se activó en Ajustes).
@@ -398,9 +426,11 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 	@Volatile var connectNote: String? = null
 		private set
 
-	fun shutdown(background: Boolean = true)
+	fun shutdown(background: Boolean = true, preserveAwayRetry: Boolean = false)
 	{
 		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
+        lifecycleHandler.removeCallbacks(retryAway)
+        if(!preserveAwayRetry) awayRetry.clear()
 		lifecycleHandler.removeCallbacks(startupIdrWatchdog)
 		pictureProgress.reset()
 		idrHandler.removeCallbacksAndMessages(null)
@@ -476,6 +506,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 		if(session != null || (psnThread != null && !cancellingPsn))
             return
         if(ThermalPolicy.stopStream(StreamThermalGuard.readLevel(context))) {
+            awayRetry.clear()
             _state.value = StreamStatePsnError("Device thermal status is critical. Let it cool before connecting.")
             return
         }
@@ -539,7 +570,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 	private fun resumePsn(duid: String)
 	{
 		_state.value = StreamStateConnecting
-		connectNote = null
+		connectNote = if(awayRetry.active) "Recovering Away connection…" else null
 		val generation = ++psnGeneration
 		val main = Handler(Looper.getMainLooper())
 		val appContext = context.applicationContext
@@ -622,6 +653,10 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 							is PsnHolepunch.ConnectError -> "PSN connection failed at '${it.stage}': ${it.errorCode}"
 							else -> it.message ?: it.javaClass.simpleName
 						}
+                        // Retry network/offer/console-join failures only in an already active recovery episode.
+                        val retryable = it is PsnHolepunch.ConnectError && listOf("4/6", "5/6", "6/6").any { stage -> it.stage.startsWith(stage) }
+                        if(retryable && reconnectAway(text, null, begin = false)) return@post
+                        awayRetry.clear()
 						releaseOwnershipIfStopped()
 						_state.value = StreamStatePsnError(text + "\n\nDetails: Download/nixani-psn-log.txt")
 					}
@@ -659,6 +694,10 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
             session.log(0, "Takion compatibility: PS5 v20 offer=${useTakionV20}; legacy PS5 v12 / PS4 v9 retained; actual version negotiated by console")
 			for(line in com.hdrdualcontroller.app.stream.HdrSupport.pendingLog) session.log(0, line)
             com.hdrdualcontroller.app.stream.HdrSupport.pendingLog = emptyList()
+            if(adaptiveAwayEnabled()) session.log(0, "Away ladder: launch resolution=" + connectInfo.videoProfile.height +
+                "p; minimum requested=" + awayLadder.effectiveFloor + "p; configured floor=" + adaptiveFloorAtLaunch +
+                "p; ceiling=" + (if(adaptiveFloorAtLaunch > connectInfo.videoProfile.height) "limited to launch profile" else "original launch profile") +
+                "; console actual resolution is independent")
             session.log(0, "HDR: actual launch codec=" + connectInfo.videoProfile.codec + "; HEVC HDR requests PS5 HDR10, not Dolby Vision")
 			session.log(0, "Thermal: session start current=${thermalSnapshot.label}, peak=${thermalSnapshot.peak.name.lowercase()}, monitor=${thermalSnapshot.monitored}")
             for(line in BitrateAuto.pendingLog)
@@ -737,6 +776,12 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 				val connectedSession = source
 				Handler(Looper.getMainLooper()).post {
 					if(session !== connectedSession) return@post
+                    if(awayRetry.active) {
+                        connectedSession.log(0, "Away recovery: connected successfully")
+                        PsnDiag.log("Away recovery: connected successfully")
+                        awayRetry.clear()
+                        lifecycleHandler.removeCallbacks(retryAway)
+                    }
 					_state.value = StreamStateConnected
 					if(session === connectedSession) {
 						synchronized(inputSubmitLock) { lastSubmittedState = null }
@@ -765,6 +810,15 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 				val quittingSession = source
 				lifecycleHandler.post {
 					if(session === quittingSession) {
+                        val wasConnected = _state.value === StreamStateConnected
+                        if(adaptiveAwayEnabled() && (wasConnected || awayRetry.active) &&
+                            com.hdrdualcontroller.app.stream.AwayRetryWindow.transientQuit(event.reason.value, awayRetry.active)) {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            val profile = connectInfo.videoProfile
+                            val recentRate = lastAwayRate.takeIf { now - lastAwaySampleMs in 0L..2000L }
+                            val lowerRequest = if(wasConnected) awayLadder.transportFailure(profile.height, profile.bitrate, recentRate, advisoryKbps) else null
+                            if(reconnectAway("native quit ${event.reason}", lowerRequest, begin = wasConnected)) return@post
+                        }
 						shutdown()
 						_state.value = StreamStateQuit(event.reason, event.reasonString)
 					}

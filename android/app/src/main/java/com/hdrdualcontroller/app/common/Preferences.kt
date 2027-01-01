@@ -358,6 +358,13 @@ class Preferences(context: Context)
 	var bitrate
 		get() = sharedPreferences.getInt(bitrateKey, 0).let { if(it == 0) null else validateBitrate(it) }
 		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).remove("auto_tune_next_kbps").apply() }
+    // Minimum *requested* resolution for PS5 Away Adaptive, not a guarantee about console output.
+    var adaptiveAwayResolutionFloor: Int
+        get() = sharedPreferences.getInt("adaptive_away_resolution_floor", 540).takeIf { it in listOf(360, 540, 720, 1080) } ?: 540
+        set(value) {
+            if(value in listOf(360, 540, 720, 1080))
+                sharedPreferences.edit().putInt("adaptive_away_resolution_floor", value).apply()
+        }
     var bitrateAdaptive: Boolean
         get() = sharedPreferences.getBoolean("bitrate_adaptive", false) && bitrate != null
         set(value) { sharedPreferences.edit().putBoolean("bitrate_adaptive", value).apply() }

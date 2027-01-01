@@ -990,6 +990,11 @@ internal fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSa
     val context = LocalContext.current
     val prefs = remember(context) { Preferences(context) }
     var adaptive by remember { mutableStateOf(prefs.bitrateAdaptive) }
+    val startHeight = prefs.resolution.value.removeSuffix("p").toIntOrNull() ?: 1080
+    var adaptiveFloor by remember { mutableStateOf(prefs.adaptiveAwayResolutionFloor) }
+    val floorOptions = com.hdrdualcontroller.app.stream.AwayResolutionLadder.supportedHeights
+    val effectiveFloor = com.hdrdualcontroller.app.stream.AwayResolutionLadder.effectiveFloor(startHeight, adaptiveFloor)
+    val ladderDescription = floorOptions.filter { it in effectiveFloor..startHeight }.reversed().joinToString(" → ") { it.toString() + "p" }
     var pendingHigh by remember { mutableStateOf<Int?>(null) }
     val high = pendingHigh
     if(high != null) {
@@ -1001,6 +1006,7 @@ internal fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSa
             confirmButton = {
                 TextButton(onClick = {
                     prefs.bitrateHomeCapKbps = com.hdrdualcontroller.app.stream.ManualBitratePolicy.confirmedHomeMaximum(prefs.bitrateHomeCapKbps, high)
+                    if(adaptive) prefs.adaptiveAwayResolutionFloor = adaptiveFloor
                     prefs.bitrateAdaptive = adaptive
                     onSave(high); onDismiss()
                 }, modifier = Modifier.dpadTarget()) { Text("Use ${high / 1000} Mbps") }
@@ -1023,8 +1029,25 @@ internal fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSa
 					horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
 					FilterChip(selected = !adaptive && text.isEmpty(), onClick = { adaptive = false; text = "" }, label = { Text(stringResource(R.string.preferences_bitrate_chip_auto)) }, modifier = Modifier.dpadTarget())
                     FilterChip(selected = adaptive, onClick = { adaptive = true; if(text.isEmpty()) text = (prefs.bitrateAutoLast.takeIf { it >= 2000 } ?: 20000).toString() }, label = { Text("Adaptive") }, modifier = Modifier.dpadTarget())
+                    if(adaptive) FilterChip(selected = false, onClick = { adaptive = false }, label = { Text("Manual") }, modifier = Modifier.dpadTarget())
+                }
+                if(adaptive) {
+                    Text("Away adaptive resolution", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                    Text(ladderDescription + " · automatically recovers upward", style = MaterialTheme.typography.bodySmall)
+                    Text("Minimum requested resolution", style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        floorOptions.forEach { floor ->
+                            FilterChip(selected = adaptiveFloor == floor, enabled = floor <= startHeight,
+                                onClick = { adaptiveFloor = floor }, label = { Text(floor.toString() + "p") }, modifier = Modifier.dpadTarget())
+                        }
+                    }
+                    Text("540p is the default; 360p is optional. Applies to the next PS5 Away stream. Video resolution is the upper limit; actual console output may differ.", style = MaterialTheme.typography.bodySmall)
+                    if(adaptiveFloor > startHeight) Text("Selected floor exceeds Video resolution; the current ceiling will be used.", style = MaterialTheme.typography.bodySmall)
+                    Text("Starting bitrate", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                }
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 					for(p in presets)
-						FilterChip(selected = !adaptive && text == p.toString(), onClick = { adaptive = false; text = p.toString() }, label = { Text(stringResource(R.string.preferences_bitrate_chip_mbps, p / 1000)) }, modifier = Modifier.dpadTarget())
+						FilterChip(selected = text == p.toString(), onClick = { text = p.toString() }, label = { Text(stringResource(R.string.preferences_bitrate_chip_mbps, p / 1000)) }, modifier = Modifier.dpadTarget())
 				}
 				OutlinedTextField(
 					value = text,
@@ -1042,7 +1065,11 @@ internal fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSa
                     val value = text.toIntOrNull()?.let(prefs::validateBitrate)
                     if(com.hdrdualcontroller.app.stream.ManualBitratePolicy.requiresWarning(value))
                         pendingHigh = value
-                    else { prefs.bitrateAdaptive = adaptive && value != null; onSave(value); onDismiss() }
+                    else {
+                        if(adaptive && value != null) prefs.adaptiveAwayResolutionFloor = adaptiveFloor
+                        prefs.bitrateAdaptive = adaptive && value != null
+                        onSave(value); onDismiss()
+                    }
                 }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_ok)) }
 		},
 		dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_cancel)) } })

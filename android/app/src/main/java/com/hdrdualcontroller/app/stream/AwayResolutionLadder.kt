@@ -2,19 +2,38 @@
 package com.hdrdualcontroller.app.stream
 
 /** Request-only ladder; STREAMINFO/decoder dimensions remain authoritative. */
-internal class AwayResolutionLadder(private val ceilingHeight: Int, private val safeKbps: Int) {
+internal class AwayResolutionLadder(private val ceilingHeight: Int, private val safeKbps: Int, floorHeight: Int = 540) {
+    companion object {
+        val supportedHeights = listOf(360, 540, 720, 1080)
+        fun effectiveFloor(ceiling: Int, floor: Int): Int =
+            minOf(ceiling, floor.takeIf { it in supportedHeights } ?: 540)
+    }
     data class Request(val height: Int, val kbps: Int, val reason: String)
-    private val heights = listOf(540, 720, 1080).filter { it <= ceilingHeight }
+    val effectiveFloor = AwayResolutionLadder.effectiveFloor(ceilingHeight, floorHeight)
+    private val heights = supportedHeights.filter { it in effectiveFloor..ceilingHeight }
     private var badSince: Long? = null
     private var goodSince: Long? = null
     private var lastAt: Long? = null
     private var upAfter = 0L
     private var lastProbeAt: Long? = null
     private var baselineRtt: Double? = null
+    private var baselineRate: Double? = null
     fun clearWindow() { badSince = null; goodSince = null; lastAt = null }
-    private fun budget(height: Int) = minOf(safeKbps, when(height) { 540 -> 4000; 720 -> 7000; else -> 10000 })
+    private fun budget(height: Int) = minOf(safeKbps, when(height) { 360 -> 2000; 540 -> 4000; 720 -> 7000; else -> 10000 })
+    private fun reducedBudget(height: Int, delivered: Double?, advisory: Int?): Int =
+        minOf(budget(height), advisory?.takeIf { it > 0 } ?: Int.MAX_VALUE,
+            delivered?.takeIf { it.isFinite() && it >= 500 }?.let { (it * .85).toInt().coerceAtLeast(2000) } ?: Int.MAX_VALUE)
+            .coerceAtLeast(minOf(2000, safeKbps))
+    fun transportFailure(height: Int, kbps: Int, delivered: Double?, advisory: Int?): Request? {
+        val index = heights.indexOf(height)
+        if(index < 0) return null
+        val next = heights[maxOf(0, index - 1)]
+        val target = minOf(reducedBudget(next, delivered, advisory), (kbps * .75).toInt().coerceAtLeast(minOf(2000, safeKbps)))
+        clearWindow()
+        return if(next < height || target < kbps) Request(next, target, "transport recovery") else null
+    }
     fun observe(now: Long, requestedHeight: Int, deliveredKbps: Double?, loss: Double?, rtt: Double?,
-        advisoryKbps: Int?, allowed: Boolean): Request? {
+        advisoryKbps: Int?, allowed: Boolean, currentRequestedKbps: Int = budget(requestedHeight)): Request? {
         val index = heights.indexOf(requestedHeight)
         val validLoss = loss?.takeIf { it.isFinite() && it in 0.0..100.0 }
         val validRtt = rtt?.takeIf { it.isFinite() && it > 0 }
@@ -27,22 +46,27 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
         val base = baselineRtt
         val spike = validRtt != null && (validRtt >= 100 || (base != null && validRtt > maxOf(base + 25, base * 1.7)))
         // Low-motion/static pictures alone cannot prove congestion.
-        val bad = (validLoss != null && validLoss >= 2.0) || spike
+        val collapse = validRate != null && baselineRate?.let { validRate < it * .45 } == true &&
+            ((validLoss ?: 0.0) >= .8 || (validRtt != null && base != null && validRtt > base + 8))
+        val bad = (validLoss != null && validLoss >= 2.0) || spike || collapse
         val goodRtt = validRtt != null && validRtt < 85 && (base == null || validRtt <= maxOf(base + 15, base * 1.35))
         if(!bad && validLoss != null && validLoss < 0.8 && goodRtt && validRtt != null)
             baselineRtt = if(base == null) validRtt else minOf(base * .95 + validRtt * .05, validRtt)
+        if(!bad && goodRtt && validLoss != null && validLoss < .8 && validRate != null && validRate >= 500)
+            baselineRate = maxOf(validRate, (baselineRate ?: validRate) * .95)
         val canProbe = index < heights.lastIndex && validRate != null &&
-            (validRate >= budget(requestedHeight) * .65 ||
+            (validRate >= currentRequestedKbps * .65 ||
                 (validRate >= 500 && (advisoryKbps ?: 0) >= budget(heights[index+1])))
         val good = !bad && validLoss != null && validLoss < .8 && goodRtt && canProbe && now >= upAfter
         if(bad) {
             goodSince = null
             if(badSince == null) badSince = now
-            if(index > 0 && now - badSince!! >= 2000) {
-                val next = heights[index-1]
+            val next = heights[maxOf(0, index-1)]
+            val target = reducedBudget(next, validRate, advisoryKbps)
+            if(now - badSince!! >= 2000 && (index > 0 || target <= currentRequestedKbps * .8)) {
                 if(lastProbeAt?.let { now - it < 30000 } == true) upAfter = now + 15000
                 clearWindow()
-                return Request(next, budget(next), "sustained loss/RTT")
+                return Request(next, minOf(target, currentRequestedKbps), "sustained loss/RTT or corroborated rate collapse")
             }
         } else {
             badSince = null
@@ -60,6 +84,20 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
     }
 }
 
+/** Main-thread, bounded recovery episode. A started attempt can finish after the window. */
+internal class AwayRetryWindow {
+    private var started: Long? = null
+    val active: Boolean get() = started != null
+    fun begin(now: Long) { if(started == null) started = now }
+    fun canRetry(now: Long): Boolean = started?.let { now - it in 0L until 15000L } == true
+    fun clear() { started = null }
+    companion object {
+        // Mirrors the existing native QuitReason enum. Explicit stop/shutdown, version and registration errors never retry.
+        fun transientQuit(reason: Int, recovering: Boolean): Boolean =
+            reason in 10..11 || (recovering && reason in listOf(2,3,4,5,7,8,9))
+    }
+}
+
 /** Identical snapshots do not count as fresh measurements. */
 internal class AwayTelemetryFreshness {
     private var start: Long? = null
@@ -74,6 +112,18 @@ internal class AwayTelemetryFreshness {
     private var pcmAt = 0L
     fun reset() { start = null; packets = null; video = null; decoded = null; ackSequence = null; previousRtt = null; rttVariation = null; pcmCount = null; pcmAt = 0 }
     data class State(val packets: Boolean, val video: Boolean, val decode: Boolean, val rtt: Boolean, val variation: Double?, val expired: Boolean, val pcmFresh: Boolean)
+    private fun reducedBudget(height: Int, delivered: Double?, advisory: Int?): Int =
+        minOf(budget(height), advisory?.takeIf { it > 0 } ?: Int.MAX_VALUE,
+            delivered?.takeIf { it.isFinite() && it >= 500 }?.let { (it * .85).toInt().coerceAtLeast(2000) } ?: Int.MAX_VALUE)
+            .coerceAtLeast(minOf(2000, safeKbps))
+    fun transportFailure(height: Int, kbps: Int, delivered: Double?, advisory: Int?): Request? {
+        val index = heights.indexOf(height)
+        if(index < 0) return null
+        val next = heights[maxOf(0, index - 1)]
+        val target = minOf(reducedBudget(next, delivered, advisory), (kbps * .75).toInt().coerceAtLeast(minOf(2000, safeKbps)))
+        clearWindow()
+        return if(next < height || target < kbps) Request(next, target, "transport recovery") else null
+    }
     fun observe(now: Long, packetTotal: Long?, videoBytes: Long?, decodedTotal: Long?, ack: Long?, ageMs: Long?, rttMs: Double?, pcmSamples: Long? = null): State {
         if(start == null || (packets != null && packetTotal != null && packetTotal < packets!!) ||
             (video != null && videoBytes != null && videoBytes < video!!) ||

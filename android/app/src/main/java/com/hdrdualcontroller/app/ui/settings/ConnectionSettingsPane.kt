@@ -50,6 +50,7 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 	var tryHome by remember { mutableStateOf(prefs.tryHomeFirst) }
 	var bitrate by remember { mutableStateOf(prefs.bitrate) }
     var adaptive by remember { mutableStateOf(prefs.bitrateAdaptive) }
+    var adaptiveFloor by remember { mutableStateOf(prefs.adaptiveAwayResolutionFloor) }
 	var bitrateAuto by remember { mutableStateOf(runCatching { prefs.bitrateAuto }.getOrDefault(0)) }
 	var lastAutoRequest by remember { mutableStateOf(prefs.bitrateAutoLast) }
 	var showBitrate by remember { mutableStateOf(false) }
@@ -84,7 +85,7 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 		Text("Bitrate", style = MaterialTheme.typography.titleMedium)
         Text("Auto chooses a safe launch bitrate from link evidence. Adaptive starts at your chosen bitrate and enables measured congestion feedback. Fixed rates remain available; the console decides actual variable bitrate.", style = MaterialTheme.typography.bodySmall)
 		Text(
-			bitrate?.let { if(adaptive) "Adaptive start $it kbps" else "Manual $it kbps" }
+			bitrate?.let { if(adaptive) "Adaptive start $it kbps · Away minimum requested " + adaptiveFloor + "p" else "Manual $it kbps" }
 				?: lastAutoRequest.takeIf { it > 0 }?.let { "Auto, last request $it kbps" }
 				?: "Auto",
 			style = MaterialTheme.typography.bodyMedium)
@@ -110,6 +111,7 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 			prefs.bitrate = it
             bitrate = prefs.bitrate
             adaptive = prefs.bitrateAdaptive
+            adaptiveFloor = prefs.adaptiveAwayResolutionFloor
             homeCap = prefs.bitrateHomeCapKbps
         }
 	if(showResetBandwidth)

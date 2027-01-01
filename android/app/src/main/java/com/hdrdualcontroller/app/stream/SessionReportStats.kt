@@ -94,7 +94,7 @@ data class SessionReportStats(
 
 		fun bluetoothLatency(logText: String): Pair<Double?, Double?>
 		{
-			val match = Regex("input report read latency over Bluetooth: avg (\\d+) ms, max (\\d+) ms").find(logText) ?: return null to null
+			val match = Regex("input report read latency over Bluetooth: avg (\\d+(?:\\.\\d+)?) ms, max (\\d+(?:\\.\\d+)?) ms").find(logText) ?: return null to null
 			return match.groupValues[1].toDouble() to match.groupValues[2].toDouble()
 		}
 
