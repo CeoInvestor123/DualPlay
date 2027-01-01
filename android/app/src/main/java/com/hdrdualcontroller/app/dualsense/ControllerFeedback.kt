@@ -379,13 +379,27 @@ class ControllerFeedback(
     }
 
     @Volatile private var hapticsIsolatedUntil = 0L
+    @Volatile private var menuHapticsMuted = false
+
+    /** Mute presentation only; never change console negotiation, triggers, or lightbar state. */
+    fun setHapticsMuted(muted: Boolean) {
+        if(menuHapticsMuted == muted) return
+        menuHapticsMuted = muted
+        synthLeft = 0; synthRight = 0
+        hdStreamer?.setMenuMuted(muted)
+        if(muted) {
+            pending.updateAndGet { Pending(it?.triggers, 0, 0) }
+            submit()
+        }
+        log("DualSense: live haptics output " + if(muted) "muted" else "enabled")
+    }
     fun isolateHapticsForInputRecovery() {
         hapticsIsolatedUntil = android.os.SystemClock.elapsedRealtime() + 2500L
         synthLeft = 0; synthRight = 0
         pending.updateAndGet { it?.triggers?.let { triggers -> Pending(triggers, null, null) } }
         hdStreamer?.discardBufferedFrames()
     }
-    private fun hapticsIsolated() = android.os.SystemClock.elapsedRealtime() < hapticsIsolatedUntil
+    private fun hapticsIsolated() = menuHapticsMuted || android.os.SystemClock.elapsedRealtime() < hapticsIsolatedUntil
 
     /** Raw PS5 haptics (stereo int16, 3 kHz); only arrives in HD haptics mode. */
     fun onHapticFrame(pcm: ByteArray)
@@ -608,7 +622,8 @@ class ControllerFeedback(
         // NIXANI: intensity curve applied once here, so Bluetooth, USB and the vibrator all get the same shaped strength.
         val isolated = hapticsIsolated()
         val change = Pending(raw.triggers?.let { tuneTriggers(it) },
-            if (isolated) null else shapedRumble(raw.rumble), if (isolated) null else shapedRumble(raw.rumbleLight))
+            if (menuHapticsMuted) raw.rumble?.let { 0 } else if (isolated) null else shapedRumble(raw.rumble),
+            if (menuHapticsMuted) raw.rumbleLight?.let { 0 } else if (isolated) null else shapedRumble(raw.rumbleLight))
         if (change.triggers == null && change.rumble == null && change.rumbleLight == null) return
         logRumbleStats()
         if (change.triggers != null) triggerEvents++

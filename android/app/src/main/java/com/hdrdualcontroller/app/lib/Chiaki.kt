@@ -132,6 +132,7 @@ private class ChiakiNative
 		@JvmStatic external fun sessionRequestIdr(ptr: Long) // NIXANI v34
 		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState, sourceAgeUs: Long)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
+		@JvmStatic external fun sessionRequestConsoleSleep(ptr: Long): Boolean
 		@JvmStatic external fun sessionLog(ptr: Long, level: Int, text: String) // NIXANI
 		@JvmStatic external fun sessionGetStreamStats(ptr: Long): LongArray? // NIXANI: status overlay
         @JvmStatic external fun sessionUpdateRttWifiSnapshot(ptr: Long, rssi: Int, linkMbps: Int, freqMhz: Int)
@@ -593,6 +594,8 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, h
 	{
 		handle.use(Unit) { ChiakiNative.sessionSetControllerState(it, controllerState, sourceAgeUs) }
 	}
+
+	fun requestConsoleSleep(): Boolean = handle.use(false) { ChiakiNative.sessionRequestConsoleSleep(it) }
 
 	fun setLoginPin(pin: String)
 	{

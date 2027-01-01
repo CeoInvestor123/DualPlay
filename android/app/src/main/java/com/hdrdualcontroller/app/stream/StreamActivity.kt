@@ -70,6 +70,7 @@ import com.hdrdualcontroller.app.session.*
 import com.hdrdualcontroller.app.touchcontrols.TouchControlsFragment
 import com.hdrdualcontroller.app.touchcontrols.TouchpadOnlyFragment
 import com.hdrdualcontroller.app.ui.stream.StreamOptions
+import com.hdrdualcontroller.app.ui.stream.StreamQuickActions
 import com.hdrdualcontroller.app.ui.stream.StreamOverlay
 import com.hdrdualcontroller.app.ui.stream.StreamMappingInfo
 import com.hdrdualcontroller.app.ui.stream.StreamStatusInfo
@@ -115,6 +116,7 @@ class StreamActivity : AppCompatActivity()
 
 	// Estado del overlay en Compose.
 	private var panelOpen by mutableStateOf(false)
+    private var quickHapticsEnabled by mutableStateOf(true)
 	private var sessionReport by mutableStateOf<com.hdrdualcontroller.app.stream.SessionReportStats?>(null)
 	private var sessionReportLoading by mutableStateOf(false)
 	private var sessionReportJob: Job? = null
@@ -221,6 +223,7 @@ class StreamActivity : AppCompatActivity()
 		controlsOpacity = viewModel.preferences.touchControlsOpacity
 
 		// NIXANI v34: background / PiP / keep awake
+		quickHapticsEnabled = !viewModel.session.hapticsMuted
 		StreamBackground.logSink = { viewModel.session.backgroundLog(it) }
 		StreamBackground.endHandler = { reason -> runOnUiThread { endSession(reason) } }
 		setSessionActive(true, "stream screen opened")
@@ -252,9 +255,12 @@ class StreamActivity : AppCompatActivity()
 			// Al arrancar las barras están visibles un instante: el panel solo se abre tras haberlas visto ocultas.
 			if(!systemBars)
 				systemBarsWereHidden = true
-			else if(systemBarsWereHidden && !inPip && !pipFocusRecoveryPending)
+			else if(systemBarsWereHidden && !inPip && !pipFocusRecoveryPending &&
+                viewModel.session.state.value === StreamStateConnected && autoPauseInfo == null && !panelOpen)
 			{
 				panelOpen = true
+                syncOverlayInput("system bars opened options")
+                updatePointerCapture("system bars opened options")
 				uiVisibilityHandler.removeCallbacks(hideSystemUIRunnable)
 				uiVisibilityHandler.postDelayed(hideSystemUIRunnable, HIDE_SYSTEM_UI_TIMEOUT_MS)
 			}
@@ -359,10 +365,10 @@ class StreamActivity : AppCompatActivity()
 					state = state,
 					panelOpen = panelOpen,
 					onPanelOpenChange = {
-						panelOpen = it
-						syncOverlayInput(if(it) "options panel opened" else "options panel closed")
-						updatePointerCapture(if(it) "options panel opened" else "options panel closed")
-						if(it) focusOptionsPanelForTv("options panel opened")
+                        panelOpen = it && state === StreamStateConnected && autoPauseInfo == null
+						syncOverlayInput(if(panelOpen) "options panel opened" else "options panel closed")
+						updatePointerCapture(if(panelOpen) "options panel opened" else "options panel closed")
+						if(panelOpen) focusOptionsPanelForTv("options panel opened")
 						else binding.surfaceView.post { binding.surfaceView.requestFocus() }
 					},
 					options = StreamOptions(
@@ -407,6 +413,29 @@ class StreamActivity : AppCompatActivity()
 							xrPocketWoken = false
 							applyXrPocketBlackout(if(enabled) "options toggle on" else "options toggle off")
 						},
+                        quick = StreamQuickActions(
+                            ps5 = viewModel.session.connectInfo.ps5,
+                            launchCodec = viewModel.session.connectInfo.videoProfile.codec.name,
+                            launchBitrateKbps = viewModel.session.connectInfo.videoProfile.bitrate,
+                            pacingLive = viewModel.session.livePacingAvailable,
+                            hapticsEnabled = quickHapticsEnabled,
+                            onPs = {
+                                if(panelOpen && ownsGameplayWindow() && state === StreamStateConnected)
+                                    viewModel.input.pulseMenuPs()
+                            },
+                            onHaptics = { enabled ->
+                                quickHapticsEnabled = enabled
+                                viewModel.session.setHapticsEnabled(enabled)
+                                if(!enabled) (getSystemService(VIBRATOR_SERVICE) as? Vibrator)?.cancel()
+                            },
+                            onLatency = { profile ->
+                                if(!viewModel.session.selectLatencyProfile(profile))
+                                    Toast.makeText(this@StreamActivity, "Latency profile saved for next stream", Toast.LENGTH_SHORT).show()
+                            },
+                            onSleep = {
+                                val queued = viewModel.session.requestConsoleSleep()
+                                Toast.makeText(this@StreamActivity, if(queued) "Rest Mode request queued; waiting for console" else "Could not queue Rest Mode request", Toast.LENGTH_SHORT).show()
+                            }),
 						autoTuneStatus = autoTuneStatus,
 						onAutoTune = { startAutoTune() },
 						onApplyAutoTune = autoTuneSuggested?.let { suggested -> {
@@ -474,7 +503,7 @@ class StreamActivity : AppCompatActivity()
 		{
 			val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
 			viewModel.session.rumbleState.observe(this, Observer {
-				if(viewModel.session.controllerHandlesRumble)
+				if(viewModel.session.controllerHandlesRumble || viewModel.session.hapticsMuted)
 					return@Observer
 				val amplitude = min(255, (it.left.toInt() + it.right.toInt()) / 2)
 				vibrator.cancel()
@@ -560,6 +589,10 @@ class StreamActivity : AppCompatActivity()
 
 	private fun onSessionStateChanged(state: StreamState)
 	{
+        if(state !== StreamStateConnected && (panelOpen || mappingOpen || lightbarOpen)) {
+            panelOpen = false; mappingOpen = false; lightbarOpen = false
+            syncOverlayInput("stream no longer connected")
+        }
 		when(state)
 		{
 			StreamStateConnecting, StreamStateConnected ->
@@ -2659,7 +2692,8 @@ class StreamActivity : AppCompatActivity()
 					val confirm = KeyEvent(event.downTime, event.eventTime, event.action,
 						KeyEvent.KEYCODE_DPAD_CENTER, event.repeatCount, event.metaState,
 						event.deviceId, event.scanCode, event.flags, event.source)
-					return super.dispatchKeyEvent(confirm)
+					super.dispatchKeyEvent(confirm)
+                    return true
 				}
 				StreamPanelKeys.Action.BACK -> {
 					if(event.action == KeyEvent.ACTION_UP && !event.isCanceled) handleStreamBack()
@@ -2874,7 +2908,8 @@ class StreamActivity : AppCompatActivity()
 			if(ownsGameplayWindow() && event.actionMasked == MotionEvent.ACTION_MOVE &&
 				StreamPanelKeys.enabled(true, panelOpen, mappingOpen, lightbarOpen, autoPauseInfo != null,
 					viewModel.session.state.value === StreamStateConnected)) {
-				val direction = StreamPanelKeys.stickDirection(event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y))
+				val hat = StreamPanelKeys.stickDirection(event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y))
+                val direction = if(hat != KeyEvent.KEYCODE_UNKNOWN) hat else StreamPanelKeys.stickDirection(event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y))
 				if(direction != panelStickDirection) {
 					panelStickDirection = direction
 					if(direction != KeyEvent.KEYCODE_UNKNOWN) {
@@ -2896,6 +2931,7 @@ class StreamActivity : AppCompatActivity()
 		when(action)
 		{
 			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.OVERLAY -> {
+                if(viewModel.session.state.value !== StreamStateConnected || autoPauseInfo != null || !ownsGameplayWindow() || mappingOpen || lightbarOpen) return
 				panelOpen = !panelOpen
 				syncOverlayInput("controller toggled options")
 				updatePointerCapture("controller toggled options")
@@ -2952,3 +2988,4 @@ enum class TransformMode
 	STRETCH,
 	ZOOM
 }
+

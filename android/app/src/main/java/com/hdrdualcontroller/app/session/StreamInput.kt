@@ -321,9 +321,11 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	 * only fed to the game while the foreground bridge is active or the foreground watchdog finds Android events missing.
 	 */
 	@Synchronized
-	fun onHidState(state: ControllerState?)
+	fun onHidState(sample: ControllerState?)
 	{
 		if(!pipRouting.allowsGameplay || isolatingController()) return
+        if(sample == null) menuHidGate.capture(null)
+        val state = if(!gameInputSuppressed) sample?.let(menuHidGate::filter) else sample
 		hidLatest = state
 		if(state != null)
 		{
@@ -670,6 +672,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	@Synchronized
 	fun releaseAll(reason: String)
 	{
+        if(menuPulse.cancel() && pipRouting.allowsGameplay) controllerStateChangedCallback?.invoke(ControllerState())
 		lastMotionDevice = -1
 		val held = InputMerge.newlyPressed(ControllerState(), controllerState)
 		touchSources.reset()
@@ -971,8 +974,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	}
 
 	/** Android may assign a different device ID on Bluetooth reconnect. Never keep its old buttons or axes. */
-	fun onControllerDeviceRemoved(deviceId: Int) {
+	@Synchronized
+    fun onControllerDeviceRemoved(deviceId: Int) {
 		if(deviceId != activeDeviceId) return
+        menuHidGate.capture(null); menuMotionGate.capture(null)
 		activeDeviceId = -1 // keep descriptor so auto-pause can recognize the same pad on return
 		keyControllerState.buttons = 0U
 		keyControllerState.l2State = 0U
@@ -1063,50 +1068,48 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		}
 	}
 
-	/** True while the in-stream button mapping is open: the console receives no controller input from this app. */
-	@Volatile var gameInputSuppressed = false
-		private set
+	/** True while an in-stream panel owns input; only explicit quick actions may submit a console command. */
+    @Volatile var gameInputSuppressed = false
+        private set
+    private val menuPulse = MenuPulse()
+    private val menuHidGate = MenuReleaseGate()
+    private val menuMotionGate = MenuReleaseGate()
 
-	/**
-	 * NIXANI v31: turns the controller input to the game off while the mapping sheet is open and back on when it is gone, however it
-	 * went away (Done, back, tap outside, the sheet leaving the screen). On: touch controls are reset and one neutral, all-released
-	 * state is sent so nothing stays held on the console. Off: held buttons, triggers, D-pad, touchpad and polled Edge bits are cleared
-	 * (a press that was started inside the sheet must not leak into the game) while the sticks keep their live values, then the current
-	 * state is sent.
-	 */
-	@Synchronized
-	fun setGameInputSuppressed(on: Boolean, reason: String)
-	{
-		if(on == gameInputSuppressed)
-			return
-		lastMotionDevice = -1
-		cancelAnalog()
-		if(on)
-		{
-			touchSources.reset()
-			logTouchChange()
-			gameInputSuppressed = true
-			statesSent++
-			controllerStateChangedCallback?.let { it(ControllerState()) }
-			touchLog("Button mapping: game input OFF, neutral state sent (" + reason + ")")
-		}
-		else
-		{
-			keyControllerState.buttons = 0U
-			keyControllerState.l2State = 0U
-			keyControllerState.r2State = 0U
-			motionControllerState.buttons = 0U
-			motionControllerState.l2State = 0U
-			motionControllerState.r2State = 0U
-			synchronized(hatByDevice) { hatByDevice.clear() }
-			padControllerState.buttons = 0U
-			polledBits = 0
-			gameInputSuppressed = false
-			touchLog("Button mapping: game input ON, held buttons cleared, sticks L=(" + motionControllerState.leftX + "," + motionControllerState.leftY +
-				") R=(" + motionControllerState.rightX + "," + motionControllerState.rightY + ") (" + reason + ")")
-			controllerStateUpdated()
-		}
-	}
+    @Synchronized
+    fun pulseMenuPs(): Boolean {
+        if(!gameInputSuppressed || autoPaused || !pipRouting.allowsGameplay) return false
+        val cb = controllerStateChangedCallback ?: return false
+        val token = menuPulse.begin() ?: return false
+        cb(ControllerState(buttons = ControllerState.BUTTON_PS))
+        mainHandler.postDelayed({
+            synchronized(this) {
+                if(menuPulse.finish(token)) controllerStateChangedCallback?.invoke(ControllerState())
+            }
+        }, 100L)
+        return true
+    }
+
+    /** Suppress before clearing all sources; a neutral packet cannot be replaced by cached menu navigation. */
+    @Synchronized
+    fun setGameInputSuppressed(on: Boolean, reason: String) {
+        if(on == gameInputSuppressed) return
+        cancelAnalog()
+        if(on) { menuHidGate.capture(null); menuMotionGate.capture(null) }
+        else { menuHidGate.capture(hidLatest); menuMotionGate.capture(motionControllerState) }
+        gameInputSuppressed = true
+        menuPulse.cancel()
+        releaseAll(reason)
+        hidState = null
+        hidLatest = null
+        lastHidKey = null
+        synchronized(watchdog) { watchdog.reset(android.os.SystemClock.elapsedRealtime()) }
+        if(pipRouting.allowsGameplay) {
+            statesSent++
+            controllerStateChangedCallback?.invoke(ControllerState())
+        }
+        gameInputSuppressed = on
+        touchLog("Stream options: game input " + (if(on) "OFF" else "ON") + ", neutral state sent if foreground (" + reason + ")")
+    }
 
 	@Volatile private var motionEvents = 0
 	@Volatile private var keyEvents = 0
@@ -1393,7 +1396,14 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		// device that stopped reporting while held could latch, the D-pad of another.
 		val dpadX = axis(MotionEvent.AXIS_HAT_X)
 		val dpadY = axis(MotionEvent.AXIS_HAT_Y)
-		val dpadButtons = DPadMath.hatButtons(dpadX, dpadY)
+		var dpadButtons = DPadMath.hatButtons(dpadX, dpadY)
+        if(!gameInputSuppressed) {
+            val filtered = menuMotionGate.filter(motionControllerState.copy(buttons = dpadButtons))
+            dpadButtons = filtered.buttons
+            motionControllerState.leftX = filtered.leftX; motionControllerState.leftY = filtered.leftY
+            motionControllerState.rightX = filtered.rightX; motionControllerState.rightY = filtered.rightY
+            motionControllerState.l2State = filtered.l2State; motionControllerState.r2State = filtered.r2State
+        }
 		val hatBefore = synchronized(hatByDevice)
 		{
 			val old = hatByDevice[event.deviceId] ?: 0U
@@ -1433,3 +1443,4 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		const val VENDOR_SONY = 0x054c
 	}
 }
+

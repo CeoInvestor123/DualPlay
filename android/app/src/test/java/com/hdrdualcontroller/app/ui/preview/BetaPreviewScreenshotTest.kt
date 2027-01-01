@@ -41,6 +41,7 @@ import com.hdrdualcontroller.app.ui.settings.DualSenseLivePad
 import com.hdrdualcontroller.app.ui.settings.LogsScreen
 import com.hdrdualcontroller.app.ui.stream.StreamMappingInfo
 import com.hdrdualcontroller.app.ui.stream.StreamOptions
+import com.hdrdualcontroller.app.ui.stream.StreamQuickActions
 import com.hdrdualcontroller.app.ui.stream.StreamOverlay
 import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 import org.junit.Rule
@@ -220,6 +221,8 @@ class BetaPreviewScreenshotTvTest
 
 	@Test fun inStreamQuickSettings()
 	{
+        var ps = 0
+        var ended = 0
 		compose.setContent {
 			DualPlayTheme {
 				StreamOverlay(
@@ -227,9 +230,10 @@ class BetaPreviewScreenshotTvTest
 					state = StreamStateConnected,
 					panelOpen = true,
 					onPanelOpenChange = {},
-					options = demoOptions(),
+					options = demoOptions(StreamQuickActions(true, "CODEC_H265", 15000, true, true,
+                        onPs = { ps++ }, onHaptics = {}, onLatency = {}, onSleep = {})),
 					onReconnect = {},
-					onQuit = {},
+					onQuit = { ended++ },
 					onSubmitPin = {},
 					mapping = StreamMappingInfo(false, {}, {}, {}, {}, { LiveSnapshot.EMPTY }, { _, _, _ -> }),
 					controllerStatus = DualSenseCardMonitor.State(connected = false))
@@ -237,6 +241,12 @@ class BetaPreviewScreenshotTvTest
 		}
 		compose.waitForIdle()
 		compose.saveShot("tv-stream-quick-settings")
+        compose.onNodeWithText("PS button").performScrollTo().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(1, ps) }
+        compose.onNodeWithText("Disconnect", substring = false).performScrollTo().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(0, ended) }
+        compose.onNodeWithText("Confirm disconnect").performScrollTo().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(1, ended) }
 	}
 
 	@Test fun controllerDiagnostics()
@@ -511,11 +521,11 @@ private fun demoConsoles() = listOf(
 		accent = Color(0xFFFFC857), status = "Standby · DEMO")
 )
 
-private fun demoOptions() = StreamOptions(
+private fun demoOptions(quick: StreamQuickActions? = null) = StreamOptions(
 	onScreenControls = true, touchpadOnly = false, microphone = false,
 	displayMode = TransformMode.FIT, controlsOpacityPercent = 100,
 	onOnScreenControls = {}, onTouchpadOnly = {}, onMicrophone = {},
-	onDisplayMode = {}, onControlsOpacity = {})
+	onDisplayMode = {}, onControlsOpacity = {}, quick = quick)
 
 private fun seedLogs()
 {
@@ -542,3 +552,4 @@ private fun AndroidComposeTestRule<ActivityScenarioRule<PreviewHostActivity>, Pr
 		image.compress(Bitmap.CompressFormat.PNG, 100, out)
 	}
 }
+

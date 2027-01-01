@@ -43,6 +43,8 @@ class HdHapticsStreamer(
 	@Volatile private var running = true
 	private var packetCounter = 0
 	@Volatile private var isolatedUntilNs = 0L
+    @Volatile private var menuMuted = false
+    private fun blocked(now: Long) = menuMuted || now < isolatedUntilNs
 
 	// Estadísticas para afinar (se vuelcan al log cada STATS_PERIOD_NS).
 	private var statFrames = 0
@@ -84,7 +86,7 @@ class HdHapticsStreamer(
 		lastRealFrameNs = System.nanoTime()
 		synchronized(lock)
 		{
-			if(System.nanoTime() < isolatedUntilNs) return
+			if(blocked(System.nanoTime())) return
 			statFrames++
 			totalFrames++
 			var i = 0
@@ -116,7 +118,7 @@ class HdHapticsStreamer(
 	{
 		synchronized(lock)
 		{
-			if(System.nanoTime() < isolatedUntilNs) return
+			if(blocked(System.nanoTime())) return
 			statSynthFrames++
 			var i = 0
 			while(i + 1 < stereoInt8.size)
@@ -140,6 +142,15 @@ class HdHapticsStreamer(
 	}
 
 	/** Drop queued samples rather than replaying stale vibration after input recovery. */
+    fun setMenuMuted(muted: Boolean) {
+        menuMuted = muted
+        if(muted) synchronized(lock) {
+            statTrimmed += count; totalTrimmed += count
+            head = 0; count = 0
+        }
+        LockSupport.unpark(thread)
+    }
+
 	fun discardBufferedFrames() {
 		isolatedUntilNs = System.nanoTime() + 2_500_000_000L
 		synchronized(lock) {
@@ -198,7 +209,7 @@ class HdHapticsStreamer(
 		while(running)
 		{
 			val now = System.nanoTime()
-			if(now < isolatedUntilNs) {
+			if(blocked(now)) {
 				synchronized(lock) { head = 0; count = 0 }
 				active = false; initializedDevice = null
 				LockSupport.parkNanos(10_000_000)
@@ -279,7 +290,7 @@ class HdHapticsStreamer(
 				deviceCheckedAt = now
 			}
 			val target = device
-			if(target != null && sender.available && System.nanoTime() >= isolatedUntilNs)
+			if(target != null && sender.available && !blocked(System.nanoTime()))
 			{
 				if (HidTransportGate.tryOutput()) {
 				try {
@@ -293,7 +304,7 @@ class HdHapticsStreamer(
 					OutputReportBuilder.hapticsBluetooth(block, nextSequence(), packetCounter, controllerBuffer)
 				packetCounter = (packetCounter + (if(singleBlock) 1 else 2)) and 0xff
 				// Recovery can start while the state report is in flight. Do not send stale PCM.
-				if(System.nanoTime() < isolatedUntilNs) continue
+				if(blocked(System.nanoTime())) continue
 				val t0 = System.nanoTime()
 				if(sender.send(target, report)) { sent++; totalSent++ } else { statFailed++; totalFailed++; initializedDevice = null }
 				val dt = System.nanoTime() - t0
@@ -369,3 +380,4 @@ class HdHapticsStreamer(
 		const val GRACE_NS = 6_000_000L // espera máxima por un bloque completo
 	}
 }
+

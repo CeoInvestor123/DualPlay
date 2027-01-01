@@ -33,12 +33,13 @@ int main(void)
     assert(video_present_us(11000, 10000, 10000, 30, 0) == 11000);
     assert(video_present_us(11000, 10000, 10000, 60, 1) == 13000);
     assert(video_present_us(11000, 10000, 10000, 60, 2) == 11000);
-    for(unsigned mode = 0; mode < 3; ++mode) {
+    assert(video_present_us(11000, 10000, 10000, 60, 3) == 18833);
+    for(unsigned mode = 0; mode < 4; ++mode) {
         uint64_t prev = 0, last = 0;
         for(unsigned i = 1; i <= 10000; ++i) {
             uint64_t now = last + (i % 41 == 0 ? 121412u : 1u + (i * 721u) % 27000u);
             uint64_t out = video_present_us(now, prev, last, 60, mode);
-            assert(out >= now && out - now <= (mode == 0 ? 6000u : mode == 1 ? 2000u : 0u));
+            assert(out >= now && out - now <= (mode == 0 ? 6000u : mode == 1 ? 2000u : mode == 3 ? 8000u : 0u));
             if(now - last >= 16666) assert(out == now);
             prev = out;
             last = now;
@@ -59,6 +60,7 @@ int main(void)
     assert(video_pending_limit(true, 1000000) == 3);
     assert(video_pacing_pipeline_old_for_mode(5000, 35000, 60, 1));
     assert(!video_pacing_pipeline_old_for_mode(5000, 35000, 60, 0));
+    assert(!video_pacing_pipeline_old_for_mode(5000, 35000, 60, 3));
     assert(!video_pacing_pipeline_old(5000, 49000, 60));
     assert(video_pacing_pipeline_old(5000, 51000, 60));
     assert(video_pacing_pipeline_old(34000, 34000, 60));
@@ -104,3 +106,4 @@ int main(void)
     video_gap_histogram_record(&h, 0);
     assert(h.count == 1000);
 }
+

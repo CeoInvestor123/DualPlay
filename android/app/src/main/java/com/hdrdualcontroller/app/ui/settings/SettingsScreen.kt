@@ -608,18 +608,16 @@ fun SettingsScreen(
 			Text("Decoder low latency applies when the next stream starts.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
 			if (lowLatency) {
                 val timing = remember { context.getSharedPreferences("streamTools", 0) }
-                var chosen by remember { mutableStateOf(timing.getInt("pacing", 0).coerceIn(0, 2)) }
+                var chosen by remember { mutableStateOf(com.hdrdualcontroller.app.stream.LatencyProfile.fromId(timing.getInt("pacing", 0)).id) }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     Text("Frame pacing · Next session", style = MaterialTheme.typography.titleMedium)
-                    listOf("Balanced", "Ultra Low", "Competition").forEachIndexed { index, label ->
-                        FilterChip(selected = chosen == index, onClick = {
-                            chosen = index
-                            timing.edit().putInt("pacing", index).apply()
-                        }, label = { Text(label) }, modifier = Modifier.dpadTarget())
+                    com.hdrdualcontroller.app.stream.LatencyProfile.entries.forEach { profile ->
+                        FilterChip(selected = chosen == profile.id, onClick = {
+                            chosen = profile.id
+                            timing.edit().putInt("pacing", profile.id).apply()
+                        }, label = { Text(profile.title) }, modifier = Modifier.dpadTarget())
                     }
-                    Text(listOf("Smooth bursts with up to 6 ms of scheduling.",
-                        "Limit burst smoothing to 2 ms.",
-                        "Release frames immediately. Motion may look less even.")[chosen])
+                    Text(com.hdrdualcontroller.app.stream.LatencyProfile.fromId(chosen).detail)
                 }
             }
             SwitchItem(R.drawable.ic_discover_on, R.string.preferences_keep_background_title, R.string.preferences_keep_background_summary, keepBackground) {
@@ -1017,3 +1015,4 @@ private fun HomeUploadDialog(current: String, onDismiss: () -> Unit, onSave: (St
 		confirmButton = { TextButton(enabled = valid, onClick = { onSave(text.trim()) }, modifier = Modifier.dpadTarget()) { Text(if(text.isBlank()) "Use Auto" else stringResource(R.string.preferences_home_upload_save)) } },
 		dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.preferences_home_upload_cancel)) } })
 }
+

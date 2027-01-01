@@ -3,19 +3,19 @@
 #include <stdint.h>
 #include <stddef.h>
 // Release on time after a stall. Only delay early frames, never accumulate
-// an unbounded display queue. Mode 0 balanced, 1 ultra low, 2 competition.
+// an unbounded display queue. Mode 0 balanced, 1 low, 2 immediate, 3 stable.
 static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint64_t last_release,
                                         uint32_t fps, unsigned mode)
 {
-    if(!previous || !last_release || fps < 50 || fps > 120 || mode >= 2 || now < last_release)
+    if(!previous || !last_release || fps < 50 || fps > 120 || mode == 2 || mode > 3 || now < last_release)
         return now;
     const uint64_t interval = 1000000u / fps;
     const uint64_t gap = now - last_release;
     if(gap >= interval || previous > now + 6000) return now;
-    const uint64_t spacing = 750000u / fps;
+    const uint64_t spacing = (mode == 3 ? 875000u : 750000u) / fps;
     const uint64_t earliest = previous + spacing;
     if(earliest <= now) return now;
-    const uint64_t cap = mode == 1 ? 2000u : gap >= interval / 2 ? 3000u : 6000u;
+    const uint64_t cap = mode == 1 ? 2000u : mode == 3 ? 8000u : gap >= interval / 2 ? 3000u : 6000u;
     // A second early frame should not extend a previously scheduled delay indefinitely.
     const uint64_t slack = (interval - gap) / 2;
     const uint64_t delay = slack < cap ? slack : cap;
@@ -58,7 +58,7 @@ static inline bool video_pacing_pipeline_old(uint64_t codec_age_us, uint64_t arr
 // newer picture is ready. Never discard an encoded reference to enforce this target.
 static inline bool video_pacing_pipeline_old_for_mode(uint64_t codec_age_us, uint64_t arrival_age_us, uint32_t fps, unsigned mode)
 {
-    return fps && (codec_age_us > 2000000u / fps || arrival_age_us > (mode ? 2000000u : 3000000u) / fps);
+    return fps && (codec_age_us > 2000000u / fps || arrival_age_us > ((mode == 1 || mode == 2) ? 2000000u : 3000000u) / fps);
 }
 
 static inline bool video_pacing_old(uint64_t age_us, uint32_t fps)

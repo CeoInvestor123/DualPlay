@@ -104,6 +104,35 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
     }
     private external fun setPacingMode(mode: Int)
 
+    @Volatile var livePacingAvailable = false
+        private set
+    @Volatile var hapticsMuted = false
+        private set
+
+    /** The release policy is atomically read by the existing decoder worker. Codec creation flags are unchanged. */
+    fun selectLatencyProfile(profile: com.hdrdualcontroller.app.stream.LatencyProfile): Boolean {
+        context.getSharedPreferences("streamTools", 0).edit().putInt("pacing", profile.id).apply()
+        val live = _state.value === StreamStateConnected && livePacingAvailable
+        if(live) {
+            setPacingMode(profile.id)
+            backgroundLog("Frame pacing: live " + profile.title + "; decoder and audio queue unchanged")
+        } else {
+            // The legacy low-latency flag configures MediaCodec at creation; do not change it midstream.
+            Preferences(context).lowLatency = true
+            backgroundLog("Frame pacing: " + profile.title + " saved for next session")
+        }
+        return live
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        hapticsMuted = !enabled
+        triggerFeedback?.setHapticsMuted(!enabled)
+    }
+
+    fun requestConsoleSleep(): Boolean =
+        _state.value === StreamStateConnected && session?.requestConsoleSleep() == true
+
+
 	private fun routeWindow(window: Surface, w: Int, h: Int, retry: Boolean = false) {
 		waitingForLargerOutput = false
         val token = ++outputGeneration
@@ -393,11 +422,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		connectStartMs = android.os.SystemClock.elapsedRealtime()
 		connectLogged = false
 		PsnHolepunch.setFastConnect(Preferences(context).fastConnect)
-		PsnHolepunch.setLowLatency(Preferences(context).lowLatency)
-        val pacing = context.getSharedPreferences("streamTools", 0).getInt("pacing", 0).coerceIn(0, 2)
-        setPacingMode(pacing)
-        backgroundLog("Frame pacing: " + listOf("Balanced", "Ultra Low", "Competition")[pacing] +
-            ", low latency enabled=" + Preferences(context).lowLatency)
+		livePacingAvailable = Preferences(context).lowLatency
+        PsnHolepunch.setLowLatency(livePacingAvailable)
+        val pacing = com.hdrdualcontroller.app.stream.LatencyProfile.fromId(context.getSharedPreferences("streamTools", 0).getInt("pacing", 0))
+        setPacingMode(pacing.id)
+        backgroundLog("Frame pacing: " + pacing.title + ", low latency enabled=" + livePacingAvailable)
 		PsnHolepunch.setAudioMuted(false) // NIXANI v37: a new session never starts muted by an old auto-pause
 		PsnHolepunch.setAudioVolume(Preferences(context).gameplayVolumePercent)
         PsnHolepunch.setAudioBufferMs(context.getSharedPreferences("first_sin_audio", 0).getInt("buffer_ms", 20))
@@ -579,6 +608,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			}
 			else if(!connectInfo.enableDualSense)
 				session.log(0, "DualSense: adaptive triggers/haptics are off in Settings (PS5 sends classic rumble only)")
+				triggerFeedback?.setHapticsMuted(hapticsMuted)
 				LightbarController.attach(context, triggerFeedback) { session.log(0, it) }
 				triggerFeedback?.setMuteLed(micMuted)
 			val startCode = session.start()

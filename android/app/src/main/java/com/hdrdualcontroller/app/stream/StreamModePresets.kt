@@ -47,7 +47,7 @@ internal object StreamModePresets
 			resolution = prefs.resolution,
 			fps = prefs.fps,
 			lowLatency = prefs.lowLatency,
-			pacing = context.getSharedPreferences("streamTools", 0).getInt("pacing", 0).coerceIn(0, 2),
+			pacing = context.getSharedPreferences("streamTools", 0).getInt("pacing", 0).let { LatencyProfile.fromId(it).id },
 			fsr = fsr.getBoolean("enabled", false),
 			sharp = fsr.getInt("sharp", 40).coerceIn(0, 100),
 			audioBufferMs = context.getSharedPreferences("first_sin_audio", Context.MODE_PRIVATE).getInt("buffer_ms", 20),
@@ -125,7 +125,7 @@ internal object StreamModePresets
 	{
 		var response = 1
 		if(snapshot.lowLatency) response++
-		if(snapshot.pacing >= 1) response++
+		if(snapshot.pacing == 1 || snapshot.pacing == 2) response++
 		if(snapshot.pacing == 2) response++
 		if(snapshot.audioBufferMs <= 20) response++
 		if(snapshot.resolution == Preferences.Resolution.RES_720P) response++
@@ -136,14 +136,14 @@ internal object StreamModePresets
 		if(snapshot.qualityPriority) picture++
 		var motion = 2
 		if(snapshot.fps == Preferences.FPS.FPS_60) motion++
-		if(snapshot.pacing <= 1) motion++
+		if(snapshot.pacing != 2) motion++
 		if(!snapshot.lowLatency) motion++
 		return StreamModeBars(response.coerceIn(1, 5), picture.coerceIn(1, 5), motion.coerceIn(1, 5))
 	}
 
 	fun modeLine(snapshot: StreamModeSnapshot, bitrateLabel: String, codec: String): String
 	{
-		val pace = listOf("Balanced pacing", "Ultra-low pacing", "Competition pacing")[snapshot.pacing]
+		val pace = LatencyProfile.fromId(snapshot.pacing).title + " pacing"
 		val fsr = if(snapshot.fsr) "FSR ${snapshot.sharp}% · ${com.hdrdualcontroller.app.session.UpscaleOutputMode.fromValue(snapshot.outputMode).label}" else "FSR off"
 		return "${label(snapshot)} · ${snapshot.resolution.value} · ${snapshot.fps.value} fps · $bitrateLabel · $codec · $pace · $fsr"
 	}

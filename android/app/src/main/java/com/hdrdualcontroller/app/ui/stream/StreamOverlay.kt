@@ -125,6 +125,19 @@ import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
 import com.hdrdualcontroller.app.ui.tvConfirm
 
+/** The live actions are provided only by a connected real stream; negotiation-bound settings are labelled next-session. */
+class StreamQuickActions(
+    val ps5: Boolean,
+    val launchCodec: String,
+    val launchBitrateKbps: Int,
+    val pacingLive: Boolean,
+    val hapticsEnabled: Boolean,
+    val onPs: () -> Unit,
+    val onHaptics: (Boolean) -> Unit,
+    val onLatency: (com.hdrdualcontroller.app.stream.LatencyProfile) -> Unit,
+    val onSleep: () -> Unit
+)
+
 /** Estado y acciones del panel de opciones del stream; la actividad lo posee y lo conecta con la sesión. */
 class StreamOptions(
 	val onScreenControls: Boolean,
@@ -150,7 +163,8 @@ class StreamOptions(
 	val onXrMode: (Boolean) -> Unit = {},
 	val autoTuneStatus: String = "",
 	val onAutoTune: (() -> Unit)? = null,
-	val onApplyAutoTune: (() -> Unit)? = null
+	val onApplyAutoTune: (() -> Unit)? = null,
+    val quick: StreamQuickActions? = null
 )
 
 class StreamXrInfo(
@@ -281,7 +295,7 @@ fun StreamOverlay(
 		if(state is StreamStateConnecting || state is StreamStateIdle)
 			ConnectingScreen(consoleName, onCancel = onQuit, note = connectNote)
 
-		if(panelOpen)
+		if(panelOpen && state is StreamStateConnected && autoPause == null)
 			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onEndSession, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr)
 
 		// Mapping and lightbar open inside the options panel. These sheets remain only if the panel is not showing them.
@@ -383,12 +397,27 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	val firstActionFocus = remember { FocusRequester() }
 	var controllerDetails by remember { mutableStateOf(false) }
 	var section by remember { mutableStateOf(StreamOptionsSection.QUICK) }
+    val colorFocus = remember { FocusRequester() }
+    val timingFocus = remember { FocusRequester() }
+    val sleepFocus = remember { FocusRequester() }
+    val disconnectFocus = remember { FocusRequester() }
+    val moreFocus = remember { FocusRequester() }
+    var returnFocus by remember { mutableStateOf(firstActionFocus) }
+    var disconnectFromMore by remember { mutableStateOf(false) }
+    fun openSection(next: StreamOptionsSection, focus: FocusRequester) {
+        returnFocus = focus
+        disconnectFromMore = false
+        section = next
+    }
 	fun stepBack() {
 		when {
 			mapping?.visible == true -> mapping.onClose()
 			lightbar?.visible == true -> lightbar.onClose()
 			controllerDetails -> controllerDetails = false
-			section != StreamOptionsSection.QUICK -> section = StreamOptionsSection.QUICK
+			section == StreamOptionsSection.DISCONNECT && disconnectFromMore -> {
+                disconnectFromMore = false; section = StreamOptionsSection.MORE
+            }
+            section != StreamOptionsSection.QUICK -> section = StreamOptionsSection.QUICK
 			else -> onClose()
 		}
 	}
@@ -417,7 +446,7 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 		if(isTv && !controllerDetails) {
 			// The root action disappears when a submenu opens. Never request an
 			// unattached requester; the persistent header is the submenu entry point.
-			val target = if(section == StreamOptionsSection.QUICK && lightbar?.visible != true && mapping?.visible != true) firstActionFocus else doneFocus
+			val target = if(section == StreamOptionsSection.QUICK && lightbar?.visible != true && mapping?.visible != true) returnFocus else doneFocus
 			runCatching { target.requestFocus() }
 		}
 	}
@@ -457,6 +486,10 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 						if(mapping?.visible == true) "Controller mapping" else if(lightbar?.visible == true) "Lightbar" else if(controllerDetails) stringResource(R.string.first_sin_controller_details) else when(section) {
 							StreamOptionsSection.PICTURE -> "Picture size"
 							StreamOptionsSection.AUDIO -> "Audio"
+                            StreamOptionsSection.COLOR -> "Color mode"
+                            StreamOptionsSection.TIMING -> "Bitrate and latency"
+                            StreamOptionsSection.SLEEP -> "Sleep console"
+                            StreamOptionsSection.DISCONNECT -> "Disconnect"
 							StreamOptionsSection.MORE -> stringResource(R.string.title_settings)
 							StreamOptionsSection.QUICK -> stringResource(R.string.stream_options_title)
 						},
@@ -474,40 +507,126 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 				} else if(lightbar?.visible == true) {
 					LightbarPanelBody()
 				} else if(section == StreamOptionsSection.QUICK) {
-                    Text("Quick settings", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                    if(status != null) QuickRow("Performance overlay") { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() }
-                    QuickRow("Picture size", Modifier.focusRequester(firstActionFocus)) { section = StreamOptionsSection.PICTURE }
+                    val quick = options.quick
+                    QuickRow("Resume", Modifier.focusRequester(firstActionFocus), onClick = onClose)
+                    if(quick != null) QuickRow("PS button", onClick = quick.onPs)
+                    QuickRow("Microphone: " + if(options.microphone) "On" else "Off") { options.onMicrophone(!options.microphone) }
+                    if(status != null) QuickRow("Performance overlay: " + if(status.visible) "On" else "Off") {
+                        if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini()
+                    }
+                    if(quick != null) {
+                        QuickRow("Color mode", Modifier.focusRequester(colorFocus)) { openSection(StreamOptionsSection.COLOR, colorFocus) }
+                        QuickRow("Haptics: " + if(quick.hapticsEnabled) "On" else "Off") { quick.onHaptics(!quick.hapticsEnabled) }
+                        val lightbarState by com.hdrdualcontroller.app.dualsense.LightbarController.state.collectAsState()
+                        QuickRow("Controller lightbar: " + if(lightbarState.enabled) "On" else "Off") {
+                            com.hdrdualcontroller.app.dualsense.LightbarController.setEnabled(!lightbarState.enabled)
+                        }
+                        QuickRow("Bitrate and latency mode", Modifier.focusRequester(timingFocus)) { openSection(StreamOptionsSection.TIMING, timingFocus) }
+                        QuickRow("Sleep console", Modifier.focusRequester(sleepFocus)) { openSection(StreamOptionsSection.SLEEP, sleepFocus) }
+                    }
+                    QuickRow("Disconnect", Modifier.focusRequester(disconnectFocus)) { openSection(StreamOptionsSection.DISCONNECT, disconnectFocus) }
+                    QuickRow("More streaming options", Modifier.focusRequester(moreFocus)) { openSection(StreamOptionsSection.MORE, moreFocus) }
+                } else if(section == StreamOptionsSection.COLOR) {
+                    options.quick?.let { QuickColorControls(panelPrefs, it) }
+                } else if(section == StreamOptionsSection.TIMING) {
+                    options.quick?.let { QuickTimingControls(panelPrefs, it) }
+                } else if(section == StreamOptionsSection.SLEEP) {
+                    Text("Put the connected console into Rest Mode? The Remote Play session will end if the console accepts the request.")
+                    QuickRow("Cancel") { stepBack() }
+                    QuickRow("Confirm sleep") { options.quick?.onSleep?.invoke(); onClose() }
+                } else if(section == StreamOptionsSection.DISCONNECT) {
+                    Text("End this Remote Play session? The console will stay on.")
+                    QuickRow("Cancel") { stepBack() }
+                    QuickRow("Confirm disconnect", onClick = onQuit)
+                } else if(section == StreamOptionsSection.PICTURE) {
+                    PictureControls(options)
+                } else if(section == StreamOptionsSection.AUDIO) {
+                    AudioControls(options)
+                } else {
+                    PictureControls(options)
+                    AudioControls(options)
                     QuickRow(if(options.xrEnabled) "XR glasses: On" else "XR glasses: Off") { options.onXrMode(!options.xrEnabled) }
                     if(options.xrEnabled) Text(options.xrOutputStatus, style = MaterialTheme.typography.bodySmall)
-                    QuickRow("Audio") { section = StreamOptionsSection.AUDIO }
                     if(mapping != null) QuickRow("Controller mapping", onClick = mapping.onOpen)
-                    if(lightbar != null) QuickRow("Lightbar", onClick = lightbar.onOpen)
+                    if(lightbar != null) QuickRow("Lightbar settings", onClick = lightbar.onOpen)
                     var gearDialog by remember { mutableStateOf(false) }
                     QuickRow("Gear button position") { gearDialog = true }
                     if(gearDialog) AlertDialog(onDismissRequest = { gearDialog = false },
                         title = { Text("Gear button position") },
                         text = { Column { GearPositionControls() } },
                         confirmButton = { TextButton(onClick = { gearDialog = false }, modifier = Modifier.dpadTarget()) { Text("Done") } })
-                    QuickRow("Resume game", onClick = onClose)
                     QuickRow(if(panelLeft) "Panel side: Left" else "Panel side: Right") {
                         panelLeft = !panelLeft
                         panelPrefs.streamPanelOnLeft = panelLeft
                     }
-                    QuickRow("More stream options") { section = StreamOptionsSection.MORE }
                     QuickRow("Controller diagnostics") { controllerDetails = true }
-                } else if(section == StreamOptionsSection.PICTURE) {
-					PictureControls(options)
-				} else if(section == StreamOptionsSection.AUDIO) {
-					AudioControls(options)
-				} else {
-					PanelToggles(options)
+                    PanelToggles(options)
 					DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight), onOpenDiagnostics = { controllerDetails = true })
-					PanelPicture(options, onQuit, status, mapping, pip, lightbar)
+					PanelPicture(options, { disconnectFromMore = true; section = StreamOptionsSection.DISCONNECT }, status, mapping, pip, lightbar)
 				}
                 }
 			}
 		}
 	}
+}
+
+@Composable
+private fun QuickColorControls(prefs: Preferences, quick: StreamQuickActions) {
+    var codec by remember { mutableStateOf(prefs.codec) }
+    var forceHdr by remember { mutableStateOf(prefs.forceHdr) }
+    if(!quick.ps5) {
+        Text("PS4 uses H.264 SDR. No color negotiation change is available.")
+        return
+    }
+    val selected = if(forceHdr) Preferences.Codec.CODEC_H265_HDR else codec
+    Text("Current stream: " + quick.launchCodec)
+    Text("Codec and HDR negotiation apply when starting a new stream. No restart is triggered.", style = MaterialTheme.typography.bodySmall)
+    val codes = listOf(Preferences.Codec.CODEC_H264, Preferences.Codec.CODEC_H265, Preferences.Codec.CODEC_H265_HDR)
+    codes.forEach { value ->
+        val title = when(value) {
+            Preferences.Codec.CODEC_H264 -> "SDR · H.264"
+            Preferences.Codec.CODEC_H265 -> "SDR · HEVC"
+            Preferences.Codec.CODEC_H265_HDR -> "HDR10 · HEVC"
+        }
+        FilterChip(selected = selected == value, onClick = {
+            // An explicit SDR selection must not be silently overridden by Force HDR.
+            if(value != Preferences.Codec.CODEC_H265_HDR) { forceHdr = false; prefs.forceHdr = false }
+            codec = value
+            prefs.codec = value
+        }, label = { Text(title) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
+    }
+}
+
+@Composable
+private fun QuickTimingControls(prefs: Preferences, quick: StreamQuickActions) {
+    var requested by remember { mutableStateOf(prefs.bitrate) }
+    var quality by remember { mutableStateOf(prefs.bitrateQualityPriority) }
+    val context = LocalContext.current
+    var profile by remember { mutableStateOf(com.hdrdualcontroller.app.stream.LatencyProfile.fromId(context.getSharedPreferences("streamTools", 0).getInt("pacing", 0))) }
+    Text("Current launch request: ${quick.launchBitrateKbps / 1000f} Mbps")
+    Text("Bitrate changes apply to the next new stream; received bitrate is shown in the performance overlay.", style = MaterialTheme.typography.bodySmall)
+    QuickRow(if(requested == null) "Auto bitrate ✓" else "Select Auto bitrate") {
+        prefs.bitrate = null; requested = null
+    }
+    if(requested == null) {
+        QuickRow(if(quality) "Quality-priority Auto: On" else "Quality-priority Auto: Off") {
+            quality = !quality; prefs.bitrateQualityPriority = quality
+        }
+    }
+    listOf(10, 15, 20, 25, 30).forEach { mbps ->
+        FilterChip(selected = requested == mbps * 1000, onClick = {
+            prefs.bitrate = mbps * 1000; requested = prefs.bitrate
+        }, label = { Text("Manual $mbps Mbps") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
+    }
+    if(requested != null && requested !in listOf(10000, 15000, 20000, 25000, 30000))
+        Text("Saved manual request: ${requested!! / 1000f} Mbps")
+    Text("Latency profile" + if(quick.pacingLive) " · Live" else " · Next session", style = MaterialTheme.typography.titleMedium)
+    com.hdrdualcontroller.app.stream.LatencyProfile.entries.forEach { value ->
+        FilterChip(selected = profile == value, onClick = { profile = value; quick.onLatency(value) },
+            label = { Text(value.title) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
+    }
+    Text(profile.detail, style = MaterialTheme.typography.bodySmall)
+    Text("Does not change controller polling, audio buffering, resolution, HDR or FSR.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

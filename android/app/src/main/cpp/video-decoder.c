@@ -40,7 +40,7 @@ JNIEXPORT void JNICALL Java_com_hdrdualcontroller_app_session_StreamSession_setP
 {
     (void)env;
     (void)self;
-    __atomic_store_n(&pacing_mode, mode >= 0 && mode <= 2 ? (unsigned)mode : 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&pacing_mode, mode >= 0 && mode <= 3 ? (unsigned)mode : 0u, __ATOMIC_RELAXED);
 }
 
 #endif

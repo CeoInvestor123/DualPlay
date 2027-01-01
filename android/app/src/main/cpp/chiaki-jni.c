@@ -965,6 +965,15 @@ JNIEXPORT void JNICALL JNI_FCN(sessionMicFrame)(JNIEnv *env, jobject obj, jlong 
 	chiaki_opus_encoder_frame(buf, &session->mic_encoder);
 }
 
+/** Queue the existing authenticated Remote Play rest-mode control message. */
+JNIEXPORT jboolean JNICALL JNI_FCN(sessionRequestConsoleSleep)(JNIEnv *env, jobject obj, jlong ptr)
+{
+    (void)env;
+    (void)obj;
+    AndroidChiakiSession *session = (AndroidChiakiSession *)(uintptr_t)ptr;
+    return session && chiaki_session_goto_bed(&session->session) == CHIAKI_ERR_SUCCESS ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL JNI_FCN(sessionSetLoginPin)(JNIEnv *env, jobject obj, jlong ptr, jstring pin_java)
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
