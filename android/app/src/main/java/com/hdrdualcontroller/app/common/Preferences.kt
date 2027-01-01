@@ -382,6 +382,10 @@ class Preferences(context: Context)
 	var autoTuneNextKbps: Int
 		get() = sharedPreferences.getInt("auto_tune_next_kbps", 0)
 		set(value) { sharedPreferences.edit().putInt("auto_tune_next_kbps", value.coerceAtLeast(0)).apply() }
+	var localFeedbackIntervalMs: Int
+		get() = if(sharedPreferences.getInt("local_feedback_interval_ms", 1) == 4) 4 else 1
+		set(value) { sharedPreferences.edit().putInt("local_feedback_interval_ms", if(value == 4) 4 else 1).apply() }
+
 	var controllerInputFirst: Boolean
 		get() = sharedPreferences.getBoolean("nixani_controller_input_first", true)
 		set(value) { sharedPreferences.edit().putBoolean("nixani_controller_input_first", value).apply() }

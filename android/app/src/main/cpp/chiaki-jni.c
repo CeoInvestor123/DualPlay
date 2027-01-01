@@ -15,6 +15,7 @@
 #include <chiaki/regist.h>
 #include <chiaki/opusencoder.h> // DUALPLAY: micrófono
 #include <chiaki/remote/holepunch.h> // NIXANI: away-from-home play over PSN
+#include <chiaki/feedbacksender.h>
 #include <chiaki/dualplay_qos.h> // DUALPLAY: Wi-Fi input DSCP
 #include <chiaki/awayjitter.h>
 #include <chiaki/beta49_recovery.h>
@@ -766,8 +767,11 @@ JNIEXPORT void JNICALL JNI_FCN(sessionRequestIdr)(JNIEnv *env, jobject obj, jlon
 	chiaki_session_request_idr(&session->session);
 }
 
-JNIEXPORT void JNICALL JNI_FCN(sessionSetControllerState)(JNIEnv *env, jobject obj, jlong ptr, jobject controller_state_java)
+JNIEXPORT void JNICALL JNI_FCN(sessionSetControllerState)(JNIEnv *env, jobject obj, jlong ptr, jobject controller_state_java, jlong source_age_us)
 {
+    uint64_t input_now_us = chiaki_time_now_monotonic_us();
+    uint64_t source_us = source_age_us >= 0 && (uint64_t)source_age_us < input_now_us && source_age_us <= 1000000
+        ? input_now_us - (uint64_t)source_age_us : 0;
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	if(!session || !controller_state_java)
 		return;
@@ -808,7 +812,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetControllerState)(JNIEnv *env, jobject o
 	controller_state.orient_y = E->GetFloatField(env, controller_state_java, session->java_controller_state_orient_y);
 	controller_state.orient_z = E->GetFloatField(env, controller_state_java, session->java_controller_state_orient_z);
 	controller_state.orient_w = E->GetFloatField(env, controller_state_java, session->java_controller_state_orient_w);
-	chiaki_session_set_controller_state(&session->session, &controller_state);
+	chiaki_session_set_controller_state_timed(&session->session, &controller_state, source_us);
 }
 
 // DUALPLAY: micrófono. Mismo orden que gui/src/streamsession.cpp: connect una vez y luego toggle(estado ACTUAL de mute).
@@ -1858,6 +1862,12 @@ JNIEXPORT void JNICALL JNI_FCN(setBeta49Recovery)(JNIEnv *env, jobject obj, jboo
 	(void)env;
 	(void)obj;
 	chiaki_set_beta49_recovery(enabled ? true : false);
+}
+
+JNIEXPORT void JNICALL JNI_FCN(setLocalFeedbackInterval)(JNIEnv *env, jobject obj, jint ms)
+{
+    (void)env; (void)obj;
+    chiaki_feedback_sender_set_local_interval(ms == 4 ? 4u : 1u);
 }
 
 JNIEXPORT void JNICALL JNI_FCN(setInputDscp)(JNIEnv *env, jobject obj, jboolean enabled)

@@ -11,6 +11,12 @@
 #define FEEDBACK_STATE_TIMEOUT_MIN_MS 4 // minimum time to wait between sending 2 packets
 #define FEEDBACK_STATE_TIMEOUT_MAX_MS 200 // maximum time to wait between sending 2 packets
 
+static unsigned int local_feedback_interval_ms = 1;
+CHIAKI_EXPORT void chiaki_feedback_sender_set_local_interval(unsigned int ms)
+{
+    __atomic_store_n(&local_feedback_interval_ms, ms == 4 ? 4u : 1u, __ATOMIC_RELAXED);
+}
+
 #define FEEDBACK_HISTORY_BUFFER_SIZE 0x10
 #define FEEDBACK_HISTORY_RESEND_EVENT_COUNT 0x4
 
@@ -39,6 +45,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *
 	feedback_sender->history_dirty = false;
 	feedback_sender->lat_pending_since_us = 0;
 	feedback_sender->lat_last_change_us = 0;
+    feedback_sender->source_state_us = feedback_sender->source_delay_sum_us = feedback_sender->source_delay_max_us = 0;
+    feedback_sender->source_sends = 0;
 	feedback_sender->lat_stat_start_us = 0;
 	feedback_sender->lat_changes = 0;
 	feedback_sender->lat_interval_sum_us = 0;
@@ -88,6 +96,10 @@ CHIAKI_EXPORT void chiaki_feedback_sender_fini(ChiakiFeedbackSender *feedback_se
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state(ChiakiFeedbackSender *feedback_sender, ChiakiControllerState *state)
 {
+    return chiaki_feedback_sender_set_controller_state_timed(feedback_sender, state, 0);
+}
+CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state_timed(ChiakiFeedbackSender *feedback_sender, ChiakiControllerState *state, uint64_t source_us)
+{
 	ChiakiErrorCode err = chiaki_mutex_lock(&feedback_sender->state_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
@@ -113,6 +125,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state(Chiaki
 		if(feedback_sender->lat_pending_since_us == 0)
 			feedback_sender->lat_pending_since_us = now_us;
 	}
+	feedback_sender->source_state_us = source_us;
 	feedback_sender->controller_state = *state;
 	feedback_sender_record_history(feedback_sender, &feedback_sender->controller_state_history_prev, &feedback_sender->controller_state);
 	feedback_sender_flush_history_locked(feedback_sender);
@@ -322,8 +335,10 @@ static void *feedback_sender_thread_func(void *user)
 
 	// Keep the legacy minimum on Away/high RTT paths. A healthy direct LAN
 	// can dispatch changed stick state after a 1 ms guard rather than 4 ms.
-	const uint64_t min_state_interval_ms = feedback_sender->takion->direct_low_rtt_audio &&
-		feedback_sender->takion->path_rtt_us > 0 && feedback_sender->takion->path_rtt_us <= 8000 ? 1 : FEEDBACK_STATE_TIMEOUT_MIN_MS;
+	const uint64_t min_state_interval_ms = chiaki_feedback_local_interval(
+        feedback_sender->takion->direct_low_rtt_audio && feedback_sender->takion->path_rtt_us > 0 &&
+        feedback_sender->takion->path_rtt_us <= 8000,
+        __atomic_load_n(&local_feedback_interval_ms, __ATOMIC_RELAXED));
 	CHIAKI_LOGI(feedback_sender->log, "Controller feedback minimum state interval: %llu ms (event-driven; history unchanged)", (unsigned long long)min_state_interval_ms);
 	uint64_t last_feedback_state_ms = chiaki_time_now_monotonic_ms();
 	while(true)
@@ -362,6 +377,7 @@ static void *feedback_sender_thread_func(void *user)
 		bool send_feedback_state = now_ms - last_feedback_state_ms >= FEEDBACK_STATE_TIMEOUT_MAX_MS;
 		ChiakiControllerState state_now = feedback_sender->controller_state;
 		bool send_feedback_history = false;
+        uint64_t source_us = 0;
 		uint8_t history_buf[CHIAKI_FEEDBACK_HISTORY_PACKET_BUF_SIZE];
 		size_t history_buf_size = 0;
 
@@ -369,6 +385,8 @@ static void *feedback_sender_thread_func(void *user)
 		{
 			feedback_sender->controller_state_changed = false;
 			send_feedback_state = true;
+            source_us = feedback_sender->source_state_us;
+            feedback_sender->source_state_us = 0;
 
 			// don't need to send feedback state if nothing relevant changed
 			if(now_ms - last_feedback_state_ms < FEEDBACK_STATE_TIMEOUT_MAX_MS && controller_state_equals_for_feedback_state(&state_now, &feedback_sender->controller_state_prev))
@@ -391,6 +409,7 @@ static void *feedback_sender_thread_func(void *user)
 		chiaki_mutex_unlock(&feedback_sender->state_mutex);
 
 		bool state_sent = send_feedback_state && feedback_sender_send_state(feedback_sender, &state_now) == CHIAKI_ERR_SUCCESS;
+        uint64_t state_sent_us = state_sent && source_us ? chiaki_time_now_monotonic_us() : 0;
 		bool history_sent = send_feedback_history && feedback_sender_send_history_packet(feedback_sender, history_buf, history_buf_size) == CHIAKI_ERR_SUCCESS;
 
 		err = chiaki_mutex_lock(&feedback_sender->state_mutex);
@@ -399,7 +418,13 @@ static void *feedback_sender_thread_func(void *user)
 		{
 			// NIXANI: Latency: time from the change arriving to the packet having been sent; report every 5 s
 			uint64_t now_us = chiaki_time_now_monotonic_us();
-			if(lat_pending_us && (state_sent || history_sent))
+			if(state_sent_us && state_sent_us >= source_us) {
+                uint64_t elapsed = state_sent_us - source_us;
+                feedback_sender->source_sends++;
+                feedback_sender->source_delay_sum_us += elapsed;
+                if(elapsed > feedback_sender->source_delay_max_us) feedback_sender->source_delay_max_us = elapsed;
+            }
+            if(lat_pending_us && (state_sent || history_sent))
 			{
 				uint64_t d = now_us - lat_pending_us;
 				feedback_sender->lat_sends++;
@@ -419,8 +444,14 @@ static void *feedback_sender_thread_func(void *user)
 						feedback_sender->lat_sends ? (double)feedback_sender->lat_delay_sum_us / feedback_sender->lat_sends / 1000.0 : 0.0,
 						feedback_sender->lat_delay_max_us / 1000.0, (unsigned)feedback_sender->lat_sends);
 				}
-				feedback_sender->lat_stat_start_us = now_us;
-				feedback_sender->lat_changes = 0;
+				if(feedback_sender->source_sends)
+                    CHIAKI_LOGI(feedback_sender->log, "Controller: Android joystick event to state packet sent avg %.2f ms max %.2f ms (%u measured sends; uptime ms resolution, no wire/console delay)",
+                        (double)feedback_sender->source_delay_sum_us / feedback_sender->source_sends / 1000.0,
+                        feedback_sender->source_delay_max_us / 1000.0, feedback_sender->source_sends);
+                feedback_sender->source_delay_sum_us = feedback_sender->source_delay_max_us = 0;
+                feedback_sender->source_sends = 0;
+                feedback_sender->lat_stat_start_us = now_us;
+                feedback_sender->lat_changes = 0;
 				feedback_sender->lat_interval_sum_us = 0;
 				feedback_sender->lat_interval_max_us = 0;
 				feedback_sender->lat_sends = 0;

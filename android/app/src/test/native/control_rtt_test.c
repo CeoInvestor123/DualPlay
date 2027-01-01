@@ -1,8 +1,13 @@
 #include <assert.h>
+#include <chiaki/feedbackinterval.h>
 #include <chiaki/controlrtt.h>
 #include <chiaki/reorderdeadline.h>
 int main(void)
 {
+    assert(chiaki_feedback_local_interval(true, 1) == 1);
+    assert(chiaki_feedback_local_interval(true, 4) == 4);
+    assert(chiaki_feedback_local_interval(false, 1) == 4);
+    assert(chiaki_feedback_local_interval(false, 4) == 4);
     assert(chiaki_audio_reorder_budget_v20(40000, 2412, 2700) == 20000);
     assert(chiaki_audio_reorder_budget_v20_pressure(40000, 2412, 2700, 100, 1000) == 40000);
     assert(chiaki_audio_reorder_budget_v20_pressure(40000, 2412, 2700, 1000, 1000) == 20000);

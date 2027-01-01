@@ -88,6 +88,22 @@ internal object ControllerSubmissionRate {
 
 /** Measures synchronous dispatch-to-JNI completion only; never estimates network latency. */
 internal object ControllerDispatchLatency {
+    private val sourceUptime = ThreadLocal<Long>()
+    fun sourceEventMs(): Long? = sourceUptime.get()
+    fun <T> withSourceEvent(eventMs: Long?, block: () -> T): T {
+        val previous = sourceUptime.get()
+        if(eventMs == null) sourceUptime.remove() else sourceUptime.set(eventMs)
+        try { return block() } finally {
+            if(previous == null) sourceUptime.remove() else sourceUptime.set(previous)
+        }
+    }
+    // Android event timestamps use uptime; pass a duration rather than mixing
+    // uptime and the native monotonic clock's epoch.
+    fun sourceAgeUs(): Long {
+        val event = sourceEventMs() ?: return -1
+        val age = android.os.SystemClock.uptimeMillis() - event
+        return if(event > 0 && age in 0L..1000L) age * 1000L else -1
+    }
     private data class Dispatch(val startNs: Long, var recorded: Boolean = false)
     private val dispatchStart = ThreadLocal<Dispatch>()
     private val samples = DispatchLatencySamples()

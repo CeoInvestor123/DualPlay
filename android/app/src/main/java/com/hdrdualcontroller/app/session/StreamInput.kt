@@ -32,6 +32,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	@Volatile private var localImmediateInput = false
 	private var analogPending = false
 	private var analogQueuedNs = 0L
+	private var analogSourceEventMs: Long? = null
 	private var scheduledAtNs = 0L
 	private var analogDelayMs = 0L
 	private val analogRuns = com.hdrdualcontroller.app.dualsense.ControllerTimingWindow()
@@ -46,6 +47,15 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private var processingBackoffUntil = 0L
 	@Volatile private var historicalSamples = 0
 	private var diagHistorical = 0
+	@Volatile private var historicalOffered = 0
+	private var diagHistoricalOffered = 0
+    private val androidEventAge = com.hdrdualcontroller.app.dualsense.DispatchLatencySamples()
+    private fun recordAndroidAge(eventMs: Long) {
+        val nowMs = android.os.SystemClock.uptimeMillis()
+        if(eventMs > 0 && eventMs <= nowMs) synchronized(androidEventAge) {
+            androidEventAge.record(nowMs * 1_000_000L, (nowMs - eventMs) * 1_000_000L)
+        }
+    }
 	private var analogTask: Runnable? = null
 	private val recoveryProbe = ControllerRecoveryProbe()
 	val recoveryConservative: Boolean get() = recoveryProbe.conservative
@@ -75,7 +85,9 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			if(pipRouting.allowsGameplay && !gameInputSuppressed && !autoPaused) {
 				val start = android.os.SystemClock.elapsedRealtimeNanos()
 				lastAnalogAt = android.os.SystemClock.uptimeMillis()
-				com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observeFrom(analogQueuedNs) { controllerStateUpdated() }
+				com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.withSourceEvent(analogSourceEventMs) {
+                    com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observeFrom(analogQueuedNs) { controllerStateUpdated() }
+                }
 				processingCostMs = processingCostMs * 0.85 + (android.os.SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0 * 0.15
 				analogRuns.record(start)
 				if (ControllerProcessingPolicy.workerLate(start - scheduledAtNs, analogDelayMs)) processingBackoffUntil = lastAnalogAt + 5000L
@@ -106,6 +118,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
         if(analogPending) {
 			// The pending task consumes the newest stick state. Measure from that event.
 			analogQueuedNs = android.os.SystemClock.elapsedRealtimeNanos()
+        analogSourceEventMs = com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.sourceEventMs()
 			// A fresh real sample can dispatch a due worker job inline; never bypass pacing.
 			val task = analogTask
 			if(allowInline && task != null && ControllerProcessingPolicy.pendingDue(analogQueuedNs, scheduledAtNs, analogDelayMs)) {
@@ -136,6 +149,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			analogHandler = android.os.Handler(worker.looper)
 		}
 		analogQueuedNs = android.os.SystemClock.elapsedRealtimeNanos()
+        analogSourceEventMs = com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.sourceEventMs()
 		analogPending = true
 		scheduledAtNs = analogQueuedNs
 		analogDelayMs = delay
@@ -814,6 +828,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			.firstOrNull { it.vendorId == VENDOR_SONY && it.sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null && it.sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null }
 			?.sensorManager
 
+	private val controllerGyroTiming = com.hdrdualcontroller.app.dualsense.ControllerTimingWindow()
 	private val controllerSensorListener = object: SensorEventListener {
 		override fun onSensorChanged(event: SensorEvent)
 		{
@@ -821,6 +836,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			{
 				Sensor.TYPE_ACCELEROMETER -> for(i in 0..2) lastAccelG[i] = event.values[i] / SensorManager.GRAVITY_EARTH
 				Sensor.TYPE_GYROSCOPE -> {
+					controllerGyroTiming.record(event.timestamp)
 					// El giroscopio marca el ritmo: cada muestra de giro actualiza el filtro con el último acelerómetro.
 					orientationTracker.update(
 						event.values[0], event.values[1], event.values[2],
@@ -883,7 +899,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				listOfNotNull(
 					controllerSensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER),
 					controllerSensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-				).forEach { controllerSensors.registerListener(controllerSensorListener, it, samplingPeriodUs) }
+				).forEach {
+                    val ok = controllerSensors.registerListener(controllerSensorListener, it, SensorManager.SENSOR_DELAY_FASTEST, 0)
+                    touchLog("Controller sensor " + it.type + ": fastest unbatched requested, accepted=" + ok + "; actual samples measured separately")
+                }
 				return
 			}
 			usingControllerSensors = false
@@ -1113,14 +1132,14 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			return
 		val noJoystick = k > diagKeys && m == diagMotion && !gameInputSuppressed
 		touchLog("DualSense: input [5 s] joystick events=" + (m - diagMotion) + ", key events=" + (k - diagKeys) + ", input candidates=" + (s - diagSent) +
-			", historical samples processed=" + (historicalSamples - diagHistorical) + ", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
+			", Android event age at app avg ms=" + (synchronized(androidEventAge) { androidEventAge.averageMs(android.os.SystemClock.uptimeMillis() * 1_000_000L) } ?: "unavailable") + ", controller gyro delivered Hz=" + (controllerGyroTiming.snapshot(android.os.SystemClock.elapsedRealtimeNanos()).rateHz ?: "unavailable") + ", historical samples offered=" + (historicalOffered - diagHistoricalOffered) + ", historical samples processed=" + (historicalSamples - diagHistorical) + ", held back=" + (sup - diagSuppressed) + " | sticks L=(" + st.leftX + "," + st.leftY + ") R=(" + st.rightX + "," + st.rightY + ") L2/R2=" +
 			rawPhysical().l2State + "/" + rawPhysical().r2State + " buttons=0x" + Integer.toHexString(rawPhysical().buttons.toInt()) +
 			" polled=0x" + Integer.toHexString(polledBits) + " | ownership=" + inputRoute() + ", routing=" + (if(autoPaused) "auto-pause (game input off)" else if(gameInputSuppressed) "mapping sheet (game input off)" else "game") +
 			", HID bridge=" + pipRouting.feedHid + ", HID report cached=" + (hidLatest != null) + ", HID report age ms=" +
 				(if(lastHidSnapshotAt == 0L) "unavailable" else (android.os.SystemClock.elapsedRealtime() - lastHidSnapshotAt).toString()) + ", configured processing Hz=" + preferences.controllerProcessingHz + ", analog processing ceiling Hz=" + effectiveProcessingHz +
 				", observed paced analog dispatch Hz=" + (analogRuns.snapshot(android.os.SystemClock.elapsedRealtimeNanos()).rateHz ?: "unavailable") + ", focus=" + focus + (if(noJoystick) " (WARNING: buttons arrive but no joystick events)" else "") +
 			(if(synchronized(watchdog) { watchdog.feeding }) " (HID watchdog: game fed from the HID report, events lost)" else ""))
-		diagMotion = m; diagKeys = k; diagSent = s; diagSuppressed = sup; diagHistorical = historicalSamples
+		diagMotion = m; diagKeys = k; diagSent = s; diagSuppressed = sup; diagHistorical = historicalSamples; diagHistoricalOffered = historicalOffered
 	}
 
 	@Synchronized
@@ -1330,6 +1349,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(event.source and InputDevice.SOURCE_CLASS_JOYSTICK != InputDevice.SOURCE_CLASS_JOYSTICK || event.actionMasked != MotionEvent.ACTION_MOVE)
 			return false
 		motionEvents++
+		historicalOffered += event.historySize
+		recordAndroidAge(event.eventTime)
 		noteController(event.device, event.source)
 		// Consume only recent real samples, keeping the current sample last.
 		// Never replay history into a paused or recovering route.
@@ -1345,12 +1366,12 @@ class StreamInput(val context: Context, val preferences: Preferences)
 						android.os.SystemClock.uptimeMillis())) {
 					historicalSamples++
 					lastMotionSampleMs = stamp
-					applyMotionSample(event, i)
+					com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.withSourceEvent(stamp) { applyMotionSample(event, i) }
 				}
 			}
 		}
 		lastMotionSampleMs = maxOf(lastMotionSampleMs, event.eventTime)
-		applyMotionSample(event, -1)
+		com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.withSourceEvent(event.eventTime) { applyMotionSample(event, -1) }
 		return true
 	}
 

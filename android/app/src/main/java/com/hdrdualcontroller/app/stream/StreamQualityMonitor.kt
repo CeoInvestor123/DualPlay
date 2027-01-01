@@ -54,7 +54,14 @@ class StreamQualityMonitor(
         val sorted = reportRecentAck.sorted()
         return if(sorted.isEmpty()) null else (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0
     }
-	private val diagnosticAckWindow = java.util.ArrayDeque<Double>()
+	private fun recentAckDetails(): String {
+        val sorted = reportRecentAck.sorted()
+        if(sorted.isEmpty()) return ", recent sampled ACK min/p90=unavailable"
+        val p90 = sorted[(kotlin.math.ceil(sorted.size * 0.9).toInt() - 1).coerceIn(0, sorted.lastIndex)]
+        val median = recentReportMedian()!!
+        return String.format(java.util.Locale.US, ", recent sampled ACK min=%.1f ms, p90=%.1f ms, median rounded=%d ms, truncated=%d ms (comparison only; PXPlay method unknown)", sorted.first(), p90, kotlin.math.round(median).toInt(), median.toInt())
+    }
+    private val diagnosticAckWindow = java.util.ArrayDeque<Double>()
 	private val csvStartMs = SystemClock.elapsedRealtime()
 	private var previousReleaseCount: Long? = null
 	private var previousStutters: Long? = null
@@ -282,7 +289,7 @@ class StreamQualityMonitor(
         val verdict = BitrateAutoLogic.verdict(h, away)
 		log("Bitrate: session summary: " + acc.durationSec + " s, requested " + requestedKbps + " kbps, delivered avg " + acc.avgKbps + " / peak " + acc.peakKbps +
 			" kbps, packet loss avg " + String.format(java.util.Locale.US, "%.2f", acc.avgLoss) + "% (max " + String.format(java.util.Locale.US, "%.2f", acc.maxLoss) +
-			"%), network/assembly lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + (recentReportMedian()?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + " (recent unique ACK median; n=" + reportAckCount + ", sampled peak=" + (reportAckPeak?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ")," + lastExtra + ", verdict " + verdict.name.lowercase() +
+			"%), network/assembly lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + (recentReportMedian()?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + " (recent unique ACK median; n=" + reportAckCount + ", sampled peak=" + (reportAckPeak?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ")," + recentAckDetails() + "," + lastExtra + ", verdict " + verdict.name.lowercase() +
 			(if(classKey == null) " (manual bitrate, not stored)" else if(networkChanged) " (Auto bitrate, mixed-path summary not stored)" else " (stored for the next Auto decision on this network)"))
 		if(networkChanged) {
 			previousLink?.let { saveCellularSegment(it.family) }

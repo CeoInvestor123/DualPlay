@@ -411,6 +411,16 @@ fun SettingsScreen(
                     Text(if(inputRate == 0) "Automatic" else "$inputRate Hz" + if(inputRate == 1000) " (experimental)" else "")
                 }
                 Text("Analog processing ceiling, not hardware polling. All modes request unbuffered joystick delivery when stable. Thermal and recovery safeguards apply. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
+                var localInterval by remember { mutableStateOf(prefs.localFeedbackIntervalMs) }
+                Text("Local controller feedback A/B test", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1, 4).forEach { ms ->
+                        androidx.compose.material3.FilterChip(selected = localInterval == ms,
+                            onClick = { localInterval = ms; prefs.localFeedbackIntervalMs = ms },
+                            label = { Text("$ms ms") }, modifier = Modifier.dpadTarget())
+                    }
+                }
+                Text("Applies on the next eligible Local session. Away retains 4 ms. This is packet pacing, not controller polling.", modifier = Modifier.padding(horizontal = 16.dp))
                 var inputFirst by remember { mutableStateOf(prefs.controllerInputFirst) }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

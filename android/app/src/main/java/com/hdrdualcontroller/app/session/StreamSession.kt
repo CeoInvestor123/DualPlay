@@ -170,7 +170,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private fun submitInput(state: ControllerState): Unit = synchronized(inputSubmitLock) {
 		val active = session ?: return@synchronized
 		if(lastSubmittedSession !== active || lastSubmittedState != state) {
-			active.setControllerState(state)
+			active.setControllerState(state, com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.sourceAgeUs())
             if(lastSubmittedSession !== active) {
                 com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.reset()
                 com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.reset()
@@ -533,6 +533,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val wifiNote = if(wifi || tuning || localAutoWifi || Preferences(context).lowLatency) acquireWifiLock() else "Wi-Fi low-latency lock off"
 			val inputFirst = com.hdrdualcontroller.app.stream.InputDscpPolicy.enabled(Preferences(context).controllerInputFirst, wifi)
 			PsnHolepunch.setInputDscp(inputFirst)
+			PsnHolepunch.setLocalFeedbackInterval(Preferences(context).localFeedbackIntervalMs)
 			val useTakionV20 = connectInfo.ps5 && !connectInfo.autoRegist
             val session = Session(connectInfo.copy(enableTakionV20 = useTakionV20), (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails

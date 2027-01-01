@@ -171,6 +171,7 @@ class ControllerFeedback(
             hdStreamer = HdHapticsStreamer(sender, sender::nextSequence, hdGain * intensity.hdGain, hdControllerBuffer, hdSingleBlock,
                 intensity.hdExponent, hapticsBoost) { log(it) }.also { it.gainScale = vibrationFactor() }
         route = Route.BLUETOOTH
+        rumbleDedupe.reset()
         btGoneLogged = false
     }
 
@@ -451,6 +452,8 @@ class ControllerFeedback(
 
     // Deadline belongs to the single output executor. Never sleep under the HID gate.
     private var nextOutputMs = 0L
+    private val rumbleDedupe = BluetoothRumbleDedupe()
+    private var rumbleDuplicates = 0
     private fun submit(delayMs: Long = 0L)
     {
         if (closed || !drainScheduled.compareAndSet(false, true)) return
@@ -604,10 +607,16 @@ class ControllerFeedback(
                     if (!sender.available) { hdStreamer?.close(); hdStreamer = null; fallback("Bluetooth output stopped") }
                     return
                 }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if(change.triggers == null && rumbleDedupe.duplicate(change.rumble, change.rumbleLight, now)) {
+                    rumbleDuplicates++
+                    return
+                }
                 val lb = lightbar
                 var report = OutputReportBuilder.outputBluetooth(change.triggers?.left, change.triggers?.right, change.rumble, sender.nextSequence(), change.rumbleLight)
                 if (lb != null) report = OutputReportBuilder.withLightbarBluetooth(report, lb) // NIXANI lightbar: keep the colour in the same output state
                 val ok = sender.send(device, report)
+                if(ok) rumbleDedupe.record(change.rumble, change.rumbleLight, now) else rumbleDedupe.reset()
                 countTrigger(change, ok)
                 if (!ok && !sender.available)
                 {
@@ -696,7 +705,7 @@ class ControllerFeedback(
                 }
                 vibrator?.stop()
                 log("DualSense: session summary: route=" + route + ", trigger events=" + triggerEvents + " (sent " + triggerSent + ", failed " + triggerFailed +
-                    ", dropped " + triggerDropped + "), rumble updates=" + rumbleUpdates + ", classic rumble events=" + classicRumbleEvents + ", haptics frames=" + hapticFrames + ", HD requested=" + hdHaptics)
+                    ", dropped " + triggerDropped + "), rumble updates=" + rumbleUpdates + ", duplicate Bluetooth rumble reports suppressed=" + rumbleDuplicates + ", classic rumble events=" + classicRumbleEvents + ", haptics frames=" + hapticFrames + ", HD requested=" + hdHaptics)
                 if (hdHaptics && hapticFrames == 0L) log("DualSense: no PS5 HD PCM frames received; Bluetooth delivery cannot be verified")
                 usbOut.close()
                 sender.close()

@@ -212,7 +212,7 @@ static ChiakiErrorCode takion_parse_message(ChiakiTakion *takion, uint8_t *buf, 
 static void takion_write_message_header(uint8_t *buf, uint32_t tag, uint64_t key_pos, uint8_t chunk_type, uint8_t chunk_flags, size_t payload_data_size);
 static ChiakiErrorCode takion_send_message_init(ChiakiTakion *takion, TakionMessagePayloadInit *payload);
 static ChiakiErrorCode takion_send_message_cookie(ChiakiTakion *takion, uint8_t *cookie);
-static ChiakiErrorCode takion_recv(ChiakiTakion *takion, uint8_t *buf, size_t *buf_size, uint64_t timeout_ms);
+static ChiakiErrorCode takion_recv(ChiakiTakion *takion, uint8_t *buf, size_t *buf_size, uint64_t timeout_ms, uint64_t *received_us);
 static ChiakiErrorCode takion_recv_message_init_ack(ChiakiTakion *takion, TakionMessagePayloadInitAck *payload);
 static ChiakiErrorCode takion_recv_message_cookie_ack(ChiakiTakion *takion);
 static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uint8_t *buf, size_t buf_size);
@@ -552,8 +552,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_crypt_advance_key_pos(ChiakiTakion *
 	return CHIAKI_ERR_SUCCESS;
 }
 
-CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_raw(ChiakiTakion *takion, const uint8_t *buf, size_t buf_size)
+static ChiakiErrorCode takion_send_raw_timed(ChiakiTakion *takion, const uint8_t *buf, size_t buf_size, uint64_t *sent_us)
 {
+	if(sent_us) *sent_us = chiaki_time_now_monotonic_us();
 	int r;
 	// DUALPLAY: mark only control and controller-input packets, and only when Wi-Fi marking is enabled.
 	if(chiaki_dualplay_input_dscp() && chiaki_dualplay_packet_is_control_or_input(buf, buf_size))
@@ -566,6 +567,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_raw(ChiakiTakion *takion, const
 		return CHIAKI_ERR_NETWORK;
 	}
 	return CHIAKI_ERR_SUCCESS;
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_raw(ChiakiTakion *takion, const uint8_t *buf, size_t buf_size)
+{
+    return takion_send_raw_timed(takion, buf, buf_size, NULL);
 }
 
 static ChiakiErrorCode chiaki_takion_packet_read_key_pos(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t *key_pos_out)
@@ -739,18 +745,18 @@ static ChiakiErrorCode takion_packet_mac_ext(ChiakiGKCrypt *crypt, uint8_t *buf,
 	return CHIAKI_ERR_SUCCESS;
 }
 
-static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos);
+static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos, uint64_t *sent_us);
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, uint64_t key_pos)
 {
-	return takion_send_ext(takion, buf, buf_size, 0, key_pos);
+	return takion_send_ext(takion, buf, buf_size, 0, key_pos, NULL);
 }
 
 /**
  * Like chiaki_takion_send, for a packet built with ext bytes reserved after the type byte.
  * ext is the caller's snapshot of takion->ext_size, so a version switch can't change the layout mid-packet.
  */
-static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos)
+static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_t buf_size, size_t ext, uint64_t key_pos, uint64_t *sent_us)
 {
 	ChiakiErrorCode err = chiaki_mutex_lock(&takion->gkcrypt_local_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
@@ -766,7 +772,7 @@ static ChiakiErrorCode takion_send_ext(ChiakiTakion *takion, uint8_t *buf, size_
 	//CHIAKI_LOGD(takion->log, "Takion sending:");
 	//chiaki_log_hexdump(takion->log, CHIAKI_LOG_DEBUG, buf, buf_size);
 
-	return chiaki_takion_send_raw(takion, buf, buf_size);
+	return takion_send_raw_timed(takion, buf, buf_size, sent_us);
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data(ChiakiTakion *takion, uint8_t chunk_flags, uint16_t channel, uint8_t *buf, size_t buf_size, ChiakiSeqNum32 *seq_num)
@@ -804,8 +810,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data(ChiakiTakion *taki
 	*(msg_payload + 8) = 0;
 	memcpy(msg_payload + 9, buf, buf_size);
 
-	uint64_t sent_us = chiaki_time_now_monotonic_us();
-	err = chiaki_takion_send(takion, packet_buf, packet_size, key_pos); // will alter packet_buf with gmac
+	uint64_t sent_us = 0;
+	err = takion_send_ext(takion, packet_buf, packet_size, 0, key_pos, &sent_us); // will alter packet_buf with gmac
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(takion->log, "Takion failed to send data packet: %s", chiaki_error_string(err));
@@ -857,8 +863,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data_cont(ChiakiTakion 
 	*((chiaki_unaligned_uint16_t *)(msg_payload + 6)) = 0;
 	memcpy(msg_payload + 8, buf, buf_size);
 
-	uint64_t sent_us = chiaki_time_now_monotonic_us();
-	err = chiaki_takion_send(takion, packet_buf, packet_size, key_pos); // will alter packet_buf with gmac
+	uint64_t sent_us = 0;
+	err = takion_send_ext(takion, packet_buf, packet_size, 0, key_pos, &sent_us); // will alter packet_buf with gmac
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGE(takion->log, "Takion failed to send data packet: %s", chiaki_error_string(err));
@@ -926,7 +932,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_congestion(ChiakiTakion *takion
 	}
 	else
 		chiaki_takion_format_congestion(buf, packet, key_pos);
-	return takion_send_ext(takion, buf, CHIAKI_TAKION_CONGESTION_PACKET_SIZE + ext, ext, key_pos);
+	return takion_send_ext(takion, buf, CHIAKI_TAKION_CONGESTION_PACKET_SIZE + ext, ext, key_pos, NULL);
 }
 
 /**
@@ -1416,8 +1422,12 @@ static void *takion_thread_func(void *user)
 	ChiakiTakion *takion = user;
 	chiaki_thread_set_affinity(CHIAKI_THREAD_NAME_TAKION);
 #ifdef __ANDROID__
-	if(setpriority(PRIO_PROCESS, 0, -8) != 0)
-		CHIAKI_LOGD(takion->log, "Takion: elevated receive priority unavailable");
+	int priority_result = setpriority(PRIO_PROCESS, 0, -8);
+    errno = 0;
+    int actual_priority = getpriority(PRIO_PROCESS, 0);
+    int priority_errno = errno;
+    CHIAKI_LOGI(takion->log, "Takion RX priority requested=-8 accepted=%s effective=%d available=%s",
+        priority_result == 0 ? "yes" : "no", actual_priority, priority_errno == 0 ? "yes" : "no");
 #endif
 
 	takion->video_queue_initialized = false;
@@ -1516,7 +1526,8 @@ static void *takion_thread_func(void *user)
 		uint8_t *buf = malloc(received_size);
 		if(!buf)
 			break;
-		ChiakiErrorCode err = takion_recv(takion, buf, &received_size, recv_timeout_ms);
+		uint64_t received_us = 0;
+		ChiakiErrorCode err = takion_recv(takion, buf, &received_size, recv_timeout_ms, &received_us);
 		if(err != CHIAKI_ERR_SUCCESS)
 		{
 			free(buf);
@@ -1531,7 +1542,7 @@ static void *takion_thread_func(void *user)
 		// The packet handler takes ownership and uses the exact received length.
 		// Avoid a second allocator operation on the latency-sensitive RX path.
 		uint64_t rx_start = chiaki_time_now_monotonic_us();
-        takion_handle_packet(takion, buf, received_size, rx_start);
+        takion_handle_packet(takion, buf, received_size, received_us);
         uint64_t rx_end = chiaki_time_now_monotonic_us();
         // Include the infrequent aggregate log cost in the existing RX timing.
         if(takion_av_drop_log_report(takion, rx_end, false))
@@ -1589,7 +1600,7 @@ beach:
 	return NULL;
 }
 
-static ChiakiErrorCode takion_recv(ChiakiTakion *takion, uint8_t *buf, size_t *buf_size, uint64_t timeout_ms)
+static ChiakiErrorCode takion_recv(ChiakiTakion *takion, uint8_t *buf, size_t *buf_size, uint64_t timeout_ms, uint64_t *received_us)
 {
 	ChiakiErrorCode err = chiaki_stop_pipe_select_single(&takion->stop_pipe, takion->sock, false, timeout_ms);
 	if(err == CHIAKI_ERR_TIMEOUT || err == CHIAKI_ERR_CANCELED)
@@ -1601,6 +1612,7 @@ static ChiakiErrorCode takion_recv(ChiakiTakion *takion, uint8_t *buf, size_t *b
 	}
 
 	CHIAKI_SSIZET_TYPE received_sz = recv(takion->sock, buf, *buf_size, 0);
+	if(received_us && received_sz > 0) *received_us = chiaki_time_now_monotonic_us();
 	if(received_sz <= 0)
 	{
 		if(received_sz < 0)
@@ -1948,7 +1960,7 @@ static ChiakiErrorCode takion_recv_message_init_ack(ChiakiTakion *takion, Takion
 {
 	uint8_t message[1 + TAKION_MESSAGE_HEADER_SIZE + 0x10 + TAKION_COOKIE_SIZE];
 	size_t received_size = sizeof(message);
-	ChiakiErrorCode err = takion_recv(takion, message, &received_size, TAKION_EXPECT_TIMEOUT_MS);
+	ChiakiErrorCode err = takion_recv(takion, message, &received_size, TAKION_EXPECT_TIMEOUT_MS, NULL);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
 
@@ -1995,14 +2007,14 @@ static ChiakiErrorCode takion_recv_message_cookie_ack(ChiakiTakion *takion)
 {
 	uint8_t message[1 + TAKION_MESSAGE_HEADER_SIZE];
 	size_t received_size = sizeof(message);
-	ChiakiErrorCode err = takion_recv(takion, message, &received_size, TAKION_EXPECT_TIMEOUT_MS);
+	ChiakiErrorCode err = takion_recv(takion, message, &received_size, TAKION_EXPECT_TIMEOUT_MS, NULL);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
 
 	if(message[0xd] == TAKION_CHUNK_TYPE_INIT_ACK)
 	{
 		CHIAKI_LOGI(takion->log, "Received second init ack, looking for cookie ack in next message");
-		err = takion_recv(takion, message, &received_size, TAKION_EXPECT_TIMEOUT_MS);
+		err = takion_recv(takion, message, &received_size, TAKION_EXPECT_TIMEOUT_MS, NULL);
 		if(err != CHIAKI_ERR_SUCCESS)
 			return err;
 	}

@@ -1737,7 +1737,7 @@ class StreamActivity : AppCompatActivity()
 			getString(R.string.stream_status_line_video, profile.width, profile.height, profile.maxFPS),
 			getString(R.string.stream_status_line_codec, when(profile.codec) { Codec.CODEC_H264 -> "H264"; Codec.CODEC_H265 -> "H265"; else -> "H265 HDR" }),
 			getString(R.string.stream_status_line_bitrate, f2(rates?.bitrateKbps?.let { it / 1000.0 })),
-			getString(R.string.stream_status_line_latency, rates?.rttMs?.let { if(it < 10) String.format(java.util.Locale.US, "%.1f", it) else Math.round(it).toString() } ?: unknown),
+			getString(R.string.stream_status_line_latency, rates?.rttMs?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: unknown),
 			getString(R.string.stream_status_line_loss, f1(if(connected && statusLossMeasured) rates?.lossPercent else null)),
 			getString(R.string.stream_status_line_fps, f1(rates?.decodedFps), f1(dropped)),
 			getString(R.string.stream_status_line_stability, getString(when(stability) {
@@ -1828,7 +1828,7 @@ class StreamActivity : AppCompatActivity()
 		val liveNetwork = if(connected) runCatching { BitrateAuto.readLink(this).label }.getOrNull() else null
 		if(!liveNetwork.isNullOrBlank() && liveNetwork != "Unknown") lastNetworkLabel = liveNetwork
 		val networkText = MiniOverlayFormat.networkValue(liveNetwork, lastNetworkLabel)
-		val rttText = rates?.rttMs?.let { if(it < 10) String.format(java.util.Locale.US, "%.1f", it) else Math.round(it).toString() } ?: unknown
+		val rttText = rates?.rttMs?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: unknown
 		statusMiniLines = MiniOverlayFormat.lines(
 			f1(rates?.decodedFps),
 			f2(rates?.bitrateKbps?.let { it / 1000.0 }),
@@ -2815,6 +2815,7 @@ class StreamActivity : AppCompatActivity()
 	 * working while movement was dead. Touch and touchpad events are not joystick class and are untouched.
 	 */
 	private var unbufferedJoystick = false
+	private var unbufferedFocus: android.view.View? = null
 	private fun updateJoystickDelivery() {
 		if(!::binding.isInitialized || !::viewModel.isInitialized || !binding.surfaceView.isAttachedToWindow) return
 		val requested = viewModel.preferences.controllerProcessingHz
@@ -2822,8 +2823,12 @@ class StreamActivity : AppCompatActivity()
 			!panelOpen && !mappingOpen && !lightbarOpen && autoPauseInfo == null &&
 			!viewModel.input.gameInputSuppressed && !viewModel.input.autoPaused &&
 			viewModel.input.fasterDeliveryAllowed
-		if(want == unbufferedJoystick) return
-		if(want) {
+		val focus = if(want) currentFocus else null
+        if(want == unbufferedJoystick && focus === unbufferedFocus) return
+        unbufferedFocus?.let { if(it !== binding.surfaceView && it !== window.decorView) com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.clear(it) }
+        unbufferedFocus = focus
+        if(want) {
+            com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.request(focus)
 			com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.request(binding.surfaceView)
 			com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.request(window.decorView)
 		} else {
@@ -2846,8 +2851,7 @@ class StreamActivity : AppCompatActivity()
 			return super.dispatchGenericMotionEvent(event)
 		}
 		val device = event.device
-		if(viewModel.input.windowInputActive && device != null && device.vendorId == 0x054c &&
-			(device.productId == 0x0ce6 || device.productId == 0x0df2) &&
+		if(viewModel.input.windowInputActive && device != null &&
 			event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.actionMasked == MotionEvent.ACTION_MOVE) {
 			if(timingDeviceId != device.id) {
 				controllerTiming.reset()

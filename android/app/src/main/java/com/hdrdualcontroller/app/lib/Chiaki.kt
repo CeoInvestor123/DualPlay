@@ -104,6 +104,7 @@ private class ChiakiNative
 		@JvmStatic external fun holepunchLastStage(): String
 		@JvmStatic external fun holepunchCancel()
 		@JvmStatic external fun setFastConnect(enabled: Boolean)
+		@JvmStatic external fun setLocalFeedbackInterval(ms: Int)
 		@JvmStatic external fun setInputDscp(enabled: Boolean)
 		@JvmStatic external fun setBeta49Recovery(enabled: Boolean)
 		@JvmStatic external fun setPsnSessionMarker(path: String)
@@ -129,7 +130,7 @@ private class ChiakiNative
 		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?)
 		@JvmStatic external fun sessionHasVideoDecoder(ptr: Long): Boolean
 		@JvmStatic external fun sessionRequestIdr(ptr: Long) // NIXANI v34
-		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState)
+		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState, sourceAgeUs: Long)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun sessionLog(ptr: Long, level: Int, text: String) // NIXANI
 		@JvmStatic external fun sessionGetStreamStats(ptr: Long): LongArray? // NIXANI: status overlay
@@ -411,6 +412,7 @@ object PsnHolepunch
 	fun cancel() = ChiakiNative.holepunchCancel()
 	/** NIXANI: Settings > Fast connect (native side). */
 	fun setFastConnect(enabled: Boolean) = ChiakiNative.setFastConnect(enabled)
+	fun setLocalFeedbackInterval(ms: Int) = ChiakiNative.setLocalFeedbackInterval(ms)
 	fun setInputDscp(enabled: Boolean) = ChiakiNative.setInputDscp(enabled)
 	fun setBeta49Recovery(enabled: Boolean) = ChiakiNative.setBeta49Recovery(enabled)
 	fun setPsnSessionMarker(path: String) = ChiakiNative.setPsnSessionMarker(path)
@@ -582,9 +584,9 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, h
 		handle.use(Unit) { ChiakiNative.sessionRequestIdr(it) }
 	}
 
-	fun setControllerState(controllerState: ControllerState)
+	fun setControllerState(controllerState: ControllerState, sourceAgeUs: Long = -1)
 	{
-		handle.use(Unit) { ChiakiNative.sessionSetControllerState(it, controllerState) }
+		handle.use(Unit) { ChiakiNative.sessionSetControllerState(it, controllerState, sourceAgeUs) }
 	}
 
 	fun setLoginPin(pin: String)
