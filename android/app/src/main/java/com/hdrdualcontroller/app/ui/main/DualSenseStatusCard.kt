@@ -312,14 +312,15 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
                 Text("Hardware HID polling rate: Unavailable")
                 Text("HID GET_REPORT response rate: " + (hid.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
                 Text("HID response jitter: " + (hid.jitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
-                Text(if(!sticksMoving) "Move the sticks to measure" else "Android sample rate: " + (timing.activeRateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable") + " · " + rateRating.label(), color = if(!sticksMoving) MetricHealth.UNKNOWN.color() else rateRating.color())
+                Text("Android sample rate (window): " + (timing.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
                 Text("Maximum sample interval: " + (timing.maxIntervalMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + gapRating.label(), color = gapRating.color())
                 Text("Samples in window: " + timing.samples)
                 Text("Sample jitter: " + (timing.jitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + jitterRating.label(), color = jitterRating.color())
                 Text("Idle gaps over 250 ms: " + timing.idleGaps)
-                Text("Active-motion sample rate: " + (timing.activeRateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
+                Text("Active-motion sample rate: " + (timing.activeRateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable") +
+                    " · " + rateRating.label(), color = rateRating.color())
                 Text("Active-motion jitter: " + (timing.activeJitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
-                Text("Window metrics include idle gaps. Active-motion figures skip gaps longer than 250 ms. Neither value is a hardware HID poll rate.", fontSize = 11.sp)
+                Text("Move the sticks to measure. Window metrics include idle gaps; active-motion figures skip gaps longer than 250 ms. Neither value is a hardware HID poll rate.", fontSize = 11.sp)
                 Text("Updates submitted/s: " + String.format(java.util.Locale.US, "%.1f", submissionRate))
                 Text("Dispatch to JNI: " + (dispatchLatency?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable") + " · " + dispatchRating.label(), color = dispatchRating.color())
                 Text("Raw report to sent: Unavailable")
@@ -399,4 +400,5 @@ private fun BatteryRing(percent: Int?, charging: Boolean, enabled: Boolean)
 		}
 	}
 }
+
 

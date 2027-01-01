@@ -17,6 +17,7 @@ private const val keepLogFilesCount = 5
 
 class LogFile private constructor(val logManager: LogManager, val filename: String, val file: File)
 {
+	val isSyncedBundle: Boolean get() = filename.startsWith("chiaki_session_synced_bundle_")
 	val date = fileRegex.matchEntire(filename)?.groupValues?.get(1)?.let {
 		// NIXANI: SimpleDateFormat is not thread-safe and the card monitor thread reads the file list while the UI thread does too
 		runCatching { synchronized(dateFormat) { dateFormat.parse(it) } }.getOrNull()
@@ -90,3 +91,4 @@ class LogManager(context: Context)
 		return LogFile.fromFilename(this, filename)!!
 	}
 }
+

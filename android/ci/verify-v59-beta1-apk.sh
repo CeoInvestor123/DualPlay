@@ -11,7 +11,7 @@ unzip -tq "$apk"
 badging=$("$tools/aapt" dump badging "$apk")
 printf '%s\n' "$badging"
 grep -F "package: name='com.hdrdualcontroller.app.v48test'" <<< "$badging"
-grep -F "versionCode='671'" <<< "$badging"
+grep -F "versionCode='672'" <<< "$badging"
 grep -F "versionName='59-Beta49.22'" <<< "$badging"
 grep -F "application-label:'First Sin v59 Beta 49.22'" <<< "$badging"
 manifest=$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)
@@ -88,5 +88,6 @@ cmp "$apk" "$out"
   sha256sum -c SHA256SUMS.txt
 )
 stat -c 'APK size: %s bytes' "$out"
+
 
 

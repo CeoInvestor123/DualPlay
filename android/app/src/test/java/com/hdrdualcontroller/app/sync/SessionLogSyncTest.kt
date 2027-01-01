@@ -26,4 +26,22 @@ class SessionLogSyncTest {
         assertTrue(runCatching { SessionLogSync.open("test-key", altered) }.isFailure)
         assertTrue(runCatching { SessionLogSync.seal("test-key", "x".repeat(SessionLogSync.MAX_BYTES + 1)) }.isFailure)
     }
+    @Test fun completeBundleRetainsEveryNamedSectionThroughEncryptedTransfer() {
+        val sections = listOf(
+            "redacted_session_one.log" to "first session",
+            "performance_session_one.csv" to "elapsed_ms,received_kbps\n1000,15000",
+            "redacted_session_two.log" to "second session",
+            "performance_session_two.csv" to "elapsed_ms,received_kbps\n1000,20000",
+            "controller-diagnostics.txt" to "Hardware HID polling rate: Unavailable",
+            "redacted_nixani-psn-log.txt" to "PSN diagnostics",
+            "redacted_crash-history.txt" to "crash diagnostics"
+        )
+        val bundle = SessionLogSync.bundleText(sections)
+        assertTrue(SessionLogSync.isBundle(bundle))
+        assertFalse(SessionLogSync.isBundle("legacy session log"))
+        sections.forEach { (name, body) -> assertTrue(bundle.contains("== ${name} ==\n" + body)) }
+        assertEquals(bundle, SessionLogSync.open("test-key", SessionLogSync.seal("test-key", bundle)))
+        assertTrue(runCatching { SessionLogSync.bundleText(listOf("large.log" to "é".repeat(SessionLogSync.MAX_BYTES / 2))) }.isFailure)
+    }
 }
+

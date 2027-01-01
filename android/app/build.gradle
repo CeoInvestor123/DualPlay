@@ -31,7 +31,7 @@ android {
         applicationId "com.hdrdualcontroller.app.v48test"
         minSdk 31
         targetSdk 35
-        versionCode 671
+        versionCode 672
         versionName "59-Beta49.22" // DUALPLAY (chiakiVersion es la versión de la lib upstream)
         resValue "string", "first_sin_build_commit", sourceCommit
         ndk {
@@ -205,3 +205,4 @@ dependencies {
     testImplementation 'androidx.test.ext:junit:1.2.1'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }
+

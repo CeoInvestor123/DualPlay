@@ -199,6 +199,9 @@ fun StreamOverlay(
 	xr: StreamXrInfo? = null,
 )
 {
+    val overlayContext = LocalContext.current
+    val overlayPrefs = remember(overlayContext) { Preferences(overlayContext) }
+    var categorized by remember(overlayPrefs) { mutableStateOf(overlayPrefs.statusOverlayCategorized) }
 	Box(Modifier.fillMaxSize())
 	{
 		// NIXANI: status overlay; drawn under the options panel. Only the box itself takes touches (tap = next size,
@@ -211,8 +214,6 @@ fun StreamOverlay(
 			if(status.mini)
 			{
 				val miniTop = com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.miniAtTop(overlayCorner)
-				val overlayContext = LocalContext.current
-                val categorized = remember { Preferences(overlayContext).statusOverlayCategorized }
                 if(categorized) {
                     CategorizedMini(status, Modifier.align(if(miniTop) Alignment.TopCenter else Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH + 8.dp, vertical = xrInsetV + 4.dp))
                 } else StreamMiniBar(
@@ -305,7 +306,11 @@ fun StreamOverlay(
 			ConnectingScreen(consoleName, onCancel = onQuit, note = connectNote)
 
 		if(panelOpen && state is StreamStateConnected && autoPause == null)
-			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onEndSession, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr)
+			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onEndSession, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr,
+                categorized = categorized, onCategorizedChange = {
+                    overlayPrefs.statusOverlayCategorized = it
+                    categorized = it
+                })
 
 		// Mapping and lightbar open inside the options panel. These sheets remain only if the panel is not showing them.
 		if(mapping != null && mapping.visible && !panelOpen && state is StreamStateConnected)
@@ -390,7 +395,8 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit, note: St
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null, controllerStatus: DualSenseCardMonitor.State, xr: StreamXrInfo? = null)
+private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null, controllerStatus: DualSenseCardMonitor.State, xr: StreamXrInfo? = null,
+    categorized: Boolean, onCategorizedChange: (Boolean) -> Unit)
 {
 	// Toque fuera del panel = cerrar.
 	Box(
@@ -409,6 +415,9 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
     val mappingFocus = remember { FocusRequester() }
     val lightFocus = remember { FocusRequester() }
     val sleepFocus = remember { FocusRequester() }
+    val colorFocus = remember { FocusRequester() }
+    val timingFocus = remember { FocusRequester() }
+    val disconnectFocus = remember { FocusRequester() }
     val moreFocus = remember { FocusRequester() }
     var returnFocus by remember { mutableStateOf(firstActionFocus) }
     var sectionFromMore by remember { mutableStateOf(false) }
@@ -520,14 +529,23 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                     val quick = options.quick
                     val lightbarState by com.hdrdualcontroller.app.dualsense.LightbarController.state.collectAsState()
                     val moreLabel = stringResource(R.string.action_more)
+                    val psLabel = stringResource(R.string.ps_button_ps)
+                    val colorLabel = stringResource(R.string.stream_color_mode)
+                    val timingLabel = stringResource(R.string.stream_bitrate_latency)
+                    val disconnectLabel = stringResource(R.string.stream_disconnect)
                     val actions = buildList {
                         add(QuickMenuAction("Resume", "▶", focus = firstActionFocus, click = onClose))
+                        if(quick != null) add(QuickMenuAction(psLabel, "PS", click = quick.onPs))
                         add(QuickMenuAction("Mic " + if(options.microphone) "on" else "off", "Mic",
                             color = if(options.microphone) Color(0xFF55E69C) else Color(0xFFFF7777),
                             click = { options.onMicrophone(!options.microphone) }))
                         if(status != null) add(QuickMenuAction("Performance", if(!status.visible) "Off" else if(status.mini) "Mini" else "Full",
                             click = status.onMini, hold = status.onToggle))
                         if(quick != null) {
+                            add(QuickMenuAction(colorLabel, "HDR", focus = colorFocus,
+                                click = { openSection(StreamOptionsSection.COLOR, colorFocus) }))
+                            add(QuickMenuAction(timingLabel, "BT", focus = timingFocus,
+                                click = { openSection(StreamOptionsSection.TIMING, timingFocus) }))
                             add(QuickMenuAction("Haptics", if(quick.hapticsEnabled) "On" else "Off", click = { quick.onHaptics(!quick.hapticsEnabled) }))
                             add(QuickMenuAction("Lightbar", if(lightbarState.enabled) "On" else "Off", focus = lightFocus,
                                 click = { returnFocus = lightFocus; lightbar?.onOpen?.invoke() },
@@ -537,6 +555,8 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                             click = { returnFocus = mappingFocus; mapping.onOpen() }))
                         if(quick != null) add(QuickMenuAction("Sleep console", "Zz", focus = sleepFocus,
                             click = { openSection(StreamOptionsSection.SLEEP, sleepFocus) }))
+                        add(QuickMenuAction(disconnectLabel, "×", focus = disconnectFocus,
+                            click = { openSection(StreamOptionsSection.DISCONNECT, disconnectFocus) }))
                         add(QuickMenuAction(moreLabel, "⋯", focus = moreFocus,
                             click = { openSection(StreamOptionsSection.MORE, moreFocus) }))
                     }
@@ -578,6 +598,15 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
                     }
                     QuickRow(stringResource(R.string.stream_disconnect)) {
                         sectionFromMore = true; section = StreamOptionsSection.DISCONNECT
+                    }
+                    if(status != null) {
+                        Text(stringResource(R.string.stream_mini_style), style = MaterialTheme.typography.labelLarge)
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = !categorized, onClick = { onCategorizedChange(false) },
+                                label = { Text(stringResource(R.string.stream_mini_top_bar)) }, modifier = Modifier.dpadTarget())
+                            FilterChip(selected = categorized, onClick = { onCategorizedChange(true) },
+                                label = { Text(stringResource(R.string.stream_mini_categorized)) }, modifier = Modifier.dpadTarget())
+                        }
                     }
                     PictureControls(options)
                     AudioControls(options)
@@ -1293,7 +1322,7 @@ private fun CategorizedMini(status: StreamStatusInfo, modifier: Modifier) {
     }
 }
 
-/** PXPlay-style single-row MINI telemetry strip. Never collapses into a vertical box. */
+/** Classic single-row MINI telemetry strip. Never collapses into a vertical box. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StreamMiniBar(text: String, onTap: () -> Unit, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
@@ -1694,4 +1723,5 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 		}
 	}
 }
+
 

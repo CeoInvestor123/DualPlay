@@ -25,11 +25,13 @@ object LogRedactor
 	private val sessionId = Regex("""(Session Id\s*:?\s*)(\S+)""", RegexOption.IGNORE_CASE)
 
 	private const val keys = """regist[_\s-]?key|rp[_-]?regist[_-]?key|rp[_-]?key(?:[_-]?type)?|morning|nonce|pin|login[_\s-]?pin|""" +
-		"""(?:psn[_\s-]?)?account[_\s-]?id|(?:access|refresh|id|auth)?[_\s-]?token|authorization|password|secret|session[_-]?id|cookie|psn[_-]?token|online[_\\s-]?id|context[_\\s-]?id|device[_\\s-]?id"""
+		"""(?:psn[_\s-]?)?account[_\s-]?id|(?:access|refresh|id|auth)?[_\s-]?token|authorization|password|secret|session[_-]?id|cookie|npsso|duid|psn[_-]?token|online[_\\s-]?id|context[_\\s-]?id|device[_\\s-]?id"""
 	private val keyValue = Regex(
 		"""(?<![A-Za-z0-9_])((?:$keys)["']?\s*[:=]\s*["']?)(\[REDACTED\]|[^\s,;&"'}\]]+)""",
 		RegexOption.IGNORE_CASE)
 
+	private val oauthPath = Regex("""(?i)(/oauth/token/)(?!\[REDACTED\])[^/?\s"]+""")
+    private val jwt = Regex("""\beyJ[A-Za-z0-9._-]{10,}""")
 	private val longHex = Regex("""(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])""")
 	private val cookieHeader = Regex("""(?i)\b((?:set-cookie|cookie|authorization)\s*[:=]\s*).*""")
 	private val websocketHeader = Regex("""(?i)\b((?:sec-websocket-key|sec-websocket-accept)\s*:\s*).*""")
@@ -84,6 +86,8 @@ object LogRedactor
 		// Transport credentials may appear outside named headers (e.g. OAuth URL paths).
 		s = bearer.replace(s) { it.groupValues[1] + MASK }
 		s = querySecret.replace(s) { it.groupValues[1] + MASK }
+        s = oauthPath.replace(s) { it.groupValues[1] + MASK }
+        s = jwt.replace(s, MASK)
 		s = sessionPath.replace(s) { it.groupValues[1] + MASK }
 		s = sessionId.replace(s) { it.groupValues[1] + MASK }
 		s = keyValue.replace(s) { it.groupValues[1] + MASK }
@@ -103,3 +107,4 @@ object LogRedactor
 		return destination
 	}
 }
+

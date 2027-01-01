@@ -186,6 +186,9 @@
     <!-- NIXANI: stream status overlay -->
     <string name="stream_status_toggle">Status</string>
     <string name="stream_status_mini">Mini</string>
+    <string name="stream_mini_style">Mini overlay style</string>
+    <string name="stream_mini_top_bar">Top bar</string>
+    <string name="stream_mini_categorized">Categorized panel</string>
     <string name="stream_resume_existing">Resuming the active stream</string>
     <string name="stream_back_again">Press Back again to disconnect</string>
     <string name="stream_mini_fps">FPS %1$s</string>
@@ -221,3 +224,4 @@
     <string name="stream_status_audio_android_mic">Android output, microphone on</string>
     <string name="stream_status_unknown">—</string>
 </resources>
+

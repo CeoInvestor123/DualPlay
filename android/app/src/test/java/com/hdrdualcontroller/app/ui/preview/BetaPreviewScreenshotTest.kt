@@ -266,6 +266,88 @@ class BetaPreviewScreenshotTvTest
 		org.junit.Assert.assertTrue(detailPanel.right > root.left + root.width * 0.90f)
 	}
 
+    @Test fun universalSyncCollectsLocalSessionsAndSupplementalDiagnostics() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = com.hdrdualcontroller.app.common.LogManager(context)
+        seedLogs()
+        val local = manager.files.filterNot { it.filename.contains("_synced_") }
+        val columns = com.hdrdualcontroller.app.stream.PerformanceCsv.header.split(',').size
+        val row = "1000,15000" + ",".repeat(columns - 2)
+        local.first().file.appendText("\n[I] PerfCSV: " + row + "\n")
+        val psn = File(context.filesDir, com.hdrdualcontroller.app.psn.PsnDiag.FILE_NAME)
+        val crash = File(com.hdrdualcontroller.app.common.CrashLogger.dir(context), "crash-history.txt")
+        val synced = File(manager.baseDir, "chiaki_session_synced_test.log")
+        try {
+            psn.writeText("PSN diagnostic marker\nNPSSO: privateTestToken")
+            crash.writeText("Crash history marker")
+            synced.writeText("Remote peer marker must not be echoed")
+            val bundle = com.hdrdualcontroller.app.ui.settings.SessionReport.syncBundle(context)
+            org.junit.Assert.assertTrue(com.hdrdualcontroller.app.sync.SessionLogSync.isBundle(bundle))
+            local.forEach { org.junit.Assert.assertTrue(bundle.contains("redacted_" + it.filename)) }
+            org.junit.Assert.assertTrue(bundle.contains("performance_" + local.first().filename.removeSuffix(".log") + ".csv"))
+            org.junit.Assert.assertTrue(bundle.contains(row))
+            org.junit.Assert.assertTrue(bundle.contains("PSN diagnostic marker"))
+            org.junit.Assert.assertTrue(bundle.contains("Crash history marker"))
+            org.junit.Assert.assertTrue(bundle.contains("controller-diagnostics.txt"))
+            org.junit.Assert.assertFalse(bundle.contains("privateTestToken"))
+            org.junit.Assert.assertFalse(bundle.contains("Remote peer marker"))
+            val received = File(manager.baseDir, "chiaki_session_synced_bundle_test.log").apply { writeText(bundle) }
+            try {
+                val file = com.hdrdualcontroller.app.common.LogFile.fromFile(manager, received)!!
+                val report = com.hdrdualcontroller.app.ui.settings.SessionReport.build(context, listOf(file))
+                org.junit.Assert.assertEquals(1, report.size)
+                org.junit.Assert.assertTrue(report.single().readText().contains(row))
+            } finally { received.delete() }
+        } finally { synced.delete(); psn.delete(); crash.delete() }
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun classicMiniRestoredForRev9UpgradeAndStyleRemainsSelectable() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        val old = prefs.getBoolean("status_overlay_categorized", false)
+        val hadNew = prefs.contains("status_overlay_categorized_rev10")
+        val new = prefs.getBoolean("status_overlay_categorized_rev10", false)
+        prefs.edit().putBoolean("status_overlay_categorized", true).remove("status_overlay_categorized_rev10").commit()
+        try {
+            val panel = mutableStateOf(false)
+            val corner = mutableStateOf(OverlayLayoutPolicy.TOP_END)
+            val lines = listOf("FPS 59.4", "Received 10.29 Mbps", "RTT 2.7 ms", "Loss 0.0%", "Battery 60%", "Network Wi-Fi")
+            val bar = "1080p (HEVC+HDR) | RTT 2.7 ms | BT 10.29 Mbps | Loss 0.0% | DT 3.69 ms | 59.4 FPS | Battery 60% | Wi-Fi"
+            val expected = com.hdrdualcontroller.app.stream.MiniOverlayFormat.compactBar(bar)
+            compose.setContent {
+                DualPlayTheme {
+                    StreamOverlay(consoleName = "Preview", state = StreamStateConnected,
+                        panelOpen = panel.value, onPanelOpenChange = { panel.value = it }, options = demoOptions(),
+                        onReconnect = {}, onQuit = {}, onSubmitPin = {},
+                        status = StreamStatusInfo(visible = true, lines = lines, compactLines = lines, miniLines = lines,
+                            miniBar = bar, mini = true, size = 0, corner = corner.value, onToggle = {}))
+                }
+            }
+            val mini = compose.onNodeWithText(expected, useUnmergedTree = true)
+            mini.assertExists()
+            val bounds = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue(mini.fetchSemanticsNode().boundsInRoot.top < bounds.center.y)
+            compose.runOnIdle { corner.value = OverlayLayoutPolicy.BOTTOM_START }
+            org.junit.Assert.assertTrue(mini.fetchSemanticsNode().boundsInRoot.bottom > bounds.center.y)
+            compose.runOnIdle { corner.value = OverlayLayoutPolicy.TOP_END; panel.value = true }
+            fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performScrollTo().performClick()
+            click(R.string.action_more)
+            click(R.string.stream_mini_categorized)
+            compose.onNodeWithText("Video", useUnmergedTree = true).assertExists()
+            mini.assertDoesNotExist()
+            org.junit.Assert.assertTrue(com.hdrdualcontroller.app.common.Preferences(context).statusOverlayCategorized)
+            click(R.string.stream_mini_top_bar)
+            mini.assertExists()
+            org.junit.Assert.assertFalse(com.hdrdualcontroller.app.common.Preferences(context).statusOverlayCategorized)
+        } finally {
+            prefs.edit().putBoolean("status_overlay_categorized", old).apply {
+                if(hadNew) putBoolean("status_overlay_categorized_rev10", new) else remove("status_overlay_categorized_rev10")
+            }.commit()
+        }
+    }
+
 	@Test fun inStreamQuickSettings()
 	{
         var ps = 0
@@ -289,9 +371,23 @@ class BetaPreviewScreenshotTvTest
 		compose.waitForIdle()
 		compose.saveShot("tv-stream-quick-settings")
         fun clickLabel(id: Int) = compose.onNodeWithText(compose.activity.getString(id)).performScrollTo().performClick()
-        clickLabel(R.string.action_more)
+        // Direct quick actions and their existing More options routes must both work.
         clickLabel(R.string.ps_button_ps)
         compose.runOnIdle { org.junit.Assert.assertEquals(1, ps) }
+        clickLabel(R.string.stream_color_mode)
+        compose.onNodeWithText("Current stream: CODEC_H265").assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.action_back)).performClick()
+        clickLabel(R.string.stream_bitrate_latency)
+        compose.onNodeWithText("Current launch request: 15.0 Mbps").assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.action_back)).performClick()
+        clickLabel(R.string.stream_disconnect)
+        compose.runOnIdle { org.junit.Assert.assertEquals(0, ended) }
+        clickLabel(R.string.action_cancel)
+        compose.runOnIdle { org.junit.Assert.assertEquals(0, ended) }
+
+        clickLabel(R.string.action_more)
+        clickLabel(R.string.ps_button_ps)
+        compose.runOnIdle { org.junit.Assert.assertEquals(2, ps) }
 
         clickLabel(R.string.stream_color_mode)
         compose.onNodeWithText("Current stream: CODEC_H265").assertExists()
@@ -619,4 +715,5 @@ private fun AndroidComposeTestRule<ActivityScenarioRule<PreviewHostActivity>, Pr
 		image.compress(Bitmap.CompressFormat.PNG, 100, out)
 	}
 }
+
 

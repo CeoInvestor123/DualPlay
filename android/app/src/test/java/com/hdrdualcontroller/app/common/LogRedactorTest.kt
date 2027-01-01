@@ -103,4 +103,12 @@ class LogRedactorTest
             dest.delete()
         }
     }
+    @Test fun universalSyncPsnExtrasRedactTransportCredentials() {
+        val source = "GET /oauth/token/opaqueSecretValue\nNPSSO: hiddenValue\nduid=opaqueDeviceValue\nraw eyJsyntheticJWTvalue.aaa.bbb"
+        val safe = LogRedactor.redactSession(source)
+        for(secret in listOf("opaqueSecretValue", "hiddenValue", "opaqueDeviceValue", "eyJsyntheticJWTvalue.aaa.bbb"))
+            assertFalse(safe.contains(secret))
+        assertEquals(safe, LogRedactor.redactSession(safe))
+    }
 }
+

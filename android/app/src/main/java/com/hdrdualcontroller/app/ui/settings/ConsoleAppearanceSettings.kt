@@ -381,7 +381,7 @@ fun UniversalSyncSettingsPane()
 			modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
 		) { Text("Sync now") }
 		Text("Session logs", style = MaterialTheme.typography.titleMedium)
-        Text("Both devices must be paired on trusted local Wi-Fi and have Universal Sync open. The complete redacted latest local log is sent up to 4 MB. For larger logs, use QR download or Save to Downloads. Receive is off by default.", style = MaterialTheme.typography.bodySmall)
+        Text("Both devices need Rev 10 or newer, pairing on trusted local Wi-Fi, and Universal Sync open. All retained local sessions, performance CSVs, PSN and crash logs, and controller diagnostics are sent as one redacted report (up to 4 MB). For larger reports, select all local logs and use QR download or Save to Downloads. Receive is off by default.", style = MaterialTheme.typography.bodySmall)
         SyncToggle("Receive session logs", receiveLogs) { receiveLogs = it; engine.receiveSessionLogs = it }
         Button(onClick = {
             sendingLog = true
@@ -390,7 +390,7 @@ fun UniversalSyncSettingsPane()
                 finally { sendingLog = false }
             }
         }, enabled = state.pairedName != null && !sendingLog,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text(if(sendingLog) "Sending…" else "Send latest session log") }
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text(if(sendingLog) "Sending…" else "Send all diagnostics") }
         if(state.pairedName != null)
 			TextButton(onClick = { engine.unpair(); receiveLogs = false; engine.receiveSessionLogs = false }, modifier = Modifier.dpadTarget()) { Text("Unpair") }
 		Text("Authentication stays local; hardware-specific overrides are preserved.",
@@ -406,3 +406,4 @@ private fun SyncToggle(label: String, checked: Boolean, onChange: (Boolean) -> U
 		Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.dpadTarget(CircleShape))
 	}
 }
+

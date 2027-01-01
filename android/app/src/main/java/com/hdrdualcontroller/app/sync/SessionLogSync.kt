@@ -10,7 +10,27 @@ import javax.crypto.spec.SecretKeySpec
 
 /** Separate bounded encrypted wire format; old peers cannot acknowledge it. */
 internal object SessionLogSync {
+    const val BUNDLE_HEADER = "First Sin Universal Sync diagnostic bundle v1"
     const val MAX_BYTES = 4_000_000
+    fun isBundle(text: String): Boolean = text.startsWith(BUNDLE_HEADER + "\n")
+
+    /** Build one complete report with named sections. Reject oversized reports instead of truncating. */
+    fun bundleText(sections: List<Pair<String, String>>): String {
+        require(sections.isNotEmpty())
+        val result = buildString {
+            appendLine(BUNDLE_HEADER)
+            sections.forEach { (name, contents) ->
+                require(name.isNotBlank() && name.none { it == '\n' || it == '\r' })
+                appendLine()
+                appendLine("== " + name + " ==")
+                appendLine(contents)
+            }
+        }
+        check(result.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) {
+            "Complete diagnostic bundle exceeds 4 MB; select all local logs and use QR download or Save to Downloads."
+        }
+        return result
+    }
     const val MAX_WIRE = 5_334_000
     private const val NONCE_BYTES = 12
     private val aad = "FirstSin-session-log-v1".toByteArray(Charsets.UTF_8)
@@ -60,3 +80,4 @@ internal object SyncPairQr {
             (n[0] == 172 && n[1] in 16..31) || (n[0] == 192 && n[1] == 168))
     }
 }
+

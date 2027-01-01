@@ -114,9 +114,11 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean("stream_status_mini", true)
 		set(value) { sharedPreferences.edit().putBoolean("stream_status_mini", value).apply() }
 
+    // Rev 10 restores the classic strip for existing Rev 9 installs as well as fresh installs.
+    // Only this presentation preference is reset; an explicit new choice persists thereafter.
     var statusOverlayCategorized: Boolean
-        get() = sharedPreferences.getBoolean("status_overlay_categorized", false)
-        set(value) { sharedPreferences.edit().putBoolean("status_overlay_categorized", value).apply() }
+        get() = sharedPreferences.getBoolean("status_overlay_categorized_rev10", false)
+        set(value) { sharedPreferences.edit().putBoolean("status_overlay_categorized_rev10", value).apply() }
 
     /** 0=left, 1=center, 2=right; migrate the existing side choice. */
     var streamQuickLayout: Int

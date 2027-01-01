@@ -126,7 +126,7 @@ jobs:
           EXPECTED_CERT: ${{ vars.DUALPLAY_CERT_SHA256 }}
         run: |
           bash android/ci/verify-v59-beta1-apk.sh android/app/build/outputs/apk/debug/app-debug.apk verified/First-Sin-v59-Beta49.22.apk arm64-v8a armeabi-v7a
-          printf 'checkout_commit=%s\nhead_commit=%s\nversion=59-Beta49.22\nversionCode=671\n' "$(git rev-parse HEAD)" "${{ github.event.pull_request.head.sha || github.sha }}" > verified/BUILD-INFO.txt
+          printf 'checkout_commit=%s\nhead_commit=%s\nversion=59-Beta49.22\nversionCode=672\n' "$(git rev-parse HEAD)" "${{ github.event.pull_request.head.sha || github.sha }}" > verified/BUILD-INFO.txt
           mkdir -p verified/symbols
           find android/app/build/intermediates -name 'libchiaki-jni.so' -print -exec cp --parents {} verified/symbols/ \;
           llvm-nm -n verified/symbols/android/app/build/intermediates/*/arm64-v8a/libchiaki-jni.so > verified/symbols/libchiaki-jni-arm64.nm.txt || true
@@ -135,3 +135,4 @@ jobs:
           name: First-Sin-v59-Beta49.22-Verified
           path: verified/
           if-no-files-found: error
+

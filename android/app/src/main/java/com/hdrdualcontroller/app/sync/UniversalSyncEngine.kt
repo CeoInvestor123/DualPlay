@@ -172,28 +172,22 @@ internal class UniversalSyncEngine(private val context: Context)
         val host = prefs.getString("paired_host", null) ?: return false
         val secret = prefs.getString("paired_secret", null) ?: return false
         return try {
-            val manager = com.hdrdualcontroller.app.common.LogManager(context)
-            val log = manager.files.firstOrNull { !it.filename.contains("_synced_") }
-                ?: error("No local session log to send")
-            check(log.file.length() <= SessionLogSync.MAX_BYTES) {
-                "Session log exceeds the sync limit; use the full QR download or file share."
-            }
-            val report = com.hdrdualcontroller.app.common.LogRedactor.redactSession(log.file.readText())
+            val report = com.hdrdualcontroller.app.ui.settings.SessionReport.syncBundle(context)
             val wire = SessionLogSync.seal(secret, report)
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(host, prefs.getInt("paired_port", UniversalSyncProtocol.PORT)), 2500)
                 socket.soTimeout = 10_000
                 val writer = PrintWriter(socket.getOutputStream(), true)
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                writer.println("LOGSYNC1 ${wire.length}")
+                writer.println("LOGSYNC2 ${wire.length}")
                 writer.print(wire)
                 writer.flush()
                 val receipt = reader.readLine()
                 check(receipt == "OK " + SessionLogSync.receipt(secret, wire)) {
-                    "Peer did not accept log. Open Universal Sync on both devices and enable Receive session logs."
+                    "Peer did not accept the bundle. Update both devices to Rev 10 or newer, open Universal Sync and enable Receive session logs."
                 }
             }
-            _state.value = _state.value.copy(status = honestStatus() + " · session log sent", lastError = null)
+            _state.value = _state.value.copy(status = honestStatus() + " · diagnostics bundle sent", lastError = null)
             true
         } catch(t: Exception) {
             _state.value = _state.value.copy(status = honestStatus(), lastError = t.message ?: "Session log transfer failed")
@@ -328,10 +322,11 @@ internal class UniversalSyncEngine(private val context: Context)
 					writer.println("OK $secret")
 				}
 
-                line.startsWith("LOGSYNC1 ") -> {
+                line.startsWith("LOGSYNC1 ") || line.startsWith("LOGSYNC2 ") -> {
+                    val bundleTransfer = line.startsWith("LOGSYNC2 ")
                     val secret = prefs.getString("paired_secret", null)
                     val pairedHost = prefs.getString("paired_host", null)
-                    val size = line.removePrefix("LOGSYNC1 ").toIntOrNull()
+                    val size = line.substringAfter(' ').toIntOrNull()
                     if(!receiveSessionLogs || secret == null || pairedHost != it.inetAddress.hostAddress ||
                         size == null || size !in 1..SessionLogSync.MAX_WIRE) {
                         writer.println("NO")
@@ -347,11 +342,13 @@ internal class UniversalSyncEngine(private val context: Context)
                         }
                         val wire = String(chars)
                         val text = com.hdrdualcontroller.app.common.LogRedactor.redactSession(SessionLogSync.open(secret, wire))
+                        check(bundleTransfer == SessionLogSync.isBundle(text))
                         check(receiveSessionLogs && _state.value.running && prefs.getString("paired_secret", null) == secret)
                         val manager = com.hdrdualcontroller.app.common.LogManager(context)
                         val digest = java.security.MessageDigest.getInstance("SHA-256")
                             .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { b -> "%02x".format(b) }
-                        val file = java.io.File(manager.baseDir, "chiaki_session_synced_" + digest + ".log")
+                        val prefix = if(SessionLogSync.isBundle(text)) "chiaki_session_synced_bundle_" else "chiaki_session_synced_"
+                        val file = java.io.File(manager.baseDir, prefix + digest + ".log")
                         if(!file.exists()) {
                             val temp = java.io.File.createTempFile("sync-", ".tmp", manager.baseDir)
                             try {
@@ -360,7 +357,7 @@ internal class UniversalSyncEngine(private val context: Context)
                             } finally { temp.delete() }
                         }
                         writer.println("OK " + SessionLogSync.receipt(secret, wire))
-                        _state.value = _state.value.copy(status = honestStatus() + " · session log received", lastError = null)
+                        _state.value = _state.value.copy(status = honestStatus() + (if(bundleTransfer) " · diagnostics bundle received" else " · session log received"), lastError = null)
                     } catch(_: Exception) {
                         writer.println("NO")
                         _state.value = _state.value.copy(lastError = "Session log transfer rejected")
@@ -548,3 +545,4 @@ internal class UniversalSyncEngine(private val context: Context)
 		const val PREFS = "firstSinUniversalSync"
 	}
 }
+

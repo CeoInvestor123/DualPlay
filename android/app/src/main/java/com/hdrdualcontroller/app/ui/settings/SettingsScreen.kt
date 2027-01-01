@@ -648,8 +648,8 @@ fun SettingsScreen(
 			}
             var overlayStyle by remember { mutableStateOf(prefs.statusOverlayCategorized) }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalRowFocus(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !overlayStyle, onClick = { overlayStyle = false; prefs.statusOverlayCategorized = false }, label = { Text("Top bar") }, modifier = Modifier.dpadTarget())
-                FilterChip(selected = overlayStyle, onClick = { overlayStyle = true; prefs.statusOverlayCategorized = true }, label = { Text("Categorized panel") }, modifier = Modifier.dpadTarget())
+                FilterChip(selected = !overlayStyle, onClick = { overlayStyle = false; prefs.statusOverlayCategorized = false }, label = { Text(stringResource(R.string.stream_mini_top_bar)) }, modifier = Modifier.dpadTarget())
+                FilterChip(selected = overlayStyle, onClick = { overlayStyle = true; prefs.statusOverlayCategorized = true }, label = { Text(stringResource(R.string.stream_mini_categorized)) }, modifier = Modifier.dpadTarget())
             }
             StreamToolOrderSettings()
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_status_perf_title, R.string.preferences_status_perf_summary, statusPerf) {
@@ -1054,4 +1054,5 @@ private fun HomeUploadDialog(current: String, onDismiss: () -> Unit, onSave: (St
 		confirmButton = { TextButton(enabled = valid, onClick = { onSave(text.trim()) }, modifier = Modifier.dpadTarget()) { Text(if(text.isBlank()) "Use Auto" else stringResource(R.string.preferences_home_upload_save)) } },
 		dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.preferences_home_upload_cancel)) } })
 }
+
 

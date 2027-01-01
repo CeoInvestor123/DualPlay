@@ -11,26 +11,34 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.hdrdualcontroller.app.common.CrashLogger
 import com.hdrdualcontroller.app.common.LogFile
+import com.hdrdualcontroller.app.common.LogManager
 import com.hdrdualcontroller.app.common.LogRedactor
 import com.hdrdualcontroller.app.common.fileProviderAuthority
 import com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor
 import com.hdrdualcontroller.app.dualsense.liveControllerTiming
 import com.hdrdualcontroller.app.dualsense.liveHidResponseTiming
 import com.hdrdualcontroller.app.stream.PerformanceCsv
+import com.hdrdualcontroller.app.psn.PsnDiag
+import com.hdrdualcontroller.app.sync.SessionLogSync
 import java.io.File
 import java.io.IOException
 
 /** Builds a redacted session report: log + performance CSV + controller diagnostics. */
 internal object SessionReport
 {
-	fun build(context: Context, logs: List<LogFile>, controller: DualSenseCardMonitor.State = DualSenseCardMonitor.State()): List<File>
+	fun build(context: Context, logs: List<LogFile>, controller: DualSenseCardMonitor.State = DualSenseCardMonitor.State(),
+        dir: File = File(context.cacheDir, "export_settings").also { it.mkdirs() }): List<File>
 	{
-		val dir = File(context.cacheDir, "export_settings").also { it.mkdirs() }
 		val files = ArrayList<File>()
 		logs.forEach { log ->
-			files += LogRedactor.redactFile(log.file, File(dir, "redacted_${log.filename}"))
-			val rows = try { log.file.useLines { PerformanceCsv.extract(it).toList() } } catch(_: IOException) { emptyList() }
+            val redacted = LogRedactor.redactFile(log.file, File(dir, "redacted_${log.filename}"))
+            files += redacted
+            // Incoming bundles already have separately labelled CSVs and source diagnostics.
+            // Never treat the combined text of multiple sessions as a single timeline.
+            if(log.isSyncedBundle) return@forEach
+			val rows = redacted.useLines { PerformanceCsv.extract(it).toList() }
 			if(rows.isNotEmpty())
 			{
 				val csv = File(dir, "performance_${log.filename.removeSuffix(".log")}.csv")
@@ -41,11 +49,43 @@ internal object SessionReport
 				files += csv
 			}
 		}
-		val diag = File(dir, "controller-diagnostics.txt")
-		diag.writeText(LogRedactor.redact(diagnosticsText(controller)))
-		files += diag
+        if(logs.isEmpty() || logs.any { !it.isSyncedBundle }) {
+            val diag = File(dir, "controller-diagnostics.txt")
+            diag.writeText(LogRedactor.redact(diagnosticsText(controller)))
+            files += diag
+            for(source in additionalLocalLogs(context)) {
+                files += LogRedactor.redactFile(source, File(dir, "redacted_${source.name}"))
+            }
+        }
 		return files
 	}
+
+    private fun additionalLocalLogs(context: Context): List<File> = listOf(
+        File(context.applicationContext.filesDir, PsnDiag.FILE_NAME),
+        File(CrashLogger.dir(context), "last-crash.txt"),
+        File(CrashLogger.dir(context), "crash-history.txt")
+    ).filter { it.isFile && it.length() > 0 }
+
+    /** Explicit paired transfer: all retained local session logs, their CSVs and supplemental diagnostics.
+     * Synced imports are excluded to prevent sending a peer's report back or mixing session timelines. */
+    fun syncBundle(context: Context): String {
+        val logs = LogManager(context).files.filterNot { it.filename.contains("_synced_") }
+        val sources = logs.map { it.file } + additionalLocalLogs(context)
+        check(sources.isNotEmpty()) { "No local diagnostics to send" }
+        check(sources.all { it.length() <= SessionLogSync.MAX_BYTES } &&
+            sources.sumOf { it.length() } <= SessionLogSync.MAX_BYTES) {
+            "Complete diagnostic bundle exceeds 4 MB; select all local logs and use QR download or Save to Downloads."
+        }
+        val parent = File(context.cacheDir, "export_settings").also { it.mkdirs() }
+        val temp = java.nio.file.Files.createTempDirectory(parent.toPath(), "sync-").toFile()
+        try {
+            val files = build(context, logs, dir = temp)
+            check(files.sumOf { it.length() } <= SessionLogSync.MAX_BYTES) {
+                "Complete diagnostic bundle exceeds 4 MB; select all local logs and use QR download or Save to Downloads."
+            }
+            return SessionLogSync.bundleText(files.map { it.name to it.readText() })
+        } finally { temp.deleteRecursively() }
+    }
 
 	fun diagnosticsText(controller: DualSenseCardMonitor.State): String
 	{
@@ -121,3 +161,4 @@ internal object SessionReport
 		Toast.makeText(context, "Redacted report copied", Toast.LENGTH_SHORT).show()
 	}
 }
+

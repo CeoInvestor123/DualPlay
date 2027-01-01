@@ -151,7 +151,7 @@ fun LogsScreen(onBack: () -> Unit)
 
 		if(logs.isNotEmpty()) {
 			Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-				Text("Send Report bundles the latest session log, performance CSV, and controller diagnostics. Private values are redacted. QR links expire after five minutes.",
+				Text("Send Report bundles the selected session log(s), performance CSV, and available controller, PSN and crash diagnostics. Private values are redacted. QR links expire after five minutes.",
 					style = MaterialTheme.typography.bodySmall)
 				val sendReport = { exportReport(false) }
 				val copyReport: () -> Unit = {
@@ -192,10 +192,10 @@ fun LogsScreen(onBack: () -> Unit)
                     scope.launch {
                         try {
                             val ok = withContext(Dispatchers.IO) { syncEngine.sendLatestSessionLog() }
-                            Toast.makeText(context, if(ok) "Latest session sent" else "Could not send: open Universal Sync on the paired phone and enable receiving logs.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, if(ok) "Diagnostics bundle sent" else syncEngine.state.value.lastError ?: "Could not send: open Universal Sync on the paired phone and enable receiving logs.", Toast.LENGTH_LONG).show()
                         } finally { sharing = false }
                     }
-                }, enabled = !sharing, modifier = Modifier.dpadTarget()) { Text("Send latest to paired device") }
+                }, enabled = !sharing, modifier = Modifier.dpadTarget()) { Text("Send all diagnostics to paired device") }
 				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.tvConfirm { selecting = !selecting; if(!selecting) selected = emptySet() }.dpadTarget()) {
 					Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
 				}
@@ -245,7 +245,8 @@ fun LogsScreen(onBack: () -> Unit)
 							supportingContent = {
 								Column {
 									Text(logFile.filename)
-									TextButton(onClick = { sharePerformanceCsv(context, logFile) }, modifier = Modifier.dpadTarget()) { Text("Share performance CSV") }
+									if(logFile.isSyncedBundle) Text("Received diagnostics bundle")
+                                    else TextButton(onClick = { sharePerformanceCsv(context, logFile) }, modifier = Modifier.dpadTarget()) { Text("Share performance CSV") }
 								}
 							},
 							trailingContent = {
@@ -391,3 +392,4 @@ private fun shareSessionBundle(context: Context, file: LogFile) {
         Toast.makeText(context, "Could not export session diagnostics; try QR download.", Toast.LENGTH_SHORT).show()
     }
 }
+
