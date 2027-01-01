@@ -63,6 +63,7 @@ object BitrateAutoLogic
 	const val MIN_KBPS = 2000
 	const val MAX_KBPS = 100000
 	const val STANDARD_LOCAL_KBPS = 20000
+	const val CLEAN_LOCAL_5GHZ_FLOOR_KBPS = 10000
 	const val LOCAL_PROBE_STEP_KBPS = 2000
 
     // Explicit manual selection takes precedence over a pending one-shot tune.
@@ -386,6 +387,21 @@ object BitrateAutoLogic
             else it.copy(localProbeReady = false)
         }
 
+    /** A launch request, not a guaranteed delivered payload or a capacity measurement.
+     * Missing history gets a bounded initial probe; real loss/assembly impairment and an
+     * explicit expert ceiling retain precedence. Unknown-band, away and 2.4 GHz are unchanged. */
+    fun cleanLocalWifiFloor(i: AutoInputs): Int {
+        if(i.away || i.transport != AutoTransport.WIFI || (i.freqMhz ?: 0) !in 4900..5900) return 0
+        val h = validLocalHistory(i.history)
+        if(h != null && (h.avgLossPercent > 0.0 || h.lostFramesPerMin >= 30.0)) return 0
+        return CLEAN_LOCAL_5GHZ_FLOOR_KBPS
+    }
+
+    fun localAutoRequest(i: AutoInputs, candidate: Int): Int {
+        val cap = localLaunchLimit(i)
+        return candidate.coerceIn(max(MIN_KBPS, min(cleanLocalWifiFloor(i), cap)), cap)
+    }
+
     /** Absolute local Auto launch ceiling, including the explicit, evidence-gated quality mode.
      * No history, stale migrated history, or a standard Auto selection starts above 20 Mbps.
      */
@@ -398,7 +414,7 @@ object BitrateAutoLogic
         val budget = if(i.qualityPriority && canProbeLocal(h))
             max(STANDARD_LOCAL_KBPS, h!!.level + LOCAL_PROBE_STEP_KBPS)
         else STANDARD_LOCAL_KBPS
-        return minOf(path, budget, i.userCapKbps.takeIf { it > 0 } ?: MAX_KBPS).coerceAtLeast(MIN_KBPS)
+        return minOf(max(path, cleanLocalWifiFloor(i)), budget, i.userCapKbps.takeIf { it > 0 } ?: MAX_KBPS).coerceAtLeast(MIN_KBPS)
     }
 
     fun decide(i: AutoInputs): AutoDecision
@@ -451,8 +467,11 @@ object BitrateAutoLogic
                 why += "; loaded ACK tail ${h.loadedHighRttSamples}/${h.loadedAckSamples} >=12 ms"
             }
         }
-        // Do not lift real learned lower rates to the resolution's usual floor.
-        val rate = round500(kbps).coerceIn(MIN_KBPS, maxAllowed)
+        val rate = localAutoRequest(i, round500(kbps))
+        val protectedFloor = cleanLocalWifiFloor(i)
+        if(protectedFloor > 0) why += "; clean local 5 GHz request floor ${min(protectedFloor, maxAllowed)} kbps" +
+            (if(maxAllowed < protectedFloor) " (explicit expert ceiling)" else "") +
+            (if(rate > kbps) "; raised low candidate $kbps kbps" else "")
         return AutoDecision(rate, why + "; next launch request [link: " + linkText +
             ", local ceiling " + maxAllowed + " kbps]")
     }

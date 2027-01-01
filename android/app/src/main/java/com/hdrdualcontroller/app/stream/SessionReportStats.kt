@@ -41,7 +41,9 @@ data class SessionReportStats(
     val nativeAckPeakMs: Double? = null,
     val startupRttMs: Double? = null,
     val audioOutputEstimateMs: Double? = null,
-    val nativeDecodeSamples: Long? = null
+    val nativeDecodeSamples: Long? = null,
+    val requestedBitrateKbps: Int? = null,
+    val bitrateMode: String? = null
 )
 {
 	fun gradeFps(value: Double?, target: Double = 60.0) = when
@@ -209,6 +211,9 @@ data class SessionReportStats(
 			val fsrWall = Regex("FSR pass wall avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
 			val fsrTiming = fsrGpu ?: fsrWall
 			val bluetooth = bluetoothLatency(logText)
+            val launch = Regex("""Bitrate: (Auto chose|Auto-tune|manual setting) (\d+) kbps""").findAll(logText).lastOrNull()
+            val request = Regex("""Bitrate: session summary: \d+ s, requested (\d+) kbps""").findAll(logText).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+                ?: launch?.groupValues?.get(2)?.toIntOrNull()
 			return SessionReportStats(
 				consoleName = consoleName,
 				startedAtMs = startedAtMs,
@@ -249,7 +254,8 @@ data class SessionReportStats(
 				wifiNote = dfsChannelNote(wifiFrequencyMhz(logText)),
                 releaseCadenceSamples = cadenceCount,
                 nativeAckPeakMs = nativePeak, startupRttMs = startupRtt,
-                audioOutputEstimateMs = audioOutput, nativeDecodeSamples = nativeDecodeSamples
+                audioOutputEstimateMs = audioOutput, nativeDecodeSamples = nativeDecodeSamples,
+                requestedBitrateKbps = request, bitrateMode = launch?.groupValues?.get(1)
 			)
 		}
 	}

@@ -185,13 +185,9 @@ object BitrateAuto
 		val pathCap = if(away) prefs.bitrateAwayCapKbps else prefs.bitrateHomeCapKbps
 		val expertCap = if(prefs.expertBitrateControls) pathCap else BitrateAutoLogic.MAX_KBPS
 		val cap = if(away) minOf(expertCap, BitrateAutoLogic.AWAY_MAX_KBPS) else expertCap
-		if(manual != null || tuned != null)
+		if(manual != null || (away && tuned != null))
 		{
-			val limit = if(manual != null && tuned == null) pathCap else if(away) cap else {
-                val link = currentLaunchLink ?: readLink(context)
-                BitrateAutoLogic.localLaunchLimit(AutoInputs(false, link.transport, link.linkMbps, link.rssi,
-                    link.freqMhz, profile.width, profile.height, profile.maxFPS, null, userCapKbps = minOf(cap, pathCap)))
-            }
+			val limit = if(manual != null) pathCap else cap
 			val requested = BitrateAutoLogic.manualRequestKbps(tuned ?: manual!!, limit)
 			currentClassKey = null
 			currentAwayType = null
@@ -216,19 +212,28 @@ object BitrateAuto
 		val learned = if(away) loadLearned(context, awayTypeNow, scope) else null
 		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned, link.family, prefs.bitrateQualityPriority, cap, lanRttTargetMs = if(!away && prefs.lowLatency) 2 else 0)
 		val decided = BitrateAutoLogic.decide(inputs)
-		val held = if(prefs.expertBitrateControls && prefs.holdBitrate && prefs.bitrateAutoLast > 0) prefs.bitrateAutoLast else decided.kbps
+		val held = if(tuned != null) tuned else if(prefs.expertBitrateControls && prefs.holdBitrate && prefs.bitrateAutoLast > 0) prefs.bitrateAutoLast else decided.kbps
 		val floor = if(prefs.expertBitrateControls && prefs.minimumBitrateEnabled) prefs.minimumBitrateKbps else 0
 		val launchCap = if(away) cap else BitrateAutoLogic.localLaunchLimit(inputs)
-        val decision = decided.copy(kbps = maxOf(held, floor).coerceAtMost(launchCap))
+        val candidate = maxOf(held, floor)
+        val decision = decided.copy(kbps = if(away) candidate.coerceAtMost(launchCap) else BitrateAutoLogic.localAutoRequest(inputs, candidate),
+            reason = decided.reason + (if(tuned != null) "; one-shot Auto-tune candidate $tuned kbps" else "") +
+                (if(held != decided.kbps && tuned == null) "; expert hold candidate $held kbps" else "") +
+                "; final candidate $candidate kbps")
+        if(tuned != null) {
+            // Keep one-shot tuning out of persistent Auto learning.
+            currentClassKey = null
+            currentAwayType = null
+        }
 		prefs.bitrateAutoLast = decision.kbps
 		val lines = ArrayList<String>()
-		lines += "Bitrate: Auto chose " + decision.kbps + " kbps for " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
+		lines += "Bitrate: " + (if(tuned != null) "Auto-tune" else "Auto chose") + " " + decision.kbps + " kbps for " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
 			" (" + (if(away) "away from home over PSN" else "local network") + ", " + link.transport.name.lowercase() + ")"
 		lines += "Bitrate: inputs: link=" + link.transport.name.lowercase() + " radio=" + link.radio + " linkSpeed=" + (link.linkMbps ?: -1) + " Mbps rssi=" + (link.rssi ?: 0) + " dBm freq=" + (link.freqMhz ?: 0) +
 			" MHz; history=" + (if(history == null) "none for this network" else ("last " + history.level + " kbps, " + history.durationSec + " s, avg loss " +
 			String.format(java.util.Locale.US, "%.2f", history.avgLossPercent) + "%, " + String.format(java.util.Locale.US, "%.1f", history.lostFramesPerMin) + " lost frames/min, peak " + history.peakMeasuredKbps + " kbps, rtt " + history.rttMs + " ms"))
 		lines += "Bitrate: Auto ceiling " + launchCap + " kbps; link budget " + BitrateAutoLogic.linkCapKbps(inputs, BitrateAutoLogic.ceilingKbps(profile.width, profile.height, profile.maxFPS)).first +
-            " kbps; prior request " + (history?.level ?: "none") + "; expert cap " + cap + " kbps; manual preference=Auto"
+            " kbps; protected local floor " + (if(away) 0 else BitrateAutoLogic.cleanLocalWifiFloor(inputs)) + " kbps; prior request " + (history?.level ?: "none") + "; expert cap " + cap + " kbps; manual preference=Auto"
 		lines += "Bitrate: reason: " + decision.reason + (if(scope != null) "; console-specific history" else "")
 		if(away)
 			lines += "Bitrate: home upload speed setting: " + (if(upload == null) "not set (Auto uses path evidence and a conservative startup request)" else String.format(java.util.Locale.US, "%.1f", upload) + " Mbps, 70% = " + (upload * 700.0).toInt() + " kbps cap") +

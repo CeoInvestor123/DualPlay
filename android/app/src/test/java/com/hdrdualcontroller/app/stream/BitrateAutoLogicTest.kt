@@ -548,4 +548,26 @@ class BitrateAutoLogicTest
         assertEquals(15000, BitrateAutoLogic.manualRequestKbps(15000, 50000))
         assertEquals(10000, BitrateAutoLogic.manualRequestKbps(15000, 10000))
     }
+
+    @Test fun cleanLocal5GhzCannotGetStuckAtTwoMegabits() {
+        val i = inputs(history = hist(2000, rtt = 3))
+        assertEquals(10000, BitrateAutoLogic.decide(i).kbps)
+        assertEquals(10000, BitrateAutoLogic.localAutoRequest(i, 2000))
+        assertEquals(15000, BitrateAutoLogic.localAutoRequest(i, 15000))
+        assertEquals(20000, BitrateAutoLogic.localAutoRequest(i, 40000))
+        assertEquals(10000, BitrateAutoLogic.localAutoRequest(i.copy(linkMbps = 20, rssi = -78), 2000))
+        assertEquals(10000, BitrateAutoLogic.localAutoRequest(i.copy(history = null), 2000))
+        assertEquals(20000, BitrateAutoLogic.decide(i.copy(history = hist(20000, rtt = 3))).kbps)
+    }
+
+    @Test fun cleanLocalFloorRespectsLossBandAndExplicitCeiling() {
+        val i = inputs(history = hist(2000, rtt = 3))
+        assertEquals(5000, BitrateAutoLogic.localAutoRequest(i.copy(userCapKbps = 5000), 2000))
+        assertEquals(2000, BitrateAutoLogic.localAutoRequest(i.copy(history = hist(2000, loss = 3.0)), 2000))
+        assertEquals(2000, BitrateAutoLogic.localAutoRequest(i.copy(history = hist(2000, lost = 35.0)), 2000))
+        assertEquals(2000, BitrateAutoLogic.localAutoRequest(i.copy(freqMhz = 2437), 2000))
+        assertEquals(2000, BitrateAutoLogic.localAutoRequest(i.copy(freqMhz = null), 2000))
+        assertEquals(0, BitrateAutoLogic.cleanLocalWifiFloor(i.copy(away = true)))
+        assertEquals(2000, BitrateAutoLogic.manualRequestKbps(2000, 20000))
+    }
 }

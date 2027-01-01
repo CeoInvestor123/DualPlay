@@ -84,7 +84,8 @@ fun SessionReportScreen(
 			stats.gradeLower(stats.latencyAvgMs, 20.0, 40.0))
 		MetricTile("Startup RTT", fmt(stats.startupRttMs) + " ms", stats.gradeLower(stats.startupRttMs, 15.0, 35.0))
         MetricTile("Raw ACK peak", fmt(stats.nativeAckPeakMs) + " ms", stats.gradeLower(stats.nativeAckPeakMs, 20.0, 40.0))
-		MetricTile("Bitrate", fmt(stats.bitrateKbps) + " kbps", SessionReportStats.Grade.NA)
+		MetricTile("Requested bitrate", stats.requestedBitrateKbps?.let { "$it kbps" + (stats.bitrateMode?.let { mode -> " ($mode)" } ?: "") } ?: "n/a", SessionReportStats.Grade.NA)
+        MetricTile("Received bitrate (average)", fmt(stats.bitrateKbps) + " kbps", SessionReportStats.Grade.NA)
 		MetricTile("Loss avg / peak", fmt(stats.lossAvgPct) + " / " + fmt(stats.lossPeakPct) + " %", stats.gradeLower(stats.lossAvgPct, 0.5, 2.0))
 		MetricTile(if(stats.nativeDecodeSamples != null) "Decode weighted avg / worst steady p95" else "Decode CSV avg / max p95", fmt(stats.decodeAvgMs) + " / " + fmt(stats.decodeP95Ms) + " ms", stats.gradeLower(stats.decodeAvgMs, 8.0, 16.0))
 

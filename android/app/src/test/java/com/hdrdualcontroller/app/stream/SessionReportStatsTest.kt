@@ -163,4 +163,15 @@ class SessionReportStatsTest
         assertEquals(300L, stats.nativeDecodeSamples)
         assertEquals(4.3, stats.decodeAvgMs!!, 0.001)
     }
+
+    @Test fun receivedBitrateIsNotLaunchRequest() {
+        val row = MutableList(30) { "" }.also { it[0] = "1000"; it[1] = "2000" }.joinToString(",")
+        val stats = SessionReportStats.fromCsv("PS5", 0L, 1000L, listOf(row), null, null,
+            "Bitrate: Auto chose 15000 kbps for 1920x1080@60 requested codec=H265\nBitrate: session summary: 401 s, requested 15000 kbps, delivered avg 2000 / peak 4000")
+        assertEquals(15000, stats.requestedBitrateKbps)
+        assertEquals("Auto chose", stats.bitrateMode)
+        assertEquals(2000.0, stats.bitrateKbps!!, 0.001)
+        assertNull(SessionReportStats.fromCsv("PS5", 0L, 1000L, listOf(row), null, null).requestedBitrateKbps)
+        assertEquals(2000, SessionReportStats.fromCsv("PS5", 0L, 1000L, listOf(row), null, null, "Bitrate: manual setting 2000 kbps").requestedBitrateKbps)
+    }
 }
