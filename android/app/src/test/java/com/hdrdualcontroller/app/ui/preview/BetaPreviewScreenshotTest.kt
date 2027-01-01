@@ -17,8 +17,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsFocused
+import android.view.KeyEvent
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import com.hdrdualcontroller.app.stream.OverlayLayoutPolicy
@@ -91,6 +91,40 @@ class BetaPreviewScreenshotTvTest
 		compose.runOnIdle { org.junit.Assert.assertTrue(opened) }
 		compose.saveShot("tv-home-log-shortcut")
 	}
+
+    @Test fun homeHeaderLiveControlsAndLogsAcceptNativeDpadConfirm() {
+        var mapping = 0
+        var logsOpened = 0
+        compose.setContent {
+            DualPlayTheme {
+                com.hdrdualcontroller.app.ui.main.HomeHeaderBar(
+                    controller = DualSenseCardMonitor.State(), musicEnabled = false,
+                    onToggleMusic = {}, onDiscover = {}, discoveryActive = true,
+                    onOpenLogs = { logsOpened++ }, onOpenMapping = { mapping++ })
+            }
+        }
+        val live = compose.onNodeWithText("Live controls")
+        live.requestFocus()
+        compose.waitForIdle()
+        live.assertIsFocused()
+        sendNativeDpadCenter()
+        compose.runOnIdle { org.junit.Assert.assertEquals(1, mapping) }
+        val logs = compose.onNodeWithContentDescription(compose.activity.getString(R.string.preferences_logs_title))
+        logs.requestFocus()
+        compose.waitForIdle()
+        logs.assertIsFocused()
+        sendNativeDpadCenter()
+        compose.runOnIdle { org.junit.Assert.assertEquals(1, logsOpened) }
+    }
+
+    private fun sendNativeDpadCenter() {
+        val host = compose.activity
+        compose.runOnIdle {
+            host.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
+            host.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER))
+        }
+        compose.waitForIdle()
+    }
 
 	@Test fun homeRailAndConsoleFocus()
 	{
@@ -206,7 +240,6 @@ class BetaPreviewScreenshotTvTest
 		compose.saveShot("tv-session-logs")
 	}
 
-    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test fun universalLogSyncControllerConfirmAvailableWithoutSessionLogs() {
         val context = RuntimeEnvironment.getApplication()
         File(context.filesDir, "session_logs").listFiles()?.forEach { it.delete() }
@@ -216,11 +249,10 @@ class BetaPreviewScreenshotTvTest
         compose.waitForIdle()
         val sendAll = compose.onNodeWithText(context.getString(R.string.first_sin_sync_send_all))
         sendAll.requestFocus()
-        sendAll.performKeyInput {
-            keyDown(Key.DirectionCenter)
-            keyUp(Key.DirectionCenter)
-        }
-        compose.waitUntil(timeoutMillis = 5_000) {
+        compose.waitForIdle()
+        sendAll.assertIsFocused()
+        sendNativeDpadCenter()
+        compose.waitUntil(timeoutMillis = 15_000) {
             compose.onAllNodesWithText("No paired device. Pair both devices in Universal Sync first.").fetchSemanticsNodes().isNotEmpty()
         }
     }

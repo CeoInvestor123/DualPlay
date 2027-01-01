@@ -1065,14 +1065,17 @@ internal fun HomeHeaderBar(
 {
     val tv = rememberTelevision()
     if(tv) {
+        val musicFocus = remember { FocusRequester() }
         val logFocus = remember { FocusRequester() }
         val liveFocus = remember { FocusRequester() }
         val diagnosticFocus = remember { FocusRequester() }
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconToggleButton(checked = musicEnabled, onCheckedChange = { onToggleMusic() }, modifier = Modifier.dpadTarget(CircleShape)) {
+            IconToggleButton(checked = musicEnabled, onCheckedChange = { onToggleMusic() },
+                modifier = Modifier.focusRequester(musicFocus).focusProperties { right = logFocus }
+                    .tvConfirm(onClick = onToggleMusic).dpadTarget(CircleShape)) {
                 Icon(painter = androidx.compose.ui.res.painterResource(if(musicEnabled) R.drawable.ic_home_music_on else R.drawable.ic_home_music_off), contentDescription = stringResource(if(musicEnabled) R.string.first_sin_music_turn_off else R.string.first_sin_music_turn_on))
             }
-            IconButton(onClick = onOpenLogs, modifier = Modifier.focusRequester(logFocus).focusProperties { right = liveFocus }.tvConfirm(onClick = onOpenLogs).dpadTarget(CircleShape)) {
+            IconButton(onClick = onOpenLogs, modifier = Modifier.focusRequester(logFocus).focusProperties { left = musicFocus; right = liveFocus }.tvConfirm(onClick = onOpenLogs).dpadTarget(CircleShape)) {
                 DrawableIcon(R.drawable.ic_log, stringResource(R.string.preferences_logs_title))
             }
             HomeLiveControllerCard(controller, onOpenMapping, onOpenControllerSettings, Modifier.weight(1f), logFocus, liveFocus, diagnosticFocus)

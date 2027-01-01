@@ -3,7 +3,7 @@
 Candidate on PR #27 only; do not merge.
 
 ## Scope
-- TV/D-pad confirmation for all Session Logs export, send, selection and row actions; Universal Sync pairing, settings sync, opt-in and diagnostics controls; Settings rail.
+- TV/D-pad confirmation for all Session Logs export, send, selection and row actions; Universal Sync pairing, settings sync, opt-in and diagnostics controls; Settings rail, plus Home music, Session Logs, Live controls and Diagnostics header navigation.
 - Universal Sync sends all retained **local** session logs and generated per-session CSVs, plus available controller, PSN and crash diagnostics in one encrypted redacted bundle. Supplemental-only reports can be sent without a gameplay session.
 - Persistent preparing/sending/verified delivery status; success requires the peer's authenticated receipt after atomic storage. Paired local network and open, opt-in receiving screen still required. Rev 10+ wire compatibility preserved.
 - Imported reports have independent bounded storage (16, duplicate imports deduplicated, refuse rather than evict at capacity). New local sessions and crash logging cannot displace or modify imported reports; peer reports are never echoed. Export the entire received bundle directly in Session Logs. Select all logs for a complete local export; clipboard remains explicitly excerpt-limited.

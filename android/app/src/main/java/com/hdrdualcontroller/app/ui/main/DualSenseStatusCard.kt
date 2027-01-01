@@ -5,6 +5,7 @@ package com.hdrdualcontroller.app.ui.main
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import com.hdrdualcontroller.app.ui.tvActivate
+import com.hdrdualcontroller.app.ui.tvConfirm
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -211,17 +212,19 @@ fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () 
         verticalArrangement = Arrangement.spacedBy(2.dp)) {
         DualSenseStatusCard(state, Modifier.fillMaxWidth().height(if(tv) 66.dp else DualSenseCardHeight),
             onOpenDiagnostics = { if(tv) onOpenMapping() else expanded = !expanded }, liveArtwork = true, interactive = !tv)
+        val openLive: () -> Unit = { if(tv) onOpenMapping() else expanded = !expanded }
+        val openDiagnostics: () -> Unit = { diagnostics = true }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { if(tv) onOpenMapping() else expanded = !expanded },
+            OutlinedButton(onClick = openLive,
                 modifier = Modifier.weight(1f).then(if(liveFocus != null) Modifier.focusRequester(liveFocus).focusProperties {
                     left = logFocus ?: FocusRequester.Default
                     right = diagnosticFocus ?: FocusRequester.Default
-                } else Modifier).dpadTarget()) {
+                } else Modifier).tvConfirm(onClick = openLive).dpadTarget()) {
                 Text(if(expanded && !tv) "Hide live controls" else "Live controls")
             }
-            OutlinedButton(onClick = { diagnostics = true }, modifier = Modifier.weight(1f).then(if(diagnosticFocus != null) Modifier.focusRequester(diagnosticFocus).focusProperties {
+            OutlinedButton(onClick = openDiagnostics, modifier = Modifier.weight(1f).then(if(diagnosticFocus != null) Modifier.focusRequester(diagnosticFocus).focusProperties {
                 left = liveFocus ?: FocusRequester.Default
-            } else Modifier).dpadTarget()) { Text("Diagnostics") }
+            } else Modifier).tvConfirm(onClick = openDiagnostics).dpadTarget()) { Text("Diagnostics") }
         }
         if(expanded && !tv) {
             com.hdrdualcontroller.app.ui.settings.HomeLiveMappingPanel()
@@ -233,7 +236,7 @@ fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () 
         AlertDialog(onDismissRequest = { diagnostics = false },
             title = { Text("Controller diagnostics") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) { DualSenseDiagnosticsContent(state, requestInitialFocus = tv) } },
-            confirmButton = { TextButton(onClick = { diagnostics = false }, modifier = Modifier.dpadTarget()) { Text("Close") } })
+            confirmButton = { TextButton(onClick = { diagnostics = false }, modifier = Modifier.tvConfirm { diagnostics = false }.dpadTarget()) { Text("Close") } })
     }
 }
 
