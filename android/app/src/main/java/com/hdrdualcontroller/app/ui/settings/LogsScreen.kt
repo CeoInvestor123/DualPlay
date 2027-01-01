@@ -150,12 +150,11 @@ fun LogsScreen(onBack: () -> Unit)
 		}
 
 		if(logs.isNotEmpty()) {
-			Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+			Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
 				Text("Send Report bundles the latest session log, performance CSV, and controller diagnostics. Private values are redacted. QR links expire after five minutes.",
 					style = MaterialTheme.typography.bodySmall)
-				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-					val sendReport = { exportReport(false) }
-					val copyReport: () -> Unit = {
+				val sendReport = { exportReport(false) }
+				val copyReport: () -> Unit = {
                         if(!sharing) {
                             val chosen = chosenLogs()
                             sharing = true
@@ -170,19 +169,20 @@ fun LogsScreen(onBack: () -> Unit)
                                 } finally { sharing = false }
                             }
                         }
-					}
+				}
+				Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+					TextButton(onClick = { showInAppShare() }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { showInAppShare() }.dpadTarget()) { Text("QR download") }
 					TextButton(onClick = sendReport, enabled = !sharing,
 						modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing, onClick = sendReport).dpadTarget()) {
 						Text(if(sharing) "Preparing report…" else stringResource(R.string.first_sin_send_report))
 					}
+				}
+				Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+					TextButton(onClick = { exportReport(true) }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { exportReport(true) }.dpadTarget()) { Text("Save to Downloads") }
 					TextButton(onClick = copyReport, enabled = !sharing,
 						modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing, onClick = copyReport).dpadTarget()) {
 						Text(stringResource(R.string.first_sin_copy_report))
 					}
-				}
-				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-					TextButton(onClick = { showInAppShare() }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { showInAppShare() }.dpadTarget()) { Text("QR download") }
-					TextButton(onClick = { exportReport(true) }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { exportReport(true) }.dpadTarget()) { Text("Save to Downloads") }
 				}
                 val syncEngine = remember { com.hdrdualcontroller.app.sync.UniversalSyncEngine(context.applicationContext) }
                 TextButton(onClick = {

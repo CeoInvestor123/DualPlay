@@ -151,7 +151,7 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getInt("stream_status_size", 1).coerceIn(0, 2)
 		set(value) { sharedPreferences.edit().putInt("stream_status_size", value.coerceIn(0, 2)).apply() }
 	var statusOverlayCorner
-		get() = sharedPreferences.getInt("stream_status_corner", 0).coerceIn(0, 3)
+		get() = sharedPreferences.getInt("stream_status_corner", com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.DEFAULT_STATUS_CORNER).coerceIn(0, 3)
 		set(value) { sharedPreferences.edit().putInt("stream_status_corner", value.coerceIn(0, 3)).apply() }
 	var gearButtonCorner
 		get() = sharedPreferences.getInt("gear_button_corner", 0).coerceIn(0, 3)

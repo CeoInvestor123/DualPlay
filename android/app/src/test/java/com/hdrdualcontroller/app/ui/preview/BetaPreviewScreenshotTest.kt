@@ -17,6 +17,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import com.hdrdualcontroller.app.stream.OverlayLayoutPolicy
+import com.hdrdualcontroller.app.ui.stream.StreamStatusInfo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.requestFocus
@@ -189,6 +192,11 @@ class BetaPreviewScreenshotTvTest
 		compose.onNodeWithText("Send Report").assertExists()
 		compose.onNodeWithText("QR download").assertExists()
 		compose.onNodeWithText("Save to Downloads").assertExists()
+		val qr = compose.onNodeWithText("QR download").fetchSemanticsNode().boundsInRoot
+		val send = compose.onNodeWithText("Send Report").fetchSemanticsNode().boundsInRoot
+		val save = compose.onNodeWithText("Save to Downloads").fetchSemanticsNode().boundsInRoot
+		val copy = compose.onNodeWithText(compose.activity.getString(com.hdrdualcontroller.app.R.string.first_sin_copy_report)).fetchSemanticsNode().boundsInRoot
+		org.junit.Assert.assertTrue(qr.left < send.left && save.left < copy.left && qr.top < save.top)
 		compose.saveShot("tv-session-logs")
 	}
 
@@ -217,6 +225,45 @@ class BetaPreviewScreenshotTvTest
 		runCatching { compose.onNodeWithText("Rear").performClick() }
 		compose.waitForIdle()
 		compose.saveShot("tv-dualsense-rear")
+	}
+
+	@Test
+	@Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-xhdpi")
+	fun compactAndDetailedStatusKeepMetricsAtTopRight()
+	{
+		val size = mutableStateOf(0)
+		val compact = listOf("Bitrate: 25 Mbps", "RTT: 3 ms", "Loss: 0%", "FPS: 60")
+		val all = compact + listOf("Requested: 30 Mbps", "Decode: 3.9 ms", "Audio: 22 ms",
+			"FEC recovered: 20", "FEC failed: 0", "Thermal: normal", "Display: 60 Hz", "Frames lost: 0")
+		compose.setContent {
+			DualPlayTheme {
+				StreamOverlay(
+					consoleName = "Preview",
+					state = StreamStateConnected,
+					panelOpen = false,
+					onPanelOpenChange = {},
+					options = demoOptions(),
+					onReconnect = {}, onQuit = {}, onSubmitPin = {},
+					controllerStatus = DualSenseCardMonitor.State(connected = false),
+					status = StreamStatusInfo(visible = true, lines = all, compactLines = compact,
+						size = size.value, corner = OverlayLayoutPolicy.TOP_END,
+						onToggle = {}, onCycleSize = {}, onMoveCorner = {}))
+			}
+		}
+		compose.waitForIdle()
+		for(line in compact) compose.onNodeWithText(line, useUnmergedTree = true).assertExists()
+		val hint = compose.activity.getString(com.hdrdualcontroller.app.R.string.first_sin_status_scroll_hint)
+		val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+		val compactPanel = compose.onNodeWithContentDescription(hint, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+		org.junit.Assert.assertTrue(compactPanel.left >= root.left + root.width / 2f)
+		compose.runOnIdle { size.value = 1 }
+		compose.waitForIdle()
+		for(line in all) compose.onNodeWithText(line, useUnmergedTree = true).assertExists()
+		compose.onNodeWithText("Pad submissions:", substring = true, useUnmergedTree = true).assertExists()
+		compose.onNodeWithText("Pad dispatch to JNI:", substring = true, useUnmergedTree = true).assertExists()
+		val detailPanel = compose.onNodeWithContentDescription(hint, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+		org.junit.Assert.assertTrue(detailPanel.width <= root.width * 0.65f)
+		org.junit.Assert.assertTrue(detailPanel.right > root.left + root.width * 0.90f)
 	}
 
 	@Test fun inStreamQuickSettings()
@@ -388,6 +435,11 @@ class BetaPreviewScreenshotPhoneTest
 		compose.onNodeWithText("Send Report").assertExists()
 		compose.onNodeWithText("QR download").assertExists()
 		compose.onNodeWithText("Save to Downloads").assertExists()
+		val qr = compose.onNodeWithText("QR download").fetchSemanticsNode().boundsInRoot
+		val send = compose.onNodeWithText("Send Report").fetchSemanticsNode().boundsInRoot
+		val save = compose.onNodeWithText("Save to Downloads").fetchSemanticsNode().boundsInRoot
+		val copy = compose.onNodeWithText(compose.activity.getString(com.hdrdualcontroller.app.R.string.first_sin_copy_report)).fetchSemanticsNode().boundsInRoot
+		org.junit.Assert.assertTrue(qr.left < send.left && save.left < copy.left && qr.top < save.top)
 		compose.saveShot("phone-session-logs")
 	}
 

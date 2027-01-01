@@ -114,6 +114,7 @@ import com.hdrdualcontroller.app.session.StreamStateIdle
 import com.hdrdualcontroller.app.session.StreamStateLoginPinRequest
 import com.hdrdualcontroller.app.session.StreamStateQuit
 import com.hdrdualcontroller.app.stream.MetricHealth
+import com.hdrdualcontroller.app.stream.OverlayLayoutPolicy
 import com.hdrdualcontroller.app.ui.color
 import com.hdrdualcontroller.app.stream.StreamErrorKind
 import com.hdrdualcontroller.app.stream.StreamToolOrder
@@ -218,18 +219,21 @@ fun StreamOverlay(
 						.align(if(miniTop) Alignment.TopCenter else Alignment.BottomCenter)
 						.windowInsetsPadding(WindowInsets.safeDrawing)
 						.padding(horizontal = xrInsetH, vertical = xrInsetV)
-						.padding(horizontal = 8.dp, vertical = if(miniTop) 1.dp else 7.dp))
+						.padding(horizontal = 8.dp, vertical = if(miniTop) 0.dp else 7.dp))
 			}
 			else
 			{
+				val geometry = OverlayLayoutPolicy.statusGeometry(status.size, rememberTelevision(),
+					LocalConfiguration.current.screenWidthDp - 2 * (xr?.insetHorizontalDp ?: 0))
 				val overlayMod = Modifier
 					.align(when(overlayCorner) { 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; 3 -> Alignment.BottomStart; else -> Alignment.TopStart })
 					.windowInsetsPadding(WindowInsets.safeDrawing)
 					.padding(horizontal = xrInsetH, vertical = xrInsetV)
-					.padding(if(status.size == 0) 8.dp else 16.dp)
+					.padding(geometry.outerPaddingDp.dp)
 				StreamStatusPanel(
 					lines = if(status.size == 0) status.compactLines else status.lines,
 					size = status.size,
+					geometry = geometry,
 					ratings = status.ratings,
 					controllerStatus = controllerStatus,
 					onTap = status.onCycleSize,
@@ -1106,18 +1110,17 @@ class StreamStatusInfo(
 
 /**
  * NIXANI: translucent "Stream status" panel, ported from the Senshi stream screen. Tap on the box cycles Small / Medium /
- * Large (text, padding and width scale; all sizes scroll to the full set of stats); long-press moves it to the next
+ * Large (text, padding and width scale; compact keeps its summary, medium and large retain the complete stats); long-press moves it to the next
  * corner. It is the only part that handles pointer input.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<String, MetricHealth>, controllerStatus: DualSenseCardMonitor.State, onTap: () -> Unit, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
+private fun StreamStatusPanel(lines: List<String>, size: Int, geometry: OverlayLayoutPolicy.StatusGeometry, ratings: Map<String, MetricHealth>, controllerStatus: DualSenseCardMonitor.State, onTap: () -> Unit, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
 {
 	val textSize = when(size) { 0 -> 11.sp; 2 -> 17.sp; else -> 13.sp }
 	val titleSize = when(size) { 2 -> 19.sp; else -> 14.sp }
-	val pad = when(size) { 0 -> 6.dp; 2 -> 18.dp; else -> 12.dp }
-	val wideStatus = rememberTelevision() && size != 0 && LocalConfiguration.current.screenWidthDp >= 720
-	val maxWidth = if(wideStatus) (LocalConfiguration.current.screenWidthDp * 0.78f).dp else when(size) { 0 -> 210.dp; 2 -> 440.dp; else -> 320.dp }
+	val lineHeight = when(size) { 0 -> 13.sp; 2 -> 20.sp; else -> 16.sp }
+	val wideStatus = geometry.twoColumns
 	val shape = RoundedCornerShape(if(size == 0) 8.dp else 12.dp)
 	val hint = stringResource(R.string.first_sin_status_scroll_hint)
 	val scroll = rememberScrollState()
@@ -1130,21 +1133,21 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
                 onClick = onTap, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
 			.semantics { contentDescription = hint }
-			.padding(pad)
-			.widthIn(max = maxWidth)
+			.widthIn(max = geometry.widthDp.dp)
 			.heightIn(max = heightLimit)
+			.padding(horizontal = geometry.horizontalPaddingDp.dp, vertical = geometry.verticalPaddingDp.dp)
 			.verticalScroll(scroll)
 	) {
 		if(size != 0)
 		{
-			Text(stringResource(R.string.stream_status_title), color = LocalAppearancePalette.current.onOverlay.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = titleSize)
-			Text(hint, color = Color.LightGray, fontSize = 10.sp)
-			Spacer(Modifier.height(if(size == 2) 12.dp else 8.dp))
+			Text(stringResource(R.string.stream_status_title), color = LocalAppearancePalette.current.onOverlay.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = titleSize, lineHeight = if(size == 2) 22.sp else 16.sp)
+			Text(hint, color = Color.LightGray, fontSize = 10.sp, lineHeight = 12.sp)
+			Spacer(Modifier.height(if(size == 2) 5.dp else 3.dp))
 		}
 		val renderLines: @Composable (List<String>) -> Unit = { values ->
         for(line in values) {
             val rating = ratings[line]
-            Text(if(rating == null) line else line + " · " + rating.label(), color = rating?.color() ?: LocalAppearancePalette.current.onOverlay.toComposeColor(), fontSize = textSize)
+            Text(if(rating == null) line else line + " · " + rating.label(), color = rating?.color() ?: LocalAppearancePalette.current.onOverlay.toComposeColor(), fontSize = textSize, lineHeight = lineHeight)
         }
         }
         val controllerMetrics: @Composable () -> Unit = {
@@ -1159,33 +1162,33 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
                 kotlinx.coroutines.delay(1000)
             }
         }
-        Text(String.format(java.util.Locale.US, "Pad submissions: %.1f/s", submissionRate), color = Color.White, fontSize = textSize)
+        Text(String.format(java.util.Locale.US, "Pad submissions: %.1f/s", submissionRate), color = Color.White, fontSize = textSize, lineHeight = lineHeight)
         val dispatchRating = MetricHealth.lower(dispatchLatency?.takeIf { controllerStatus.connected }, 2.0, 5.0)
-        Text("Pad dispatch to JNI: " + (dispatchLatency?.takeIf { controllerStatus.connected }?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable") + " · " + dispatchRating.label(), color = dispatchRating.color(), fontSize = textSize)
+        Text("Pad dispatch to JNI: " + (dispatchLatency?.takeIf { controllerStatus.connected }?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable") + " · " + dispatchRating.label(), color = dispatchRating.color(), fontSize = textSize, lineHeight = lineHeight)
         val rate = timing.rateHz
         val jitter = timing.jitterMs
         if(controllerStatus.connected && rate != null && jitter != null) {
             val sticksMoving = com.hdrdualcontroller.app.dualsense.ControllerStickMotion.activeRecently()
             val rateRating = MetricHealth.controllerRate(timing.activeRateHz, timing.samples, controllerStatus.transport, controllerStatus.edge, sticksMoving)
             val jitterRating = if(sticksMoving) MetricHealth.jitter(jitter, rate, timing.samples) else MetricHealth.UNKNOWN
-            Text(if(!sticksMoving) "Move the sticks to measure" else String.format(java.util.Locale.US, "Pad samples: %.0f Hz", timing.activeRateHz ?: rate) + " · " + rateRating.label(), color = rateRating.color(), fontSize = textSize)
-            Text(String.format(java.util.Locale.US, "Pad jitter: %.2f ms", jitter) + " · " + jitterRating.label(), color = jitterRating.color(), fontSize = textSize)
+            Text(if(!sticksMoving) "Move the sticks to measure" else String.format(java.util.Locale.US, "Pad samples: %.0f Hz", timing.activeRateHz ?: rate) + " · " + rateRating.label(), color = rateRating.color(), fontSize = textSize, lineHeight = lineHeight)
+            Text(String.format(java.util.Locale.US, "Pad jitter: %.2f ms", jitter) + " · " + jitterRating.label(), color = jitterRating.color(), fontSize = textSize, lineHeight = lineHeight)
             run {
                 val gap = timing.maxIntervalMs
                 if(gap != null) {
                     val health = com.hdrdualcontroller.app.dualsense.ControllerTimingHealth.label(
                         controllerStatus.connected, timing, android.os.SystemClock.uptimeMillis() * 1_000_000L, timing.lastSampleNs)
-                    Text(String.format(java.util.Locale.US, "Pad max gap: %.2f ms · %s", gap, health), color = MetricHealth.gap(gap, rate, timing.samples).color(), fontSize = textSize)
+                    Text(String.format(java.util.Locale.US, "Pad max gap: %.2f ms · %s", gap, health), color = MetricHealth.gap(gap, rate, timing.samples).color(), fontSize = textSize, lineHeight = lineHeight)
                 }
             }
         } else {
-            Text("Pad samples / jitter: Unavailable", color = MetricHealth.UNKNOWN.color(), fontSize = textSize)
+            Text("Pad samples / jitter: Unavailable", color = MetricHealth.UNKNOWN.color(), fontSize = textSize, lineHeight = lineHeight)
         }
-        Text("Pad samples in window: " + timing.samples, color = Color.White, fontSize = textSize)
+        Text("Pad samples in window: " + timing.samples, color = Color.White, fontSize = textSize, lineHeight = lineHeight)
         }
         if(wideStatus) {
-            val split = (lines.size + 1) / 2
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            val split = OverlayLayoutPolicy.detailedColumnSplit(lines.size)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(geometry.columnGutterDp.dp)) {
                 Column(Modifier.weight(1f)) { renderLines(lines.take(split)) }
                 Column(Modifier.weight(1f)) { renderLines(lines.drop(split)); controllerMetrics() }
             }
@@ -1193,7 +1196,7 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
             renderLines(lines)
             if(size != 0) controllerMetrics()
         }
-        if(size == 0) Text(hint, color = Color.LightGray, fontSize = 10.sp)
+        if(size == 0) Text(hint, color = Color.LightGray, fontSize = 10.sp, lineHeight = 12.sp)
 	}
 }
 

@@ -151,7 +151,7 @@ class StreamActivity : AppCompatActivity()
     private var statusRatings by mutableStateOf<Map<String, MetricHealth>>(emptyMap())
     private var statusCompactLines by mutableStateOf<List<String>>(emptyList())
 	private var statusSize by mutableIntStateOf(1)
-	private var statusCorner by mutableIntStateOf(0)
+	private var statusCorner by mutableIntStateOf(OverlayLayoutPolicy.DEFAULT_STATUS_CORNER)
 	private var statusPrevSample: StreamStatsSample? = null
 	private var statusRates: StreamRates? = null
 	private var autoTuneStatus by mutableStateOf("")

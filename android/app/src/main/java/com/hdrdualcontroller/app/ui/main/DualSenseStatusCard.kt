@@ -206,12 +206,12 @@ fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         DualSenseStatusCard(state, Modifier.fillMaxWidth().height(DualSenseCardHeight),
             onOpenDiagnostics = { if(tv) onOpenMapping() else expanded = !expanded }, liveArtwork = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = { if(tv) onOpenMapping() else expanded = !expanded },
                 modifier = Modifier.weight(1f).dpadTarget()) {
                 Text(if(expanded && !tv) "Hide live controls" else "Live controls")
             }
-            OutlinedButton(onClick = { diagnostics = true }, modifier = (if(tv) Modifier.weight(1f) else Modifier).dpadTarget()) { Text("Diagnostics") }
+            OutlinedButton(onClick = { diagnostics = true }, modifier = Modifier.weight(1f).dpadTarget()) { Text("Diagnostics") }
         }
         if(expanded && !tv) {
             com.hdrdualcontroller.app.ui.settings.HomeLiveMappingPanel()
@@ -261,6 +261,12 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
 					(if(state.connected && state.charging) " · Charging" else "") +
 					" · " + batteryHealth.label(), color = batteryHealth.color(),
 					modifier = Modifier)
+				val batterySource = when(state.source) {
+					DualSenseCardMonitor.Source.BT_REPORT -> "Bluetooth HID report (10% steps)"
+					DualSenseCardMonitor.Source.ANDROID_BATTERY -> "Android controller battery estimate"
+					DualSenseCardMonitor.Source.NONE -> "Unavailable"
+				}
+				Text("Battery source: $batterySource", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
 				val headsetHealth = when {
 					!state.connected || state.headphonesPlugged == null -> MetricHealth.UNKNOWN
 					state.headphonesPlugged == true -> MetricHealth.GOOD
