@@ -322,7 +322,8 @@ class BetaPreviewScreenshotTvTest
                         panelOpen = panel.value, onPanelOpenChange = { panel.value = it }, options = demoOptions(),
                         onReconnect = {}, onQuit = {}, onSubmitPin = {},
                         status = StreamStatusInfo(visible = true, lines = lines, compactLines = lines, miniLines = lines,
-                            miniBar = bar, mini = true, size = 0, corner = corner.value, onToggle = {}))
+                            miniBar = bar, mini = true, size = 0, corner = corner.value, onToggle = {},
+                            onCycleSize = {}, onMoveCorner = { corner.value = OverlayLayoutPolicy.nextCorner(corner.value) }))
                 }
             }
             val mini = compose.onNodeWithText(expected, useUnmergedTree = true)
