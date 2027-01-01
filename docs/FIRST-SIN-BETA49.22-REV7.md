@@ -1,6 +1,6 @@
 # First Sin v59 Beta 49.22 — Revision 7
 
-Source baseline: Rev 6, commit `2023e1d69f346dcba1cf9379d3034126155245d6`. Version code 668; same app ID and signing configuration.
+Source baseline: Rev 6, commit `2023e1d69f346dcba1cf9379d3034126155245d6`. Version code 669; same app ID and signing configuration.
 PR #27 remains a draft. No merge or deployment is requested.
 
 ## In-stream quick menu
@@ -28,6 +28,12 @@ Codec/HDR and bitrate choices that require a negotiated video profile explicitly
 - The live advisory rate steps down under heat or sustained processing pressure. This is not a live encoder command: the protocol's existing launch bitrate and console-controlled VBR remain distinct from actual received bitrate. No artificial loss, codec replacement, frame generation or new ceiling controls.
 - Logs correlate thermal severity (not Celsius), requested/received bitrate, RTT, decode and drops. Unknown status blocks high-rate probes; Away path learning is not trained on thermal/processing pressure. Manual selection remains intact unless critical protection stops the client.
 - Real-device thermal testing is still required. The comparison clips suggest the link can deliver brief high bitrate bursts; they do not demonstrate sustained thermal safety.
+
+## Manual quality presets (versionCode 669)
+
+The verified 668 APK remains the thermal/Auto baseline. The existing bitrate picker and in-stream timing panel now include 17, 29, 58 and 92 Mbps manual requests in addition to their previous choices. More than 50 Mbps requires explicit confirmation (including custom values); confirmation may raise the saved Home manual maximum to the selected rate, never the Away maximum. No selection forces the delivered bitrate.
+
+Experimental high-rate manual requests are reduced at launch on warm or unknown thermal status. A request still above 50 Mbps cannot start without a monitored normal thermal status; severe heat or lost thermal monitoring during such a stream ends it without sleeping the console. Normal manual requests and Auto retain the 668 policy. Controls explicitly save for the next session; separate live encoder control remains unverified and is not added.
 
 ## Verification
 

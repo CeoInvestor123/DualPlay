@@ -601,8 +601,24 @@ private fun QuickColorControls(prefs: Preferences, quick: StreamQuickActions) {
 private fun QuickTimingControls(prefs: Preferences, quick: StreamQuickActions) {
     var requested by remember { mutableStateOf(prefs.bitrate) }
     var quality by remember { mutableStateOf(prefs.bitrateQualityPriority) }
+    var pendingHigh by remember { mutableStateOf<Int?>(null) }
     val context = LocalContext.current
     var profile by remember { mutableStateOf(com.hdrdualcontroller.app.stream.LatencyProfile.fromId(context.getSharedPreferences("streamTools", 0).getInt("pacing", 0))) }
+    val high = pendingHigh
+    if(high != null) {
+        val cancelFocus = remember { FocusRequester() }
+        Text("High bitrate confirmation", style = MaterialTheme.typography.titleMedium)
+        Text(com.hdrdualcontroller.app.stream.ManualBitratePolicy.warning(high, prefs.bitrateHomeCapKbps))
+        QuickRow("Cancel", Modifier.focusRequester(cancelFocus)) { pendingHigh = null }
+        QuickRow("Use ${high / 1000} Mbps") {
+            prefs.bitrateHomeCapKbps = com.hdrdualcontroller.app.stream.ManualBitratePolicy.confirmedHomeMaximum(prefs.bitrateHomeCapKbps, high)
+            prefs.bitrate = high
+            requested = prefs.bitrate
+            pendingHigh = null
+        }
+        LaunchedEffect(high) { runCatching { cancelFocus.requestFocus() } }
+        return
+    }
     Text("Current launch request: ${quick.launchBitrateKbps / 1000f} Mbps")
     Text("Bitrate changes apply to the next new stream; received bitrate is shown in the performance overlay.", style = MaterialTheme.typography.bodySmall)
     QuickRow(if(requested == null) "Auto bitrate ✓" else "Select Auto bitrate") {
@@ -613,12 +629,16 @@ private fun QuickTimingControls(prefs: Preferences, quick: StreamQuickActions) {
             quality = !quality; prefs.bitrateQualityPriority = quality
         }
     }
-    listOf(10, 15, 20, 25, 30).forEach { mbps ->
-        FilterChip(selected = requested == mbps * 1000, onClick = {
-            prefs.bitrate = mbps * 1000; requested = prefs.bitrate
-        }, label = { Text("Manual $mbps Mbps") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
+    val presets = (listOf(10000, 15000, 20000, 25000, 30000) +
+        com.hdrdualcontroller.app.stream.ManualBitratePolicy.qualityPresetsKbps).distinct().sorted()
+    presets.forEach { kbps ->
+        FilterChip(selected = requested == kbps, onClick = {
+            if(com.hdrdualcontroller.app.stream.ManualBitratePolicy.requiresWarning(kbps)) pendingHigh = kbps
+            else { prefs.bitrate = kbps; requested = prefs.bitrate }
+        }, label = { Text("Manual ${kbps / 1000} Mbps" +
+            if(com.hdrdualcontroller.app.stream.ManualBitratePolicy.requiresWarning(kbps)) " · Experimental" else "") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
     }
-    if(requested != null && requested !in listOf(10000, 15000, 20000, 25000, 30000))
+    if(requested != null && requested !in presets)
         Text("Saved manual request: ${requested!! / 1000f} Mbps")
     Text("Latency profile" + if(quick.pacingLive) " · Live" else " · Next session", style = MaterialTheme.typography.titleMedium)
     com.hdrdualcontroller.app.stream.LatencyProfile.entries.forEach { value ->

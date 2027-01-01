@@ -179,7 +179,6 @@ object BitrateAuto
 		val manual = prefs.bitrate
         val thermal = StreamThermalGuard.readLevel(context)
         val device = StreamThermalGuard.deviceClass(context)
-        val thermalCap = ThermalPolicy.capKbps(thermal, device)
 		currentAway = away
 		currentLaunchLink = readLink(context)
 		val queuedTune = prefs.autoTuneNextKbps.takeIf { it >= 2000 }
@@ -190,13 +189,14 @@ object BitrateAuto
 		val cap = if(away) minOf(expertCap, BitrateAutoLogic.AWAY_MAX_KBPS) else expertCap
 		if(manual != null)
 		{
-			val limit = if(manual != null) pathCap else minOf(cap, thermalCap)
-			val requested = BitrateAutoLogic.manualRequestKbps(tuned ?: manual!!, limit)
+			val limit = ManualBitratePolicy.launchLimit(manual, pathCap, thermal, device)
+            val requested = BitrateAutoLogic.manualRequestKbps(manual, limit)
 			currentClassKey = null
 			currentAwayType = null
 			pendingLog = listOf("Bitrate: " + (if(tuned != null) "Auto-tune" else "manual setting") + " " + requested + " kbps; " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
 				"; ceiling " + limit + " kbps; manual preference=" + (manual ?: "Auto") +
-                (if(manual != null && queuedTune != null) "; ignored stale Auto-tune " + queuedTune + " kbps" else ""), "Thermal: launch status=${thermal.name.lowercase()}, device=$device; manual request unchanged by thermal cap; critical protection remains active")
+                (if(manual != null && queuedTune != null) "; ignored stale Auto-tune " + queuedTune + " kbps" else ""), "Thermal: launch status=${thermal.name.lowercase()}, device=$device; " +
+                    (if(ManualBitratePolicy.requiresWarning(manual)) "experimental high manual preference=$manual kbps, protected launch limit=$limit kbps; severe/missing-monitor stop for live requests above 50 Mbps" else "normal manual request unchanged by thermal cap; critical protection remains active"))
 			return profile.copy(bitrate = requested)
 		}
 		val link = currentLaunchLink ?: readLink(context)

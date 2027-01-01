@@ -25,6 +25,7 @@ import com.hdrdualcontroller.app.psn.PsnDiag
 import com.hdrdualcontroller.app.stream.BitrateAuto
 import com.hdrdualcontroller.app.stream.StreamQualityMonitor
 import com.hdrdualcontroller.app.stream.StreamThermalGuard
+import com.hdrdualcontroller.app.stream.ManualBitratePolicy
 import com.hdrdualcontroller.app.stream.ThermalLevel
 import com.hdrdualcontroller.app.stream.ThermalPolicy
 import com.hdrdualcontroller.app.stream.ThermalSnapshot
@@ -165,12 +166,14 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 
     private fun onThermalChanged(snapshot: ThermalSnapshot) {
         backgroundLog("Thermal: current=${snapshot.label}, peak=${snapshot.peak.name.lowercase()}, Auto budget=${ThermalPolicy.capKbps(snapshot.peak, thermalDevice)} kbps")
-        if(ThermalPolicy.stopStream(snapshot.current)) {
-            // No console sleep: only stop this client's stream and allow cooling.
-            backgroundLog("Thermal: critical or higher; stopping client stream to protect device")
-            reduceOptionalProcessing("critical thermal protection")
+        if(ManualBitratePolicy.mustStop(connectInfo.videoProfile.bitrate, snapshot)) {
+            // No console sleep. Experimental high rates need a stricter fallback than normal streams.
+            val reason = if(ThermalPolicy.stopStream(snapshot.current)) "Device thermal status is critical"
+                else "High bitrate requires reliable thermal monitoring and safe thermal status"
+            backgroundLog("Thermal: $reason; stopping client stream to protect device")
+            reduceOptionalProcessing("thermal protection")
             shutdown()
-            _state.value = StreamStatePsnError("Device thermal status is critical. Stream stopped; console remains on. Let the device cool before reconnecting.")
+            _state.value = StreamStatePsnError("$reason. Stream stopped; console remains on. Let the device cool before reconnecting or select a lower bitrate.")
         } else {
             if(ThermalPolicy.bypassFsr(snapshot.current)) reduceOptionalProcessing("Android thermal status ${snapshot.label}")
             if(snapshot.current == ThermalLevel.SEVERE)
@@ -470,8 +473,13 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			StreamOwnership.Result.ACQUIRED -> Unit
 		}
 		val thermal = thermalGuard.start()
+        if(!ManualBitratePolicy.mayStart(connectInfo.videoProfile.bitrate, thermal)) {
+            backgroundLog("Thermal: blocked launch; requested=${connectInfo.videoProfile.bitrate} kbps, status=${thermal.label}")
+            shutdown()
+            _state.value = StreamStatePsnError("Thermal protection blocked this stream. Select a lower bitrate or let the device cool and reconnect.")
+            return
+        }
         onThermalChanged(thermal)
-        if(ThermalPolicy.stopStream(thermal.current)) return
         connectStartMs = android.os.SystemClock.elapsedRealtime()
         connectLogged = false
 		PsnHolepunch.setFastConnect(Preferences(context).fastConnect)

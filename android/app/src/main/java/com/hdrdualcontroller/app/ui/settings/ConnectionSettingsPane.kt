@@ -105,8 +105,9 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 	if(showBitrate)
 		BitrateDialog(bitrate, bitrateAuto, { showBitrate = false }) {
 			prefs.bitrate = it
-			bitrate = prefs.bitrate
-		}
+            bitrate = prefs.bitrate
+            homeCap = prefs.bitrateHomeCapKbps
+        }
 	if(showResetBandwidth)
 		androidx.compose.material3.AlertDialog(
 			onDismissRequest = { showResetBandwidth = false },

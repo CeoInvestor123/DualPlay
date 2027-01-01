@@ -26,7 +26,7 @@ object ThermalPolicy {
         StreamDeviceClass.UNKNOWN -> 30000
     }
 
-    /** Auto launch/advisory budget only. Do not change manual preferences or fabricate congestion feedback. */
+    /** Auto launch/advisory budget and experimental high-manual protection; never modify saved preferences or fabricate congestion feedback. */
     fun capKbps(level: ThermalLevel, device: StreamDeviceClass): Int = when(level) {
         ThermalLevel.UNKNOWN -> 30000
         ThermalLevel.NORMAL -> BitrateAutoLogic.MAX_KBPS

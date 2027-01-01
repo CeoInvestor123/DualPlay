@@ -963,13 +963,36 @@ private fun <T> ChoiceDialog(
 internal fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSave: (Int?) -> Unit)
 {
 	var text by remember { mutableStateOf(current?.toString() ?: "") }
-	// NIXANI: presets (kbps); empty = Auto, anything else is a manual bitrate between 2000 and 50000 kbps
-	val presets = listOf(5000, 10000, 15000, 20000, 30000, 40000)
-	AlertDialog(
+    val context = LocalContext.current
+    val prefs = remember(context) { Preferences(context) }
+    var pendingHigh by remember { mutableStateOf<Int?>(null) }
+    val high = pendingHigh
+    if(high != null) {
+        val cancelFocus = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { pendingHigh = null },
+            title = { Text("High bitrate confirmation") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(com.hdrdualcontroller.app.stream.ManualBitratePolicy.warning(high, prefs.bitrateHomeCapKbps)) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    prefs.bitrateHomeCapKbps = com.hdrdualcontroller.app.stream.ManualBitratePolicy.confirmedHomeMaximum(prefs.bitrateHomeCapKbps, high)
+                    onSave(high); onDismiss()
+                }, modifier = Modifier.dpadTarget()) { Text("Use ${high / 1000} Mbps") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingHigh = null }, modifier = Modifier.focusRequester(cancelFocus).dpadTarget()) { Text(stringResource(R.string.action_cancel)) }
+            })
+        LaunchedEffect(high) { runCatching { cancelFocus.requestFocus() } }
+        return
+    }
+    // Preserve all existing manual presets; add the requested quality rates to the same picker.
+    val presets = (listOf(5000, 10000, 15000, 20000, 30000, 40000) +
+        com.hdrdualcontroller.app.stream.ManualBitratePolicy.qualityPresetsKbps).distinct().sorted()
+    AlertDialog(
 		onDismissRequest = onDismiss,
 		title = { Text(stringResource(R.string.preferences_bitrate_title)) },
 		text = {
-			Column {
+			Column(Modifier.verticalScroll(rememberScrollState())) {
 				androidx.compose.foundation.layout.FlowRow(
 					horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
 					FilterChip(selected = text.isEmpty(), onClick = { text = "" }, label = { Text(stringResource(R.string.preferences_bitrate_chip_auto)) }, modifier = Modifier.dpadTarget())
@@ -978,17 +1001,22 @@ internal fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSa
 				}
 				OutlinedTextField(
 					value = text,
-					onValueChange = { new -> text = new.filter { it.isDigit() }.take(5) },
+					onValueChange = { new -> text = new.filter { it.isDigit() }.take(6) },
 					singleLine = true,
 					modifier = Modifier.padding(top = 12.dp),
 					label = { Text(stringResource(R.string.preferences_bitrate_custom)) },
 					placeholder = { Text(stringResource(R.string.preferences_bitrate_auto, auto)) },
-					supportingText = { Text(stringResource(R.string.preferences_bitrate_dialog_hint)) },
+					supportingText = { Text("2,000–100,000 kbps; empty = Auto. Above 50,000 requires confirmation.") },
 					keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
 			}
 		},
 		confirmButton = {
-			TextButton(onClick = { onSave(text.toIntOrNull()); onDismiss() }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_ok)) }
+			TextButton(onClick = {
+                    val value = text.toIntOrNull()?.let(prefs::validateBitrate)
+                    if(com.hdrdualcontroller.app.stream.ManualBitratePolicy.requiresWarning(value))
+                        pendingHigh = value
+                    else { onSave(value); onDismiss() }
+                }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_ok)) }
 		},
 		dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_cancel)) } })
 }
