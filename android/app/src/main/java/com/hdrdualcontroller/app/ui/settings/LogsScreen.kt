@@ -124,10 +124,10 @@ fun LogsScreen(onBack: () -> Unit)
                 syncAttempted = true
                 scope.launch {
                     try {
-                        val ok = withContext(Dispatchers.IO) { syncEngine.sendLatestSessionLog() }
-                        Toast.makeText(context,
-                            if(ok) context.getString(R.string.first_sin_sync_sent) else syncEngine.state.value.lastError
-                                ?: context.getString(R.string.first_sin_sync_pair_help), Toast.LENGTH_LONG).show()
+                        // The engine publishes preparation, delivery and failure status.
+                        // Keep it in the focused TV screen instead of also showing a
+                        // transient system toast that can fail without a notification host.
+                        withContext(Dispatchers.IO) { syncEngine.sendLatestSessionLog() }
                     } finally { sharing = false }
                 }
             }
@@ -247,6 +247,7 @@ fun LogsScreen(onBack: () -> Unit)
                 }
                 if(syncAttempted) {
                     Text(syncState.lastError ?: syncState.logTransferStatus ?: stringResource(R.string.first_sin_sync_preparing),
+                        color = if(syncState.lastError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.bodySmall)
                 }
                 if(logs.isNotEmpty()) {

@@ -85,6 +85,8 @@ android {
         unitTests {
             includeAndroidResources = true
             all {
+                // Print complete failing test stacks so CI can distinguish app and test-host failures.
+                testLogging { exceptionFormat = 'full' }
                 // Runtime Android SDK downloads are separate from Gradle repository resolution.
                 def runtimeRepo = System.getenv("FIRST_SIN_ROBOLECTRIC_MAVEN")
                 if (runtimeRepo) systemProperty "robolectric.dependency.repo.url", runtimeRepo
