@@ -13,6 +13,7 @@ typedef int media_status_t;
 #define AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM 4
 #define AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED (-2)
 #define AMEDIACODEC_INFO_TRY_AGAIN_LATER (-1)
+#define AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED (-3)
 typedef struct { int32_t offset; int32_t size; int64_t presentationTimeUs; uint32_t flags; } AMediaCodecBufferInfo;
 AMediaCodec *AMediaCodec_createDecoderByType(const char *mime);
 AMediaCodec *AMediaCodec_createCodecByName(const char *name);
@@ -30,4 +31,5 @@ media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *c, size_t idx, int32_t 
 ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *c, AMediaCodecBufferInfo *info, int64_t timeoutUs);
 media_status_t AMediaCodec_releaseOutputBuffer(AMediaCodec *c, size_t idx, bool render);
 AMediaFormat *AMediaCodec_getOutputFormat(AMediaCodec *c);
+uint8_t *AMediaCodec_getOutputBuffer(AMediaCodec *c, size_t idx, size_t *out_size);
 #endif

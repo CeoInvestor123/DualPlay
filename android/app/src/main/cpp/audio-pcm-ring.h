@@ -19,6 +19,25 @@ class AudioPcmRing
     uint8_t data[Capacity];
 
 public:
+    // Consumer only. Advance the read cursor without copying stale samples.
+    size_t Available(size_t frame_bytes) const
+    {
+        if(!frame_bytes) return 0;
+        auto read = read_pos.load(std::memory_order_relaxed);
+        auto write = write_pos.load(std::memory_order_acquire);
+        size_t n = size_t(uint32_t(write - read));
+        return n - n % frame_bytes;
+    }
+
+    size_t Discard(size_t bytes, size_t frame_bytes)
+    {
+        size_t n = std::min(bytes, Available(frame_bytes));
+        if(!frame_bytes) return 0;
+        n -= n % frame_bytes;
+        if(n) read_pos.store(read_pos.load(std::memory_order_relaxed) + uint32_t(n), std::memory_order_release);
+        return n;
+    }
+
     size_t Push(const uint8_t *src, size_t bytes, size_t frame_bytes)
     {
         if(!frame_bytes) return 0;

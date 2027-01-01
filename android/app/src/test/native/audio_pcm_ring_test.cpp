@@ -34,6 +34,15 @@ int main()
     assert(tiny.Push(a.data(), 3, 4) == 0);
     assert(tiny.Pop(b.data(), 3, 4) == 0);
 
+    // Local stale-data discard keeps the newest complete PCM frames.
+    assert(tiny.Push(a.data(), 24, 4) == 24);
+    assert(tiny.Available(4) == 24);
+    assert(tiny.Discard(13, 4) == 12);
+    assert(tiny.Available(4) == 12);
+    assert(tiny.Pop(b.data(), 32, 4) == 12);
+    for(size_t i=0; i<12; ++i) assert(b[i] == a[i+12]);
+    assert(tiny.Discard(100, 4) == 0);
+
     // Concurrent producer/consumer: arbitrary 4-byte aligned chunk sizes,
     // frequent ring wrap, and exact sequential content.
     AudioPcmRing<1024> concurrent;

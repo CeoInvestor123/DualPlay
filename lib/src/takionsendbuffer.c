@@ -140,7 +140,13 @@ beach:
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, ChiakiSeqNum32 *acked_seq_nums, size_t *acked_seq_nums_count)
 {
-	uint64_t ack_observed_us = chiaki_time_now_monotonic_us();
+    return chiaki_takion_send_buffer_ack_timed(send_buffer, seq_num, acked_seq_nums, acked_seq_nums_count, chiaki_time_now_monotonic_us());
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack_timed(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, ChiakiSeqNum32 *acked_seq_nums, size_t *acked_seq_nums_count, uint64_t ack_observed_us)
+{
+    // Socket dequeue time in the same monotonic clock as transmit. Does not
+    // subtract an estimated delay or claim kernel/NIC arrival time.
 	ChiakiErrorCode err = chiaki_mutex_lock(&send_buffer->mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;

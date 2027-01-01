@@ -41,22 +41,22 @@ int main()
     assert(!audio_latency_can_catch_up_now(0, 3000000));
     assert(!audio_latency_should_raise_target_after_underflow(100000));
     assert(audio_latency_should_raise_target_after_underflow(800000));
-    assert(audio_latency_recovery_high_water(22, false, 0) == 45);
-    assert(audio_latency_recovery_high_water(22, false, 3000000) == 50);
-    assert(audio_latency_recovery_high_water(80, false, 500000) == 55);
-    assert(audio_latency_recovery_high_water(80, false, 3000000) == 55);
+    assert(audio_latency_recovery_high_water(22, false, 0) == 40);
+    assert(audio_latency_recovery_high_water(22, false, 3000000) == 35);
+    assert(audio_latency_recovery_high_water(80, false, 500000) == 40);
+    assert(audio_latency_recovery_high_water(80, false, 3000000) == 35);
     assert(audio_latency_recovery_high_water(50, true, 0) == 70);
     assert(audio_latency_recovery_high_water(50, true, 3000000) == 70);
-    assert(audio_latency_apply_seed(35, 22, false, true, false) == 26);
-    assert(audio_latency_apply_seed(45, 22, false, true, true) == 35);
+    assert(audio_latency_apply_seed(35, 22, false, true, false) == 20);
+    assert(audio_latency_apply_seed(45, 22, false, true, true) == 20);
     assert(audio_latency_apply_seed(35, 50, true, true, false) == 50);
-    assert(audio_latency_apply_seed(26, 22, false, false, false) == 26);
+    assert(audio_latency_apply_seed(26, 22, false, false, false) == 20);
     assert(audio_latency_high_water(22) == 130);
     assert(audio_latency_high_water(80) == 150);
     assert(audio_latency_high_water_for_path(50, true) == 70);
     assert(audio_latency_high_water_for_path(50, false) == 130);
-    assert(audio_latency_trim_water(22, false, 4000000, 500000) == 65);
-    assert(audio_latency_trim_water(22, false, 4000000, 1000000) == 50);
+    assert(audio_latency_trim_water(22, false, 4000000, 500000) == 40);
+    assert(audio_latency_trim_water(22, false, 4000000, 1000000) == 35);
     assert(audio_latency_trim_water(22, true, 4000000, 500000) == 70);
     assert(audio_latency_keep_after_trim(22) == 28);
     assert(audio_latency_keep_after_trim(80) == 86);
@@ -64,10 +64,10 @@ int main()
     assert(audio_latency_target_after_stability(40) == 36);
     assert(audio_latency_playback_step(true, 47, 22, 5) == 1.03);
     assert(audio_latency_target_after_underflow(22) == 32);
-    assert(audio_latency_target_after_path_underflow(22, false, 250000) == 24);
-    assert(audio_latency_target_after_path_underflow(22, false, 249999) == 26);
+    assert(audio_latency_target_after_path_underflow(22, false, 250000) == 20);
+    assert(audio_latency_target_after_path_underflow(22, false, 249999) == 20);
     assert(audio_latency_target_after_path_underflow(22, true, 250000) == 32);
-    assert(audio_latency_target_after_path_underflow(79, false, 250000) == 35);
+    assert(audio_latency_target_after_path_underflow(79, false, 250000) == 20);
     assert(audio_latency_can_decay(73, 80, 5000000, 5000000));
     assert(!audio_latency_can_decay(71, 80, 5000000, 5000000));
     double target = 22;
@@ -78,24 +78,24 @@ int main()
     assert(audio_latency_target_for_rtt_ms(2.0) == 22.0);
     assert(audio_latency_target_for_rtt_ms(15.0) == 36.0);
     assert(audio_latency_target_for_rtt_ms(24.3) == 50.0);
-    assert(audio_latency_trim_keep_for_path(22, false, 100000) == 28);
-    assert(audio_latency_trim_keep_for_path(22, false, 300000) == 24);
+    assert(audio_latency_trim_keep_for_path(22, false, 100000) == 25);
+    assert(audio_latency_trim_keep_for_path(22, false, 300000) == 22);
     assert(audio_latency_trim_keep_for_path(22, true, 100000) == 28);
     // Repeated local underflows, high RTT seeds and Away -> Local handover
     // must never allow the LAN target to climb back to the old 80-ms ceiling.
     double local = 22.0;
     for(int i = 0; i < 5000; ++i) {
         local = audio_latency_target_after_path_underflow(local, false, i % 2 ? 249999 : 250000);
-        assert(local >= 20 && local <= 35);
+        assert(local == 20);
     }
-    assert(local == 35);
-    assert(audio_latency_local_target(80) == 35);
+    assert(local == 20);
+    assert(audio_latency_local_target(80) == 20);
     assert(audio_latency_local_target(0) == 20);
-    assert(audio_latency_apply_seed(26, 50, false, false, true) == 35);
-    assert(audio_latency_trim_water(35, false, 4000000, 0) == 70);
-    assert(audio_latency_trim_water(35, false, 4000000, 1000000) == 55);
-    assert(audio_latency_trim_keep_for_path(35, false, 100000) == 41);
-    assert(audio_latency_trim_keep_for_path(35, false, 300000) == 37);
+    assert(audio_latency_apply_seed(26, 50, false, false, true) == 20);
+    assert(audio_latency_trim_water(35, false, 4000000, 0) == 40);
+    assert(audio_latency_trim_water(35, false, 4000000, 1000000) == 35);
+    assert(audio_latency_trim_keep_for_path(35, false, 100000) == 25);
+    assert(audio_latency_trim_keep_for_path(35, false, 300000) == 22);
     // WAN policy intentionally unchanged.
     double wan = 50;
     for(int i = 0; i < 5000; ++i) wan = audio_latency_target_after_path_underflow(wan, true, 1);

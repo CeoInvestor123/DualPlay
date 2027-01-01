@@ -55,6 +55,15 @@ if [ -x "$ARMV7_CC" ]; then
   "$ARMV7_CC" -DNDEBUG -g -O1 -Wall -I"$LIB/include" "$HERE/hevc_reference_bounds_test.c" "$LIB/src/bitstream.c" "$LIB/src/log.c" -o "$OUT/hevc_reference_armv7"
 fi
 
+gcc -std=c11 -Wall -Wextra -Werror -I"$SRC" "$HERE/audio_input_queue_test.c" -o "$OUT/audio_input_queue_test"
+"$OUT/audio_input_queue_test"
+
+gcc -std=gnu11 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer \
+  -I"$HERE/stubs" -I"$SRC" -I"$LIB/include" \
+  "$HERE/audio_decoder_worker_test.c" "$SRC/audio-decoder.c" "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" \
+  -o "$OUT/audio_decoder_worker_test" -pthread
+"$OUT/audio_decoder_worker_test"
+
 g++ -std=c++11 -Wall -Wextra -Werror -I"$SRC" "$HERE/audio_latency_test.cpp" -o "$OUT/audio_latency_test"
 
 g++ -std=c++11 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror -I"$SRC" \

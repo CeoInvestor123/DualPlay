@@ -10,13 +10,15 @@ static inline double audio_latency_target_after_underflow(double target)
 // LAN underflows must not ratchet the queue into the WAN latency range.
 static inline double audio_latency_local_target(double target)
 {
-    return target < 20.0 ? 20.0 : (target > 35.0 ? 35.0 : target);
+    (void)target;
+    return 20.0; // fixed Local target, never ratcheted upward by underflows
 }
 // Preserve WAN recovery; allow only small LAN increases within the target range.
 static inline double audio_latency_target_after_path_underflow(double target, bool away, uint64_t since_underflow_us)
 {
     if(away) return audio_latency_target_after_underflow(target);
-    return audio_latency_local_target(target + (since_underflow_us < 250000u ? 4.0 : 2.0));
+    (void)since_underflow_us;
+    return audio_latency_local_target(target);
 }
 // WAN jitter needs more than the LAN target; 24 ms RTT starts at 50 ms.
 static inline double audio_latency_target_for_rtt_ms(double rtt_ms)
@@ -58,15 +60,14 @@ static inline double audio_latency_recovery_high_water(double target, bool away,
     if(away) return audio_latency_high_water_for_path(target, true);
     // This is the emergency watermark, not the target. Preserve short burst
     // headroom so a single delayed packet does not cause repeated discards.
-    const double floor = since_resume_us < 3000000u ? 45.0 : 50.0;
-    const double water = audio_latency_local_target(target) + 20.0;
-    return water > floor ? water : floor;
+    return since_resume_us < 3000000u ? 40.0 : 35.0;
 }
 
 // Apply startup seed only once per changed path, on the audio callback thread.
 static inline double audio_latency_apply_seed(double current, double seed, bool away, bool initial, bool starved)
 {
-    if(initial && !away && !starved && seed <= 22.0) return 26.0;
+    (void)initial;
+    (void)starved;
     double target = current > seed ? current : seed;
     return away ? target : audio_latency_local_target(target);
 }
@@ -121,7 +122,7 @@ static inline double audio_latency_playback_step(bool catching_up, double buffer
 static inline double audio_latency_trim_water(double target, bool away, uint64_t since_resume_us, uint64_t since_underflow_us)
 {
     double water = audio_latency_recovery_high_water(target, away, since_resume_us);
-    return !away && since_underflow_us < 1000000u ? water + 15.0 : water;
+    return !away && since_underflow_us < 1000000u ? water + 5.0 : water;
 }
 
 // Repeated emergency trims in one LAN burst can leave too little recovery
@@ -130,7 +131,7 @@ static inline double audio_latency_trim_keep_for_path(double target, bool away, 
 {
     if(away) return audio_latency_keep_after_trim(target);
     double local = audio_latency_local_target(target);
-    return local + (since_last_trim_us < 250000u ? 6.0 : 2.0);
+    return local + (since_last_trim_us < 250000u ? 5.0 : 2.0);
 }
 
 // Exact unity-rate PCM path: no interpolation or rounding needed. The caller
