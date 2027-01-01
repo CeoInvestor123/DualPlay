@@ -115,13 +115,22 @@ class BetaPreviewScreenshotTvTest
         logs.assertIsFocused()
         sendNativeDpadCenter()
         compose.runOnIdle { org.junit.Assert.assertEquals(1, logsOpened) }
+        // Bluetooth Cross is normally delivered as BUTTON_A, not DPAD_CENTER.
+        sendNativeConfirm(KeyEvent.KEYCODE_BUTTON_A, android.view.InputDevice.SOURCE_GAMEPAD)
+        compose.runOnIdle { org.junit.Assert.assertEquals(2, logsOpened) }
     }
 
-    private fun sendNativeDpadCenter() {
+    private fun sendNativeDpadCenter() =
+        sendNativeConfirm(KeyEvent.KEYCODE_DPAD_CENTER, android.view.InputDevice.SOURCE_DPAD)
+
+    private fun sendNativeConfirm(keyCode: Int, source: Int) {
         val host = compose.activity
         compose.runOnIdle {
-            host.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
-            host.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER))
+            val now = android.os.SystemClock.uptimeMillis()
+            host.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0,
+                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source))
+            host.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, 0,
+                android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source))
         }
         compose.waitForIdle()
     }
