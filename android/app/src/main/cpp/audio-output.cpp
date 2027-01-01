@@ -110,6 +110,13 @@ struct AudioOutput
 	uint64_t stat_max_bytes = 0;
 	uint64_t last_pcm_arrival_us = 0;
 	uint64_t stat_max_pcm_gap_us = 0;
+    uint64_t last_pcm_duration_us = 0; // producer only
+    double away_jitter_estimate_ms = 0; // producer only
+    std::atomic<uint32_t> away_jitter_tenths_ms {0}, away_jitter_samples {0};
+    std::atomic<uint64_t> away_refill_frames {0};
+    std::atomic<uint32_t> away_refill_callbacks {0};
+    bool away_refilling = true; // callback only
+    uint64_t away_refill_since_us = 0; // callback only
 	uint32_t stat_samples = 0;
 
 	AudioOutput() : stream_callback(this) {}
@@ -168,7 +175,7 @@ static bool audio_output_try_open_stream(AudioOutput *ao, oboe::SharingMode shar
 			ao->stream->getSharingMode() == oboe::SharingMode::Exclusive ? "exclusive" : "shared",
 			(int)ao->stream->getFramesPerBurst(), (int)ao->stream->getBufferSizeInFrames(), (int)ao->stream->getBufferCapacityInFrames(),
 			(double)PCM_RING_CAPACITY / ao->bytes_per_ms, (double)(AudioOutput::STAGE_CAP * sizeof(int16_t)) / ao->bytes_per_ms);
-		CHIAKI_LOGI(ao->log, "Audio policy: Local fixed 20 ms target with bounded burst recovery; Away adaptive recovery unchanged; PCM ring publishes partial chunks immediately");
+		CHIAKI_LOGI(ao->log, "Audio policy: Local fixed 20 ms target with bounded burst recovery; Away measured PCM jitter target with bounded refill and trim hysteresis; PCM ring publishes partial chunks immediately");
 	}
 	else
 	{
@@ -439,8 +446,18 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
 
 	// NIXANI: Latency: how much audio is waiting to be played (average / max, every 5 s)
 	uint64_t now_us = chiaki_time_now_monotonic_us();
-	if(ao->last_pcm_arrival_us && now_us >= ao->last_pcm_arrival_us)
-		ao->stat_max_pcm_gap_us = std::max(ao->stat_max_pcm_gap_us, now_us - ao->last_pcm_arrival_us);
+    if(ao->last_pcm_arrival_us && now_us >= ao->last_pcm_arrival_us) {
+        const uint64_t gap = now_us - ao->last_pcm_arrival_us;
+        if(gap <= 1000000u) {
+            ao->stat_max_pcm_gap_us = std::max(ao->stat_max_pcm_gap_us, gap);
+            if(ao->away.load(std::memory_order_relaxed) && ao->last_pcm_duration_us) {
+                ao->away_jitter_estimate_ms = audio_away_jitter_update(ao->away_jitter_estimate_ms, gap, ao->last_pcm_duration_us);
+                ao->away_jitter_tenths_ms.store((uint32_t)(ao->away_jitter_estimate_ms * 10.0), std::memory_order_relaxed);
+                ao->away_jitter_samples.fetch_add(1, std::memory_order_release);
+            }
+        }
+    }
+    ao->last_pcm_duration_us = ao->bytes_per_ms ? (uint64_t)buf_size * 1000u / ao->bytes_per_ms : 0;
 	ao->last_pcm_arrival_us = now_us;
 	uint64_t pushed_now = ao->pushed_bytes.load(std::memory_order_relaxed);
 	uint64_t popped_now = ao->popped_bytes.load(std::memory_order_relaxed);
@@ -461,6 +478,11 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
             (unsigned long long)ao->emergency_trim_frames.load(std::memory_order_relaxed));
         CHIAKI_LOGI(ao->log, "Audio delivery: largest decoded PCM arrival gap %.1f ms in window, missing PCM output frames total %llu (not wire loss)",
             ao->stat_max_pcm_gap_us / 1000.0, (unsigned long long)ao->missing_pcm_frames.load(std::memory_order_relaxed));
+        if(ao->away.load(std::memory_order_relaxed))
+            CHIAKI_LOGI(ao->log, "Away audio: measured excess PCM gap estimate %.1f ms, samples %u, target %.1f ms, deliberate refill callbacks %u, refill silent frames %llu (included in missing PCM frames); no hardware RTT-derived jitter claim",
+                ao->away_jitter_tenths_ms.load(std::memory_order_relaxed) / 10.0,
+                ao->away_jitter_samples.load(std::memory_order_relaxed), ao->target_tenths_ms.load(std::memory_order_relaxed) / 10.0,
+                ao->away_refill_callbacks.load(std::memory_order_relaxed), (unsigned long long)ao->away_refill_frames.load(std::memory_order_relaxed));
         ao->stat_max_pcm_gap_us = 0;
         ao->stat_start_us = now_us;
         ao->stat_sum_bytes = 0;
@@ -564,20 +586,37 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	// Clamp even without a seed update, e.g. when returning from Away.
 	if(low && !away)
 		ao->target_ms = audio_latency_local_target(ao->target_ms);
-	if(low && away && audio_latency_can_decay(fill_ms, ao->target_ms, now_us - ao->last_underflow_us, now_us - ao->last_target_decay_us))
-	{
-		ao->target_ms = audio_latency_target_after_stability(ao->target_ms);
-		ao->last_target_decay_us = now_us;
-	}
+    if(low && away) {
+        if(ao->away_jitter_samples.load(std::memory_order_acquire) >= 4) {
+            const double measured = audio_away_target_for_jitter(ao->away_jitter_tenths_ms.load(std::memory_order_relaxed) / 10.0);
+            if(measured > ao->target_ms) ao->target_ms = measured;
+            else if(now_us - ao->last_underflow_us >= 5000000u && now_us - ao->last_target_decay_us >= 2000000u) {
+                ao->target_ms = std::max(measured, ao->target_ms - 5.0);
+                ao->last_target_decay_us = now_us;
+            }
+        }
+    }
+    const double callback_ms = rate > 0 ? num_frames * 1000.0 / rate : 0.0;
+    bool refill_wait = false;
+    if(low && away && ao->away_refilling) {
+        if(!ao->away_refill_since_us) ao->away_refill_since_us = now_us;
+        refill_wait = audio_away_refill_wait(fill_ms, ao->target_ms, callback_ms, now_us - ao->away_refill_since_us);
+        if(!refill_wait) {
+            ao->away_refilling = false;
+            ao->away_refill_since_us = 0;
+        }
+        ao->catching_up = false;
+        ao->high_since_us = 0;
+    }
 	ao->target_tenths_ms.store((uint32_t)(ao->target_ms * 10), std::memory_order_relaxed);
 
 	// NIXANI v33: decide whether to catch up. Use a starvation-adaptive target; play 4 % faster only above the high watermark. No samples are cut.
-	if(low)
+	if(low && !refill_wait)
 	{
 		if(!ao->catching_up)
 		{
 			if(fill_ms > ao->target_ms + audio_latency_margin(ao->target_ms) &&
-				audio_latency_can_catch_up_now(now_us - ao->last_underflow_us, since_resume_us))
+				(away ? audio_latency_can_catch_up(now_us - ao->last_underflow_us) : audio_latency_can_catch_up_now(now_us - ao->last_underflow_us, since_resume_us)))
 			{
 				if(ao->high_since_us == 0)
 					ao->high_since_us = now_us;
@@ -600,7 +639,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		ao->catching_up = false;
 
 	// Bound severe audio backlog with adaptive jitter headroom and a crossfade.
-	if(low && (fill_ms >= audio_latency_trim_water(ao->target_ms, away, since_resume_us, now_us - ao->last_underflow_us) || ao->stage_len >= AudioOutput::STAGE_CAP))
+	if(low && ((!refill_wait && fill_ms >= audio_latency_trim_water(ao->target_ms, away, since_resume_us, now_us - ao->last_underflow_us)) || ao->stage_len >= AudioOutput::STAGE_CAP))
 	{
 		size_t avail = stage_frames(ao, channels);
 		size_t keep = (size_t)(audio_latency_trim_keep_for_path(ao->target_ms, away, ao->last_trim_us ? now_us - ao->last_trim_us : UINT64_MAX) * rate / 1000.0);
@@ -630,13 +669,12 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 		}
 	}
 
-	const double callback_ms = rate > 0 ? num_frames * 1000.0 / rate : 0.0;
 	const double step = audio_latency_playback_step(ao->catching_up, fill_ms_of(ao, channels, rate), ao->target_ms, callback_ms);
 	size_t avail_frames = stage_frames(ao, channels);
 	int32_t produced = 0;
     // For this Local regression test, restore the 49.10 per-frame output
     // path rather than the 49.16 direct-copy shortcut; Away keeps the shortcut.
-    size_t direct = away ? audio_latency_direct_copy_frames(ao->stage_pos, step, avail_frames,
+    size_t direct = away && !refill_wait ? audio_latency_direct_copy_frames(ao->stage_pos, step, avail_frames,
         num_frames > 0 ? (size_t)num_frames : 0) : 0;
     if(direct) {
         memcpy(out, ao->stage + (size_t)ao->stage_pos * (size_t)channels,
@@ -644,7 +682,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
         ao->stage_pos += (double)direct;
         produced = (int32_t)direct;
     }
-	for(int32_t i = produced; i < num_frames; i++)
+	for(int32_t i = produced; !refill_wait && i < num_frames; i++)
 	{
 		size_t idx = (size_t)ao->stage_pos;
 		if(idx + 1 >= avail_frames)
@@ -680,12 +718,21 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	}
 	if(produced < num_frames)
 	{
-		ao->underflows.fetch_add(1, std::memory_order_relaxed);
-		ao->missing_pcm_frames.fetch_add((uint64_t)(num_frames - produced), std::memory_order_relaxed);
-		if(low)
+        ao->missing_pcm_frames.fetch_add((uint64_t)(num_frames - produced), std::memory_order_relaxed);
+        if(refill_wait) {
+            ao->away_refill_callbacks.fetch_add(1, std::memory_order_relaxed);
+            ao->away_refill_frames.fetch_add((uint64_t)(num_frames - produced), std::memory_order_relaxed);
+        } else {
+            ao->underflows.fetch_add(1, std::memory_order_relaxed);
+            if(low && away) {
+                ao->away_refilling = true;
+                ao->away_refill_since_us = now_us;
+            }
+        }
+		if(low && !refill_wait)
 		{
 			// Back off immediately on starvation; at most one target increase per second.
-			if(now_us - ao->last_target_increase_us >= 1000000 &&
+			if(!away && now_us - ao->last_target_increase_us >= 1000000 &&
 				audio_latency_should_raise_target_after_underflow(since_resume_us))
 			{
 				ao->target_ms = audio_latency_target_after_path_underflow(ao->target_ms, away, now_us - ao->last_underflow_us);

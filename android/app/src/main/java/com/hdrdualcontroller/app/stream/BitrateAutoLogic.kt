@@ -56,7 +56,8 @@ data class AutoHistory(
     val probeNetworkHandle: Long? = null,
     val thermalPeakCode: Int = -1,
     val thermalMonitored: Boolean = false,
-    val processingPressure: Boolean = false
+    val processingPressure: Boolean = false,
+    val awayVerifiedKbps: Int = 0 // only a sustained, clean, same-path delivered-payload test can set this
 )
 
 data class AutoDecision(val kbps: Int, val reason: String)
@@ -202,12 +203,33 @@ object BitrateAutoLogic
 	}
 
 	const val AWAY_START_KBPS = 8000
+	const val AWAY_UNPROVEN_CAP_KBPS = 10000
+	const val AWAY_PROBE_STEP_KBPS = 1000
 	const val AWAY_MIN_KBPS = MIN_KBPS
 	const val AWAY_MAX_KBPS = 30000
 	const val AWAY_STEP_UP_KBPS = 2500
 
 	// A bounded next-launch experiment, not measured capacity. Larger step at very low requests.
 	private fun quietProbe(requested: Int) = (requested + if(requested < 4000) 2000 else 1000).coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
+
+    /** Legacy learned estimates, a strong radio and a flat RTT do not prove WAN headroom. */
+    fun awayEvidenceCap(i: AutoInputs): Int {
+        val verified = i.history?.takeIf {
+            it.awayVerifiedKbps in AWAY_UNPROVEN_CAP_KBPS..AWAY_MAX_KBPS &&
+                it.awayVerifiedKbps <= it.level && it.durationSec >= 90 &&
+                it.avgLossPercent < 0.5 && it.lostFramesPerMin < 5.0 && it.rttMs in 1..99 &&
+                !it.processingPressure && it.thermalPeakCode < ThermalLevel.MODERATE.code
+        }?.awayVerifiedKbps ?: 0
+        return if(verified > 0) (verified + AWAY_PROBE_STEP_KBPS).coerceAtMost(AWAY_MAX_KBPS)
+            else AWAY_UNPROVEN_CAP_KBPS
+    }
+
+    fun awayVerifiedRate(h: AutoHistory, p90GoodKbps: Int, goodPeriods: Int, maxLoss: Double, fecFailed: Int): Int =
+        if(h.durationSec >= 90 && goodPeriods >= 60 && maxLoss < 2.0 && fecFailed == 0 &&
+            h.avgLossPercent < 0.5 && h.lostFramesPerMin < 5.0 && h.rttMs in 1..99 &&
+            !h.processingPressure && h.thermalPeakCode < ThermalLevel.MODERATE.code &&
+            h.level in AWAY_UNPROVEN_CAP_KBPS..AWAY_MAX_KBPS && p90GoodKbps >= h.level * 0.8)
+            h.level else 0
 
 	/**
 	 * Learn from a known radio segment without crediting the previous network or
@@ -302,7 +324,8 @@ object BitrateAutoLogic
 		// Historical encoder targets reflect scene demand, not a persistent path limit.
 		val awayMax = if(i.userCapKbps > 0) min(AWAY_MAX_KBPS, i.userCapKbps) else AWAY_MAX_KBPS
 		val pathCap = min(awayMax, min(ceilingKbps(i.width, i.height, i.fps), linkCapKbps(i, ceilingKbps(i.width, i.height, i.fps)).first))
-		val effectiveCap = min(autoThermalCap(i), if(uploadCap > 0) min(pathCap, uploadCap) else pathCap)
+		val evidenceCap = awayEvidenceCap(i)
+		val effectiveCap = minOf(autoThermalCap(i), evidenceCap, if(uploadCap > 0) min(pathCap, uploadCap) else pathCap)
 		kbps = kbps.coerceIn(min(AWAY_MIN_KBPS, effectiveCap), effectiveCap)
 		val lossHistory = h != null && (h.avgLossPercent >= 1.0 || h.lostFramesPerMin >= 10.0)
 		val lossTracksBitrate = h != null && h.avgLossPercent >= 1.0 && h.rttMs >= 40
@@ -311,7 +334,7 @@ object BitrateAutoLogic
 			kbps = 5000
 			why += "; 1080p floor 5000 kbps because loss did not track a lower bitrate"
 		}
-		why += "; current path cap " + effectiveCap + " kbps"
+		why += "; Away evidence cap " + evidenceCap + " kbps (no higher launch without sustained clean delivered demand); current path cap " + effectiveCap + " kbps"
 		return AutoDecision(kbps, why + " [away, home upload " + (if(uploadCap > 0) String.format(java.util.Locale.US, "%.1f", i.homeUploadMbps) + " Mbps -> cap " + uploadCap + " kbps" else "not set") + "]")
 	}
 
@@ -322,8 +345,7 @@ object BitrateAutoLogic
 	 */
 	fun learnAway(requestedKbps: Int, p90GoodKbps: Int, lostPerMin: Double, fecFailed: Int, verdict: AutoVerdict, durationSec: Int, cleanQuiet: Boolean = false, maxLoss: Double = 0.0, rttMs: Int = 0): Pair<Int, String>
 	{
-		val flatRtt = rttMs in 1..39
-		val bad = !flatRtt && (lostPerMin > 20.0 || fecFailed >= 5 || verdict == AutoVerdict.BAD)
+		val bad = lostPerMin > 20.0 || fecFailed >= 5 || verdict == AutoVerdict.BAD || maxLoss >= 10.0
 		var next: Int
 		var why: String
 		if(bad && durationSec >= 10)
@@ -362,11 +384,7 @@ object BitrateAutoLogic
 			next = requestedKbps
 			why = "no confirmed congestion or headroom: keeping requested bitrate; low scene demand is not a bandwidth limit"
 		}
-		if(flatRtt && durationSec >= 60 && requestedKbps < 11000)
-		{
-			next = max(next, min(11000, requestedKbps + AWAY_STEP_UP_KBPS))
-			why = "RTT stayed flat, so the path can take a higher request: " + next + " kbps"
-		}
+		if(bad) next = minOf(next, AWAY_UNPROVEN_CAP_KBPS) // loss is a veto even when the RTT is flat
 		next = next.coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
 		return Pair(next, why + "; learned " + next + " kbps (range " + AWAY_MIN_KBPS + "-" + AWAY_MAX_KBPS + ")")
 	}

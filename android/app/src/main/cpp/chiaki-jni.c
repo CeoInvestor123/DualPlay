@@ -825,7 +825,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	// NIXANI v36: [7..15] performance stats for the status overlay (older callers only read the first 7)
-	jlong results[36] = { 0 };
+	jlong results[39] = { 0 }; // append Away recovery + separate reorder counts
 	if(session)
 	{
 		ChiakiSession *s = &session->session;
@@ -847,6 +847,8 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 		results[24] = (jlong)observed;
 		results[25] = (jlong)__atomic_load_n(&takion->control_rtt_samples, __ATOMIC_ACQUIRE);
 		results[26] = (jlong)__atomic_load_n(&takion->control_rtt_max_us, __ATOMIC_RELAXED);
+        results[37] = (jlong)__atomic_load_n(&takion->av_reorder_path_skips[0], __ATOMIC_RELAXED);
+        results[38] = (jlong)__atomic_load_n(&takion->av_reorder_path_skips[1], __ATOMIC_RELAXED);
 		ChiakiVideoReceiver *vr = s->stream_connection.video_receiver;
 		if(vr)
 		{
@@ -860,6 +862,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 			results[17] = (jlong)idr_requests;
 			results[3] = (jlong)chiaki_video_receiver_get_frames_lost_total(vr);
 			results[20] = (jlong)chiaki_video_receiver_get_recovery_skipped_total(vr);
+            results[36] = chiaki_video_receiver_get_waiting_for_idr(vr) ? 1 : 0;
 			uint32_t fec_ok = 0, fec_bad = 0;
 			chiaki_video_receiver_get_fec_totals(vr, &fec_ok, &fec_bad);
 			results[7] = (jlong)fec_ok;
@@ -909,9 +912,9 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	}
 	if(session)
 		results[16] = (jlong)__atomic_load_n(&session->session.stream_connection.nixani_target_bitrate, __ATOMIC_RELAXED) / 1000;
-	jlongArray ret = (*env)->NewLongArray(env, 36);
+	jlongArray ret = (*env)->NewLongArray(env, 39);
 	if(ret)
-		(*env)->SetLongArrayRegion(env, ret, 0, 36, results);
+		(*env)->SetLongArrayRegion(env, ret, 0, 39, results);
 	return ret;
 }
 

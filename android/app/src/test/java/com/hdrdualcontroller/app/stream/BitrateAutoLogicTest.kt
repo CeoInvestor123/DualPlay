@@ -90,25 +90,45 @@ class BitrateAutoLogicTest
 	private fun awayInputs(history: AutoHistory? = null, upload: Double? = null, target: Int = 0, learned: Int? = null) =
 		AutoInputs(true, AutoTransport.WIFI, 866, -50, 5180, 1920, 1080, 60, history, upload, target, learned)
 
-	@Test fun flatRttAwaySessionRaisesTheNextRequest()
+	@Test fun flatRttDoesNotOverrideAwayLoss()
 	{
 		val next = BitrateAutoLogic.learnAway(8388, 6300, 28.0, 32, AutoVerdict.BAD, 300, false, 4.0, 28)
-		assertTrue(next.first > 8388)
-		assertTrue(next.first <= 11000)
+		assertTrue(next.first < 8388)
+		assertTrue(next.first <= 10000)
 	}
 
 	@Test fun awayFirstSessionUsesPathBudget()
 	{
-		assertEquals(18000, BitrateAutoLogic.decide(awayInputs()).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(awayInputs()).kbps)
         val quality = awayInputs().copy(qualityPriority = true)
-        assertEquals(20400, BitrateAutoLogic.decide(quality).kbps)
+        assertEquals(10000, BitrateAutoLogic.decide(quality).kbps)
         assertTrue(BitrateAutoLogic.decide(quality.copy(linkMbps = 20, rssi = -78)).kbps < 5000)
 	}
 
+    @Test fun catDenAway153sLossCannotProveHeadroom() {
+        val h = AutoHistory(20400, 153, 1.38, 46.3, 8233, 29)
+        val i = awayInputs(history = h, learned = 20400).copy(qualityPriority = true)
+        assertEquals(10000, BitrateAutoLogic.decide(i).kbps)
+        assertEquals(0, BitrateAutoLogic.awayVerifiedRate(h, 6200, 90, 39.62, 52))
+        assertEquals(10000, BitrateAutoLogic.learnAway(20400, 6200, 46.3, 52, AutoVerdict.BAD, 153, false, 39.62, 29).first)
+        assertTrue(BitrateAutoLogic.learnAway(10000, 6200, 46.3, 52, AutoVerdict.BAD, 153, false, 39.62, 29).first < 10000)
+    }
+
+    @Test fun aboveTenMbpsNeedsFreshSustainedCleanSamePathEvidence() {
+        val h = AutoHistory(10000, 120, 0.0, 0.0, 9900, 29)
+        assertEquals(0, BitrateAutoLogic.awayVerifiedRate(h, 1000, 90, 0.0, 0))
+        assertEquals(0, BitrateAutoLogic.awayVerifiedRate(h, 9000, 59, 0.0, 0))
+        assertEquals(0, BitrateAutoLogic.awayVerifiedRate(h, 9000, 90, 2.2, 0))
+        assertEquals(10000, BitrateAutoLogic.awayVerifiedRate(h, 9000, 90, 0.0, 0))
+        val proved = h.copy(awayVerifiedKbps = 10000)
+        assertEquals(11000, BitrateAutoLogic.decide(awayInputs(history = proved, learned = 12500)).kbps)
+        assertEquals(10000, BitrateAutoLogic.decide(awayInputs(history = proved.copy(avgLossPercent = 1.0), learned = 12500)).kbps)
+    }
+
 	@Test fun awayUsesTheLearnedEstimate()
 	{
-		assertEquals(12000, BitrateAutoLogic.decide(awayInputs(learned = 12000)).kbps)
-		assertEquals(18000, BitrateAutoLogic.decide(awayInputs(learned = 1000)).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(awayInputs(learned = 12000)).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(awayInputs(learned = 1000)).kbps)
 	}
 
 	@Test fun beta30ShortLowDemandHistoryDoesNotTrapLocalAutoAtFloor()
@@ -124,8 +144,8 @@ class BitrateAutoLogicTest
 	@Test fun beta30CleanAwayWifiDoesNotKeepStale2000LearnedEstimate()
 	{
 		val h = hist(2000, dur = 41, peak = 832, rtt = 0)
-		assertEquals(18000, BitrateAutoLogic.decide(awayInputs(history = h, learned = 2000)).kbps)
-		assertEquals(18000, BitrateAutoLogic.decide(awayInputs(history = hist(2000, loss = 8.0), learned = 2000)).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(awayInputs(history = h, learned = 2000)).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(awayInputs(history = hist(2000, loss = 8.0), learned = 2000)).kbps)
 	}
 
 	@Test fun beta30LossyShortHistoryStillDoesNotJumpUp()
@@ -184,16 +204,16 @@ class BitrateAutoLogicTest
 		val slow = awayInputs(learned = 20000).copy(transport = AutoTransport.CELLULAR, linkMbps = 5)
 		assertEquals(3000, BitrateAutoLogic.decide(slow).kbps)
 		assertEquals(2000, BitrateAutoLogic.decide(slow.copy(linkMbps = 1)).kbps)
-		assertEquals(28000, BitrateAutoLogic.decide(slow.copy(linkMbps = 100, learnedKbps = 28000)).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(slow.copy(linkMbps = 100, learnedKbps = 28000)).kbps)
 		assertEquals(8000, BitrateAutoLogic.decide(slow.copy(linkMbps = 100, homeUploadMbps = 10.0)).kbps)
 	}
 
 	@Test fun identifiedStrong5gColdStartIsBoundedAndRespectsHistory() {
 		val nr = awayInputs().copy(transport = AutoTransport.CELLULAR, linkMbps = 60, radioFamily = "mobile-nr")
-		assertEquals(15000, BitrateAutoLogic.decide(nr).kbps)
-		assertEquals(15000, BitrateAutoLogic.decide(nr.copy(radioFamily = "mobile-nsa")).kbps)
-		assertEquals(12000, BitrateAutoLogic.decide(nr.copy(radioFamily = "mobile-lte")).kbps)
-		assertEquals(12000, BitrateAutoLogic.decide(nr.copy(radioFamily = "mobile")).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(nr).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(nr.copy(radioFamily = "mobile-nsa")).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(nr.copy(radioFamily = "mobile-lte")).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(nr.copy(radioFamily = "mobile")).kbps)
 		assertEquals(7500, BitrateAutoLogic.decide(nr.copy(linkMbps = 20)).kbps)
 		assertEquals(6000, BitrateAutoLogic.decide(nr.copy(learnedKbps = 6000)).kbps)
 		assertEquals(8000, BitrateAutoLogic.decide(nr.copy(homeUploadMbps = 10.0)).kbps)
@@ -254,7 +274,7 @@ class BitrateAutoLogicTest
 
 	@Test fun qualityPriorityColdStartAndHandoverAreBounded() {
 		val nr = awayInputs().copy(transport = AutoTransport.CELLULAR, radioFamily = "mobile-nr", linkMbps = 60, qualityPriority = true)
-		assertEquals(19500, BitrateAutoLogic.decide(nr).kbps)
+		assertEquals(10000, BitrateAutoLogic.decide(nr).kbps)
 		assertEquals(8000, BitrateAutoLogic.decide(nr.copy(homeUploadMbps = 10.0)).kbps)
 		val live = LivePathEstimate(12000)
 		live.handover(10000, 5000)
@@ -425,7 +445,7 @@ class BitrateAutoLogicTest
         val local = BitrateAutoLogic.decide(inputs(history = quiet))
         assertEquals(13000, local.kbps) // sustained 28 ms ACK median, not low payload
         val away = BitrateAutoLogic.decide(awayInputs(history = quiet, learned = 2000))
-        assertEquals(18000, away.kbps)
+        assertEquals(10000, away.kbps)
         assertTrue(away.kbps >= 8000)
     }
 
@@ -439,7 +459,7 @@ class BitrateAutoLogicTest
         // Beryl First Sin log: away PS5, wifi, linkSpeed=6 Mbps, rssi=-44 dBm, freq=5540 MHz, no history.
         val away = AutoInputs(true, AutoTransport.WIFI, 6, -44, 5540, 1920, 1080, 60, null)
         val decision = BitrateAutoLogic.decide(away)
-        assertEquals(18000, decision.kbps)
+        assertEquals(10000, decision.kbps)
         assertTrue(decision.reason.contains("implausible") || decision.kbps >= 10000)
         val local = BitrateAutoLogic.decide(away.copy(away = false))
         assertEquals(20000, local.kbps)
@@ -453,7 +473,7 @@ class BitrateAutoLogicTest
         val history = AutoHistory(2000, 55, 9.34, 398.2, 1004, 0)
         val next = BitrateAutoLogic.decide(AutoInputs(true, AutoTransport.WIFI, 6, -44, 5540, 1920, 1080, 60, history, learnedKbps = 2000))
         assertTrue("next launch must leave the 2000 kbps floor", next.kbps >= 10000)
-        assertEquals(18000, next.kbps)
+        assertEquals(10000, next.kbps)
     }
 
     @Test fun beta43LiveAdvisoryOnCollapsedLaunchCannotExceedRequest() {

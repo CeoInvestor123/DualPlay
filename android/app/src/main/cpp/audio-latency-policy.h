@@ -16,10 +16,34 @@ static inline double audio_latency_local_target(double target)
 // Preserve WAN recovery; allow only small LAN increases within the target range.
 static inline double audio_latency_target_after_path_underflow(double target, bool away, uint64_t since_underflow_us)
 {
-    if(away) return audio_latency_target_after_underflow(target);
+    if(away) return target; // Away target is driven by observed PCM delivery jitter, not callback count.
     (void)since_underflow_us;
     return audio_latency_local_target(target);
 }
+// Producer-owned estimate of the excess PCM arrival gap above the packet's
+// actual audio duration. Decay gradually so recurrent jitter bursts retain headroom.
+// Ignore discontinuities (>1 s) instead of converting a pause/clock wrap to jitter.
+static inline double audio_away_jitter_update(double previous_ms, uint64_t gap_us, uint64_t expected_us)
+{
+    if(!expected_us || gap_us > 1000000u || expected_us > 1000000u) return previous_ms;
+    double excess = gap_us > expected_us ? (double)(gap_us - expected_us) / 1000.0 : 0.0;
+    double decayed = previous_ms * 0.995;
+    return excess > decayed ? excess : decayed;
+}
+
+static inline double audio_away_target_for_jitter(double excess_ms)
+{
+    double target = 25.0 + excess_ms;
+    return target < 35.0 ? 35.0 : target > 120.0 ? 120.0 : target;
+}
+
+// Refill once after actual starvation; never repeatedly consume tiny bursts.
+// After 250 ms permit recovery when enough PCM for a callback + guard exists.
+static inline bool audio_away_refill_wait(double buffered_ms, double target_ms, double callback_ms, uint64_t elapsed_us)
+{
+    return buffered_ms < target_ms && (elapsed_us < 250000u || buffered_ms < callback_ms + 15.0);
+}
+
 // WAN jitter needs more than the LAN target; 24 ms RTT starts at 50 ms.
 static inline double audio_latency_target_for_rtt_ms(double rtt_ms)
 {
@@ -47,11 +71,11 @@ static inline double audio_latency_high_water(double target)
 {
     return target + 70.0 < 130.0 ? 130.0 : target + 70.0;
 }
-// Away queues reached 81-139 ms. Cap the away staging queue at 70 ms.
+// Away emergency watermark must remain ABOVE the measured target and refill headroom.
 static inline double audio_latency_high_water_for_path(double target, bool away)
 {
     double water = audio_latency_high_water(target);
-    return away && water > 70.0 ? 70.0 : water;
+    return away ? target + 50.0 : water;
 }
 // On LAN, bound severe queue buildup earlier, especially while a surface is
 // being restored. Leave the existing away policy and adaptive target intact.
@@ -122,14 +146,14 @@ static inline double audio_latency_playback_step(bool catching_up, double buffer
 static inline double audio_latency_trim_water(double target, bool away, uint64_t since_resume_us, uint64_t since_underflow_us)
 {
     double water = audio_latency_recovery_high_water(target, away, since_resume_us);
-    return !away && since_underflow_us < 1000000u ? water + 5.0 : water;
+    return since_underflow_us < 1000000u ? water + (away ? 20.0 : 5.0) : water;
 }
 
 // Repeated emergency trims in one LAN burst can leave too little recovery
 // headroom. Preserve an extra six ms only during that burst; leave WAN unchanged.
 static inline double audio_latency_trim_keep_for_path(double target, bool away, uint64_t since_last_trim_us)
 {
-    if(away) return audio_latency_keep_after_trim(target);
+    if(away) return target + (since_last_trim_us < 250000u ? 20.0 : 12.0);
     double local = audio_latency_local_target(target);
     return local + (since_last_trim_us < 250000u ? 5.0 : 2.0);
 }

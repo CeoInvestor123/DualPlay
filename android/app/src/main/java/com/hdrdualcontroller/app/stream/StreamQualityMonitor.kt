@@ -47,6 +47,8 @@ class StreamQualityMonitor(
 	private var recoverySkipped = 0L
 	private var decoderRejected = 0L
 	private var renderDropped = 0L
+    private var awayVideoReorder = 0L
+    private var awayAudioReorder = 0L
 	private var cleanSegmentSamples = 0
 	private var previousConsoleTarget = 0L
 	private val ackGate = AckSampleGate()
@@ -104,6 +106,8 @@ class StreamQualityMonitor(
 		recoverySkipped = raw.getOrNull(20) ?: 0L
 		decoderRejected = raw.getOrNull(21) ?: 0L
 		renderDropped = raw.getOrNull(22) ?: 0L
+        awayVideoReorder = raw.getOrNull(37) ?: 0L
+        awayAudioReorder = raw.getOrNull(38) ?: 0L
 		val networkLost = (raw[3] - recoverySkipped).coerceAtLeast(0)
 		val ackAt = raw.getOrNull(24) ?: 0L
 		// JNI already gates raw[0] to a fresh genuine ACK. Display that sample even if
@@ -286,11 +290,12 @@ class StreamQualityMonitor(
 		if(!away || classKey == null || family !in setOf("mobile-lte", "mobile-nsa", "mobile-nr")) return
         if(thermalSnapshot().peak.code >= ThermalLevel.MODERATE.code || processingPressure.sustained) return
 		val a = segment ?: return
-		val h = a.toHistory()
+		val rawHistory = a.toHistory()
 		if(cleanSegmentSamples >= 15) runCatching { BitrateAuto.recordUploadEvidence(context, a.goodP90Kbps) }
-		if(h.durationSec < 10) return
-		runCatching { BitrateAuto.store(context, BitrateAuto.awayHistoryKey(family, consoleScope), h) }
-		val failed = (segmentFecLast - segmentFecStart).coerceAtLeast(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+		if(rawHistory.durationSec < 10) return
+        val failed = (segmentFecLast - segmentFecStart).coerceAtLeast(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val h = rawHistory.copy(awayVerifiedKbps = BitrateAutoLogic.awayVerifiedRate(rawHistory, a.goodP90Kbps, a.goodPeriods, a.maxLoss, failed))
+        runCatching { BitrateAuto.store(context, BitrateAuto.awayHistoryKey(family, consoleScope), h) }
 		val previous = runCatching { BitrateAuto.loadLearned(context, family, consoleScope) }.getOrNull()
 		val next = BitrateAutoLogic.learnCellularSegment(previous, requestedKbps, h, if(a.goodPeriods >= 25) a.goodP90Kbps else 0, failed, a.maxLoss)
 		if(next != null && next != previous) {
@@ -312,7 +317,9 @@ class StreamQualityMonitor(
 		val thermal = thermalSnapshot()
         val h = acc.toHistory().let {
             val observed = it.copy(thermalPeakCode = thermal.peak.code, thermalMonitored = thermal.monitored, processingPressure = processingPressure.sustained)
-            if(away) observed else observed.copy(localProbeReady = localProbe.ready && !networkChanged &&
+            if(away) observed.copy(awayVerifiedKbps = if(!networkChanged) BitrateAutoLogic.awayVerifiedRate(
+                observed, acc.goodP90Kbps, acc.goodPeriods, acc.maxLoss, fecFailedLast.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) else 0)
+            else observed.copy(localProbeReady = localProbe.ready && !networkChanged &&
                 !processingPressure.sustained && thermal.peak.code < ThermalLevel.MODERATE.code,
                 probeNetworkHandle = launchLink?.networkHandle)
         }
@@ -325,7 +332,10 @@ class StreamQualityMonitor(
 			" kbps, packet loss avg " + String.format(java.util.Locale.US, "%.2f", acc.avgLoss) + "% (max " + String.format(java.util.Locale.US, "%.2f", acc.maxLoss) +
 			"%), network/assembly lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + (recentReportMedian()?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + " (recent unique ACK median; n=" + reportAckCount + ", sampled peak=" + (reportAckPeak?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ")," + recentAckDetails() + "," + lastExtra + ", verdict " + verdict.name.lowercase() +
 			(if(classKey == null) " (manual bitrate, not stored)" else if(networkChanged) " (Auto bitrate, mixed-path summary not stored)" else " (stored for the next Auto decision on this network)"))
-		if(networkChanged) {
+        if(away) log("Away verdict: ${verdict.name.lowercase()}, launch=$requestedKbps kbps, final advisory=${advisoryKbps ?: "unavailable"} kbps, " +
+            "verified clean requested rate=${h.awayVerifiedKbps} kbps, good payload p90=${acc.goodP90Kbps} kbps, good windows=${acc.goodPeriods}, " +
+            "max loss=${acc.maxLoss}%, FEC failures=$fecFailedLast; reorder skips video=$awayVideoReorder audio=$awayAudioReorder (not wire loss); mixed path=$networkChanged; encoder is console-controlled; flat RTT is not bandwidth proof")
+        if(networkChanged) {
 			previousLink?.let { saveCellularSegment(it.family) }
 			log("Bitrate: skipped mixed-path aggregate; only eligible identified radio segments were learned")
 			return
@@ -351,7 +361,7 @@ class StreamQualityMonitor(
 			val cleanQuiet = acc.avgLoss < 0.5 && acc.maxLoss < 2.0 && acc.rttMs in 1..99 && acc.goodPeriods >= (if(requestedKbps <= 4000) 25 else 45)
 			val (next, why) = BitrateAutoLogic.learnAway(requestedKbps, acc.goodP90Kbps, acc.lostPerMin, fecFailedLast.toInt(), verdict, acc.durationSec, cleanQuiet, acc.maxLoss, acc.rttMs)
 			val previous = runCatching { BitrateAuto.loadLearned(context, learningType, consoleScope) }.getOrNull()
-			if(previous == null || verdict == AutoVerdict.BAD || acc.lostPerMin > 20 || fecFailedLast >= 5 || (next > requestedKbps && next != previous))
+			if(previous == null || verdict == AutoVerdict.BAD || acc.lostPerMin > 20 || fecFailedLast >= 5 || acc.maxLoss >= 10 || (next > requestedKbps && next != previous))
 				runCatching { BitrateAuto.storeLearned(context, learningType, next, consoleScope) }
 			log("Bitrate: away learning (" + learningType + "): delivered p90 of " + acc.goodPeriods + " good period(s) = " + acc.goodP90Kbps + " kbps; " + why)
 		}

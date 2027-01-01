@@ -281,10 +281,13 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	takion->enable_dualsense = info->enable_dualsense;
 	takion->path_rtt_us = info->path_rtt_us;
 	takion->direct_low_rtt_audio = info->direct_low_rtt_audio;
+	takion->away_path = info->away_path;
+	__atomic_store_n(&takion->away_video_recovery, false, __ATOMIC_RELAXED);
 	chiaki_takion_av_drop_log_init(&takion->av_drop_log, 0);
 	takion->av_reorder_skips = 0;
-	takion->av_reorder_log_at_us = 0;
-	takion->av_reorder_log_prev = 0;
+	memset(takion->av_reorder_path_skips, 0, sizeof(takion->av_reorder_path_skips));
+	memset(takion->av_reorder_path_log_at_us, 0, sizeof(takion->av_reorder_path_log_at_us));
+	memset(takion->av_reorder_path_log_prev, 0, sizeof(takion->av_reorder_path_log_prev));
 	takion->audio_reorder_pressure_until_us = 0;
 	takion->audio_queue_initialized = false;
 	takion->audio_queue_head_wait_start_us = 0;
@@ -1236,6 +1239,14 @@ static bool takion_av_drop_log_report(ChiakiTakion *takion, uint64_t now_us, boo
 // receive loop when away recovery extends the actual deadline.
 static uint32_t takion_av_reorder_budget(ChiakiTakion *takion, uint64_t queued, bool audio, uint64_t now_us)
 {
+    if(takion->away_path) {
+        const uint64_t at = __atomic_load_n(&takion->control_rtt_at_us, __ATOMIC_ACQUIRE);
+        const uint64_t live = at && now_us >= at && now_us - at < 3000000u
+            ? __atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED) : 0;
+        const uint64_t jitter = live > takion->path_rtt_us ? live - takion->path_rtt_us : 0;
+        return chiaki_away_reorder_budget_us(jitter, takion->video_reorder_timeout_us, audio,
+            __atomic_load_n(&takion->away_video_recovery, __ATOMIC_RELAXED));
+    }
     uint32_t budget_us = chiaki_video_reorder_budget_for_path(takion->video_reorder_timeout_us, queued, takion->path_rtt_us);
 	// Later packets already queued behind this gap may be the FEC units for the
 	// same frame. On a WAN path, wait out the path maximum before discarding them.
@@ -1366,21 +1377,31 @@ static void takion_av_queue_flush_with_timeout(ChiakiTakion *takion, ChiakiReord
 		if(skipped >= queue->count)
 			break;
 
-		takion->av_reorder_skips += skipped;
+		__atomic_add_fetch(&takion->av_reorder_skips, skipped, __ATOMIC_RELAXED);
+        const unsigned path = queue == &takion->audio_queue ? 1u : 0u;
+        const uint64_t path_total = __atomic_add_fetch(&takion->av_reorder_path_skips[path], skipped, __ATOMIC_RELAXED);
         // Only affect direct V20 audio, and only after a short deadline actually
         // expired. Do not extend the hold on every fallback-budget timeout.
         if(queue == &takion->audio_queue && takion->version >= 20 &&
             takion->direct_low_rtt_audio && budget_us <= 20000u)
             takion->audio_reorder_pressure_until_us = (uint64_t)now + 1000000u;
         // Keep loss accounting exact, but avoid synchronous per-gap logging on the receive thread.
-        if(!takion->av_reorder_log_at_us || (uint64_t)now - takion->av_reorder_log_at_us >= 1000000u)
+        // Preserve the shared one-log-per-second Local limiter; only Away
+        // uses independent audio/video log windows. Both count every skipped slot.
+        const unsigned log_path = takion->away_path ? path : 0u;
+        if(!takion->av_reorder_path_log_at_us[log_path] || (uint64_t)now - takion->av_reorder_path_log_at_us[log_path] >= 1000000u)
         {
-            CHIAKI_LOGD(takion->log, "Takion AV reorder timeout: %s, skipped %llu since last log, cumulative %llu, deadline %u us (not wire loss)",
-                queue == &takion->audio_queue ? "audio" : "video",
-                (unsigned long long)(takion->av_reorder_skips - takion->av_reorder_log_prev),
-                (unsigned long long)takion->av_reorder_skips, budget_us);
-            takion->av_reorder_log_at_us = (uint64_t)now;
-            takion->av_reorder_log_prev = takion->av_reorder_skips;
+            const uint64_t combined = __atomic_load_n(&takion->av_reorder_skips, __ATOMIC_RELAXED);
+            if(takion->away_path)
+                CHIAKI_LOGD(takion->log, "Takion AV reorder timeout: %s, skipped %llu since last log, cumulative %llu (this path), combined %llu, deadline %u us (not wire loss)",
+                    path ? "audio" : "video", (unsigned long long)(path_total - takion->av_reorder_path_log_prev[log_path]),
+                    (unsigned long long)path_total, (unsigned long long)combined, budget_us);
+            else
+                CHIAKI_LOGD(takion->log, "Takion AV reorder timeout: %s, skipped %llu since last log, cumulative %llu, deadline %u us (not wire loss)",
+                    path ? "audio" : "video", (unsigned long long)(combined - takion->av_reorder_path_log_prev[log_path]),
+                    (unsigned long long)combined, budget_us);
+            takion->av_reorder_path_log_at_us[log_path] = (uint64_t)now;
+            takion->av_reorder_path_log_prev[log_path] = takion->away_path ? path_total : combined;
         }
 		queue->begin = queue->seq_num_add(queue->begin, skipped);
 		queue->count -= skipped;

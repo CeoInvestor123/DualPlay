@@ -190,11 +190,21 @@ object BitrateAuto
 		if(manual != null)
 		{
 			val limit = ManualBitratePolicy.launchLimit(manual, pathCap, thermal, device)
-            val requested = BitrateAutoLogic.manualRequestKbps(manual, limit)
+            val adaptiveCap = if(away && prefs.bitrateAdaptive) {
+                val link = currentLaunchLink ?: readLink(context)
+                val network = runCatching { NetworkProfile.current(context) }.getOrNull()
+                val scope = consoleDuid?.takeIf { it.isNotBlank() }?.let { consoleScope(it) }
+                val key = awayHistoryKey(if(link.transport == AutoTransport.CELLULAR) link.family else (network?.key ?: link.transport.name), scope)
+                val input = AutoInputs(true, link.transport, link.linkMbps, link.rssi, link.freqMhz,
+                    profile.width, profile.height, profile.maxFPS, loadHistory(context, key))
+                minOf(limit, BitrateAutoLogic.awayEvidenceCap(input), BitrateAutoLogic.linkCapKbps(input,
+                    BitrateAutoLogic.ceilingKbps(profile.width, profile.height, profile.maxFPS)).first)
+            } else limit
+            val requested = BitrateAutoLogic.manualRequestKbps(manual, adaptiveCap)
 			currentClassKey = null
 			currentAwayType = null
 			pendingLog = listOf("Bitrate: " + (if(prefs.bitrateAdaptive) "Adaptive start (measured congestion feedback)" else if(tuned != null) "Auto-tune" else "manual setting") + " " + requested + " kbps; " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
-				"; ceiling " + limit + " kbps; manual preference=" + (manual ?: "Auto") +
+				"; ceiling " + adaptiveCap + " kbps; manual preference=" + (manual ?: "Auto") +
                 (if(manual != null && queuedTune != null) "; ignored stale Auto-tune " + queuedTune + " kbps" else ""), "Thermal: launch status=${thermal.name.lowercase()}, device=$device; " +
                     (if(ManualBitratePolicy.requiresWarning(manual)) "experimental high manual preference=$manual kbps, protected launch limit=$limit kbps; severe/missing-monitor stop for live requests above 50 Mbps" else "normal manual request unchanged by thermal cap; critical protection remains active"))
 			return profile.copy(bitrate = requested)
@@ -217,7 +227,7 @@ object BitrateAuto
 		val decided = BitrateAutoLogic.decide(inputs)
 		val held = if(tuned != null) tuned else if(prefs.expertBitrateControls && prefs.holdBitrate && prefs.bitrateAutoLast > 0) prefs.bitrateAutoLast else decided.kbps
 		val floor = if(prefs.expertBitrateControls && prefs.minimumBitrateEnabled) prefs.minimumBitrateKbps else 0
-		val launchCap = if(away) minOf(cap, BitrateAutoLogic.autoThermalCap(inputs),
+		val launchCap = if(away) minOf(cap, BitrateAutoLogic.awayEvidenceCap(inputs), BitrateAutoLogic.autoThermalCap(inputs),
             BitrateAutoLogic.linkCapKbps(inputs, BitrateAutoLogic.ceilingKbps(profile.width, profile.height, profile.maxFPS)).first,
             upload?.takeIf { it > 0 }?.let { (it * 800).toInt().coerceAtLeast(BitrateAutoLogic.MIN_KBPS) } ?: cap)
             else BitrateAutoLogic.localLaunchLimit(inputs)
@@ -265,7 +275,7 @@ object BitrateAuto
 			return null
 		return runCatching {
 			val history = AutoHistory(p[0].toInt(), p[1].toInt(), p[2].toDouble(), p[3].toDouble(), p[4].toInt(), p[5].toInt(), p.getOrNull(7)?.toIntOrNull() ?: 0, p.getOrNull(8)?.toIntOrNull() ?: 0,
-                p.getOrNull(9) == "probe49.13", p.getOrNull(10)?.toLongOrNull(), p.getOrNull(11)?.toIntOrNull() ?: -1, p.getOrNull(12) == "true", p.getOrNull(13) == "true")
+                p.getOrNull(9) == "probe49.13", p.getOrNull(10)?.toLongOrNull(), p.getOrNull(11)?.toIntOrNull() ?: -1, p.getOrNull(12) == "true", p.getOrNull(13) == "true", p.getOrNull(14)?.toIntOrNull() ?: 0)
 			// Legacy totals mixed missing frames with keyframe skips. Retain valid history,
 			// but do not penalize a clean LAN from an ambiguous legacy counter.
 			if(key.startsWith("local:") && p.getOrNull(6) != "v53" && history.avgLossPercent < 0.5 && history.lostFramesPerMin > 30.0)
@@ -288,7 +298,7 @@ object BitrateAuto
 	{
 		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
 			.putLong(key + "|historyAt", System.currentTimeMillis())
-			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs + "|v53|" + h.loadedAckSamples + "|" + h.loadedHighRttSamples + "|" + (if(h.localProbeReady) "probe49.13" else "hold") + "|" + (h.probeNetworkHandle ?: "") + "|" + h.thermalPeakCode + "|" + h.thermalMonitored + "|" + h.processingPressure)
+			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs + "|v53|" + h.loadedAckSamples + "|" + h.loadedHighRttSamples + "|" + (if(h.localProbeReady) "probe49.13" else "hold") + "|" + (h.probeNetworkHandle ?: "") + "|" + h.thermalPeakCode + "|" + h.thermalMonitored + "|" + h.processingPressure + "|" + h.awayVerifiedKbps)
 			.apply()
 	}
 }

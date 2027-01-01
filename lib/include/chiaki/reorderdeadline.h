@@ -2,6 +2,7 @@
 #ifndef CHIAKI_REORDERDEADLINE_H
 #define CHIAKI_REORDERDEADLINE_H
 #include <stdint.h>
+#include <stdbool.h>
 #define CHIAKI_VIDEO_REORDER_MIN_US 12000u
 #define CHIAKI_VIDEO_REORDER_INITIAL_US 22000u
 #define CHIAKI_VIDEO_REORDER_MAX_US 40000u
@@ -40,6 +41,21 @@ static inline uint32_t chiaki_video_reorder_away_wait_us(uint64_t jitter_us)
 	if(wait < 20000u) wait = 20000u;
 	if(wait > 30000u) wait = 30000u;
 	return (uint32_t)wait;
+}
+
+// Explicit PSN/RUDP Away only: observed jitter/actually recovered gap drives
+// the wait. Don't pay the old 80 ms deadline at every head gap. Audio gets
+// extra FEC headroom; video during an IDR wait advances to useful newer data.
+static inline uint32_t chiaki_away_reorder_budget_us(uint64_t jitter_us, uint32_t recovered_deadline_us,
+    bool audio, bool waiting_for_idr)
+{
+    uint32_t wait = chiaki_video_reorder_away_wait_us(jitter_us);
+    uint32_t observed = recovered_deadline_us / 2;
+    if(waiting_for_idr && !audio) return wait;
+    if(observed > wait) wait = observed;
+    if(audio && wait < 30000u) wait = 30000u;
+    uint32_t max_wait = audio ? 45000u : 40000u;
+    return wait > max_wait ? max_wait : wait;
 }
 
 static inline uint32_t chiaki_video_reorder_budget_for_path(uint32_t adaptive_us, uint64_t queued_span, uint64_t rtt_us)

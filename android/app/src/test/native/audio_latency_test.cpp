@@ -45,19 +45,19 @@ int main()
     assert(audio_latency_recovery_high_water(22, false, 3000000) == 35);
     assert(audio_latency_recovery_high_water(80, false, 500000) == 40);
     assert(audio_latency_recovery_high_water(80, false, 3000000) == 35);
-    assert(audio_latency_recovery_high_water(50, true, 0) == 70);
-    assert(audio_latency_recovery_high_water(50, true, 3000000) == 70);
+    assert(audio_latency_recovery_high_water(50, true, 0) == 100);
+    assert(audio_latency_recovery_high_water(50, true, 3000000) == 100);
     assert(audio_latency_apply_seed(35, 22, false, true, false) == 20);
     assert(audio_latency_apply_seed(45, 22, false, true, true) == 20);
     assert(audio_latency_apply_seed(35, 50, true, true, false) == 50);
     assert(audio_latency_apply_seed(26, 22, false, false, false) == 20);
     assert(audio_latency_high_water(22) == 130);
     assert(audio_latency_high_water(80) == 150);
-    assert(audio_latency_high_water_for_path(50, true) == 70);
+    assert(audio_latency_high_water_for_path(50, true) == 100);
     assert(audio_latency_high_water_for_path(50, false) == 130);
     assert(audio_latency_trim_water(22, false, 4000000, 500000) == 40);
     assert(audio_latency_trim_water(22, false, 4000000, 1000000) == 35);
-    assert(audio_latency_trim_water(22, true, 4000000, 500000) == 70);
+    assert(audio_latency_trim_water(22, true, 4000000, 500000) == 92);
     assert(audio_latency_keep_after_trim(22) == 28);
     assert(audio_latency_keep_after_trim(80) == 86);
     assert(audio_latency_target_after_stability(80) == 72);
@@ -66,7 +66,7 @@ int main()
     assert(audio_latency_target_after_underflow(22) == 32);
     assert(audio_latency_target_after_path_underflow(22, false, 250000) == 20);
     assert(audio_latency_target_after_path_underflow(22, false, 249999) == 20);
-    assert(audio_latency_target_after_path_underflow(22, true, 250000) == 32);
+    assert(audio_latency_target_after_path_underflow(22, true, 250000) == 22);
     assert(audio_latency_target_after_path_underflow(79, false, 250000) == 20);
     assert(audio_latency_can_decay(73, 80, 5000000, 5000000));
     assert(!audio_latency_can_decay(71, 80, 5000000, 5000000));
@@ -80,7 +80,7 @@ int main()
     assert(audio_latency_target_for_rtt_ms(24.3) == 50.0);
     assert(audio_latency_trim_keep_for_path(22, false, 100000) == 25);
     assert(audio_latency_trim_keep_for_path(22, false, 300000) == 22);
-    assert(audio_latency_trim_keep_for_path(22, true, 100000) == 28);
+    assert(audio_latency_trim_keep_for_path(22, true, 100000) == 42);
     // Repeated local underflows, high RTT seeds and Away -> Local handover
     // must never allow the LAN target to climb back to the old 80-ms ceiling.
     double local = 22.0;
@@ -96,13 +96,31 @@ int main()
     assert(audio_latency_trim_water(35, false, 4000000, 1000000) == 35);
     assert(audio_latency_trim_keep_for_path(35, false, 100000) == 25);
     assert(audio_latency_trim_keep_for_path(35, false, 300000) == 22);
-    // WAN policy intentionally unchanged.
+    // Away measured jitter replaces the fixed underflow ratchet and conflicting 70ms watermark.
     double wan = 50;
     for(int i = 0; i < 5000; ++i) wan = audio_latency_target_after_path_underflow(wan, true, 1);
-    assert(wan == 80);
+    assert(wan == 50);
     assert(audio_latency_apply_seed(35, 50, true, false, true) == 50);
-    assert(audio_latency_trim_water(wan, true, 4000000, 0) == 70);
-    assert(audio_latency_trim_keep_for_path(wan, true, 1) == 86);
+    assert(audio_latency_trim_water(wan, true, 4000000, 0) == 120);
+    assert(audio_latency_trim_keep_for_path(wan, true, 1) == 70);
+    // Reported Cat-Den 145ms PCM gap on ~20ms audio frames: calibrate to observed delivery, not RTT.
+    double jitter = audio_away_jitter_update(0, 145000, 20000);
+    assert(jitter == 125);
+    assert(audio_away_target_for_jitter(jitter) == 120);
+    assert(audio_away_target_for_jitter(2) == 35);
+    for(int i = 0; i < 1000; ++i) jitter = audio_away_jitter_update(jitter, 20000, 20000);
+    assert(audio_away_target_for_jitter(jitter) == 35);
+    assert(audio_away_jitter_update(12, UINT64_MAX, 20000) == 12);
+    for(double target = 35; target <= 120; target += 5) {
+        assert(audio_latency_trim_water(target, true, 4000000, 0) >
+            audio_latency_trim_keep_for_path(target, true, 1) + 5);
+        assert(audio_latency_trim_water(target, true, 4000000, 2000000) >
+            audio_latency_trim_keep_for_path(target, true, UINT64_MAX) + 5);
+    }
+    assert(audio_away_refill_wait(20, 80, 5, 100000));
+    assert(!audio_away_refill_wait(80, 80, 5, 100000));
+    assert(!audio_away_refill_wait(40, 80, 5, 250000));
+    assert(audio_away_refill_wait(5, 80, 5, 250000));
     // Device presentation time based on a fresh monotonic timestamp.
     assert(std::abs(audio_latency_estimate_output_ms(1480, 1000, 1000000000, 1005000000, 48000) - 5) < 1e-6);
     assert(audio_latency_estimate_output_ms(1000, 1480, 1000000000, 1005000000, 48000) < 0);

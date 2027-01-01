@@ -122,6 +122,7 @@ typedef struct chiaki_takion_connect_info_t
 	bool close_socket; // close socket when finishing takion
 	uint64_t path_rtt_us; // Senkusha RTT; 0 keeps the LAN reorder seed
 	bool direct_low_rtt_audio;
+	bool away_path;
 } ChiakiTakionConnectInfo;
 
 
@@ -168,6 +169,8 @@ typedef struct chiaki_takion_t
 	uint64_t audio_queue_head_wait_seq_num;
 	uint64_t path_rtt_us;
 	bool direct_low_rtt_audio;
+	bool away_path;
+	bool away_video_recovery; // atomic: receiver holds last picture while waiting for intra
 	uint32_t video_reorder_timeout_us; // adaptive bounded loss deadline, owned by Takion thread
 	ChiakiTakionAvDropLog av_drop_log; // receive-thread-owned AV queue discards
 	uint64_t audio_reorder_trace_count, audio_reorder_trace_sum_us, audio_reorder_trace_max_us, audio_reorder_trace_at_us;
@@ -175,8 +178,9 @@ typedef struct chiaki_takion_t
 	uint64_t audio_sequence_trace_at_us;
 	bool audio_frame_order_logged;
 	uint64_t av_reorder_skips; // client-side reorder timeouts, not wire loss
-	uint64_t av_reorder_log_at_us;
-	uint64_t av_reorder_log_prev;
+	uint64_t av_reorder_path_skips[2]; // video=0, audio=1
+	uint64_t av_reorder_path_log_at_us[2];
+	uint64_t av_reorder_path_log_prev[2];
 	uint64_t audio_reorder_pressure_until_us; // receive-thread-owned, temporary V20 audio wait recovery
 	ChiakiTakionSendBuffer send_buffer;
 	uint64_t control_rtt_us;

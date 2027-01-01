@@ -847,7 +847,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val stats = session?.getStreamStats()
 			val target = surface?.takeIf { it.isValid }
 			val eligible = stats != null && stats.size > 27 && target != null &&
-				!surfaceLost && !pictureRecoveryArmed && surfaceWidth > 0 && surfaceHeight > 0 && decoderAttached()
+				!surfaceLost && !pictureRecoveryArmed && surfaceWidth > 0 && surfaceHeight > 0 && decoderAttached() &&
+                !(autoAway && stats.getOrNull(36) == 1L) // native Away IDR episode owns recovery
 			val prior = priorPictureStats
             priorPictureStats = if(eligible) stats else null
 			when(pictureProgress.sample(android.os.SystemClock.elapsedRealtime(),
@@ -948,7 +949,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				backgroundLog("keyframe requested (" + why + ")" + if(ok) "" else ", request failed")
 		}
 		send(1)
-		if(retryBurst) {
+		if(retryBurst && !autoAway) {
             idrHandler.postDelayed({ send(2) }, 400)
             idrHandler.postDelayed({ send(3) }, 1200)
         }
