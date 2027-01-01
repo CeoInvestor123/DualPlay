@@ -14,8 +14,9 @@ import kotlin.concurrent.thread
 /** Local, short-lived, token-protected download of a redacted report. */
 internal object LogShareServer {
     @Volatile private var server: ServerSocket? = null
+    private var owner: Any? = null
 
-    @Synchronized fun start(context: Context, body: String): String {
+    @Synchronized fun start(context: Context, body: String, ownerToken: Any? = null): String {
         stop()
         val ip = localIpv4() ?: error("No local Wi-Fi or Ethernet address for the phone to open.")
         val socket = ServerSocket()
@@ -29,6 +30,7 @@ internal object LogShareServer {
         val path = "/session-log/${UUID.randomUUID()}"
         val bytes = body.toByteArray(Charsets.UTF_8)
         server = socket
+        owner = ownerToken
         val deadline = System.nanoTime() + 300_000_000_000L
         thread(name = "log-share", isDaemon = true) {
             try {
@@ -83,9 +85,11 @@ internal object LogShareServer {
         "Content-Length: $length\r\nCache-Control: no-store\r\n" +
         "X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
 
-    @Synchronized fun stop() {
+    @Synchronized fun stop(ownerToken: Any? = null) {
+        if(ownerToken != null && owner !== ownerToken) return
         runCatching { server?.close() }
         server = null
+        owner = null
     }
 
     private fun localIpv4(): String? = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()

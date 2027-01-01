@@ -43,5 +43,51 @@ class SessionLogSyncTest {
         assertEquals(bundle, SessionLogSync.open("test-key", SessionLogSync.seal("test-key", bundle)))
         assertTrue(runCatching { SessionLogSync.bundleText(listOf("large.log" to "é".repeat(SessionLogSync.MAX_BYTES / 2))) }.isFailure)
     }
+    @Test fun storeCompleteBundleAtomicallyAndDeduplicateWithoutEvictingLocalLogs() {
+        val directory = java.nio.file.Files.createTempDirectory("firstsin-received-test").toFile()
+        try {
+            val local = java.io.File(directory, "chiaki_session_2027-01-01_10-00-00-000.log")
+                .apply { writeText("original local session") }
+            val bundle = SessionLogSync.bundleText(listOf(
+                "redacted_session.log" to "session",
+                "performance_session.csv" to "1000,15000",
+                "redacted_nixani-psn-log.txt" to "PSN",
+                "redacted_crash-history.txt" to "crash"
+            ))
+            val wire = SessionLogSync.seal("paired-key", bundle)
+            val received = SessionLogSync.open("paired-key", wire)
+            assertTrue(SessionLogSync.storeReceived(directory, received) { true })
+            assertTrue(SessionLogSync.storeReceived(directory, received) { true })
+            val imported = directory.listFiles()!!.filter { it.name.startsWith("chiaki_session_synced_bundle_") }
+            assertEquals(1, imported.size)
+            assertEquals(bundle, imported.single().readText())
+            assertEquals("original local session", local.readText())
+            assertTrue(directory.listFiles()!!.none { it.extension == "tmp" })
+            assertTrue(runCatching {
+                SessionLogSync.storeReceived(directory, "revoked transfer") { false }
+            }.isFailure)
+            assertEquals(2, directory.listFiles()!!.size)
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun receiverHeaderIsBoundedAndDoesNotConsumeBody() {
+        val reader = java.io.StringReader("LOGSYNC2 6\r\nabcdef")
+        assertEquals("LOGSYNC2 6", SessionLogSync.readHeader(reader))
+        assertEquals('a'.code, reader.read())
+        assertNull(SessionLogSync.readHeader(java.io.StringReader("x".repeat(513) + "\n")))
+        assertNull(SessionLogSync.readHeader(java.io.StringReader("unterminated")))
+    }
+
+    @Test fun receiveStorageLimitNeverDeletesExistingReports() {
+        val directory = java.nio.file.Files.createTempDirectory("firstsin-received-limit").toFile()
+        try {
+            repeat(16) { index ->
+                assertTrue(SessionLogSync.storeReceived(directory, "report $index") { true })
+            }
+            assertFalse(SessionLogSync.storeReceived(directory, "new report") { true })
+            assertTrue(SessionLogSync.storeReceived(directory, "report 1") { true })
+            assertEquals(16, directory.listFiles()!!.size)
+        } finally { directory.deleteRecursively() }
+    }
 }
 

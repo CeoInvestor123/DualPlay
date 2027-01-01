@@ -84,6 +84,10 @@ import com.hdrdualcontroller.app.ui.main.HomeMusicSettings
 import com.hdrdualcontroller.app.ui.DrawableIcon
 import com.hdrdualcontroller.app.stream.StreamOverlayMode
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.tvConfirm
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.stream.BreakReminderPolicy
 
@@ -724,9 +728,15 @@ fun SettingsScreen(
 				showStickTest = true
 			}
 			ClickItem(R.drawable.ic_discover_on, R.string.preferences_export_settings_title, networkTest) {
-				val log = com.hdrdualcontroller.app.common.LogManager(context).files.firstOrNull()?.file
-				val line = log?.takeIf { it.isFile }?.readLines()?.lastOrNull { it.contains("measured MTU") || it.contains("Senkusha determined") }
-				networkTest = line ?: "Network test: no Senkusha measurement in the latest session log yet."
+				scope.launch {
+                    val line = withContext(Dispatchers.IO) {
+                        val log = com.hdrdualcontroller.app.common.LogManager(context).files.firstOrNull { !it.isSynced }?.file
+                        log?.takeIf { it.isFile }?.useLines { lines ->
+                            lines.lastOrNull { it.contains("measured MTU") || it.contains("Senkusha determined") }
+                        }
+                    }
+                    networkTest = line ?: "Network test: no Senkusha measurement in the latest session log yet."
+                }
 			}
 			ClickItem(R.drawable.ic_export, R.string.preferences_export_settings_title, stringResource(R.string.preferences_export_settings_summary)) {
 				context.findActivity()?.let { exportAndShareAllSettings(it, scope) }
@@ -751,7 +761,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
                     FilterChip(selected = false, onClick = onOpenLogs, label = { Text(stringResource(R.string.preferences_logs_title)) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget())
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvConfirm(onClick = onOpenLogs).dpadTarget())
                     categories.forEach { item ->
                         FilterChip(
                             selected = shownCategory == item,
@@ -764,7 +774,7 @@ fun SettingsScreen(
                             },
                             modifier = Modifier
                                 .then(if(shownCategory == item) Modifier.focusRequester(railFocus) else Modifier)
-                                .fillMaxWidth().heightIn(min = 52.dp).dpadTarget()
+                                .fillMaxWidth().heightIn(min = 52.dp).tvConfirm { categoryName = item.name }.dpadTarget()
                         )
                     }
                 }

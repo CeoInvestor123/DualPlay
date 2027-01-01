@@ -26,6 +26,10 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 internal class UniversalSyncEngine(private val context: Context)
@@ -40,14 +44,16 @@ internal class UniversalSyncEngine(private val context: Context)
 		val pairedName: String? = null,
 		val pairedHost: String? = null,
 		val status: String = "Not paired",
-		val lastError: String? = null
+		val lastError: String? = null,
+        val logTransferStatus: String? = null
 	)
 
 	private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 	private val _state = MutableStateFlow(load())
 	val state: StateFlow<State> = _state
 	private var nsd: NsdManager? = null
-	private var server: ServerSocket? = null
+	@Volatile private var server: ServerSocket? = null
+    private val clientSlots = Semaphore(2)
 	private var multicast: WifiManager.MulticastLock? = null
     @Volatile var receiveSessionLogs = false
 	private val deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also {
@@ -87,7 +93,7 @@ internal class UniversalSyncEngine(private val context: Context)
 		server = null
 		runCatching { nsd?.unregisterService(registration) }
 		runCatching { nsd?.stopServiceDiscovery(discovery) }
-		multicast?.release()
+		runCatching { multicast?.release() }
 		multicast = null
 	}
 
@@ -144,6 +150,7 @@ internal class UniversalSyncEngine(private val context: Context)
 				throw IllegalStateException("Refusing to sync secret fields")
 			Socket().use { socket ->
 				socket.connect(InetSocketAddress(host, port), 2500)
+                socket.soTimeout = 10_000
 				val writer = PrintWriter(socket.getOutputStream(), true)
 				val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
 				val mac = UniversalSyncProtocol.hmac(secret, body)
@@ -167,32 +174,54 @@ internal class UniversalSyncEngine(private val context: Context)
 		}
 	}
 
-    /** Explicit one-way send; either paired device can be the sender. */
+    /** Explicit one-way send of every retained local diagnostic. Only an authenticated
+     * acknowledgement of the complete encrypted bundle counts as delivery. */
     fun sendLatestSessionLog(): Boolean {
-        val host = prefs.getString("paired_host", null) ?: return false
-        val secret = prefs.getString("paired_secret", null) ?: return false
-        return try {
+        fun updateTransfer(status: String?, error: String? = null) {
+            _state.update { it.copy(logTransferStatus = status, lastError = error) }
+        }
+        if(!sendingDiagnostics.compareAndSet(false, true)) {
+            updateTransfer(null, "A diagnostics transfer is already running")
+            return false
+        }
+        try {
+            val host = prefs.getString("paired_host", null)
+                ?: error("No paired device. Pair both devices in Universal Sync first.")
+            val secret = prefs.getString("paired_secret", null)
+                ?: error("Pairing is incomplete. Pair both devices again.")
+            updateTransfer("Preparing all retained local diagnostics…")
             val report = com.hdrdualcontroller.app.ui.settings.SessionReport.syncBundle(context)
             val wire = SessionLogSync.seal(secret, report)
+            updateTransfer("Sending complete encrypted diagnostics…")
             Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, prefs.getInt("paired_port", UniversalSyncProtocol.PORT)), 2500)
-                socket.soTimeout = 10_000
-                val writer = PrintWriter(socket.getOutputStream(), true)
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                writer.println("LOGSYNC2 ${wire.length}")
-                writer.print(wire)
-                writer.flush()
-                val receipt = reader.readLine()
-                check(receipt == "OK " + SessionLogSync.receipt(secret, wire)) {
-                    "Peer did not accept the bundle. Update both devices to Rev 10 or newer, open Universal Sync and enable Receive session logs."
-                }
+                // Read and write are bounded: SO_TIMEOUT only covers reads.
+                val deadline = transferTimeout.schedule({ runCatching { socket.close() } }, 45, TimeUnit.SECONDS)
+                try {
+                    socket.connect(InetSocketAddress(host, prefs.getInt("paired_port", UniversalSyncProtocol.PORT)), 2500)
+                    socket.soTimeout = 30_000
+                    val writer = PrintWriter(socket.getOutputStream(), true)
+                    val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                    writer.println("LOGSYNC2 ${wire.length}")
+                    writer.print(wire)
+                    writer.flush()
+                    check(!writer.checkError()) { "Could not send complete diagnostics" }
+                    updateTransfer("Waiting for verified delivery…")
+                    val receipt = reader.readLine()
+                    check(receipt != "NO STORAGE") {
+                        "The receiver has too many saved reports. Remove an old received report and retry."
+                    }
+                    check(receipt == "OK " + SessionLogSync.receipt(secret, wire)) {
+                        "Peer did not accept the bundle. Update both devices to Rev 10 or newer, open Universal Sync on the receiver and enable Receive session logs."
+                    }
+                } finally { deadline.cancel(false) }
             }
-            _state.value = _state.value.copy(status = honestStatus() + " · diagnostics bundle sent", lastError = null)
-            true
+            _state.update { it.copy(status = honestStatus() + " · diagnostics bundle sent",
+                logTransferStatus = "All local diagnostics delivered (verified receipt).", lastError = null) }
+            return true
         } catch(t: Exception) {
-            _state.value = _state.value.copy(status = honestStatus(), lastError = t.message ?: "Session log transfer failed")
-            false
-        }
+            updateTransfer(null, t.message ?: "Session log transfer failed")
+            return false
+        } finally { sendingDiagnostics.set(false) }
     }
 
 	fun unpair()
@@ -272,37 +301,42 @@ internal class UniversalSyncEngine(private val context: Context)
 		}
 	}
 
-	private fun startServer()
-	{
-		thread(name = "firstsin-sync-tcp", isDaemon = true) {
-			try
-			{
-				val ss = ServerSocket()
-				ss.reuseAddress = true
-				ss.bind(InetSocketAddress(UniversalSyncProtocol.PORT))
-				server = ss
-				_state.value = _state.value.copy(advertising = true)
-				while(_state.value.running)
-				{
-					val socket = try { ss.accept() } catch(_: Throwable) { break }
-					thread(isDaemon = true) { handleClient(socket) }
-				}
-			}
-			catch(t: Throwable)
-			{
-				Log.w("DualPlay", "Universal Sync server: ${t.message}")
-				_state.value = _state.value.copy(lastError = t.message, advertising = false)
-			}
-		}
-	}
+    // Called on the IO dispatcher. Bind before publishing the socket so a fast
+    // navigation away cannot leak an asynchronously-created listener.
+    private fun startServer() {
+        val ss = ServerSocket()
+        try {
+            ss.reuseAddress = true
+            ss.bind(InetSocketAddress(UniversalSyncProtocol.PORT))
+            server = ss
+            _state.update { it.copy(advertising = true) }
+            thread(name = "firstsin-sync-tcp", isDaemon = true) {
+                try {
+                    while(_state.value.running && !ss.isClosed) {
+                        val socket = try { ss.accept() } catch(_: Exception) { break }
+                        if(!clientSlots.tryAcquire()) { socket.close(); continue }
+                        thread(name = "firstsin-sync-client", isDaemon = true) {
+                            val deadline = transferTimeout.schedule({ runCatching { socket.close() } }, 45, TimeUnit.SECONDS)
+                            try { handleClient(socket) }
+                            catch(e: Exception) { Log.w("DualPlay", "Universal Sync client: ${e.message}") }
+                            finally { deadline.cancel(false); clientSlots.release() }
+                        }
+                    }
+                } finally { runCatching { ss.close() } }
+            }
+        } catch(e: Exception) {
+            runCatching { ss.close() }
+            throw e
+        }
+    }
 
 	private fun handleClient(socket: Socket)
 	{
 		socket.use {
 			val reader = BufferedReader(InputStreamReader(it.getInputStream()))
 			val writer = PrintWriter(it.getOutputStream(), true)
-			it.soTimeout = 10_000
-			val line = reader.readLine() ?: return
+			it.soTimeout = 30_000
+			val line = SessionLogSync.readHeader(reader) ?: return
 			when
 			{
 				line.startsWith("PAIR ") ->
@@ -327,12 +361,13 @@ internal class UniversalSyncEngine(private val context: Context)
                     val secret = prefs.getString("paired_secret", null)
                     val pairedHost = prefs.getString("paired_host", null)
                     val size = line.substringAfter(' ').toIntOrNull()
-                    if(!receiveSessionLogs || secret == null || pairedHost != it.inetAddress.hostAddress ||
+                    if(!receiveSessionLogs || !_state.value.running || secret == null || pairedHost != it.inetAddress.hostAddress ||
                         size == null || size !in 1..SessionLogSync.MAX_WIRE) {
                         writer.println("NO")
                         return
                     }
                     try {
+                        _state.update { it.copy(logTransferStatus = "Receiving complete diagnostics…", lastError = null) }
                         val chars = CharArray(size)
                         var count = 0
                         while(count < size) {
@@ -345,22 +380,20 @@ internal class UniversalSyncEngine(private val context: Context)
                         check(bundleTransfer == SessionLogSync.isBundle(text))
                         check(receiveSessionLogs && _state.value.running && prefs.getString("paired_secret", null) == secret)
                         val manager = com.hdrdualcontroller.app.common.LogManager(context)
-                        val digest = java.security.MessageDigest.getInstance("SHA-256")
-                            .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { b -> "%02x".format(b) }
-                        val prefix = if(SessionLogSync.isBundle(text)) "chiaki_session_synced_bundle_" else "chiaki_session_synced_"
-                        val file = java.io.File(manager.baseDir, prefix + digest + ".log")
-                        if(!file.exists()) {
-                            val temp = java.io.File.createTempFile("sync-", ".tmp", manager.baseDir)
-                            try {
-                                temp.writeText(text)
-                                check(temp.renameTo(file) || file.exists())
-                            } finally { temp.delete() }
+                        val stored = SessionLogSync.storeReceived(
+                            manager.baseDir, text,
+                            stillAllowed = { receiveSessionLogs && _state.value.running && prefs.getString("paired_secret", null) == secret })
+                        if(!stored) {
+                            writer.println("NO STORAGE")
+                            _state.update { it.copy(logTransferStatus = null, lastError = "Received report storage is full. Remove an old received report in Session Logs.") }
+                            return
                         }
                         writer.println("OK " + SessionLogSync.receipt(secret, wire))
-                        _state.value = _state.value.copy(status = honestStatus() + (if(bundleTransfer) " · diagnostics bundle received" else " · session log received"), lastError = null)
+                        _state.update { it.copy(status = honestStatus() + (if(bundleTransfer) " · diagnostics bundle received" else " · session log received"),
+                            logTransferStatus = if(bundleTransfer) "Complete diagnostics received. Open Session Logs to export the received diagnostics bundle." else "Session log received.", lastError = null) }
                     } catch(_: Exception) {
                         writer.println("NO")
-                        _state.value = _state.value.copy(lastError = "Session log transfer rejected")
+                        _state.update { it.copy(logTransferStatus = null, lastError = "Session log transfer rejected") }
                     }
                 }
 				line.startsWith("SYNC ") ->
@@ -543,6 +576,10 @@ internal class UniversalSyncEngine(private val context: Context)
 	companion object
 	{
 		const val PREFS = "firstSinUniversalSync"
+        private val sendingDiagnostics = AtomicBoolean(false)
+        private val transferTimeout = ScheduledThreadPoolExecutor(1) { task ->
+            Thread(task, "firstsin-sync-deadline").apply { isDaemon = true }
+        }.apply { removeOnCancelPolicy = true }
 	}
 }
 

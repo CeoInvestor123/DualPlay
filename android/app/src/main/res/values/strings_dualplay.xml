@@ -133,6 +133,15 @@
     <string name="first_sin_qr_download">QR download</string>
     <string name="first_sin_save_to_downloads">Save to Downloads</string>
     <string name="first_sin_select_logs">Select logs</string>
+    <string name="first_sin_select_all_logs">Select all logs</string>
+    <string name="first_sin_sync_send_all">Send all diagnostics to paired device</string>
+    <string name="first_sin_sync_preparing">Preparing complete diagnostics…</string>
+    <string name="first_sin_sync_share_received">Share complete received bundle</string>
+    <string name="first_sin_sync_sent">All local diagnostics delivered to the paired device.</string>
+    <string name="first_sin_sync_pair_help">Pair both devices, keep Universal Sync open on the receiver, and enable Receive session logs.</string>
+    <string name="first_sin_sync_receive_logs">Receive session logs</string>
+    <string name="first_sin_sync_send_diagnostics">Send all diagnostics</string>
+    <string name="first_sin_sync_sending">Sending diagnostics…</string>
     <string name="first_sin_report_copied">Redacted report copied</string>
 
     <!-- Stream -->

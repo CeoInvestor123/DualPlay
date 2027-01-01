@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.hdrdualcontroller.app.common.ConsoleAppearance
 import com.hdrdualcontroller.app.common.ConsoleAppearanceStore
@@ -55,10 +57,14 @@ import com.hdrdualcontroller.app.psn.PsnRemote
 import com.hdrdualcontroller.app.sync.UniversalSyncEngine
 import com.hdrdualcontroller.app.sync.UniversalSyncProtocol
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.tvConfirm
+import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.theme.toComposeColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -261,6 +267,7 @@ fun UniversalSyncSettingsPane()
 	var streaming by remember { mutableStateOf(true) }
     var receiveLogs by remember { mutableStateOf(false) }
     var sendingLog by remember { mutableStateOf(false) }
+    var syncingSettings by remember { mutableStateOf(false) }
     var showPairQr by remember { mutableStateOf(false) }
     var scanError by remember { mutableStateOf<String?>(null) }
     var pairing by remember { mutableStateOf(false) }
@@ -312,10 +319,17 @@ fun UniversalSyncSettingsPane()
 		kotlinx.coroutines.delay(60)
 		runCatching { firstFocus.requestFocus() }
 	}
-	DisposableEffect(Unit) {
-		runCatching { engine.start() }
-		onDispose { runCatching { engine.stop() } }
-	}
+	DisposableEffect(engine) {
+        onDispose { engine.receiveSessionLogs = false }
+    }
+    LaunchedEffect(engine) {
+        try {
+            withContext(Dispatchers.IO) { engine.start() }
+            awaitCancellation()
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { engine.stop() }
+        }
+    }
 	// Parent Settings already scrolls. A nested verticalScroll here crashed on open
 	// with "Vertically scrollable component was measured with an infinity maximum height".
 	Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -332,16 +346,24 @@ fun UniversalSyncSettingsPane()
 			if(state.pairingCode.isNotBlank())
 				Text("This device pairing code: ${state.pairingCode}", style = MaterialTheme.typography.bodyLarge)
 			state.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            state.logTransferStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 		}
-		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { showPairQr = !showPairQr }, modifier = Modifier.dpadTarget()) { Text(if(showPairQr) "Hide pairing QR" else "Show pairing QR") }
-            TextButton(onClick = { runCatching { cameraScan.launch(null) }.onFailure { scanError = "No camera app. Use a QR image or enter the code manually." } }, modifier = Modifier.dpadTarget()) { Text("Scan QR") }
-            TextButton(onClick = { runCatching { imageScan.launch("image/*") }.onFailure { scanError = "No image picker. Enter the code manually." } }, modifier = Modifier.dpadTarget()) { Text("QR image") }
+        val toggleQr: () -> Unit = { showPairQr = !showPairQr }
+        val scanQr: () -> Unit = { runCatching { cameraScan.launch(null) }.onFailure { scanError = "No camera app. Use a QR image or enter the code manually." }; Unit }
+        val loadQr: () -> Unit = { runCatching { imageScan.launch("image/*") }.onFailure { scanError = "No image picker. Enter the code manually." }; Unit }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = toggleQr, modifier = Modifier.tvConfirm(onClick = toggleQr).dpadTarget()) { Text(if(showPairQr) "Hide pairing QR" else "Show pairing QR") }
+            TextButton(onClick = scanQr, modifier = Modifier.tvConfirm(onClick = scanQr).dpadTarget()) { Text("Scan QR") }
+            TextButton(onClick = loadQr, modifier = Modifier.tvConfirm(onClick = loadQr).dpadTarget()) { Text("QR image") }
         }
         if(showPairQr) {
-            val qrText = engine.pairingQrText()
-            val qrBitmap = remember(qrText) { qrText?.let { com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(it, 512) } }
-            if(qrBitmap != null) Image(qrBitmap.asImageBitmap(), "First Sin pairing QR", Modifier.size(180.dp))
+            val qrBitmap by produceState<android.graphics.Bitmap?>(null, state.pairingCode) {
+                value = withContext(Dispatchers.IO) {
+                    engine.pairingQrText()?.let { com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(it, 512) }
+                }
+            }
+            val bitmap = qrBitmap
+            if(bitmap != null) Image(bitmap.asImageBitmap(), "First Sin pairing QR", Modifier.size(180.dp))
             else Text("Pairing QR requires a local Wi-Fi address.")
         }
         if(pairing) Text("Pairing…", style = MaterialTheme.typography.bodySmall)
@@ -349,50 +371,87 @@ fun UniversalSyncSettingsPane()
         if(state.peers.isEmpty())
 			Text("No peers discovered yet. Stay on the same Wi-Fi, or enter the other device IP.",
 				style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-		state.peers.forEachIndexed { index, peer ->
-            androidx.compose.runtime.key(peer.host, peer.port) {
-			TextButton(onClick = { if(pairCode.length == 6) scope.launch(Dispatchers.IO) { engine.pair(peer, pairCode) } }, enabled = !pairing,
-				modifier = Modifier.then(if(index == 0) Modifier.focusRequester(firstFocus) else Modifier).dpadTarget()) { Text("Pair ${peer.name} (${peer.host})") }
-            }
-		}
-		if(!editCode)
-			Button(onClick = { editCode = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if(state.peers.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier).dpadTarget()) {
-				Text(if(pairCode.isBlank()) "Enter pairing code" else "Pairing code $pairCode")
-			}
-		else
-			OutlinedTextField(value = pairCode, onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
-				label = { Text("Peer pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
-		OutlinedTextField(value = manualHost, onValueChange = { manualHost = it },
-			label = { Text("Manual host IP") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
-		Button(onClick = { scope.launch(Dispatchers.IO) { engine.pairManual(manualHost.trim(), pairCode) } },
-			enabled = !pairing && manualHost.isNotBlank() && pairCode.length == 6,
-			modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Pair manually") }
-		SyncToggle("Appearance & themes", appearance) { appearance = it }
-		SyncToggle("Console names & colors", consoles) { consoles = it }
-		SyncToggle("Controller mapping & sensitivity", controller) { controller = it }
-		SyncToggle("Shared streaming preferences", streaming) { streaming = it }
-		Button(
-			onClick = {
-				scope.launch(Dispatchers.IO) {
-					engine.syncNow(UniversalSyncProtocol.Toggles(appearance, consoles, controller, streaming))
-				}
-			},
-			enabled = state.pairedName != null,
-			modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()
-		) { Text("Sync now") }
-		Text("Session logs", style = MaterialTheme.typography.titleMedium)
-        Text("Both devices need Rev 10 or newer, pairing on trusted local Wi-Fi, and Universal Sync open. All retained local sessions, performance CSVs, PSN and crash logs, and controller diagnostics are sent as one redacted report (up to 4 MB). For larger reports, select all local logs and use QR download or Save to Downloads. Receive is off by default.", style = MaterialTheme.typography.bodySmall)
-        SyncToggle("Receive session logs", receiveLogs) { receiveLogs = it; engine.receiveSessionLogs = it }
-        Button(onClick = {
-            sendingLog = true
+        fun pairDevice(peer: UniversalSyncEngine.Peer? = null) {
+            if(pairing || pairCode.length != 6) return
+            val code = pairCode
+            val host = manualHost.trim()
+            pairing = true
             scope.launch {
-                try { withContext(Dispatchers.IO) { engine.sendLatestSessionLog() } }
-                finally { sendingLog = false }
+                try {
+                    withContext(Dispatchers.IO) {
+                        if(peer != null) engine.pair(peer, code) else engine.pairManual(host, code)
+                    }
+                } finally { pairing = false }
             }
-        }, enabled = state.pairedName != null && !sendingLog,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text(if(sendingLog) "Sending…" else "Send all diagnostics") }
-        if(state.pairedName != null)
-			TextButton(onClick = { engine.unpair(); receiveLogs = false; engine.receiveSessionLogs = false }, modifier = Modifier.dpadTarget()) { Text("Unpair") }
+        }
+        state.peers.forEach { peer ->
+            androidx.compose.runtime.key(peer.host, peer.port) {
+                val pairAction: () -> Unit = { pairDevice(peer) }
+                val canPair = !pairing && pairCode.length == 6
+                TextButton(onClick = pairAction, enabled = canPair,
+                    modifier = Modifier.tvConfirm(enabled = canPair, onClick = pairAction).dpadTarget()) { Text("Pair ${peer.name} (${peer.host})") }
+            }
+        }
+        if(!editCode) {
+            val enterCode: () -> Unit = { editCode = true }
+            Button(onClick = enterCode, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .focusRequester(firstFocus).tvConfirm(onClick = enterCode).dpadTarget()) {
+                Text(if(pairCode.isBlank()) "Enter pairing code" else "Pairing code $pairCode")
+            }
+        } else
+            OutlinedTextField(value = pairCode, onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
+                label = { Text("Peer pairing code") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
+        OutlinedTextField(value = manualHost, onValueChange = { manualHost = it },
+            label = { Text("Manual host IP") }, singleLine = true, modifier = Modifier.fillMaxWidth().dpadTarget())
+        val pairManual: () -> Unit = { pairDevice() }
+        val canPairManually = !pairing && manualHost.isNotBlank() && pairCode.length == 6
+        Button(onClick = pairManual, enabled = canPairManually,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvConfirm(enabled = canPairManually, onClick = pairManual).dpadTarget()) { Text("Pair manually") }
+        SyncToggle("Appearance & themes", appearance) { appearance = it }
+        SyncToggle("Console names & colors", consoles) { consoles = it }
+        SyncToggle("Controller mapping & sensitivity", controller) { controller = it }
+        SyncToggle("Shared streaming preferences", streaming) { streaming = it }
+        val syncSettings: () -> Unit = {
+            if(!syncingSettings) {
+                syncingSettings = true
+                val toggles = UniversalSyncProtocol.Toggles(appearance, consoles, controller, streaming)
+                scope.launch {
+                    try { withContext(Dispatchers.IO) { engine.syncNow(toggles) } }
+                    finally { syncingSettings = false }
+                }
+            }
+        }
+        val canSyncSettings = state.pairedName != null && !syncingSettings && !sendingLog
+        Button(onClick = syncSettings, enabled = canSyncSettings,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvConfirm(enabled = canSyncSettings, onClick = syncSettings).dpadTarget()) {
+            Text(if(syncingSettings) "Syncing settings…" else "Sync now")
+        }
+        Text("Session logs", style = MaterialTheme.typography.titleMedium)
+        Text("Both devices need Rev 10 or newer, paired on trusted local Wi-Fi. On the receiving device, keep Universal Sync open and enable Receive session logs. All retained local sessions, performance CSVs, PSN and crash logs, and controller diagnostics are sent together as one redacted report (up to 4 MB). Received bundles appear in Session Logs. Receive is off by default.", style = MaterialTheme.typography.bodySmall)
+        SyncToggle(stringResource(R.string.first_sin_sync_receive_logs), receiveLogs) { receiveLogs = it; engine.receiveSessionLogs = it }
+        val sendDiagnostics: () -> Unit = {
+            if(!sendingLog) {
+                sendingLog = true
+                scope.launch {
+                    try { withContext(Dispatchers.IO) { engine.sendLatestSessionLog() } }
+                    finally { sendingLog = false }
+                }
+            }
+        }
+        val canSend = state.pairedName != null && !sendingLog && !syncingSettings
+        Button(onClick = sendDiagnostics, enabled = canSend,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvConfirm(enabled = canSend, onClick = sendDiagnostics).dpadTarget()) {
+            Text(stringResource(if(sendingLog) R.string.first_sin_sync_sending else R.string.first_sin_sync_send_diagnostics))
+        }
+        if(state.pairedName != null) {
+            val unpair: () -> Unit = {
+                receiveLogs = false
+                engine.receiveSessionLogs = false
+                scope.launch { withContext(Dispatchers.IO) { engine.unpair() } }
+            }
+            TextButton(onClick = unpair, enabled = !sendingLog && !syncingSettings,
+                modifier = Modifier.tvConfirm(enabled = !sendingLog && !syncingSettings, onClick = unpair).dpadTarget()) { Text("Unpair") }
+        }
 		Text("Authentication stays local; hardware-specific overrides are preserved.",
 			style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	}
@@ -403,7 +462,7 @@ private fun SyncToggle(label: String, checked: Boolean, onChange: (Boolean) -> U
 {
 	Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
 		Text(label, Modifier.weight(1f))
-		Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.dpadTarget(CircleShape))
+		Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.tvConfirm { onChange(!checked) }.dpadTarget(CircleShape))
 	}
 }
 

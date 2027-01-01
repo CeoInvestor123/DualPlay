@@ -69,7 +69,7 @@ internal object SessionReport
     /** Explicit paired transfer: all retained local session logs, their CSVs and supplemental diagnostics.
      * Synced imports are excluded to prevent sending a peer's report back or mixing session timelines. */
     fun syncBundle(context: Context): String {
-        val logs = LogManager(context).files.filterNot { it.filename.contains("_synced_") }
+        val logs = LogManager(context).files.filterNot { it.isSynced }
         val sources = logs.map { it.file } + additionalLocalLogs(context)
         check(sources.isNotEmpty()) { "No local diagnostics to send" }
         check(sources.all { it.length() <= SessionLogSync.MAX_BYTES } &&
@@ -125,7 +125,12 @@ internal object SessionReport
 			?: throw IOException("Could not create Downloads file")
 		try {
 			val output = resolver.openOutputStream(uri) ?: throw IOException("Could not open Downloads file")
-			output.bufferedWriter(Charsets.UTF_8).use { it.write(combinedText(files)) }
+			output.bufferedWriter(Charsets.UTF_8).use { writer ->
+                files.forEachIndexed { index, file ->
+                    if(index > 0) writer.write("\n\n")
+                    file.bufferedReader(Charsets.UTF_8).use { reader -> reader.copyTo(writer) }
+                }
+            }
 			val published = resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
 			if(published != 1) throw IOException("Could not publish Downloads file")
 			return name
@@ -151,13 +156,30 @@ internal object SessionReport
 		context.startActivity(Intent.createChooser(send, title))
 	}
 
-	fun copy(context: Context, files: List<File>)
+	suspend fun copy(context: Context, files: List<File>)
 	{
-		val text = files.joinToString("\n\n") { file ->
-			"== ${file.name} ==\n" + file.readText().take(20_000)
-		}
-		val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-		clipboard.setPrimaryClip(ClipData.newPlainText("First Sin report", LogRedactor.redact(text)))
+		val clipboardText = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val text = files.joinToString("\n\n") { file ->
+            val contents = file.bufferedReader().use { reader ->
+                val buffer = CharArray(20_001)
+                var count = 0
+                while(count < buffer.size) {
+                    val next = reader.read(buffer, count, buffer.size - count)
+                    if(next <= 0) break
+                    count += next
+                }
+                String(buffer, 0, minOf(count, 20_000)) +
+                    if(count > 20_000) "\n[Clipboard excerpt only; use Save to Downloads or Send Report for the complete file.]" else ""
+            }
+            "== ${file.name} ==\n" + contents
+        }
+		val bounded = if(text.length > LogRedactor.MAX_INPUT_CHARS - 120)
+            text.take(LogRedactor.MAX_INPUT_CHARS - 120) + "\n[Clipboard excerpt only; use Save to Downloads or Send Report for the complete report.]"
+        else text
+        LogRedactor.redact(bounded)
+        }
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+		clipboard.setPrimaryClip(ClipData.newPlainText("First Sin report", clipboardText))
 		Toast.makeText(context, "Redacted report copied", Toast.LENGTH_SHORT).show()
 	}
 }

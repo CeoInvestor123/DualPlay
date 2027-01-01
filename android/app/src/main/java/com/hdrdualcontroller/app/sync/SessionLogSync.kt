@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 package com.hdrdualcontroller.app.sync
 
+import java.io.File
+import java.io.Reader
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -31,6 +33,43 @@ internal object SessionLogSync {
         }
         return result
     }
+    // Independently cap imported reports; never displace retained local sessions.
+    // Duplicate imports succeed without consuming additional storage.
+    private const val MAX_RECEIVED_REPORTS = 16
+
+    @Synchronized
+    fun storeReceived(directory: File, text: String, stillAllowed: () -> Boolean): Boolean {
+        require(text.toByteArray(Charsets.UTF_8).size in 1..MAX_BYTES)
+        check(stillAllowed())
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        val prefix = if(isBundle(text)) "chiaki_session_synced_bundle_" else "chiaki_session_synced_"
+        directory.mkdirs()
+        val file = File(directory, prefix + digest + ".log")
+        if(file.exists()) return true
+        if(directory.listFiles().orEmpty().count { it.name.startsWith("chiaki_session_synced_") && it.extension == "log" } >= MAX_RECEIVED_REPORTS)
+            return false
+        val temp = File.createTempFile("sync-", ".tmp", directory)
+        try {
+            temp.writeText(text)
+            check(stillAllowed())
+            check(temp.renameTo(file) || file.exists())
+        } finally { temp.delete() }
+        return true
+    }
+
+    /** Bound command parsing before allocating the authenticated transfer body. */
+    fun readHeader(reader: Reader): String? {
+        val header = StringBuilder()
+        repeat(512) {
+            val next = reader.read()
+            if(next < 0) return null
+            if(next == 10) return header.toString().trimEnd('\r')
+            header.append(next.toChar())
+        }
+        return null
+    }
+
     const val MAX_WIRE = 5_334_000
     private const val NONCE_BYTES = 12
     private val aad = "FirstSin-session-log-v1".toByteArray(Charsets.UTF_8)

@@ -17,7 +17,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,31 +75,69 @@ fun LogsScreen(onBack: () -> Unit)
 	val context = LocalContext.current
 	val viewModel: SettingsLogsViewModel = viewModel(factory = viewModelFactory { SettingsLogsViewModel(LogManager(context)) })
 	val logs by viewModel.sessionLogs.observeAsState(emptyList())
+    val scope = rememberCoroutineScope()
+    var crash by remember { mutableStateOf<CrashReport?>(null) }
+    fun refreshCrash() {
+        scope.launch { crash = withContext(Dispatchers.IO) { CrashLogger.lastCrash(context) } }
+    }
 	androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
 		viewModel.refresh()
+        refreshCrash()
 		onPauseOrDispose { }
 	}
 	val dateFormat = DateFormat.getDateInstance(DateFormat.SHORT)
 	val timeFormat = SimpleDateFormat("HH:mm:ss:SSS", Locale.getDefault())
 
 	// NIXANI: the last crash the app recorded (Java exception, native signal, ANR), with Share and Clear
-	var crash by remember { mutableStateOf(CrashLogger.lastCrash(context)) }
+	LaunchedEffect(Unit) { refreshCrash() }
 
 	AppScaffold(title = stringResource(R.string.preferences_logs_title), onBack = onBack) { padding ->
 		Column(Modifier.fillMaxSize().padding(padding))
 		{
 		crash?.let { report ->
-			CrashCard(report, onShare = { shareCrash(context, report) }, onClear = { CrashLogger.clearLast(context); crash = null },
-				onClearOld = { CrashLogger.clearHistory(context); crash = null })
+			CrashCard(report,
+                onShare = { scope.launch { shareCrash(context, report) } },
+                onClear = { scope.launch { withContext(Dispatchers.IO) { CrashLogger.clearLast(context) }; crash = null } },
+                onClearOld = { scope.launch { withContext(Dispatchers.IO) { CrashLogger.clearHistory(context) }; crash = null } })
 		}
 		var selecting by remember { mutableStateOf(false) }
 		var selected by remember { mutableStateOf(setOf<String>()) }
 		var shareUrl by remember { mutableStateOf<String?>(null) }
 		var shareQr by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
 		var shareError by remember { mutableStateOf<String?>(null) }
-		val scope = rememberCoroutineScope()
 		var sharing by remember { mutableStateOf(false) }
-		DisposableEffect(Unit) { onDispose { LogShareServer.stop() } }
+		val qrOwner = remember { Any() }
+        LaunchedEffect(Unit) {
+            try { awaitCancellation() }
+            finally { withContext(NonCancellable + Dispatchers.IO) { LogShareServer.stop(qrOwner) } }
+        }
+        val syncEngine = remember { com.hdrdualcontroller.app.sync.UniversalSyncEngine(context.applicationContext) }
+        val syncState by syncEngine.state.collectAsState()
+        var syncAttempted by remember { mutableStateOf(false) }
+        val sendAll: () -> Unit = {
+            if(!sharing) {
+                sharing = true
+                syncAttempted = true
+                scope.launch {
+                    try {
+                        val ok = withContext(Dispatchers.IO) { syncEngine.sendLatestSessionLog() }
+                        Toast.makeText(context,
+                            if(ok) context.getString(R.string.first_sin_sync_sent) else syncEngine.state.value.lastError
+                                ?: context.getString(R.string.first_sin_sync_pair_help), Toast.LENGTH_LONG).show()
+                    } finally { sharing = false }
+                }
+            }
+        }
+        fun shareItem(action: suspend () -> Unit) {
+            if(sharing) return
+            sharing = true
+            scope.launch {
+                try { action() }
+                catch(cancelled: CancellationException) { throw cancelled }
+                catch(_: Exception) { Toast.makeText(context, "Could not export diagnostics", Toast.LENGTH_SHORT).show() }
+                finally { sharing = false }
+            }
+        }
 		fun chosenLogs() = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOfNotNull(logs.firstOrNull())
 		fun reportText(chosen: List<LogFile>): String = SessionReport.combinedText(SessionReport.build(context, chosen))
 		fun exportReport(save: Boolean) {
@@ -125,20 +166,23 @@ fun LogsScreen(onBack: () -> Unit)
 			shareUrl = null
 			shareQr = null
 			shareError = null
-			LogShareServer.stop()
+			scope.launch(Dispatchers.IO) { LogShareServer.stop(qrOwner) }
 		}
 		fun showInAppShare() {
 			if(sharing) return
-			closeShare()
-			val chosen = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOfNotNull(logs.firstOrNull())
+			shareError = null
+			val chosen = chosenLogs()
 			sharing = true
 			scope.launch {
 				try {
-					val body = withContext(Dispatchers.IO) { reportText(chosen) }
-					val url = LogShareServer.start(context, body)
-					shareUrl = url
-					shareQr = com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(url, 512)
+					val (url, qr) = withContext(Dispatchers.IO) {
+                        val url = LogShareServer.start(context, reportText(chosen), qrOwner)
+                        url to com.hdrdualcontroller.app.psn.QrCodeBitmap.encode(url, 512)
+                    }
+                    shareUrl = url
+                    shareQr = qr
 				} catch(cancelled: CancellationException) {
+                    withContext(NonCancellable + Dispatchers.IO) { LogShareServer.stop(qrOwner) }
 					throw cancelled
 				} catch(t: Exception) {
 					closeShare()
@@ -149,7 +193,8 @@ fun LogsScreen(onBack: () -> Unit)
 			}
 		}
 
-		if(logs.isNotEmpty()) {
+		// Supplemental diagnostics can be synced/exported even without a gameplay session.
+        run {
 			Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
 				Text("Send Report bundles the selected session log(s), performance CSV, and available controller, PSN and crash diagnostics. Private values are redacted. QR links expire after five minutes.",
 					style = MaterialTheme.typography.bodySmall)
@@ -186,19 +231,28 @@ fun LogsScreen(onBack: () -> Unit)
                         }
                     }
                 }
-                val syncEngine = remember { com.hdrdualcontroller.app.sync.UniversalSyncEngine(context.applicationContext) }
-                TextButton(onClick = {
-                    sharing = true
-                    scope.launch {
-                        try {
-                            val ok = withContext(Dispatchers.IO) { syncEngine.sendLatestSessionLog() }
-                            Toast.makeText(context, if(ok) "Diagnostics bundle sent" else syncEngine.state.value.lastError ?: "Could not send: open Universal Sync on the paired phone and enable receiving logs.", Toast.LENGTH_LONG).show()
-                        } finally { sharing = false }
+                TextButton(onClick = sendAll, enabled = !sharing,
+                    modifier = Modifier.fillMaxWidth().tvConfirm(enabled = !sharing, onClick = sendAll).dpadTarget()) {
+                    Text(stringResource(R.string.first_sin_sync_send_all))
+                }
+                if(syncAttempted) {
+                    Text(syncState.lastError ?: syncState.logTransferStatus ?: stringResource(R.string.first_sin_sync_preparing),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if(logs.isNotEmpty()) {
+                    val toggleSelection: () -> Unit = { selecting = !selecting; if(!selecting) selected = emptySet() }
+                    Row(Modifier.fillMaxWidth()) {
+                        TextButton(onClick = toggleSelection, modifier = Modifier.tvConfirm(onClick = toggleSelection).dpadTarget()) {
+                            Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
+                        }
+                        if(selecting) {
+                            val selectAll: () -> Unit = { selected = logs.map { it.filename }.toSet() }
+                            TextButton(onClick = selectAll, modifier = Modifier.tvConfirm(onClick = selectAll).dpadTarget()) {
+                                Text(stringResource(R.string.first_sin_select_all_logs))
+                            }
+                        }
                     }
-                }, enabled = !sharing, modifier = Modifier.dpadTarget()) { Text("Send all diagnostics to paired device") }
-				TextButton(onClick = { selecting = !selecting; if(!selecting) selected = emptySet() }, modifier = Modifier.tvConfirm { selecting = !selecting; if(!selecting) selected = emptySet() }.dpadTarget()) {
-					Text(if(selecting) "Done selecting" else stringResource(R.string.first_sin_select_logs))
-				}
+                }
 				if(shareUrl != null || shareError != null) {
 					AlertDialog(onDismissRequest = { closeShare() },
 						title = { Text(if(shareError != null) "Report unavailable" else "Open report on your phone") },
@@ -245,16 +299,27 @@ fun LogsScreen(onBack: () -> Unit)
 							supportingContent = {
 								Column {
 									Text(logFile.filename)
-									if(logFile.isSyncedBundle) Text("Received diagnostics bundle")
-                                    else TextButton(onClick = { sharePerformanceCsv(context, logFile) }, modifier = Modifier.dpadTarget()) { Text("Share performance CSV") }
+									if(logFile.isSyncedBundle) {
+                                        Text("Received diagnostics bundle")
+                                        val shareBundle: () -> Unit = { shareItem { shareLogFile(context, logFile) } }
+                                        TextButton(onClick = shareBundle, enabled = !sharing, modifier = Modifier.tvConfirm(enabled = !sharing, onClick = shareBundle).dpadTarget()) {
+                                            Text(stringResource(R.string.first_sin_sync_share_received))
+                                        }
+                                    }
+                                    else {
+                                        val shareCsv: () -> Unit = { shareItem { sharePerformanceCsv(context, logFile) } }
+                                        TextButton(onClick = shareCsv, enabled = !sharing, modifier = Modifier.tvConfirm(enabled = !sharing, onClick = shareCsv).dpadTarget()) { Text("Share performance CSV") }
+                                    }
 								}
 							},
 							trailingContent = {
 								Row {
-									IconButton(onClick = { shareLogFile(context, logFile) }, modifier = Modifier.dpadTarget()) {
+									val share: () -> Unit = { shareItem { shareLogFile(context, logFile) } }
+                                    val delete: () -> Unit = { viewModel.deleteLog(logFile) }
+                                    IconButton(onClick = share, enabled = !sharing, modifier = Modifier.tvConfirm(enabled = !sharing, onClick = share).dpadTarget()) {
 										DrawableIcon(R.drawable.ic_share, stringResource(R.string.action_share_log))
 									}
-									IconButton(onClick = { viewModel.deleteLog(logFile) }, modifier = Modifier.dpadTarget()) {
+									IconButton(onClick = delete, enabled = !sharing, modifier = Modifier.tvConfirm(enabled = !sharing, onClick = delete).dpadTarget()) {
 										DrawableIcon(R.drawable.ic_delete_row, stringResource(R.string.action_delete))
 									}
 								}
@@ -276,34 +341,34 @@ private fun CrashCard(report: CrashReport, onShare: () -> Unit, onClear: () -> U
 		{
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
 			Text(stringResource(R.string.crash_last_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.dpadTarget()) { Text(if(expanded) "Collapse" else "Details") }
+                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.tvConfirm { expanded = !expanded }.dpadTarget()) { Text(if(expanded) "Collapse" else "Details") }
             }
 			Text(CrashLogger.formatTime(report.timeMs), style = MaterialTheme.typography.bodySmall)
 			Text("App version: " + (CrashLogger.versionOf(report) ?: "not recorded"), style = MaterialTheme.typography.bodySmall)
 			Text(report.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
             if(expanded) {
 			Text(
-				report.text.lines().filter { it.isNotBlank() }.take(8).joinToString("\n"),
+				report.text.lineSequence().filter { it.isNotBlank() }.take(8).joinToString("\n"),
 				style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 8, overflow = TextOverflow.Ellipsis,
 				modifier = Modifier.padding(top = 4.dp))
 			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End)
 			{
-				TextButton(onClick = onClear, modifier = Modifier.dpadTarget()) { Text("Dismiss") }
-				TextButton(onClick = onClearOld, modifier = Modifier.dpadTarget()) { Text("Clear old crashes") }
-				TextButton(onClick = onShare, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.crash_share)) }
+				TextButton(onClick = onClear, modifier = Modifier.tvConfirm(onClick = onClear).dpadTarget()) { Text("Dismiss") }
+				TextButton(onClick = onClearOld, modifier = Modifier.tvConfirm(onClick = onClearOld).dpadTarget()) { Text("Clear old crashes") }
+				TextButton(onClick = onShare, modifier = Modifier.tvConfirm(onClick = onShare).dpadTarget()) { Text(stringResource(R.string.crash_share)) }
 			}
             }
 		}
 	}
 }
 
-private fun shareCrash(context: Context, report: CrashReport)
+private suspend fun shareCrash(context: Context, report: CrashReport)
 {
 	val file = try
 	{
-		File(File(context.cacheDir, "export_settings").also { it.mkdirs() }, "nixani-last-crash.txt").also {
+        withContext(Dispatchers.IO) { File(File(context.cacheDir, "export_settings").also { it.mkdirs() }, "nixani-last-crash.txt").also {
 			it.writeText(LogRedactor.redact(CrashLogger.formatTime(report.timeMs) + "\n" + report.title + "\n\n" + report.text + "\n"))
-		}
+		} }
 	}
 	catch(e: IOException) { return }
 	val uri = FileProvider.getUriForFile(context, fileProviderAuthority(context), file)
@@ -316,12 +381,12 @@ private fun shareCrash(context: Context, report: CrashReport)
 	context.startActivity(Intent.createChooser(send, context.getString(R.string.crash_share)))
 }
 
-private fun shareLogFile(context: Context, file: LogFile)
+private suspend fun shareLogFile(context: Context, file: LogFile)
 {
 	// DUALPLAY: se comparte una copia redactada (sin Session ID, claves ni PIN), nunca el original.
 	val redacted = try
 	{
-		LogRedactor.redactFile(file.file, File(File(context.cacheDir, "export_settings"), "redacted_${file.filename}"))
+		withContext(Dispatchers.IO) { LogRedactor.redactFile(file.file, File(File(context.cacheDir, "export_settings"), "redacted_${file.filename}")) }
 	}
 	catch(e: IOException)
 	{
@@ -338,30 +403,30 @@ private fun shareLogFile(context: Context, file: LogFile)
 }
 
 
-private fun sharePerformanceCsv(context: Context, file: LogFile)
+private suspend fun sharePerformanceCsv(context: Context, file: LogFile)
 {
-	val exported = File(File(context.cacheDir, "export_settings").also { it.mkdirs() }, "performance_${file.filename.removeSuffix(".log")}.csv")
-	val rows = try {
-		file.file.useLines { lines -> PerformanceCsv.extract(lines).toList() }
-	} catch(e: IOException) { emptyList() }
-	if(rows.isEmpty()) {
-		Toast.makeText(context, "No v56 performance samples in this session", Toast.LENGTH_SHORT).show()
-		return
-	}
-	try {
-		exported.bufferedWriter().use { out ->
-			out.appendLine(PerformanceCsv.header)
-			rows.forEach { out.appendLine(it) }
-		}
-	} catch(e: IOException) { return }
-	val uri = FileProvider.getUriForFile(context, fileProviderAuthority(context), exported)
-	val send = Intent(Intent.ACTION_SEND).also {
-		it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-		it.type = "text/csv"
-		it.putExtra(Intent.EXTRA_STREAM, uri)
-		it.clipData = ClipData.newRawUri("", uri)
-	}
-	context.startActivity(Intent.createChooser(send, "Share performance CSV"))
+    val exported = withContext(Dispatchers.IO) {
+        val rows = file.file.useLines { lines -> PerformanceCsv.extract(lines).toList() }
+        if(rows.isEmpty()) null else File(File(context.cacheDir, "export_settings").also { it.mkdirs() },
+            "performance_${file.filename.removeSuffix(".log")}.csv").also { target ->
+            target.bufferedWriter().use { out ->
+                out.appendLine(PerformanceCsv.header)
+                rows.forEach { out.appendLine(it) }
+            }
+        }
+    }
+    if(exported == null) {
+        Toast.makeText(context, "No v56 performance samples in this session", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val uri = FileProvider.getUriForFile(context, fileProviderAuthority(context), exported)
+    val send = Intent(Intent.ACTION_SEND).also {
+        it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        it.type = "text/csv"
+        it.putExtra(Intent.EXTRA_STREAM, uri)
+        it.clipData = ClipData.newRawUri("", uri)
+    }
+    context.startActivity(Intent.createChooser(send, "Share performance CSV"))
 }
 
 /** Export only the redacted log and numeric performance CSV, never raw logs/settings. */

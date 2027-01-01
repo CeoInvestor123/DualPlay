@@ -18,6 +18,7 @@ private const val keepLogFilesCount = 5
 class LogFile private constructor(val logManager: LogManager, val filename: String, val file: File)
 {
 	val isSyncedBundle: Boolean get() = filename.startsWith("chiaki_session_synced_bundle_")
+	val isSynced: Boolean get() = filename.startsWith("chiaki_session_synced_")
 	val date = fileRegex.matchEntire(filename)?.groupValues?.get(1)?.let {
 		// NIXANI: SimpleDateFormat is not thread-safe and the card monitor thread reads the file list while the UI thread does too
 		runCatching { synchronized(dateFormat) { dateFormat.parse(it) } }.getOrNull()
@@ -36,7 +37,7 @@ class LogFile private constructor(val logManager: LogManager, val filename: Stri
 class LogManager(context: Context)
 {
 	private val app = context.applicationContext
-	val baseDir = File(app.filesDir, baseDirName).also {
+	val baseDir: File get() = File(app.filesDir, baseDirName).also {
 		it.mkdirs()
 	}
 
@@ -78,7 +79,8 @@ class LogManager(context: Context)
 
 	fun createNewFile(): LogFile
 	{
-		val currentFiles = files
+		// Received reports must not evict local session history or be deleted by a new stream.
+		val currentFiles = files.filterNot { it.isSynced }
 		if(currentFiles.size > keepLogFilesCount)
 		{
 			currentFiles.subList(keepLogFilesCount, currentFiles.size).forEach {

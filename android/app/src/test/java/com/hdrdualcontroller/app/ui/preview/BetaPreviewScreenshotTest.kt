@@ -16,6 +16,9 @@ import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import com.hdrdualcontroller.app.stream.OverlayLayoutPolicy
@@ -189,7 +192,10 @@ class BetaPreviewScreenshotTvTest
 	{
 		seedLogs()
 		compose.setContent { DualPlayTheme { LogsScreen(onBack = {}) } }
-		compose.waitForIdle()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("chiaki_session_2026-12-28_21-15-02-000.log").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
 		val qr = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_qr_download)).fetchSemanticsNode().boundsInRoot
 		val save = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_save_to_downloads)).fetchSemanticsNode().boundsInRoot
 		val send = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_send_report)).fetchSemanticsNode().boundsInRoot
@@ -199,6 +205,50 @@ class BetaPreviewScreenshotTvTest
 		org.junit.Assert.assertTrue(maxOf(qr.top, save.top, send.top, copy.top) < minOf(qr.bottom, save.bottom, send.bottom, copy.bottom))
 		compose.saveShot("tv-session-logs")
 	}
+
+    @Test fun universalLogSyncControllerConfirmAvailableWithoutSessionLogs() {
+        val context = RuntimeEnvironment.getApplication()
+        File(context.filesDir, "session_logs").listFiles()?.forEach { it.delete() }
+        val prefs = context.getSharedPreferences(com.hdrdualcontroller.app.sync.UniversalSyncEngine.PREFS, 0)
+        prefs.edit().clear().commit()
+        compose.setContent { DualPlayTheme { LogsScreen(onBack = {}) } }
+        compose.waitForIdle()
+        val sendAll = compose.onNodeWithText(context.getString(R.string.first_sin_sync_send_all))
+        sendAll.requestFocus()
+        sendAll.performKeyInput {
+            keyDown(Key.DirectionCenter)
+            keyUp(Key.DirectionCenter)
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("No paired device. Pair both devices in Universal Sync first.").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test fun receivingReportsDoesNotEvictLocalSessionHistory() {
+        seedLogs()
+        val context = RuntimeEnvironment.getApplication()
+        val manager = com.hdrdualcontroller.app.common.LogManager(context)
+        val local = manager.files.filterNot { it.isSynced }.map { it.file }
+        repeat(7) { index ->
+            File(manager.baseDir, "chiaki_session_synced_bundle_test$index.log").writeText("received $index")
+        }
+        manager.createNewFile()
+        local.forEach { org.junit.Assert.assertTrue(it.exists()) }
+        org.junit.Assert.assertEquals(7, manager.files.count { it.isSynced })
+    }
+
+    @Test fun universalSyncCanBundleSupplementalDiagnosticsWithoutAStream() {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = com.hdrdualcontroller.app.common.LogManager(context)
+        manager.baseDir.listFiles()?.forEach { it.delete() }
+        val psn = File(context.filesDir, com.hdrdualcontroller.app.psn.PsnDiag.FILE_NAME)
+        try {
+            psn.writeText("PSN-only diagnostic marker")
+            val bundle = com.hdrdualcontroller.app.ui.settings.SessionReport.syncBundle(context)
+            org.junit.Assert.assertTrue(bundle.contains("PSN-only diagnostic marker"))
+            org.junit.Assert.assertTrue(bundle.contains("controller-diagnostics.txt"))
+        } finally { psn.delete() }
+    }
 
 	@Test fun dualSenseLiveViews()
 	{
@@ -544,7 +594,10 @@ class BetaPreviewScreenshotPhoneTest
 	{
 		seedLogs()
 		compose.setContent { DualPlayTheme { LogsScreen(onBack = {}) } }
-		compose.waitForIdle()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("chiaki_session_2026-12-28_21-15-02-000.log").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
 		val qr = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_qr_download)).fetchSemanticsNode().boundsInRoot
 		val save = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_save_to_downloads)).fetchSemanticsNode().boundsInRoot
 		val send = compose.onNodeWithText(compose.activity.getString(R.string.first_sin_send_report)).fetchSemanticsNode().boundsInRoot
