@@ -24,6 +24,10 @@ import com.hdrdualcontroller.app.lib.*
 import com.hdrdualcontroller.app.psn.PsnDiag
 import com.hdrdualcontroller.app.stream.BitrateAuto
 import com.hdrdualcontroller.app.stream.StreamQualityMonitor
+import com.hdrdualcontroller.app.stream.StreamThermalGuard
+import com.hdrdualcontroller.app.stream.ThermalLevel
+import com.hdrdualcontroller.app.stream.ThermalPolicy
+import com.hdrdualcontroller.app.stream.ThermalSnapshot
 import com.hdrdualcontroller.app.psn.NetworkProfile
 import android.net.wifi.WifiManager
 import com.hdrdualcontroller.app.psn.PsnRemote
@@ -132,6 +136,47 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
     fun requestConsoleSleep(): Boolean =
         _state.value === StreamStateConnected && session?.requestConsoleSleep() == true
 
+
+    private val thermalGuard = StreamThermalGuard(context, ::onThermalChanged)
+    val thermalSnapshot: ThermalSnapshot get() = thermalGuard.snapshot
+    private val thermalDevice = StreamThermalGuard.deviceClass(context)
+
+    /** Use the existing asynchronous direct-surface recovery. Never change the saved FSR preference. */
+    private fun reduceOptionalProcessing(reason: String) {
+        if(fsrDirectForSession || !fsrEnabled) return
+        fsrDirectForSession = true
+        waitingForLargerOutput = false
+        backgroundLog("FSR disabled for this session: $reason; saved setting unchanged")
+        val old = scaler ?: return
+        val window = surface
+        val token = ++outputGeneration
+        scaler = null
+        if(decoderSurface != null) session?.setSurface(null)
+        decoderSurface = null
+        fsrTimingLine = ""
+        old.close {
+            if(token == outputGeneration && window != null && window.isValid && surface === window) {
+                decoderSurface = window
+                session?.setSurface(window)
+                requestKeyframes("direct output after processing protection")
+            }
+        }
+    }
+
+    private fun onThermalChanged(snapshot: ThermalSnapshot) {
+        backgroundLog("Thermal: current=${snapshot.label}, peak=${snapshot.peak.name.lowercase()}, Auto budget=${ThermalPolicy.capKbps(snapshot.peak, thermalDevice)} kbps")
+        if(ThermalPolicy.stopStream(snapshot.current)) {
+            // No console sleep: only stop this client's stream and allow cooling.
+            backgroundLog("Thermal: critical or higher; stopping client stream to protect device")
+            reduceOptionalProcessing("critical thermal protection")
+            shutdown()
+            _state.value = StreamStatePsnError("Device thermal status is critical. Stream stopped; console remains on. Let the device cool before reconnecting.")
+        } else {
+            if(ThermalPolicy.bypassFsr(snapshot.current)) reduceOptionalProcessing("Android thermal status ${snapshot.label}")
+            if(snapshot.current == ThermalLevel.SEVERE)
+                android.widget.Toast.makeText(context.applicationContext, "Device thermal throttling: optional processing reduced. Cool device before continuing.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
 
 	private fun routeWindow(window: Surface, w: Int, h: Int, retry: Boolean = false) {
 		waitingForLargerOutput = false
@@ -339,6 +384,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		}
 		runCatching { qualityMonitor?.finish() } // NIXANI: Auto bitrate: summary + stored outcome, before the session goes away
 		qualityMonitor = null
+        thermalGuard.stop()
 		if(psnThread != null && !cancellingPsn)
 		{
 			cancellingPsn = true
@@ -402,8 +448,12 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	{
 		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
 		if(session != null || (psnThread != null && !cancellingPsn))
-			return
-		when(streamOwnership.acquire(this)) {
+            return
+        if(ThermalPolicy.stopStream(StreamThermalGuard.readLevel(context))) {
+            _state.value = StreamStatePsnError("Device thermal status is critical. Let it cool before connecting.")
+            return
+        }
+        when(streamOwnership.acquire(this)) {
 			StreamOwnership.Result.WAIT -> {
 				// Never discard a still-running teardown after a timeout, and never join it on UI.
 				if(_state.value !== StreamStateConnecting) {
@@ -419,8 +469,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			}
 			StreamOwnership.Result.ACQUIRED -> Unit
 		}
-		connectStartMs = android.os.SystemClock.elapsedRealtime()
-		connectLogged = false
+		val thermal = thermalGuard.start()
+        onThermalChanged(thermal)
+        if(ThermalPolicy.stopStream(thermal.current)) return
+        connectStartMs = android.os.SystemClock.elapsedRealtime()
+        connectLogged = false
 		PsnHolepunch.setFastConnect(Preferences(context).fastConnect)
 		livePacingAvailable = Preferences(context).lowLatency
         PsnHolepunch.setLowLatency(livePacingAvailable)
@@ -576,7 +629,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			for(line in com.hdrdualcontroller.app.stream.HdrSupport.pendingLog) session.log(0, line)
             com.hdrdualcontroller.app.stream.HdrSupport.pendingLog = emptyList()
             session.log(0, "HDR: actual launch codec=" + connectInfo.videoProfile.codec + "; HEVC HDR requests PS5 HDR10, not Dolby Vision")
-			for(line in BitrateAuto.pendingLog)
+			session.log(0, "Thermal: session start current=${thermalSnapshot.label}, peak=${thermalSnapshot.peak.name.lowercase()}, monitor=${thermalSnapshot.monitored}")
+            for(line in BitrateAuto.pendingLog)
 				session.log(0, line)
 			BitrateAuto.pendingLog = emptyList()
 			if(!connectInfo.ps5) // NIXANI v40
@@ -664,7 +718,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 							{ line -> runCatching { session?.log(0, line) } }, autoLaunchLink, { session?.getStreamStats() }, { pictureLost() },
                             { link -> session?.updateRttWifiSnapshot(link?.takeIf { it.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI }?.let { it.rssi },
                                 link?.takeIf { it.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI }?.linkMbps,
-                                link?.takeIf { it.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI }?.freqMhz) })
+                                link?.takeIf { it.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI }?.freqMhz) },
+                            { thermalSnapshot }, { reduceOptionalProcessing("sustained receive and decode pressure; cause unconfirmed") })
 						qualityMonitor = monitor
 						monitor.start()
 					}

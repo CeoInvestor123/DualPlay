@@ -1,6 +1,6 @@
 # First Sin v59 Beta 49.22 — Revision 7
 
-Source baseline: Rev 6, commit `2023e1d69f346dcba1cf9379d3034126155245d6`. Version code 667; same app ID and signing configuration.
+Source baseline: Rev 6, commit `2023e1d69f346dcba1cf9379d3034126155245d6`. Version code 668; same app ID and signing configuration.
 PR #27 remains a draft. No merge or deployment is requested.
 
 ## In-stream quick menu
@@ -20,6 +20,14 @@ A dedicated PS pulse is the only deliberate gameplay exception. Input suppressio
 
 The first three IDs preserve the original behavior. Existing decoder low-latency mode permits live pacing selection; with that creation-time mode disabled, selection is saved for the next session. Profiles do not change audio, codec, FSR or controller polling. Stable does not increase queue capacity.
 Codec/HDR and bitrate choices that require a negotiated video profile explicitly apply to the next session; the current stream is not restarted. PS4 retains H.264. Rev 6's learned Auto Bitrate, local/away distinction, separate requested/received rate reporting, FEC, audio and video recovery paths remain intact.
+
+## Thermal-aware intelligent Auto Bitrate
+
+- Standard local Auto remains bounded to 20 Mbps. Quality-priority local Wi-Fi starts within 30 Mbps; only an identified strong 5/6 GHz or Ethernet path, ten minutes of cool, clean loaded evidence and fresh low RTT can earn further 5 Mbps next-launch probes (40 Mbps TV, 50 Mbps handheld). No increase based on quiet video or missing thermal data.
+- Android throttling status is sampled at startup and monitored via a single listener. Warm device tiers lower the next-launch Auto budget; active FSR is bypassed at moderate status (or sustained simultaneous RTT/decode pressure) for the rest of the session, without changing saved settings. Critical status ends the client stream gracefully, leaving the console awake. No device safety guarantee is implied.
+- The live advisory rate steps down under heat or sustained processing pressure. This is not a live encoder command: the protocol's existing launch bitrate and console-controlled VBR remain distinct from actual received bitrate. No artificial loss, codec replacement, frame generation or new ceiling controls.
+- Logs correlate thermal severity (not Celsius), requested/received bitrate, RTT, decode and drops. Unknown status blocks high-rate probes; Away path learning is not trained on thermal/processing pressure. Manual selection remains intact unless critical protection stops the client.
+- Real-device thermal testing is still required. The comparison clips suggest the link can deliver brief high bitrate bursts; they do not demonstrate sustained thermal safety.
 
 ## Verification
 

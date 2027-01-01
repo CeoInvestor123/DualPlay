@@ -37,7 +37,9 @@ data class AutoInputs(
 	/** User ceiling for this path. Auto never requests more than this. */
 	val userCapKbps: Int = 0,
 	/** Opt-in latency-first LAN learning; zero preserves legacy behavior. */
-	val lanRttTargetMs: Int = 0
+	val lanRttTargetMs: Int = 0,
+    val deviceClass: StreamDeviceClass = StreamDeviceClass.UNKNOWN,
+    val thermalLevel: ThermalLevel = ThermalLevel.UNKNOWN
 )
 
 /** What the previous session on this kind of network used and measured. */
@@ -51,7 +53,10 @@ data class AutoHistory(
     val loadedAckSamples: Int = 0,
     val loadedHighRttSamples: Int = 0,
     val localProbeReady: Boolean = false,
-    val probeNetworkHandle: Long? = null
+    val probeNetworkHandle: Long? = null,
+    val thermalPeakCode: Int = -1,
+    val thermalMonitored: Boolean = false,
+    val processingPressure: Boolean = false
 )
 
 data class AutoDecision(val kbps: Int, val reason: String)
@@ -297,7 +302,7 @@ object BitrateAutoLogic
 		// Historical encoder targets reflect scene demand, not a persistent path limit.
 		val awayMax = if(i.userCapKbps > 0) min(AWAY_MAX_KBPS, i.userCapKbps) else AWAY_MAX_KBPS
 		val pathCap = min(awayMax, min(ceilingKbps(i.width, i.height, i.fps), linkCapKbps(i, ceilingKbps(i.width, i.height, i.fps)).first))
-		val effectiveCap = if(uploadCap > 0) min(pathCap, uploadCap) else pathCap
+		val effectiveCap = min(autoThermalCap(i), if(uploadCap > 0) min(pathCap, uploadCap) else pathCap)
 		kbps = kbps.coerceIn(min(AWAY_MIN_KBPS, effectiveCap), effectiveCap)
 		val lossHistory = h != null && (h.avgLossPercent >= 1.0 || h.lostFramesPerMin >= 10.0)
 		val lossTracksBitrate = h != null && h.avgLossPercent >= 1.0 && h.rttMs >= 40
@@ -384,7 +389,7 @@ object BitrateAutoLogic
     fun localHistoryForNetwork(history: AutoHistory?, networkHandle: Long?, hasNetworkIdentity: Boolean): AutoHistory? =
         history?.let {
             if(hasNetworkIdentity && networkHandle != null && it.probeNetworkHandle == networkHandle) it
-            else it.copy(localProbeReady = false)
+            else it.copy(localProbeReady = false, thermalMonitored = false)
         }
 
     /** A launch request, not a guaranteed delivered payload or a capacity measurement.
@@ -407,23 +412,49 @@ object BitrateAutoLogic
         return candidate.coerceIn(max(MIN_KBPS, min(cleanLocalWifiFloor(i), cap)), cap)
     }
 
+    /** Previous heat is a reason to turn down the next launch, not proof of network congestion. */
+    fun autoThermalCap(i: AutoInputs): Int {
+        val peak = i.history?.takeIf { it.thermalMonitored }?.let { ThermalLevel.fromCode(it.thermalPeakCode) }
+        val recentHot = peak?.takeIf { it.code >= ThermalLevel.MODERATE.code } ?: ThermalLevel.NORMAL
+        return minOf(ThermalPolicy.capKbps(i.thermalLevel, i.deviceClass),
+            ThermalPolicy.capKbps(recentHot, i.deviceClass),
+            if(i.history?.processingPressure == true) 20000 else MAX_KBPS)
+    }
+
+    /** Raise only after ten minutes of demonstrated demand and a cool, identified network.
+     * Quiet video may hold an earned budget but cannot establish additional headroom. */
+    private fun higherQualityBudget(i: AutoInputs, h: AutoHistory?): Int? {
+        if(!i.qualityPriority || i.away || i.height < 1080 || i.fps < 50 ||
+            i.thermalLevel != ThermalLevel.NORMAL || h == null || !h.thermalMonitored ||
+            h.thermalPeakCode != ThermalLevel.NORMAL.code || h.processingPressure || h.level < 30000) return null
+        val strong = i.transport == AutoTransport.ETHERNET || highBandLocalWifi(i) &&
+            (credibleWifiLinkMbps(i.linkMbps, i.rssi, i.freqMhz) ?: 0) >= 600 && (i.rssi ?: -127) >= -60
+        if(!strong || h.avgLossPercent >= 0.5 || h.lostFramesPerMin >= 5.0 ||
+            h.rttMs !in 1..3 || h.loadedHighRttSamples > 0) return null
+        val ceiling = ThermalPolicy.qualityCeiling(i.deviceClass)
+        if(h.durationSec >= 600 && canProbeLocal(h)) return min(ceiling, h.level + 5000)
+        if(h.level > 30000 && h.durationSec >= 120) return min(ceiling, h.level)
+        return null
+    }
+
     /** Absolute local Auto launch ceiling, including the explicit, evidence-gated quality mode.
      * Standard Auto remains capped at 20 Mbps; high-band local quality priority has a 30 Mbps budget.
      */
     fun localLaunchLimit(i: AutoInputs): Int {
-        val base = ceilingKbps(i.width, i.height, i.fps)
-        val link = linkCapKbps(i, base).first
-        val strong = localCeilingKbps(i.width, i.height, i.fps)
-        val path = if(highBandLocalWifi(i)) link else if(link >= base) strong else link
         val h = validLocalHistory(i.history)
+        val expanded = higherQualityBudget(i, h)
+        val base = expanded ?: ceilingKbps(i.width, i.height, i.fps)
+        val link = linkCapKbps(i, base).first
+        val strong = expanded ?: localCeilingKbps(i.width, i.height, i.fps)
+        val path = if(highBandLocalWifi(i)) link else if(link >= base) strong else link
         // On identified local 5/6 GHz, quality priority allows a bounded 30 Mbps
         // launch budget (still resolution/link/expert capped), not a throughput claim.
-        val budget = if(highBandLocalWifi(i)) {
+        val budget = expanded ?: if(highBandLocalWifi(i)) {
             if(i.qualityPriority) 30000 else STANDARD_LOCAL_KBPS
         } else if(i.qualityPriority && canProbeLocal(h))
-            max(STANDARD_LOCAL_KBPS, h!!.level + LOCAL_PROBE_STEP_KBPS)
+            min(30000, max(STANDARD_LOCAL_KBPS, h!!.level + LOCAL_PROBE_STEP_KBPS))
         else STANDARD_LOCAL_KBPS
-        return minOf(max(path, cleanLocalWifiFloor(i)), budget, i.userCapKbps.takeIf { it > 0 } ?: MAX_KBPS).coerceAtLeast(MIN_KBPS)
+        return minOf(max(path, cleanLocalWifiFloor(i)), budget, i.userCapKbps.takeIf { it > 0 } ?: MAX_KBPS, autoThermalCap(i)).coerceAtLeast(MIN_KBPS)
     }
 
     /** Ceiling-first bounded startup: VBR payload cannot establish a capacity ceiling.
@@ -441,14 +472,19 @@ object BitrateAutoLogic
         val sustainedTail = h != null && h.durationSec >= 60 && h.loadedAckSamples >= 20 &&
             h.loadedHighRttSamples in 3..h.loadedAckSamples &&
             h.loadedHighRttSamples.toDouble() / h.loadedAckSamples >= 0.10
+        val recovering = h != null && h.thermalMonitored && h.level >= CLEAN_LOCAL_5GHZ_FLOOR_KBPS &&
+            h.level < cap && !uninformativeCleanHistory(h)
         val candidate = when {
             hasLoss -> round500(previous * 3 / 4)
             sustainedMedian || sustainedTail -> round500(previous * 85 / 100)
+            recovering && higherQualityBudget(i, h) == null -> if(canProbeLocal(h)) min(cap, previous + LOCAL_PROBE_STEP_KBPS) else previous
             else -> cap
         }
         val why = when {
             hasLoss -> "measured packet/assembly loss: next launch reduction from $previous kbps"
             sustainedMedian || sustainedTail -> "sustained high ACK RTT: median ${h?.rttMs} ms; loaded tail ${h?.loadedHighRttSamples}/${h?.loadedAckSamples}; next launch reduction from $previous kbps"
+            recovering && higherQualityBudget(i, h) == null -> "bounded recovery from previous loaded request; fresh clean ACK evidence required to increase"
+            higherQualityBudget(i, h) != null -> "cool loaded history: thermally gated quality budget $cap kbps"
             h == null -> "local 5/6 GHz bounded ceiling-first launch (no valid history, capacity unproven)"
             else -> "local 5/6 GHz bounded ceiling-first launch: previous request ${h.level} kbps; requested ${h.level} kbps, received peak ${h.peakMeasuredKbps} kbps (VBR demand is uninformative for capacity); no significant congestion evidence; discard low prior hold"
         }
@@ -481,7 +517,7 @@ object BitrateAutoLogic
                 kbps = first
                 why = "previous history is uninformative (requested ${h.level} kbps, received peak ${h.peakMeasuredKbps} kbps); using conservative local start ${first}"
             } else if(canProbeLocal(h)) {
-                kbps = h.level + LOCAL_PROBE_STEP_KBPS
+                kbps = higherQualityBudget(i, h) ?: (h.level + LOCAL_PROBE_STEP_KBPS)
                 why = "sustained clean loaded ACK evidence; bounded next-session probe"
             }
             // LAN queue buildup: reduce on loaded RTT inflation even in quality mode.

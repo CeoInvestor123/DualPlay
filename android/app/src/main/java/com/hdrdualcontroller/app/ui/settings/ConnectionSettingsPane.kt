@@ -79,7 +79,7 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 			}
 		}
 		Text("Bitrate", style = MaterialTheme.typography.titleMedium)
-        Text("Local 5/6 GHz Auto starts at its safe ceiling (up to 20 Mbps). Quality-priority allows up to 30 Mbps on a strong link; the console decides actual variable bitrate. Manual settings remain available.", style = MaterialTheme.typography.bodySmall)
+        Text("Local 5/6 GHz Auto starts at its safe ceiling (up to 20 Mbps). Quality-priority starts up to 30 Mbps, then may cautiously probe 40 Mbps on TV or 50 Mbps on phones after cool, clean, loaded sessions. The console decides actual variable bitrate. Manual settings remain available.", style = MaterialTheme.typography.bodySmall)
 		Text(
 			bitrate?.let { "Manual $it kbps" }
 				?: lastAutoRequest.takeIf { it > 0 }?.let { "Auto, last request $it kbps" }

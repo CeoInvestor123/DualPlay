@@ -177,6 +177,9 @@ object BitrateAuto
 	{
 		val prefs = Preferences(context)
 		val manual = prefs.bitrate
+        val thermal = StreamThermalGuard.readLevel(context)
+        val device = StreamThermalGuard.deviceClass(context)
+        val thermalCap = ThermalPolicy.capKbps(thermal, device)
 		currentAway = away
 		currentLaunchLink = readLink(context)
 		val queuedTune = prefs.autoTuneNextKbps.takeIf { it >= 2000 }
@@ -185,15 +188,15 @@ object BitrateAuto
 		val pathCap = if(away) prefs.bitrateAwayCapKbps else prefs.bitrateHomeCapKbps
 		val expertCap = if(prefs.expertBitrateControls) pathCap else BitrateAutoLogic.MAX_KBPS
 		val cap = if(away) minOf(expertCap, BitrateAutoLogic.AWAY_MAX_KBPS) else expertCap
-		if(manual != null || (away && tuned != null))
+		if(manual != null)
 		{
-			val limit = if(manual != null) pathCap else cap
+			val limit = if(manual != null) pathCap else minOf(cap, thermalCap)
 			val requested = BitrateAutoLogic.manualRequestKbps(tuned ?: manual!!, limit)
 			currentClassKey = null
 			currentAwayType = null
 			pendingLog = listOf("Bitrate: " + (if(tuned != null) "Auto-tune" else "manual setting") + " " + requested + " kbps; " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
 				"; ceiling " + limit + " kbps; manual preference=" + (manual ?: "Auto") +
-                (if(manual != null && queuedTune != null) "; ignored stale Auto-tune " + queuedTune + " kbps" else ""))
+                (if(manual != null && queuedTune != null) "; ignored stale Auto-tune " + queuedTune + " kbps" else ""), "Thermal: launch status=${thermal.name.lowercase()}, device=$device; manual request unchanged by thermal cap; critical protection remains active")
 			return profile.copy(bitrate = requested)
 		}
 		val link = currentLaunchLink ?: readLink(context)
@@ -210,11 +213,14 @@ object BitrateAuto
 		val awayTypeNow = link.family
 		currentAwayType = if(away) awayTypeNow else null
 		val learned = if(away) loadLearned(context, awayTypeNow, scope) else null
-		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned, link.family, prefs.bitrateQualityPriority, cap, lanRttTargetMs = if(!away && prefs.lowLatency) 2 else 0)
+		val inputs = AutoInputs(away, link.transport, link.linkMbps, link.rssi, link.freqMhz, profile.width, profile.height, profile.maxFPS, history, upload, consoleTarget, learned, link.family, prefs.bitrateQualityPriority, cap, lanRttTargetMs = if(!away && prefs.lowLatency) 2 else 0, deviceClass = device, thermalLevel = thermal)
 		val decided = BitrateAutoLogic.decide(inputs)
 		val held = if(tuned != null) tuned else if(prefs.expertBitrateControls && prefs.holdBitrate && prefs.bitrateAutoLast > 0) prefs.bitrateAutoLast else decided.kbps
 		val floor = if(prefs.expertBitrateControls && prefs.minimumBitrateEnabled) prefs.minimumBitrateKbps else 0
-		val launchCap = if(away) cap else BitrateAutoLogic.localLaunchLimit(inputs)
+		val launchCap = if(away) minOf(cap, BitrateAutoLogic.autoThermalCap(inputs),
+            BitrateAutoLogic.linkCapKbps(inputs, BitrateAutoLogic.ceilingKbps(profile.width, profile.height, profile.maxFPS)).first,
+            upload?.takeIf { it > 0 }?.let { (it * 800).toInt().coerceAtLeast(BitrateAutoLogic.MIN_KBPS) } ?: cap)
+            else BitrateAutoLogic.localLaunchLimit(inputs)
         val candidate = maxOf(held, floor)
         val decision = decided.copy(kbps = if(away) candidate.coerceAtMost(launchCap) else BitrateAutoLogic.localAutoRequest(inputs, candidate),
             reason = decided.reason + (if(tuned != null) "; one-shot Auto-tune candidate $tuned kbps" else "") +
@@ -234,9 +240,10 @@ object BitrateAuto
 			String.format(java.util.Locale.US, "%.2f", history.avgLossPercent) + "%, " + String.format(java.util.Locale.US, "%.1f", history.lostFramesPerMin) + " lost frames/min, peak " + history.peakMeasuredKbps + " kbps, rtt " + history.rttMs + " ms"))
 		lines += "Bitrate: Auto ceiling " + launchCap + " kbps; link budget " + BitrateAutoLogic.linkCapKbps(inputs, BitrateAutoLogic.ceilingKbps(profile.width, profile.height, profile.maxFPS)).first +
             " kbps; protected local floor " + (if(away) 0 else BitrateAutoLogic.cleanLocalWifiFloor(inputs)) + " kbps; prior request " + (history?.level ?: "none") + "; expert cap " + cap + " kbps; manual preference=Auto; quality-priority=" + prefs.bitrateQualityPriority + "; actual encoder bitrate is console-controlled"
-		lines += "Bitrate: reason: " + decision.reason + (if(scope != null) "; console-specific history" else "")
+		lines += "Thermal: launch status=${thermal.name.lowercase()}, device=$device, Auto thermal budget=${BitrateAutoLogic.autoThermalCap(inputs)} kbps, prior peak=${history?.thermalPeakCode ?: -1}, prior monitored=${history?.thermalMonitored ?: false}; Android severity, not temperature"
+        lines += "Bitrate: reason: " + decision.reason + (if(scope != null) "; console-specific history" else "")
 		if(away)
-			lines += "Bitrate: home upload speed setting: " + (if(upload == null) "not set (Auto uses path evidence and a conservative startup request)" else String.format(java.util.Locale.US, "%.1f", upload) + " Mbps, 70% = " + (upload * 700.0).toInt() + " kbps cap") +
+			lines += "Bitrate: home upload speed setting: " + (if(upload == null) "not set (Auto uses path evidence and a conservative startup request)" else String.format(java.util.Locale.US, "%.1f", upload) + " Mbps, 80% = " + (upload * 800.0).toInt() + " kbps cap") +
 				"; console target_bitrate from the previous session: " + (if(consoleTarget > 0) "" + consoleTarget + " kbps" else "unknown") +
 				"; learned away estimate (" + awayTypeNow + "): " + (learned?.let { "" + it + " kbps" } ?: "none; see startup decision")
 		if(away) lines += "Bitrate: observed home upload lower bound (video payload only, not a capacity cap): " + (uploadEvidence(context)?.let { "$it kbps" } ?: "unknown")
@@ -258,7 +265,7 @@ object BitrateAuto
 			return null
 		return runCatching {
 			val history = AutoHistory(p[0].toInt(), p[1].toInt(), p[2].toDouble(), p[3].toDouble(), p[4].toInt(), p[5].toInt(), p.getOrNull(7)?.toIntOrNull() ?: 0, p.getOrNull(8)?.toIntOrNull() ?: 0,
-                p.getOrNull(9) == "probe49.13", p.getOrNull(10)?.toLongOrNull())
+                p.getOrNull(9) == "probe49.13", p.getOrNull(10)?.toLongOrNull(), p.getOrNull(11)?.toIntOrNull() ?: -1, p.getOrNull(12) == "true", p.getOrNull(13) == "true")
 			// Legacy totals mixed missing frames with keyframe skips. Retain valid history,
 			// but do not penalize a clean LAN from an ambiguous legacy counter.
 			if(key.startsWith("local:") && p.getOrNull(6) != "v53" && history.avgLossPercent < 0.5 && history.lostFramesPerMin > 30.0)
@@ -281,7 +288,7 @@ object BitrateAuto
 	{
 		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
 			.putLong(key + "|historyAt", System.currentTimeMillis())
-			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs + "|v53|" + h.loadedAckSamples + "|" + h.loadedHighRttSamples + "|" + (if(h.localProbeReady) "probe49.13" else "hold") + "|" + (h.probeNetworkHandle ?: ""))
+			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs + "|v53|" + h.loadedAckSamples + "|" + h.loadedHighRttSamples + "|" + (if(h.localProbeReady) "probe49.13" else "hold") + "|" + (h.probeNetworkHandle ?: "") + "|" + h.thermalPeakCode + "|" + h.thermalMonitored + "|" + h.processingPressure)
 			.apply()
 	}
 }

@@ -18,7 +18,9 @@ class StreamQualityMonitor(
 	private val launchLink: BitrateAuto.Link? = BitrateAuto.currentLaunchLink,
 	private val statsProvider: () -> LongArray?,
 	private val backgrounded: () -> Boolean = { false },
-    private val linkSnapshot: (BitrateAuto.Link?) -> Unit = {}
+    private val linkSnapshot: (BitrateAuto.Link?) -> Unit = {},
+    private val thermalSnapshot: () -> ThermalSnapshot = { ThermalSnapshot() },
+    private val reduceOptionalProcessing: () -> Unit = {}
 )
 {
 	private val handler = Handler(Looper.getMainLooper())
@@ -68,6 +70,9 @@ class StreamQualityMonitor(
 	private var previousReleaseCount: Long? = null
 	private var previousStutters: Long? = null
     private val localProbe = LocalProbeEvidence()
+    private val deviceClass = StreamThermalGuard.deviceClass(context)
+    private val processingPressure = StreamProcessingPressure()
+    private var lastThermal: ThermalSnapshot? = null
 	@Volatile var advisoryKbps: Int? = null
 		private set
 
@@ -185,7 +190,19 @@ class StreamQualityMonitor(
 				else livePath.estimateKbps
 			} else livePath.update(rates.lossPercent, rates.lostFps ?: 0.0, newFecBurst, rates.bitrateKbps, rates.rttMs.takeIf { newAck && !background }, raw.getOrNull(16), now.timeMs)
 		else livePath.estimateKbps
-		advisoryKbps = if(classKey != null) estimate else null
+		val thermal = thermalSnapshot()
+        val decodeMs = raw.getOrNull(13)?.takeIf { it > 0 }?.div(1000.0)
+        if(processingPressure.sample(!background && !settling && newAck, rates.rttMs, decodeMs)) {
+            log("Processing protection: five consecutive fresh samples with RTT >=12 ms and decode >=4.5 ms; cause unconfirmed; reduce optional processing and hold higher Auto probes")
+            reduceOptionalProcessing()
+        }
+        val thermalLimit = minOf(ThermalPolicy.capKbps(thermal.peak, deviceClass), ThermalPolicy.capKbps(thermal.current, deviceClass))
+        val pressureLimit = if(processingPressure.sustained) 20000 else BitrateAutoLogic.MAX_KBPS
+        advisoryKbps = if(classKey != null) minOf(estimate, thermalLimit, pressureLimit) else null
+        if(thermal != lastThermal || ticks % 30 == 0) {
+            log("Thermal: elapsed=${now.timeMs - csvStartMs} ms, status=${thermal.label}, peak=${thermal.peak.name.lowercase()}, requested=$requestedKbps kbps, received=${rates.bitrateKbps ?: "unknown"} kbps, RTT=${rates.rttMs ?: "unknown"} ms, decode avg=${decodeMs ?: "unknown"} ms, render drops=$renderDropped, advisory=${advisoryKbps ?: "manual"}; console controls live bitrate")
+            lastThermal = thermal
+        }
 		if(raw.size >= 33) {
             val uptime = android.os.SystemClock.uptimeMillis()
             val pad = com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(uptime * 1_000_000L)
@@ -220,7 +237,8 @@ class StreamQualityMonitor(
         if(!away) localProbe.sample(now.timeMs, requestedKbps, rates.bitrateKbps,
             rates.rttMs.takeIf { newAck && !background }, rates.lossPercent,
             rates.lostFps, listOf(8, 20, 21, 22, 28, 32).map { raw.getOrNull(it) },
-            !background && !settling && known && !networkChanged && prior != null,
+            !background && !settling && known && !networkChanged && prior != null &&
+                !processingPressure.sustained && thermal.current.code < ThermalLevel.MODERATE.code,
             raw.getOrNull(26)?.takeIf { it > 0L }?.div(1000.0))
 		val ackSpike = newAck && rates.rttMs?.let { it > 10.0 } == true
         if(ackSpike) log("RTT spike context: elapsed=" + (now.timeMs - csvStartMs) + " ms, ACK monotonic us=" + ackAt +
@@ -266,6 +284,7 @@ class StreamQualityMonitor(
 	/** Learn only identified LTE/NR segments, never unknown NSA or a mixed interval. */
 	private fun saveCellularSegment(family: String) {
 		if(!away || classKey == null || family !in setOf("mobile-lte", "mobile-nsa", "mobile-nr")) return
+        if(thermalSnapshot().peak.code >= ThermalLevel.MODERATE.code || processingPressure.sustained) return
 		val a = segment ?: return
 		val h = a.toHistory()
 		if(cleanSegmentSamples >= 15) runCatching { BitrateAuto.recordUploadEvidence(context, a.goodP90Kbps) }
@@ -290,10 +309,14 @@ class StreamQualityMonitor(
 		handler.removeCallbacks(tick)
 		if(acc.samples == 0)
 			return
-		val h = acc.toHistory().let {
-            if(away) it else it.copy(localProbeReady = localProbe.ready && !networkChanged,
+		val thermal = thermalSnapshot()
+        val h = acc.toHistory().let {
+            val observed = it.copy(thermalPeakCode = thermal.peak.code, thermalMonitored = thermal.monitored, processingPressure = processingPressure.sustained)
+            if(away) observed else observed.copy(localProbeReady = localProbe.ready && !networkChanged &&
+                !processingPressure.sustained && thermal.peak.code < ThermalLevel.MODERATE.code,
                 probeNetworkHandle = launchLink?.networkHandle)
         }
+        log("Thermal: session end status=${thermal.label}, peak=${thermal.peak.name.lowercase()}, sustained processing pressure=${processingPressure.sustained}")
         val verdict = BitrateAutoLogic.verdict(h, away)
         log("Feedback A/B session: configured arm=" + configuredFeedbackInterval + " ms, duration=" + acc.durationSec +
             " s, requested=" + requestedKbps + " kbps, ACK samples=" + reportAckCount + ", recent median=" + (recentReportMedian() ?: "unavailable") +
@@ -307,8 +330,12 @@ class StreamQualityMonitor(
 			log("Bitrate: skipped mixed-path aggregate; only eligible identified radio segments were learned")
 			return
 		}
-		classKey?.let { key ->
-			runCatching { BitrateAuto.store(context, key, h) }
+		if(away && (thermal.peak.code >= ThermalLevel.MODERATE.code || processingPressure.sustained)) {
+            log("Bitrate: skipped Away path learning during thermal/processing protection; capacity not established")
+            return
+        }
+        classKey?.let { key ->
+            runCatching { BitrateAuto.store(context, key, h) }
 			runCatching { BitrateAuto.storeConsoleTarget(context, key, minConsoleTarget) }
 		}
 		if(away && classKey != null)
