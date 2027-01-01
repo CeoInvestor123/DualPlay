@@ -83,7 +83,10 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 	{
 		override fun onInputDeviceAdded(deviceId: Int) = scheduleRefresh()
 		override fun onInputDeviceRemoved(deviceId: Int) = scheduleRefresh()
-		override fun onInputDeviceChanged(deviceId: Int) {}
+		override fun onInputDeviceChanged(deviceId: Int) {
+            val d = InputDevice.getDevice(deviceId)
+            if(d?.vendorId == VENDOR_SONY) scheduleRefresh()
+        }
 	}
 
 	private val btReceiver = object: BroadcastReceiver()
@@ -104,6 +107,8 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 			val filter = IntentFilter().apply {
 				addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
 				addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED)
 			}
 			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
 				appContext.registerReceiver(btReceiver, filter, null, handler, Context.RECEIVER_EXPORTED)
@@ -229,7 +234,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 					val cap = bs.capacity
 					if(!cap.isNaN() && cap >= 0f)
 						percent = Math.round(cap * 100f).coerceIn(0, 100)
-					charging = bs.status == BatteryManager.BATTERY_STATUS_CHARGING || bs.status == BatteryManager.BATTERY_STATUS_FULL
+					charging = bs.status == BatteryManager.BATTERY_STATUS_CHARGING
 				}
 			}
 			catch(e: Throwable)
@@ -238,8 +243,8 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 			}
 		}
 		// Keep the last known jack state if a single Bluetooth read failed.
-		val jack = if(previous != null && previous.connected && previous.source == Source.BT_REPORT && btReportFailures < 3) previous.headphonesPlugged else null
-		publish(State(true, name, percent, charging, jack, Source.ANDROID_BATTERY, edge, transport),
+		val jack: Boolean? = null // A fallback reading cannot establish the jack state.
+		publish(State(true, name, percent, charging, jack, if(percent != null) Source.ANDROID_BATTERY else Source.NONE, edge, transport),
 			"connected '" + name + "'" + tag + ", source=Android InputDevice battery" + (if(bt != null) " (Bluetooth report not available)" else " (USB or no Bluetooth HID)") +
 				", battery=" + (percent?.toString() ?: "?") + "%" + (if(charging) " charging" else "") + ", jack=" + (jack?.let { if(it) "plugged" else "unplugged" } ?: "unknown"))
 	}
@@ -272,8 +277,8 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 	companion object
 	{
 		const val PRESENCE_POLL_MS = 3_000L
-		const val STATUS_POLL_MS = 30_000L
-		const val FALLBACK_RETRY_MS = 6_000L
+		const val STATUS_POLL_MS = 8_000L
+		const val FALLBACK_RETRY_MS = 3_000L
 		const val VENDOR_SONY = 0x054c
 		const val PRODUCT_DUALSENSE = 0x0ce6
 		const val PRODUCT_DUALSENSE_EDGE = 0x0df2

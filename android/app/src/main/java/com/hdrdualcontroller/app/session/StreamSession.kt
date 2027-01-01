@@ -613,7 +613,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			// Auto bitrate needs genuine congestion feedback even with Fast Connect off.
 			// Manual bitrate keeps the previous feedback policy and the Wi-Fi lock stays separate.
 			val tuning = Preferences(context).fastConnect
-			val lossMax = if(Preferences(context).bitrate == null) 1.0 else if(!tuning) 0.0 else if(connectInfo.psnDuid != null) PSN_REPORTED_LOSS_MAX else LOCAL_REPORTED_LOSS_MAX
+			val lossMax = if(Preferences(context).bitrate == null || Preferences(context).bitrateAdaptive) 1.0 else if(!tuning) 0.0 else if(connectInfo.psnDuid != null) PSN_REPORTED_LOSS_MAX else LOCAL_REPORTED_LOSS_MAX
 			PsnHolepunch.setPacketLossMax(lossMax)
 			val keyframeOnLoss = Preferences(context).keyframeOnLoss
 			PsnHolepunch.setBeta49Recovery(Preferences(context).beta49Recovery)

@@ -114,6 +114,15 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean("stream_status_mini", true)
 		set(value) { sharedPreferences.edit().putBoolean("stream_status_mini", value).apply() }
 
+    var statusOverlayCategorized: Boolean
+        get() = sharedPreferences.getBoolean("status_overlay_categorized", false)
+        set(value) { sharedPreferences.edit().putBoolean("status_overlay_categorized", value).apply() }
+
+    /** 0=left, 1=center, 2=right; migrate the existing side choice. */
+    var streamQuickLayout: Int
+        get() = sharedPreferences.getInt("stream_quick_layout", if(streamPanelOnLeft) 0 else 2).coerceIn(0, 2)
+        set(value) { sharedPreferences.edit().putInt("stream_quick_layout", value.coerceIn(0, 2)).apply() }
+
 	/** In-stream options panel side. false = right (default), true = left. */
 	var streamPanelOnLeft
 		get() = sharedPreferences.getBoolean("stream_panel_left", false)
@@ -343,8 +352,11 @@ class Preferences(context: Context)
 	var bitrate
 		get() = sharedPreferences.getInt(bitrateKey, 0).let { if(it == 0) null else validateBitrate(it) }
 		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).remove("auto_tune_next_kbps").apply() }
+    var bitrateAdaptive: Boolean
+        get() = sharedPreferences.getBoolean("bitrate_adaptive", false) && bitrate != null
+        set(value) { sharedPreferences.edit().putBoolean("bitrate_adaptive", value).apply() }
 	var bitrateQualityPriority: Boolean
-		get() = sharedPreferences.getBoolean("bitrate_quality_priority", false)
+		get() = sharedPreferences.getBoolean("bitrate_quality_priority", true)
 		set(value) { sharedPreferences.edit().putBoolean("bitrate_quality_priority", value).apply() }
 	var minimumBitrateKbps: Int
 		get() = sharedPreferences.getInt("nixani_minimum_bitrate", 2000).coerceIn(2000, 50000)

@@ -30,8 +30,15 @@ static inline unsigned video_pending_limit(bool picture_released, uint64_t first
     return first_input_age_us < 1000000u ? 16u : 3u;
 }
 
+// Permit brief scheduling bursts while the oldest complete access unit is still young.
+// Retain the steady limit once the queue is delayed; the 8 MiB cap applies independently.
+static inline unsigned video_pending_transient_limit(unsigned base, uint64_t oldest_age_us)
+{
+    return base == 3u && oldest_age_us <= 50000u ? 6u : base;
+}
+
 // Drain a full queue promptly rather than increasing the steady-state capacity.
-// Keep the existing three-unit admission bound after startup.
+// Prefer draining over growing the transient admission bound.
 static inline unsigned video_pending_burst_drain(unsigned base, unsigned queued)
 {
     return queued >= 3u ? 4u : base;

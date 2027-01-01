@@ -47,6 +47,7 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 	var awayCap by remember { mutableStateOf(prefs.bitrateAwayCapKbps) }
 	var tryHome by remember { mutableStateOf(prefs.tryHomeFirst) }
 	var bitrate by remember { mutableStateOf(prefs.bitrate) }
+    var adaptive by remember { mutableStateOf(prefs.bitrateAdaptive) }
 	var bitrateAuto by remember { mutableStateOf(runCatching { prefs.bitrateAuto }.getOrDefault(0)) }
 	var lastAutoRequest by remember { mutableStateOf(prefs.bitrateAutoLast) }
 	var showBitrate by remember { mutableStateOf(false) }
@@ -79,14 +80,14 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 			}
 		}
 		Text("Bitrate", style = MaterialTheme.typography.titleMedium)
-        Text("Local 5/6 GHz Auto starts at its safe ceiling (up to 20 Mbps). Quality-priority starts up to 30 Mbps, then may cautiously probe 40 Mbps on TV or 50 Mbps on phones after cool, clean, loaded sessions. The console decides actual variable bitrate. Manual settings remain available.", style = MaterialTheme.typography.bodySmall)
+        Text("Auto chooses a safe launch bitrate from link evidence. Adaptive starts at your chosen bitrate and enables measured congestion feedback. Fixed rates remain available; the console decides actual variable bitrate.", style = MaterialTheme.typography.bodySmall)
 		Text(
-			bitrate?.let { "Manual $it kbps" }
+			bitrate?.let { if(adaptive) "Adaptive start $it kbps" else "Manual $it kbps" }
 				?: lastAutoRequest.takeIf { it > 0 }?.let { "Auto, last request $it kbps" }
 				?: "Auto",
 			style = MaterialTheme.typography.bodyMedium)
 		Button(onClick = { bitrateAuto = runCatching { prefs.bitrateAuto }.getOrDefault(0); showBitrate = true }, modifier = Modifier.dpadTarget()) {
-			Text("Auto bitrate")
+			Text("Bitrate mode")
 		}
 		Button(onClick = { showResetBandwidth = true }, modifier = Modifier.dpadTarget()) { Text("Reset learned bandwidth") }
 		if(bitrate != null) {
@@ -106,6 +107,7 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 		BitrateDialog(bitrate, bitrateAuto, { showBitrate = false }) {
 			prefs.bitrate = it
             bitrate = prefs.bitrate
+            adaptive = prefs.bitrateAdaptive
             homeCap = prefs.bitrateHomeCapKbps
         }
 	if(showResetBandwidth)

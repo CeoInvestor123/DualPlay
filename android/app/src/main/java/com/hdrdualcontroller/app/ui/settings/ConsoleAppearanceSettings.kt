@@ -7,6 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +70,7 @@ private val ConsoleSwatches = listOf(
 
 private data class ConsoleChoice(val key: String, val label: String, val ps5: Boolean, val modelEditable: Boolean)
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ConsoleAppearanceSettingsPane()
 {
@@ -115,12 +119,14 @@ fun ConsoleAppearanceSettingsPane()
 		if(selected == null) choices.firstOrNull()?.let { loadChoice(it) }
 	}
 
-	val editor: @Composable () -> Unit = {
+	var editName by remember(selected?.key) { mutableStateOf(!tv) }
+    val editor: @Composable () -> Unit = {
 		Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
 			Text("Edit console", style = MaterialTheme.typography.headlineSmall)
 			Text("Rename a console on this device and pick an accent. Registration keys, PINs, and PSN credentials stay unchanged.",
 				style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-			OutlinedTextField(
+            if(tv && !editName) TextButton(onClick = { editName = true }, modifier = Modifier.fillMaxWidth().dpadTarget()) { Text("Rename · " + name.ifBlank { "Console" }) }
+            if(editName) OutlinedTextField(
 				value = name,
 				onValueChange = { name = it; saved = false },
 				label = { Text("Display name") },
@@ -207,7 +213,9 @@ fun ConsoleAppearanceSettingsPane()
 		if(tv)
 	{
 		Row(Modifier.fillMaxWidth()) {
-			Column(Modifier.weight(0.42f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+			Column(Modifier.weight(0.42f).padding(16.dp).focusProperties { exit = { direction ->
+                if(direction == FocusDirection.Left) FocusRequester.Cancel else FocusRequester.Default
+            } }.focusGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 				Text("Console appearance", style = MaterialTheme.typography.headlineSmall)
 				if(choices.isEmpty())
 					Text("Register a console or sign in to PSN to rename it here.", color = MaterialTheme.colorScheme.onSurfaceVariant)

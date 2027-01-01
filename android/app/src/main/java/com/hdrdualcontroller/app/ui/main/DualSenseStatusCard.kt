@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -90,7 +92,7 @@ fun rememberDualSenseCardState(): DualSenseCardMonitor.State
  * pattern, white DualSense image, title and jack status, headphone icon in a circle and the battery ring.
  */
 @Composable
-fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier, onOpenDiagnostics: (() -> Unit)? = null, liveArtwork: Boolean = false)
+fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier, onOpenDiagnostics: (() -> Unit)? = null, liveArtwork: Boolean = false, interactive: Boolean = true)
 {
 	val appearanceContext = LocalContext.current
 	val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
@@ -144,8 +146,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 			.onFocusChanged { cardFocused = it.hasFocus }
 			.background(Color(0xF218181F))
 			.border(if(cardFocused) 3.dp else 1.dp, if(cardFocused) Color(0xFFE8C547) else Color(0x667C5DBA), shape)
-			.tvActivate { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
-			.dpadTarget(shape)
+            .then(if(interactive) Modifier.tvActivate { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }.dpadTarget(shape) else Modifier)
 	) {
 		if(!tv) {
 			Canvas(Modifier.matchParentSize()) {
@@ -198,20 +199,28 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 
 /** Home owns the live preview only while explicitly expanded; TV opens the widescreen mapping screen. */
 @Composable
-fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () -> Unit, onOpenSettings: () -> Unit) {
+fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () -> Unit, onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier, logFocus: FocusRequester? = null, liveFocus: FocusRequester? = null, diagnosticFocus: FocusRequester? = null) {
     val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
     var expanded by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = expanded) { expanded = false }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        DualSenseStatusCard(state, Modifier.fillMaxWidth().height(DualSenseCardHeight),
-            onOpenDiagnostics = { if(tv) onOpenMapping() else expanded = !expanded }, liveArtwork = true)
+    val shape = RoundedCornerShape(18.dp)
+    Column(modifier.then(if(tv) Modifier.background(Color(0xF218181F), shape).border(1.dp, Color(0x667C5DBA), shape).padding(4.dp) else Modifier),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        DualSenseStatusCard(state, Modifier.fillMaxWidth().height(if(tv) 66.dp else DualSenseCardHeight),
+            onOpenDiagnostics = { if(tv) onOpenMapping() else expanded = !expanded }, liveArtwork = true, interactive = !tv)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = { if(tv) onOpenMapping() else expanded = !expanded },
-                modifier = Modifier.weight(1f).dpadTarget()) {
+                modifier = Modifier.weight(1f).then(if(liveFocus != null) Modifier.focusRequester(liveFocus).focusProperties {
+                    left = logFocus ?: FocusRequester.Default
+                    right = diagnosticFocus ?: FocusRequester.Default
+                } else Modifier).dpadTarget()) {
                 Text(if(expanded && !tv) "Hide live controls" else "Live controls")
             }
-            OutlinedButton(onClick = { diagnostics = true }, modifier = Modifier.weight(1f).dpadTarget()) { Text("Diagnostics") }
+            OutlinedButton(onClick = { diagnostics = true }, modifier = Modifier.weight(1f).then(if(diagnosticFocus != null) Modifier.focusRequester(diagnosticFocus).focusProperties {
+                left = liveFocus ?: FocusRequester.Default
+            } else Modifier).dpadTarget()) { Text("Diagnostics") }
         }
         if(expanded && !tv) {
             com.hdrdualcontroller.app.ui.settings.HomeLiveMappingPanel()

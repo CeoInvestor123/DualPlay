@@ -112,6 +112,7 @@ import com.hdrdualcontroller.app.ui.tvActivate
 import com.hdrdualcontroller.app.ui.tvConfirm
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -520,7 +521,7 @@ fun MainScreen(
         val key = if(host != null) ConsoleAppearanceStore.localKey(host)
             else id.replaceFirst("lan:", "local:").replaceFirst("disc:", "local:")
         val synthetic = visibleRemote.any { it.synthetic && id == "psn:" + it.duid }
-        if(synthetic && !ps5) return "PS4"
+        if(synthetic && !ps5) return consoleLooks.hardwareLabel(key, false)
         return consoleLooks.hardwareLabel(key, ps5, (host as? DiscoveredDisplayHost)?.discoveredHost?.hostType)
     }
     var pendingLocalRegister by remember { mutableStateOf<DisplayHost?>(null) }
@@ -553,7 +554,7 @@ fun MainScreen(
     // route without pretending Local is reachable, or requiring the user to link it again.
     val linkedOffline = registeredHosts.firstOrNull { !it.target.isPS5 && "lan:${it.serverMac}" == linkedPrimary &&
         mergeLocals.none { local -> local.id == linkedPrimary } }?.let { host ->
-        HomeConsoleMerge.Local("lan:${host.serverMac}", host.serverMac.toString(), host.serverNickname.orEmpty(),
+        HomeConsoleMerge.Local("lan:${host.serverMac}", host.serverMac.toString(), consoleLooks.displayName("local:${host.serverMac}", host.serverNickname.orEmpty()),
             false, true, false, null, false, false)
     }
     var hiddenConsoles by remember { mutableStateOf(context.getSharedPreferences("homeUi", 0).getStringSet("hiddenConsoles", emptySet())?.toSet() ?: emptySet()) }
@@ -718,7 +719,7 @@ fun MainScreen(
 			railFocus = railFocus,
             onHomeRight = if(activeTab == 0 && gameRoutes.isNotEmpty()) ({
                 scope.launch {
-                    homeList.scrollToItem(2)
+                    homeList.scrollToItem(1)
                     kotlinx.coroutines.delay(50)
                     runCatching { selectedConsoleFocus.requestFocus() }
                 }
@@ -753,13 +754,11 @@ fun MainScreen(
 						},
 						onDiscover = { viewModel.discoveryManager.active = !discoveryActive },
 						discoveryActive = discoveryActive,
-						onOpenLogs = onOpenLogs)
+						onOpenLogs = onOpenLogs,
+                        onOpenMapping = onOpenMapping, onOpenControllerSettings = onOpenControllerSettings)
 				}
                 if(!tv) item {
                     Text(networkLabel, style = MaterialTheme.typography.labelLarge)
-                }
-                if(tv) item {
-                    HomeLiveControllerCard(dualSenseCard, onOpenMapping, onOpenControllerSettings)
                 }
                 if (gameRoutes.isNotEmpty()) item {
                     val selectedRoute = gameRoutes.find { it.id == (selectedConsoleId?.let { routeAliases[it] ?: it }) } ?: gameRoutes.first()
@@ -1059,11 +1058,28 @@ internal fun HomeHeaderBar(
 	onToggleMusic: () -> Unit,
 	onDiscover: () -> Unit,
 	discoveryActive: Boolean,
-	onOpenLogs: () -> Unit
+	onOpenLogs: () -> Unit,
+    onOpenMapping: () -> Unit = {},
+    onOpenControllerSettings: () -> Unit = {}
 )
 {
+    val tv = rememberTelevision()
+    if(tv) {
+        val logFocus = remember { FocusRequester() }
+        val liveFocus = remember { FocusRequester() }
+        val diagnosticFocus = remember { FocusRequester() }
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconToggleButton(checked = musicEnabled, onCheckedChange = { onToggleMusic() }, modifier = Modifier.dpadTarget(CircleShape)) {
+                Icon(painter = androidx.compose.ui.res.painterResource(if(musicEnabled) R.drawable.ic_home_music_on else R.drawable.ic_home_music_off), contentDescription = "Home music")
+            }
+            IconButton(onClick = onOpenLogs, modifier = Modifier.focusRequester(logFocus).focusProperties { right = liveFocus }.tvConfirm(onClick = onOpenLogs).dpadTarget(CircleShape)) {
+                DrawableIcon(R.drawable.ic_log, "Session Logs")
+            }
+            HomeLiveControllerCard(controller, onOpenMapping, onOpenControllerSettings, Modifier.weight(1f), logFocus, liveFocus, diagnosticFocus)
+        }
+        return
+    }
 	Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        val tv = rememberTelevision()
         if(!tv) {
 		Image(
 			painter = androidx.compose.ui.res.painterResource(R.drawable.first_sin_art),

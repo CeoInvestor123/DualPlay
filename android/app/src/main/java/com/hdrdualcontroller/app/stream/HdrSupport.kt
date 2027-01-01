@@ -48,7 +48,7 @@ object HdrSupport {
     fun isAvailable(context: Context): Boolean {
         val decoders = decoderEvidence()
         return HdrDecision.allowRequestedHdr(decoders.any { it.hardware && it.profiles.any(::main10) },
-            decoders.any { it.hardware }, Preferences(context).forceHdr)
+            decoders.any { it.hardware }, true)
     }
 
     @Suppress("DEPRECATION")
@@ -64,7 +64,7 @@ object HdrSupport {
         val isScreenHdr = runCatching { display?.isHdr }.getOrNull()
         val hardware = decoders.any { it.hardware }
         val hasMain10 = decoders.any { it.hardware && it.profiles.any(::main10) }
-        val force = Preferences(context).forceHdr
+        val force = true // Explicit HDR10 codec selection requests HDR10 on hardware HEVC; display reports remain diagnostic.
         val allowed = HdrDecision.allowRequestedHdr(hasMain10, hardware, force)
         val lines = buildList {
             add("HDR: display id=${display?.displayId ?: "unknown"}, Display.getHdrCapabilities types=${types ?: "unavailable"}, Mode.getSupportedHdrTypes=${mode ?: "unavailable"}, isScreenHdr=${isScreenHdr ?: "unknown"}, API=${Build.VERSION.SDK_INT}")

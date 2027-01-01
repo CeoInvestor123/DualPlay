@@ -653,6 +653,11 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
         } else {
             if(!d->first_input_us) d->first_input_us = arrival;
             unsigned limit = video_pending_limit(false, arrival - d->first_input_us);
+            if(d->pending_input_count >= limit) {
+                uint64_t oldest = d->pending_input_arrival_us[0];
+                uint64_t age = arrival >= oldest ? arrival - oldest : UINT64_MAX;
+                limit = video_pending_transient_limit(limit, age);
+            }
             size_t config_size = 0;
             if(d->codec_config_pending && d->codec_config_size && !sample_has_ps)
                 config_size = d->codec_config_size;
@@ -680,8 +685,8 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
     if(reject) {
         uint64_t rejected = __atomic_add_fetch(&d->input_rejected, 1, __ATOMIC_RELAXED);
         if(video_ingress_log_rejection(rejected))
-            CHIAKI_LOGW(d->log, "Video ingress rejected access unit: total=%llu queued=%u bytes=%zu; receiver recovery required",
-                (unsigned long long)rejected, queued, bytes);
+            CHIAKI_LOGW(d->log, "Video ingress rejected access unit: total=%llu queued=%u queued_bytes=%zu rejected_unit_bytes=%zu; receiver recovery required",
+                (unsigned long long)rejected, queued, bytes, buf_size);
     }
     if(accepted && !__atomic_load_n(&d->stopping, __ATOMIC_ACQUIRE)) __atomic_add_fetch(&d->frames_submitted, 1, __ATOMIC_RELAXED);
     return accepted;

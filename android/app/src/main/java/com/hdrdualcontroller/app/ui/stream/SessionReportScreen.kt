@@ -3,6 +3,8 @@
 package com.hdrdualcontroller.app.ui.stream
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -89,6 +91,8 @@ fun SessionReportScreen(
 		MetricTile("Loss avg / peak", fmt(stats.lossAvgPct) + " / " + fmt(stats.lossPeakPct) + " %", stats.gradeLower(stats.lossAvgPct, 0.5, 2.0))
 		MetricTile(if(stats.nativeDecodeSamples != null) "Decode weighted avg / worst steady p95" else "Decode CSV avg / max p95", fmt(stats.decodeAvgMs) + " / " + fmt(stats.decodeP95Ms) + " ms", stats.gradeLower(stats.decodeAvgMs, 8.0, 16.0))
 
+        }
+        val controllerDetails: @Composable () -> Unit = {
 		MetricTile("Controller active-motion rate", fmt(stats.controllerActiveHz) + " Hz", SessionReportStats.Grade.NA)
 		MetricTile("Measured MTU in / out", (stats.mtuIn?.toString() ?: "n/a") + " / " + (stats.mtuOut?.toString() ?: "n/a"), SessionReportStats.Grade.NA)
 		MetricTile("Bluetooth HID read latency avg / max", fmt(stats.bluetoothReadAvgMs) + " / " + fmt(stats.bluetoothReadMaxMs) + " ms",
@@ -103,15 +107,20 @@ fun SessionReportScreen(
 			(stats.lateKeyDecrypted?.toString() ?: "n/a") + " / " + (stats.lateKeyDropped?.toString() ?: "n/a"),
 			SessionReportStats.Grade.NA)
 		}
-		if(television) {
-			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-				Column(Modifier.weight(1f)) { overview() }
-				Column(Modifier.weight(1f)) { details() }
-			}
-		} else {
-			overview()
-			details()
-		}
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            when {
+                maxWidth >= 880.dp -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) { overview() }
+                    Column(Modifier.weight(1f)) { details() }
+                    Column(Modifier.weight(1f)) { controllerDetails() }
+                }
+                maxWidth >= 560.dp -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) { overview(); controllerDetails() }
+                    Column(Modifier.weight(1f)) { details() }
+                }
+                else -> Column { overview(); details(); controllerDetails() }
+            }
+        }
 		if(stats.networkLossPeriods.isNotEmpty()) {
 			Text("Network loss", style = MaterialTheme.typography.titleMedium)
 			stats.networkLossPeriods.take(24).forEach { period ->
@@ -144,7 +153,7 @@ private fun MetricTile(label: String, value: String, grade: SessionReportStats.G
 		SessionReportStats.Grade.NA -> MaterialTheme.colorScheme.onSurface
 	}
 	val compact = com.hdrdualcontroller.app.ui.rememberTelevision()
-	Column(Modifier.fillMaxWidth().dpadTarget().padding(horizontal = 8.dp, vertical = if(compact) 3.dp else 10.dp)) {
+	Column(Modifier.fillMaxWidth().dpadTarget().then(if(compact) Modifier.focusable() else Modifier).padding(horizontal = 6.dp, vertical = if(compact) 3.dp else 10.dp)) {
 		Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 		Text(value, style = if(compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, color = color)
 	}

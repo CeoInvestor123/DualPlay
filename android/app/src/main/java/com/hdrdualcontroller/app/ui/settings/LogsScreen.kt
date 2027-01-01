@@ -170,20 +170,22 @@ fun LogsScreen(onBack: () -> Unit)
                             }
                         }
 				}
-				Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-					TextButton(onClick = { showInAppShare() }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { showInAppShare() }.dpadTarget()) { Text("QR download") }
-					TextButton(onClick = sendReport, enabled = !sharing,
-						modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing, onClick = sendReport).dpadTarget()) {
-						Text(if(sharing) "Preparing report…" else stringResource(R.string.first_sin_send_report))
-					}
-				}
-				Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-					TextButton(onClick = { exportReport(true) }, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing) { exportReport(true) }.dpadTarget()) { Text("Save to Downloads") }
-					TextButton(onClick = copyReport, enabled = !sharing,
-						modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing, onClick = copyReport).dpadTarget()) {
-						Text(stringResource(R.string.first_sin_copy_report))
-					}
-				}
+                val actions = listOf<Pair<String, () -> Unit>>(
+                    "QR download" to { showInAppShare() },
+                    "Save to Downloads" to { exportReport(true) },
+                    "Send Report" to sendReport,
+                    "Copy to Clipboard" to copyReport
+                )
+                val columns = if(com.hdrdualcontroller.app.ui.rememberTelevision()) 4 else 2
+                actions.chunked(columns).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        row.forEach { (label, action) ->
+                            TextButton(onClick = action, enabled = !sharing, modifier = Modifier.weight(1f).tvConfirm(enabled = !sharing, onClick = action).dpadTarget()) {
+                                Text(label, style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            }
+                        }
+                    }
+                }
                 val syncEngine = remember { com.hdrdualcontroller.app.sync.UniversalSyncEngine(context.applicationContext) }
                 TextButton(onClick = {
                     sharing = true

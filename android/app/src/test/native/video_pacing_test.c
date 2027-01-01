@@ -85,6 +85,14 @@ int main(void)
     gaps[100] = 100000;
     assert(video_pacing_low1_millifps(gaps, 101) == 13333);
     assert(video_pacing_low1_millifps(gaps, 0) == 0);
+    assert(video_pending_transient_limit(3, 0) == 6);
+    assert(video_pending_transient_limit(3, 50000) == 6);
+    assert(video_pending_transient_limit(3, 50001) == 3);
+    assert(video_pending_transient_limit(3, UINT64_MAX) == 3);
+    assert(video_pending_transient_limit(16, 0) == 16);
+    assert(video_pending_admit(5, 6, 90, 30, 1));
+    assert(!video_pending_admit(6, 6, 90, 30, 1));
+    assert(!video_pending_admit(5, 6, VIDEO_PENDING_BYTES_MAX, 30, 1));
     assert(video_pending_burst_drain(2, 2) == 2);
     assert(video_pending_burst_drain(2, 3) == 4);
     assert(video_pending_admit(14, 16, 1024, 4096, 2));

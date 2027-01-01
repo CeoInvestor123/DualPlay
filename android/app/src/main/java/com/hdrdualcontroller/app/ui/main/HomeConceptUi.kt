@@ -122,13 +122,13 @@ private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit, focu
             }
 			.clip(shape)
 			.onFocusChanged { focused = it.hasFocus }
-			.background(if(focused) Color(0x33E8C547) else if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
-			.border(if(focused) 3.dp else 0.dp, if(focused) Color(0xFFE8C547) else Color.Transparent, shape)
+			.background(if(focused) Color(0x265CFFFF) else if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+			.border(if(focused) 3.dp else 0.dp, if(focused) Color(0xFF5CFFFF) else Color.Transparent, shape)
 			.tvActivate(onClick = onClick)
 			.dpadTarget(shape)
 			.padding(horizontal = 12.dp, vertical = 12.dp),
 		contentAlignment = Alignment.CenterStart
-	) { Text(label, color = if(focused || selected) Color(0xFFE8C547) else MaterialTheme.colorScheme.onSurface) }
+	) { Text(label, color = if(focused) Color.White else if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -230,7 +230,7 @@ private fun ConsoleArtworkCard(item: HomeCarouselItem, index: Int, selected: Boo
         .border(if(selected) 4.dp else 1.dp, if(selected) item.accent else MaterialTheme.colorScheme.outlineVariant, shape)
         .dpadTarget(shape).tvActivate(onClick = onSelect).padding(12.dp)) {
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            Image(painterResource(if(item.artworkPs5) R.drawable.firstsin_ps5_art else R.drawable.firstsin_ps4_art),
+            Image(painterResource(if(item.artworkPs5) R.drawable.firstsin_ps5_art else if(item.hardwareModel == "PS4 Pro") R.drawable.firstsin_ps4_pro_art else R.drawable.firstsin_ps4_art),
                 contentDescription = null, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Fit)
             Box(Modifier.align(Alignment.TopStart).size(28.dp).background(item.accent, CircleShape), contentAlignment = Alignment.Center) {
                 Text("${index + 1}", color = Color.Black, fontWeight = FontWeight.Bold)
