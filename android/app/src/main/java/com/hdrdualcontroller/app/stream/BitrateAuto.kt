@@ -233,7 +233,7 @@ object BitrateAuto
 			" MHz; history=" + (if(history == null) "none for this network" else ("last " + history.level + " kbps, " + history.durationSec + " s, avg loss " +
 			String.format(java.util.Locale.US, "%.2f", history.avgLossPercent) + "%, " + String.format(java.util.Locale.US, "%.1f", history.lostFramesPerMin) + " lost frames/min, peak " + history.peakMeasuredKbps + " kbps, rtt " + history.rttMs + " ms"))
 		lines += "Bitrate: Auto ceiling " + launchCap + " kbps; link budget " + BitrateAutoLogic.linkCapKbps(inputs, BitrateAutoLogic.ceilingKbps(profile.width, profile.height, profile.maxFPS)).first +
-            " kbps; protected local floor " + (if(away) 0 else BitrateAutoLogic.cleanLocalWifiFloor(inputs)) + " kbps; prior request " + (history?.level ?: "none") + "; expert cap " + cap + " kbps; manual preference=Auto"
+            " kbps; protected local floor " + (if(away) 0 else BitrateAutoLogic.cleanLocalWifiFloor(inputs)) + " kbps; prior request " + (history?.level ?: "none") + "; expert cap " + cap + " kbps; manual preference=Auto; quality-priority=" + prefs.bitrateQualityPriority + "; actual encoder bitrate is console-controlled"
 		lines += "Bitrate: reason: " + decision.reason + (if(scope != null) "; console-specific history" else "")
 		if(away)
 			lines += "Bitrate: home upload speed setting: " + (if(upload == null) "not set (Auto uses path evidence and a conservative startup request)" else String.format(java.util.Locale.US, "%.1f", upload) + " Mbps, 70% = " + (upload * 700.0).toInt() + " kbps cap") +

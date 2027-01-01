@@ -390,8 +390,13 @@ object BitrateAutoLogic
     /** A launch request, not a guaranteed delivered payload or a capacity measurement.
      * Missing history gets a bounded initial probe; real loss/assembly impairment and an
      * explicit expert ceiling retain precedence. Unknown-band, away and 2.4 GHz are unchanged. */
+    fun highBandLocalWifi(i: AutoInputs): Boolean {
+        val freq = i.freqMhz ?: 0
+        return !i.away && i.transport == AutoTransport.WIFI && (freq in 4900..5900 || freq in 5925..7125)
+    }
+
     fun cleanLocalWifiFloor(i: AutoInputs): Int {
-        if(i.away || i.transport != AutoTransport.WIFI || (i.freqMhz ?: 0) !in 4900..5900) return 0
+        if(!highBandLocalWifi(i)) return 0
         val h = validLocalHistory(i.history)
         if(h != null && (h.avgLossPercent > 0.0 || h.lostFramesPerMin >= 30.0)) return 0
         return CLEAN_LOCAL_5GHZ_FLOOR_KBPS
@@ -403,23 +408,58 @@ object BitrateAutoLogic
     }
 
     /** Absolute local Auto launch ceiling, including the explicit, evidence-gated quality mode.
-     * No history, stale migrated history, or a standard Auto selection starts above 20 Mbps.
+     * Standard Auto remains capped at 20 Mbps; high-band local quality priority has a 30 Mbps budget.
      */
     fun localLaunchLimit(i: AutoInputs): Int {
         val base = ceilingKbps(i.width, i.height, i.fps)
         val link = linkCapKbps(i, base).first
         val strong = localCeilingKbps(i.width, i.height, i.fps)
-        val path = if(link >= base) strong else link
+        val path = if(highBandLocalWifi(i)) link else if(link >= base) strong else link
         val h = validLocalHistory(i.history)
-        val budget = if(i.qualityPriority && canProbeLocal(h))
+        // On identified local 5/6 GHz, quality priority allows a bounded 30 Mbps
+        // launch budget (still resolution/link/expert capped), not a throughput claim.
+        val budget = if(highBandLocalWifi(i)) {
+            if(i.qualityPriority) 30000 else STANDARD_LOCAL_KBPS
+        } else if(i.qualityPriority && canProbeLocal(h))
             max(STANDARD_LOCAL_KBPS, h!!.level + LOCAL_PROBE_STEP_KBPS)
         else STANDARD_LOCAL_KBPS
         return minOf(max(path, cleanLocalWifiFloor(i)), budget, i.userCapKbps.takeIf { it > 0 } ?: MAX_KBPS).coerceAtLeast(MIN_KBPS)
     }
 
+    /** Ceiling-first bounded startup: VBR payload cannot establish a capacity ceiling.
+     * Only actual significant loss/assembly loss or sustained high RTT justify a cut.
+     * The previous request constrains a reduction, never a clean next launch.
+     * RTT is the recent unique ACK median, not a single peak or a kernel timestamp.
+     */
+    private fun decideHighBandLocal(i: AutoInputs): AutoDecision {
+        val cap = localLaunchLimit(i)
+        val h = validLocalHistory(i.history)
+        val previous = h?.level?.coerceAtMost(cap) ?: cap
+        val target = i.lanRttTargetMs.takeIf { it > 0 } ?: 3
+        val hasLoss = h != null && (h.avgLossPercent >= 0.5 || h.lostFramesPerMin >= 5.0)
+        val sustainedMedian = h != null && h.durationSec >= 60 && h.rttMs >= max(8, target * 3)
+        val sustainedTail = h != null && h.durationSec >= 60 && h.loadedAckSamples >= 20 &&
+            h.loadedHighRttSamples in 3..h.loadedAckSamples &&
+            h.loadedHighRttSamples.toDouble() / h.loadedAckSamples >= 0.10
+        val candidate = when {
+            hasLoss -> round500(previous * 3 / 4)
+            sustainedMedian || sustainedTail -> round500(previous * 85 / 100)
+            else -> cap
+        }
+        val why = when {
+            hasLoss -> "measured packet/assembly loss: next launch reduction from $previous kbps"
+            sustainedMedian || sustainedTail -> "sustained high ACK RTT: median ${h?.rttMs} ms; loaded tail ${h?.loadedHighRttSamples}/${h?.loadedAckSamples}; next launch reduction from $previous kbps"
+            h == null -> "local 5/6 GHz bounded ceiling-first launch (no valid history, capacity unproven)"
+            else -> "local 5/6 GHz bounded ceiling-first launch: previous request ${h.level} kbps; requested ${h.level} kbps, received peak ${h.peakMeasuredKbps} kbps (VBR demand is uninformative for capacity); no significant congestion evidence; discard low prior hold"
+        }
+        val rate = localAutoRequest(i, candidate)
+        return AutoDecision(rate, "$why; next launch request $rate kbps; local ceiling $cap kbps; protected local floor ${min(cleanLocalWifiFloor(i), cap)} kbps; console controls actual variable bitrate")
+    }
+
     fun decide(i: AutoInputs): AutoDecision
     {
         if(i.away) return decideAway(i)
+        if(highBandLocalWifi(i)) return decideHighBandLocal(i)
         val base = ceilingKbps(i.width, i.height, i.fps)
         val linkText = linkCapKbps(i, base).second
         val maxAllowed = localLaunchLimit(i)
