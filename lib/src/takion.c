@@ -1188,6 +1188,15 @@ static void takion_av_drop_reasons(ChiakiTakion *takion, const char *type, const
 static bool takion_av_drop_log_report(ChiakiTakion *takion, uint64_t now_us, bool final)
 {
     bool traced = false;
+    ChiakiTakionAudioSequenceTrace *sequence = &takion->audio_sequence_trace;
+    if(sequence->audio_packets && (final || now_us - takion->audio_sequence_trace_at_us >= 5000000u)) {
+        CHIAKI_LOGD(takion->log, "Local audio frame ordering: cumulative datagrams=%llu haptics=%llu audio index gap slots=%llu previously observed haptics matches=%llu nonforward audio=%llu (diagnostic, not wire loss)",
+            (unsigned long long)sequence->audio_packets, (unsigned long long)sequence->haptic_packets,
+            (unsigned long long)sequence->audio_gap_slots, (unsigned long long)sequence->haptic_gap_matches,
+            (unsigned long long)sequence->nonforward_audio);
+        takion->audio_sequence_trace_at_us = now_us;
+        traced = true;
+    }
     if(takion->audio_reorder_trace_count && (final || now_us - takion->audio_reorder_trace_at_us >= 5000000u)) {
         CHIAKI_LOGD(takion->log, "Audio AV reorder residence: %llu sampled packets avg %.2f ms max %.2f ms (queue entry to dispatch)",
             (unsigned long long)takion->audio_reorder_trace_count,
@@ -1395,10 +1404,11 @@ static uint64_t takion_av_queues_next_timeout_ms(ChiakiTakion *takion)
 {
 	int64_t now = chiaki_time_now_monotonic_us();
 	uint64_t timeout_ms = UINT64_MAX;
-	timeout_ms = takion_av_queue_next_timeout_ms(takion, takion->video_queue_head_wait_start_us, takion->video_queue.count, now, timeout_ms, false);
-	if(timeout_ms == 0)
-		return 0;
-	return takion_av_queue_next_timeout_ms(takion, takion->audio_queue_head_wait_start_us, takion->audio_queue.count, now, timeout_ms, true);
+    if(takion->video_queue_initialized)
+        timeout_ms = takion_av_queue_next_timeout_ms(takion, takion->video_queue_head_wait_start_us, takion->video_queue.count, now, timeout_ms, false);
+    if(timeout_ms == 0 || !takion->audio_queue_initialized)
+        return timeout_ms;
+    return takion_av_queue_next_timeout_ms(takion, takion->audio_queue_head_wait_start_us, takion->audio_queue.count, now, timeout_ms, true);
 }
 
 static void *takion_thread_func(void *user)
@@ -1449,6 +1459,9 @@ static void *takion_thread_func(void *user)
     chiaki_takion_av_drop_log_init(&takion->av_drop_log, chiaki_time_now_monotonic_us());
     takion->audio_reorder_trace_at_us = chiaki_time_now_monotonic_us();
     takion->audio_reorder_trace_count = takion->audio_reorder_trace_sum_us = takion->audio_reorder_trace_max_us = 0;
+    memset(&takion->audio_sequence_trace, 0, sizeof(takion->audio_sequence_trace));
+    takion->audio_sequence_trace_at_us = takion->audio_reorder_trace_at_us;
+    takion->audio_frame_order_logged = false;
 
 	while(true)
 	{
@@ -2051,6 +2064,7 @@ static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uin
 	}
 
 	bool is_video = (base_type == TAKION_PACKET_TYPE_VIDEO);
+    packet.audio_frame_ordered = false;
 	// DUALPLAY: Senkusha probes reuse packet_index 0. The AV reorder queue then drops every
 	// echo after the first ("Takion dropping AV packet with index 0"), so only one pong
 	// arrives and outbound MTU collapses to 576. Unencrypted Takion is Senkusha only.
@@ -2066,8 +2080,32 @@ static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uin
 		free(buf);
 		return;
 	}
-	if(!is_video && packet.is_haptics)
-	{
+    bool local_frames = !is_video && chiaki_takion_local_audio_frame_order(takion->enable_crypt,
+        takion->version, takion->direct_low_rtt_audio, takion->path_rtt_us);
+    if(local_frames) {
+        chiaki_takion_audio_sequence_observe(&takion->audio_sequence_trace,
+            packet.is_haptics, packet.packet_index, chiaki_time_now_monotonic_us());
+        if(!packet.is_haptics) {
+            // A prior packet-level queue, if initialized before V20 negotiation,
+            // must not retain stale audio or a scheduled reorder timeout.
+            if(takion->audio_queue_initialized) {
+                chiaki_reorder_queue_fini(&takion->audio_queue);
+                takion_av_drop_reasons(takion, "audio pre-direct cleanup", &takion->audio_queue);
+                takion->audio_queue_initialized = false;
+                takion->audio_queue_head_wait_start_us = 0;
+                takion->audio_queue_head_wait_seq_num = 0;
+            }
+            if(!takion->audio_frame_order_logged) {
+                takion->audio_frame_order_logged = true;
+                CHIAKI_LOGI(takion->log, "Takion Local V20 audio: frame-index/FEC ordering only, no redundant packet-index waiting");
+            }
+            packet.audio_frame_ordered = true;
+        }
+    }
+    // Haptics remain immediately dispatched; Local audio uses its own bounded
+    // frame/FEC receiver rather than waiting on the mixed packet index.
+    if(!is_video && (packet.is_haptics || packet.audio_frame_ordered))
+    {
 		if(takion->cb)
 		{
 			ChiakiTakionEvent event = { 0 };

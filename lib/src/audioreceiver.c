@@ -8,6 +8,7 @@
 
 #define CHIAKI_AUDIO_JITTER_PREFILL 3
 #define CHIAKI_AUDIO_JITTER_BUFFER_SIZE 8
+#define CHIAKI_AUDIO_LOCAL_LOOKAHEAD 2 // actual media frames, not packet-index gaps
 
 static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, ChiakiSeqNum16 frame_index, bool is_haptics, uint8_t *buf, size_t buf_size);
 static void chiaki_audio_receiver_clear_jitter_buffer(ChiakiAudioReceiver *audio_receiver);
@@ -15,6 +16,8 @@ static bool chiaki_audio_receiver_store_audio_frame_locked(ChiakiAudioReceiver *
 static int chiaki_audio_receiver_find_audio_slot(const ChiakiAudioReceiver *audio_receiver, ChiakiSeqNum16 frame_index);
 static int chiaki_audio_receiver_find_oldest_audio_slot(const ChiakiAudioReceiver *audio_receiver);
 static int chiaki_audio_receiver_find_newest_audio_slot(const ChiakiAudioReceiver *audio_receiver);
+static void chiaki_audio_receiver_drain_local(ChiakiAudioReceiver *audio_receiver);
+
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_audio_receiver_init(ChiakiAudioReceiver *audio_receiver, ChiakiSession *session, ChiakiPacketStats *packet_stats)
 {
@@ -123,7 +126,14 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
     // trigger concealment before the missing frame in this very packet is
     // offered to the jitter buffer. Preserve haptics' existing ordering.
     size_t units = (size_t)source_units_count + fec_units_count;
-	for(size_t order = 0; order < units; order++)
+    bool local_frames = packet->audio_frame_ordered && !packet->is_haptics;
+    // In the direct Local path, ingest every source and redundancy unit in a
+    // datagram before considering a missing frame. This protects FEC and true
+    // out-of-order arrivals without the redundant mixed packet-index queue.
+    if(local_frames && chiaki_mutex_lock(&audio_receiver->mutex) != CHIAKI_ERR_SUCCESS) {
+        return;
+    }
+    for(size_t order = 0; order < units; order++)
 	{
         size_t i = packet->is_haptics ? order : (order + source_units_count) % units;
 		ChiakiSeqNum16 frame_index;
@@ -137,8 +147,29 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
 			frame_index = packet->frame_index - fec_units_count + fec_index;
 		}
 
-		chiaki_audio_receiver_frame(audio_receiver, frame_index, packet->is_haptics, packet->data + unit_size * i, unit_size);
-	}
+        if(local_frames) {
+            // A datagram may contain more units than the frame window.
+            // Drain available ordered frames before ingesting more, keeping
+            // the fixed eight-slot window instead of discarding a valid burst.
+            if(audio_receiver->jitter_buffer_count == CHIAKI_AUDIO_JITTER_BUFFER_SIZE) {
+                if(chiaki_mutex_unlock(&audio_receiver->mutex) != CHIAKI_ERR_SUCCESS)
+                    return;
+                chiaki_audio_receiver_drain_local(audio_receiver);
+                if(chiaki_mutex_lock(&audio_receiver->mutex) != CHIAKI_ERR_SUCCESS)
+                    return;
+            }
+            if(!audio_receiver->next_frame_index_valid || frame_index == audio_receiver->next_frame_index ||
+                chiaki_seq_num_16_gt(frame_index, audio_receiver->next_frame_index))
+                chiaki_audio_receiver_store_audio_frame_locked(audio_receiver, frame_index, packet->data + unit_size * i, unit_size);
+        } else {
+            chiaki_audio_receiver_frame(audio_receiver, frame_index, packet->is_haptics, packet->data + unit_size * i, unit_size);
+        }
+    }
+    if(local_frames) {
+        if(chiaki_mutex_unlock(&audio_receiver->mutex) != CHIAKI_ERR_SUCCESS)
+            return;
+        chiaki_audio_receiver_drain_local(audio_receiver);
+    }
 
 	// Audio frame_index advances by source units, not by datagrams. Count each
     // original unit once; redundant FEC units are not new network arrivals.
@@ -276,6 +307,75 @@ unlock_and_exit:
 		if(deliver_owned_buf)
 			free(deliver_buf);
 	}
+}
+
+// Direct Local audio has a single ordering owner. All units from this
+// datagram (including FEC) are already stored when we enter this function.
+// Release callbacks outside the mutex; never build up an unbounded number of
+// concealments on a stream discontinuity.
+static void chiaki_audio_receiver_drain_local(ChiakiAudioReceiver *r)
+{
+    for(;;) {
+        if(chiaki_mutex_lock(&r->mutex) != CHIAKI_ERR_SUCCESS)
+            return;
+        if(!r->playback_started && r->jitter_buffer_count >= CHIAKI_AUDIO_JITTER_PREFILL) {
+            int oldest = chiaki_audio_receiver_find_oldest_audio_slot(r);
+            if(oldest >= 0) {
+                r->next_frame_index = r->jitter_buffer[oldest].frame_index;
+                r->next_frame_index_valid = true;
+                r->playback_started = true;
+            }
+        }
+
+        ChiakiAudioSinkFrame cb = r->session->audio_sink.frame_cb;
+        void *user = r->session->audio_sink.user;
+        uint8_t *buf = NULL;
+        size_t size = 0;
+        bool deliver = false;
+        if(r->playback_started && r->next_frame_index_valid) {
+            int slot = chiaki_audio_receiver_find_audio_slot(r, r->next_frame_index);
+            if(slot < 0 && r->jitter_buffer_count > 0) {
+                int oldest = chiaki_audio_receiver_find_oldest_audio_slot(r);
+                int newest = chiaki_audio_receiver_find_newest_audio_slot(r);
+                if(oldest >= 0 && newest >= 0 &&
+                    chiaki_seq_num_16_gt(r->jitter_buffer[oldest].frame_index, r->next_frame_index)) {
+                    uint16_t first_distance = (uint16_t)(r->jitter_buffer[oldest].frame_index - r->next_frame_index);
+                    uint16_t newest_distance = (uint16_t)(r->jitter_buffer[newest].frame_index - r->next_frame_index);
+                    if(first_distance > CHIAKI_AUDIO_JITTER_BUFFER_SIZE) {
+                        // A large discontinuity cannot be recovered at this latency.
+                        // Re-anchor to the earliest buffered frame instead of
+                        // emitting hundreds of missing frames on the RX thread.
+                        r->next_frame_index = r->jitter_buffer[oldest].frame_index;
+                        slot = oldest;
+                    } else if(newest_distance >= CHIAKI_AUDIO_LOCAL_LOOKAHEAD) {
+                        // Allow up to two later frame indices for genuine
+                        // reordering/FEC; a single later frame is not loss.
+                        deliver = true; // existing sink concealment contract
+                    }
+                }
+            }
+            if(slot >= 0) {
+                buf = r->jitter_buffer[slot].buf;
+                size = r->jitter_buffer[slot].buf_size;
+                r->jitter_buffer[slot].buf = NULL;
+                r->jitter_buffer[slot].buf_size = 0;
+                r->jitter_buffer[slot].occupied = false;
+                --r->jitter_buffer_count;
+                deliver = true;
+            }
+            if(deliver) {
+                r->frame_index_prev = r->next_frame_index;
+                ++r->next_frame_index;
+            }
+        }
+        ChiakiErrorCode err = chiaki_mutex_unlock(&r->mutex);
+        if(err != CHIAKI_ERR_SUCCESS || !deliver) {
+            free(buf);
+            return;
+        }
+        if(cb) cb(buf, size, user);
+        free(buf);
+    }
 }
 
 static void chiaki_audio_receiver_clear_jitter_buffer(ChiakiAudioReceiver *audio_receiver)

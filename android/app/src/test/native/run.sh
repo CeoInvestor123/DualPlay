@@ -116,3 +116,16 @@ gcc -g -O1 -Wall -Wextra -I"$LIB/include" "$HERE/audio_fec_order_test.c" "$LIB/s
 # Verify reason counters without changing AV reorder policy or wire-loss feedback.
 gcc -std=gnu11 -Wall -Wextra -I"$LIB/include" "$HERE/reorder_discard_reasons_test.c" "$LIB/src/reorderqueue.c" -o "$OUT/reorder_discard_reasons_test"
 "$OUT/reorder_discard_reasons_test"
+
+# Local V20 frame-index ordering: verify actual receiver, not a stub decoder.
+gcc -g -O1 -Wall -Wextra -I"$LIB/include" "$HERE/local_audio_frame_order_test.c" "$LIB/src/audioreceiver.c" \
+  "$LIB/src/packetstats.c" "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" \
+  -o "$OUT/local_audio_frame_order_test" -lpthread
+"$OUT/local_audio_frame_order_test"
+
+# Actual post-authentication V20 AV dispatcher: mixed audio/haptic indices.
+gcc -std=gnu11 -g -O1 -ffunction-sections -fdata-sections -Wno-deprecated-declarations -I"$LIB/include" \
+  "$HERE/takion_local_audio_dispatch_test.c" "$LIB/src/reorderqueue.c" "$LIB/src/gkcrypt.c" \
+  "$LIB/src/beta49_recovery.c" "$LIB/src/thread.c" "$LIB/src/time.c" "$LIB/src/log.c" \
+  -Wl,--gc-sections -lcrypto -lpthread -o "$OUT/takion_local_audio_dispatch_test"
+"$OUT/takion_local_audio_dispatch_test"

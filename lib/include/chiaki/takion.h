@@ -13,6 +13,7 @@
 #include "feedback.h"
 #include "takionsendbuffer.h"
 #include "takionavdroplog.h"
+#include "takionaudioorder.h"
 
 #include <stdbool.h>
 
@@ -39,6 +40,7 @@ typedef struct chiaki_takion_av_packet_t
 	bool uses_nalu_info_structs;
 	bool is_video;
 	bool is_haptics;
+	bool audio_frame_ordered; // local dispatch metadata; not a wire field
 	ChiakiSeqNum16 unit_index;
 	uint16_t units_in_frame_total; // source + units_in_frame_fec
 	uint16_t units_in_frame_fec;
@@ -169,6 +171,9 @@ typedef struct chiaki_takion_t
 	uint32_t video_reorder_timeout_us; // adaptive bounded loss deadline, owned by Takion thread
 	ChiakiTakionAvDropLog av_drop_log; // receive-thread-owned AV queue discards
 	uint64_t audio_reorder_trace_count, audio_reorder_trace_sum_us, audio_reorder_trace_max_us, audio_reorder_trace_at_us;
+	ChiakiTakionAudioSequenceTrace audio_sequence_trace;
+	uint64_t audio_sequence_trace_at_us;
+	bool audio_frame_order_logged;
 	uint64_t av_reorder_skips; // client-side reorder timeouts, not wire loss
 	uint64_t av_reorder_log_at_us;
 	uint64_t av_reorder_log_prev;
