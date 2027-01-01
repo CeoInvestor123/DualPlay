@@ -259,7 +259,22 @@ int main(void)
 	chiaki_mutex_lock(&dec.pending_mutex);
 	if(dec.pending_input_count > 3)
 		FAIL("steady-state pending queue grew past three (%u)", dec.pending_input_count);
+    if(dec.pending_input_count != 3)
+        FAIL("expected three queued units for low-payload regression (%u)", dec.pending_input_count);
+    // Simulate one genuinely delayed, low-payload backlog, like a paused screen.
+    // The instant-flood assertion above stays in place.
+    dec.pending_input_arrival_us[0] = chiaki_time_now_monotonic_us() - 20000u;
 	chiaki_mutex_unlock(&dec.pending_mutex);
+    if(!android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec))
+        FAIL("small 20ms backlog was not admitted");
+    chiaki_mutex_lock(&dec.pending_mutex);
+    if(dec.pending_input_count != 4)
+        FAIL("expected four queued units after transient admission (%u)", dec.pending_input_count);
+    dec.pending_input_arrival_us[0] = chiaki_time_now_monotonic_us() - 60000u;
+    chiaki_mutex_unlock(&dec.pending_mutex);
+    if(android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec)) {
+        FAIL("stale 60ms backlog admitted instead of recovering");
+    }
 	android_chiaki_video_decoder_set_surface(&dec, NULL, NULL);
 	chiaki_mutex_lock(&dec.pending_mutex);
 	if(dec.pending_input_count != 0)

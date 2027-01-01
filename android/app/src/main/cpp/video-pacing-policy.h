@@ -30,11 +30,14 @@ static inline unsigned video_pending_limit(bool picture_released, uint64_t first
     return first_input_age_us < 1000000u ? 16u : 3u;
 }
 
-// Permit brief scheduling bursts while the oldest complete access unit is still young.
-// Retain the steady limit once the queue is delayed; the 8 MiB cap applies independently.
-static inline unsigned video_pending_transient_limit(unsigned base, uint64_t oldest_age_us)
+// A small queue of already-aged complete units can arise during low-payload
+// playback when MediaCodec briefly stops accepting input. Do not expand a
+// fresh flood or a large-frame backlog. Keep the absolute 8 MiB cap independently.
+static inline unsigned video_pending_transient_limit(unsigned base, uint64_t oldest_age_us,
+                                                     size_t queued_bytes, size_t incoming_bytes)
 {
-    return base == 3u && oldest_age_us <= 50000u ? 6u : base;
+    return base == 3u && oldest_age_us >= 16000u && oldest_age_us <= 50000u &&
+        queued_bytes <= 4096u && incoming_bytes <= 4096u ? 6u : base;
 }
 
 // Drain a full queue promptly rather than increasing the steady-state capacity.

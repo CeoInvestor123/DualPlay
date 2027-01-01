@@ -653,14 +653,14 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
         } else {
             if(!d->first_input_us) d->first_input_us = arrival;
             unsigned limit = video_pending_limit(false, arrival - d->first_input_us);
-            if(d->pending_input_count >= limit) {
-                uint64_t oldest = d->pending_input_arrival_us[0];
-                uint64_t age = arrival >= oldest ? arrival - oldest : UINT64_MAX;
-                limit = video_pending_transient_limit(limit, age);
-            }
             size_t config_size = 0;
             if(d->codec_config_pending && d->codec_config_size && !sample_has_ps)
                 config_size = d->codec_config_size;
+            if(d->pending_input_count >= limit && !config_size) {
+                uint64_t oldest = d->pending_input_arrival_us[0];
+                uint64_t age = arrival >= oldest ? arrival - oldest : UINT64_MAX;
+                limit = video_pending_transient_limit(limit, age, d->pending_input_bytes, buf_size);
+            }
             if(picture && video_pending_admit(d->pending_input_count, limit, d->pending_input_bytes,
                        buf_size + config_size, config_size ? 2 : 1)) {
                 uint8_t *config = config_size ? malloc(config_size) : NULL;
