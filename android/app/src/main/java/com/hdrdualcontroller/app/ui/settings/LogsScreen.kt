@@ -96,7 +96,11 @@ fun LogsScreen(onBack: () -> Unit)
 		{
 		crash?.let { report ->
 			CrashCard(report,
-                onShare = { scope.launch { shareCrash(context, report) } },
+                onShare = { scope.launch {
+                    try { shareCrash(context, report) }
+                    catch(cancelled: CancellationException) { throw cancelled }
+                    catch(_: Exception) { Toast.makeText(context, "Could not export crash diagnostics", Toast.LENGTH_SHORT).show() }
+                } },
                 onClear = { scope.launch { withContext(Dispatchers.IO) { CrashLogger.clearLast(context) }; crash = null } },
                 onClearOld = { scope.launch { withContext(Dispatchers.IO) { CrashLogger.clearHistory(context) }; crash = null } })
 		}
@@ -166,7 +170,11 @@ fun LogsScreen(onBack: () -> Unit)
 			shareUrl = null
 			shareQr = null
 			shareError = null
-			scope.launch(Dispatchers.IO) { LogShareServer.stop(qrOwner) }
+			sharing = true
+            scope.launch {
+                try { withContext(Dispatchers.IO) { LogShareServer.stop(qrOwner) } }
+                finally { sharing = false }
+            }
 		}
 		fun showInAppShare() {
 			if(sharing) return
@@ -185,8 +193,10 @@ fun LogsScreen(onBack: () -> Unit)
                     withContext(NonCancellable + Dispatchers.IO) { LogShareServer.stop(qrOwner) }
 					throw cancelled
 				} catch(t: Exception) {
-					closeShare()
-					shareError = t.message ?: "The local log server could not start."
+					withContext(Dispatchers.IO) { LogShareServer.stop(qrOwner) }
+                    shareUrl = null
+                    shareQr = null
+                    shareError = t.message ?: "The local log server could not start."
 				} finally {
 					sharing = false
 				}

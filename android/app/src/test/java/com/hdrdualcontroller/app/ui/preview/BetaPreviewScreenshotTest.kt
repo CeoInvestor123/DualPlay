@@ -237,6 +237,44 @@ class BetaPreviewScreenshotTvTest
         org.junit.Assert.assertEquals(7, manager.files.count { it.isSynced })
     }
 
+    @Test fun universalSyncPairedLoopbackDeliversCompleteBundleOnlyAfterOptIn() {
+        seedLogs()
+        val context = RuntimeEnvironment.getApplication()
+        val manager = com.hdrdualcontroller.app.common.LogManager(context)
+        val prefs = context.getSharedPreferences(com.hdrdualcontroller.app.sync.UniversalSyncEngine.PREFS, 0)
+        prefs.edit().putString("paired_name", "Loopback test")
+            .putString("paired_host", "127.0.0.1").putString("paired_secret", "test-only-pairing-key")
+            .putInt("paired_port", com.hdrdualcontroller.app.sync.UniversalSyncProtocol.PORT).commit()
+        val psn = File(context.filesDir, com.hdrdualcontroller.app.psn.PsnDiag.FILE_NAME)
+        val crash = File(com.hdrdualcontroller.app.common.CrashLogger.dir(context), "crash-history.txt")
+        val receiver = com.hdrdualcontroller.app.sync.UniversalSyncEngine(context)
+        val sender = com.hdrdualcontroller.app.sync.UniversalSyncEngine(context)
+        try {
+            psn.writeText("Loopback PSN diagnostic\nNPSSO: secretForTest")
+            crash.writeText("Loopback crash diagnostic")
+            receiver.start()
+            org.junit.Assert.assertTrue(receiver.state.value.advertising)
+            org.junit.Assert.assertFalse(sender.sendLatestSessionLog())
+            org.junit.Assert.assertTrue(manager.files.none { it.isSynced })
+            receiver.receiveSessionLogs = true
+            org.junit.Assert.assertTrue(sender.state.value.lastError ?: "Complete transfer failed", sender.sendLatestSessionLog())
+            val received = manager.files.single { it.isSyncedBundle }.file.readText()
+            org.junit.Assert.assertTrue(received.contains("DEMO session log for BLUE-LOCK"))
+            org.junit.Assert.assertTrue(received.contains("DEMO earlier session"))
+            org.junit.Assert.assertTrue(received.contains("Loopback PSN diagnostic"))
+            org.junit.Assert.assertTrue(received.contains("Loopback crash diagnostic"))
+            org.junit.Assert.assertTrue(received.contains("controller-diagnostics.txt"))
+            org.junit.Assert.assertFalse(received.contains("secretForTest"))
+            org.junit.Assert.assertTrue(sender.state.value.logTransferStatus.orEmpty().contains("verified receipt"))
+        } finally {
+            receiver.stop()
+            psn.delete()
+            crash.delete()
+            manager.files.filter { it.isSynced }.forEach { it.file.delete() }
+            prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun universalSyncCanBundleSupplementalDiagnosticsWithoutAStream() {
         val context = RuntimeEnvironment.getApplication()
         val manager = com.hdrdualcontroller.app.common.LogManager(context)

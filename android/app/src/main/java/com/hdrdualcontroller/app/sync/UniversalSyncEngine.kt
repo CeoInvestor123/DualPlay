@@ -53,6 +53,7 @@ internal class UniversalSyncEngine(private val context: Context)
 	val state: StateFlow<State> = _state
 	private var nsd: NsdManager? = null
 	@Volatile private var server: ServerSocket? = null
+    @Volatile private var udpSocket: DatagramSocket? = null
     private val clientSlots = Semaphore(2)
 	private var multicast: WifiManager.MulticastLock? = null
     @Volatile var receiveSessionLogs = false
@@ -60,9 +61,11 @@ internal class UniversalSyncEngine(private val context: Context)
 		prefs.edit().putString("device_id", it).apply()
 	}
 
-	fun start()
-	{
-		if(_state.value.running) return
+	fun start(): Unit = synchronized(lifecycleLock) {
+        if(_state.value.running) return@synchronized
+        // A newly opened settings pane must not race its predecessor's async disposal.
+        activeEngine?.takeIf { it !== this }?.stop()
+        activeEngine = this
 		val code = UniversalSyncProtocol.pairingCode(deviceId + Build.MODEL)
 		val wifiAvailable = wifiAvailable()
 		val nsdAvailable = nsdAvailable()
@@ -85,16 +88,18 @@ internal class UniversalSyncEngine(private val context: Context)
 		try { startUdpListen() } catch(t: Throwable) { Log.w("DualPlay", "Universal Sync UDP start: ${t.message}") }
 	}
 
-	fun stop()
-	{
+	fun stop(): Unit = synchronized(lifecycleLock) {
         receiveSessionLogs = false
 		_state.value = _state.value.copy(running = false, advertising = false)
 		runCatching { server?.close() }
 		server = null
+        runCatching { udpSocket?.close() }
+        udpSocket = null
 		runCatching { nsd?.unregisterService(registration) }
 		runCatching { nsd?.stopServiceDiscovery(discovery) }
 		runCatching { multicast?.release() }
 		multicast = null
+        if(activeEngine === this) activeEngine = null
 	}
 
 	fun pair(peer: Peer, code: String): Boolean
@@ -337,6 +342,7 @@ internal class UniversalSyncEngine(private val context: Context)
 			val writer = PrintWriter(it.getOutputStream(), true)
 			it.soTimeout = 30_000
 			val line = SessionLogSync.readHeader(reader) ?: return
+            if(!_state.value.running) return
 			when
 			{
 				line.startsWith("PAIR ") ->
@@ -494,17 +500,24 @@ internal class UniversalSyncEngine(private val context: Context)
 
 	private fun startUdpListen()
 	{
+        val udp = DatagramSocket(null)
+        try {
+            udp.reuseAddress = true
+            udp.broadcast = true
+            udp.soTimeout = 1500
+            udp.bind(InetSocketAddress(UniversalSyncProtocol.UDP_PORT))
+            udpSocket = udp
+        } catch(e: Exception) {
+            udp.close()
+            throw e
+        }
 		thread(name = "firstsin-sync-udp", isDaemon = true) {
 			try
 			{
-				DatagramSocket(null).use { socket ->
-					socket.reuseAddress = true
-					socket.broadcast = true
-					socket.soTimeout = 1500
-					socket.bind(InetSocketAddress(UniversalSyncProtocol.UDP_PORT))
+				udp.use { socket ->
 					val buf = ByteArray(256)
 					var lastBeacon = 0L
-					while(_state.value.running)
+					while(_state.value.running && !socket.isClosed)
 					{
 						val now = System.currentTimeMillis()
 						if(now - lastBeacon > 2000)
@@ -576,6 +589,8 @@ internal class UniversalSyncEngine(private val context: Context)
 	companion object
 	{
 		const val PREFS = "firstSinUniversalSync"
+        private val lifecycleLock = Any()
+        private var activeEngine: UniversalSyncEngine? = null
         private val sendingDiagnostics = AtomicBoolean(false)
         private val transferTimeout = ScheduledThreadPoolExecutor(1) { task ->
             Thread(task, "firstsin-sync-deadline").apply { isDaemon = true }
