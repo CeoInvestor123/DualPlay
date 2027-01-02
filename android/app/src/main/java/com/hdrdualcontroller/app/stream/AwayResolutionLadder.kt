@@ -112,18 +112,6 @@ internal class AwayTelemetryFreshness {
     private var pcmAt = 0L
     fun reset() { start = null; packets = null; video = null; decoded = null; ackSequence = null; previousRtt = null; rttVariation = null; pcmCount = null; pcmAt = 0 }
     data class State(val packets: Boolean, val video: Boolean, val decode: Boolean, val rtt: Boolean, val variation: Double?, val expired: Boolean, val pcmFresh: Boolean)
-    private fun reducedBudget(height: Int, delivered: Double?, advisory: Int?): Int =
-        minOf(budget(height), advisory?.takeIf { it > 0 } ?: Int.MAX_VALUE,
-            delivered?.takeIf { it.isFinite() && it >= 500 }?.let { (it * .85).toInt().coerceAtLeast(2000) } ?: Int.MAX_VALUE)
-            .coerceAtLeast(minOf(2000, safeKbps))
-    fun transportFailure(height: Int, kbps: Int, delivered: Double?, advisory: Int?): Request? {
-        val index = heights.indexOf(height)
-        if(index < 0) return null
-        val next = heights[maxOf(0, index - 1)]
-        val target = minOf(reducedBudget(next, delivered, advisory), (kbps * .75).toInt().coerceAtLeast(minOf(2000, safeKbps)))
-        clearWindow()
-        return if(next < height || target < kbps) Request(next, target, "transport recovery") else null
-    }
     fun observe(now: Long, packetTotal: Long?, videoBytes: Long?, decodedTotal: Long?, ack: Long?, ageMs: Long?, rttMs: Double?, pcmSamples: Long? = null): State {
         if(start == null || (packets != null && packetTotal != null && packetTotal < packets!!) ||
             (video != null && videoBytes != null && videoBytes < video!!) ||
