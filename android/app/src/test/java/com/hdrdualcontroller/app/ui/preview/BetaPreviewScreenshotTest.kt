@@ -531,27 +531,27 @@ class BetaPreviewScreenshotTvTest
 	}
 
     @Test fun adaptiveBitrateShowsAutomaticResolutionFloor() {
-        val prefs = com.hdrdualcontroller.app.common.Preferences(compose.activity)
-        val originalResolution = prefs.resolution
-        val originalFloor = prefs.adaptiveAwayResolutionFloor
-        try {
-            prefs.resolution = com.hdrdualcontroller.app.common.Preferences.Resolution.RES_1080P
-            prefs.adaptiveAwayResolutionFloor = 540
-            compose.setContent {
-                DualPlayTheme {
-                    com.hdrdualcontroller.app.ui.settings.BitrateDialog(null, 10000, {}, {})
-                }
+        // Seed the isolated Robolectric preference store before constructing Preferences.
+        // Changing the resolution via a live Preferences instance calls the JNI-backed
+        // bitrate flow. The dialog receives its normal recommended bitrate explicitly.
+        val context = compose.activity
+        androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit()
+            .putString(context.getString(R.string.preferences_resolution_key), "1080p")
+            .putInt("adaptive_away_resolution_floor", 540)
+            .putBoolean("bitrate_adaptive", false)
+            .apply()
+        val prefs = com.hdrdualcontroller.app.common.Preferences(context)
+        compose.setContent {
+            DualPlayTheme {
+                com.hdrdualcontroller.app.ui.settings.BitrateDialog(null, 10000, {}, {})
             }
-            compose.onNodeWithText("Adaptive").performScrollTo().performClick()
-            compose.onNodeWithText("Away adaptive resolution").assertExists()
-            compose.onNodeWithText("1080p → 720p → 540p", substring = true).assertExists()
-            compose.onNodeWithText("360p").performScrollTo().performClick()
-            compose.onNodeWithText("1080p → 720p → 540p → 360p", substring = true).assertExists()
-            org.junit.Assert.assertEquals(540, prefs.adaptiveAwayResolutionFloor)
-        } finally {
-            prefs.resolution = originalResolution
-            prefs.adaptiveAwayResolutionFloor = originalFloor
         }
+        compose.onNodeWithText("Adaptive").performScrollTo().performClick()
+        compose.onNodeWithText("Away adaptive resolution").assertExists()
+        compose.onNodeWithText("1080p → 720p → 540p", substring = true).assertExists()
+        compose.onNodeWithText("360p").performScrollTo().performClick()
+        compose.onNodeWithText("1080p → 720p → 540p → 360p", substring = true).assertExists()
+        org.junit.Assert.assertEquals(540, prefs.adaptiveAwayResolutionFloor)
     }
 
 	@Test fun controllerDiagnostics()
