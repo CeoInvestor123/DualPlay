@@ -66,10 +66,11 @@ internal object SessionReport
         File(CrashLogger.dir(context), "crash-history.txt")
     ).filter { it.isFile && it.length() > 0 }
 
-    /** Explicit paired transfer uses the same retained log set and text as QR Download.
-     * Received bundles stay labelled and are never reparsed as one performance timeline. */
+    /** Explicit paired transfer uses the same combined collector and text as QR Download
+     * for every retained local session. Never echo a previously received peer report.
+     * Imported bundles remain exportable from Session Logs on the receiving device. */
     fun syncBundle(context: Context): String {
-        val logs = LogManager(context).files
+        val logs = LogManager(context).files.filterNot { it.isSynced }
         val sources = logs.map { it.file } + additionalLocalLogs(context)
         check(sources.isNotEmpty()) { "No local diagnostics to send" }
         check(sources.all { it.length() <= SessionLogSync.MAX_BUNDLE_BYTES } &&
