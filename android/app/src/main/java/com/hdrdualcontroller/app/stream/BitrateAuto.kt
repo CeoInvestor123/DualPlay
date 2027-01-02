@@ -211,14 +211,14 @@ object BitrateAuto
                 minOf(limit, BitrateAutoLogic.awayEvidenceCap(input), BitrateAutoLogic.linkCapKbps(input,
                     BitrateAutoLogic.ceilingKbps(profile.width, profile.height, profile.maxFPS)).first)
             } else limit
-            val requested = BitrateAutoLogic.manualRequestKbps(manual, adaptiveCap)
+            val requested = BitrateAutoLogic.manualRequestKbps(manual, adaptiveCap).let { if(away) minOf(it, pathCap) else it }
 			currentClassKey = null
 			currentAwayType = null
-			pendingLog = listOf("Bitrate: " + (if(prefs.bitrateAdaptive) "Adaptive start (measured congestion feedback)" else if(tuned != null) "Auto-tune" else "manual setting") + " " + requested + " kbps; " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
+			pendingLog = listOf("Bitrate: " + (if(prefs.bitrateAdaptive) "Adaptive start (measured congestion feedback)" else if(tuned != null) "Auto-tune" else "manual setting") + " " + requested + " kbps; " + (if(launchHeight < profile.height) 1280 else profile.width) + "x" + launchHeight + "@" + profile.maxFPS + " requested codec=" + profile.codec +
 				"; ceiling " + adaptiveCap + " kbps; manual preference=" + (manual ?: "Auto") +
                 (if(manual != null && queuedTune != null) "; ignored stale Auto-tune " + queuedTune + " kbps" else ""), "Thermal: launch status=${thermal.name.lowercase()}, device=$device; " +
                     (if(ManualBitratePolicy.requiresWarning(manual)) "experimental high manual preference=$manual kbps, protected launch limit=$limit kbps; severe/missing-monitor stop for live requests above 50 Mbps" else "normal manual request unchanged by thermal cap; critical protection remains active"))
-			return safeProfile(if(away) minOf(requested, pathCap) else requested)
+			return safeProfile(requested)
 		}
 		val link = currentLaunchLink ?: readLink(context)
 		val net = runCatching { NetworkProfile.current(context) }.getOrNull()
@@ -254,7 +254,7 @@ object BitrateAuto
         }
 		prefs.bitrateAutoLast = decision.kbps
 		val lines = ArrayList<String>()
-		lines += "Bitrate: " + (if(tuned != null) "Auto-tune" else "Auto chose") + " " + decision.kbps + " kbps for " + profile.width + "x" + profile.height + "@" + profile.maxFPS + " requested codec=" + profile.codec +
+		lines += "Bitrate: " + (if(tuned != null) "Auto-tune" else "Auto chose") + " " + decision.kbps + " kbps for " + (if(launchHeight < profile.height) 1280 else profile.width) + "x" + launchHeight + "@" + profile.maxFPS + " requested codec=" + profile.codec +
 			" (" + (if(away) "away from home over PSN" else "local network") + ", " + link.transport.name.lowercase() + ")"
 		lines += "Bitrate: inputs: link=" + link.transport.name.lowercase() + " radio=" + link.radio + " linkSpeed=" + (link.linkMbps ?: -1) + " Mbps rssi=" + (link.rssi ?: 0) + " dBm freq=" + (link.freqMhz ?: 0) +
 			" MHz; history=" + (if(history == null) "none for this network" else ("last " + history.level + " kbps, " + history.durationSec + " s, avg loss " +

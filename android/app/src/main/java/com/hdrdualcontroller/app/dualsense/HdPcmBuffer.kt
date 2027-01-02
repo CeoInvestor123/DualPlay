@@ -67,7 +67,7 @@ internal class HdPcmBuffer(private val capacity: Int = MAX_QUEUE_FRAMES) {
     companion object {
         const val END_GAP_NS = 60_000_000L
         const val MAX_QUEUE_FRAMES = 144 // 48 ms hard cap
-        fun prefillFrames(block: Int) = maxOf(64, block)
+        fun prefillFrames(block: Int) = maxOf(60, block)
 
         /** Enhancement is gain only; one stereo scale preserves shape and balance. */
         fun frameGain(pcm: ByteArray, strength: Float, enhancement: Float): Float {
