@@ -67,8 +67,8 @@ class AwayResolutionLadderTest {
         assertNull(l.observe(2000,1080,3400.0,1.0,176.0,null,true,10000))
         val down = l.observe(3000,1080,3400.0,1.0,176.0,null,true,10000)!!
         assertEquals(720,down.height); assertEquals(4080,down.kbps)
-        for(i in 4L..8L) assertNull(l.observe(i*1000,720,3400.0,.1,28.0,null,true,4080))
-        assertEquals(1080,l.observe(9000,720,3400.0,.1,28.0,null,true,4080)!!.height)
+        for(i in 4L..18L) assertNull(l.observe(i*1000,720,3400.0,.1,28.0,null,true,4080))
+        assertEquals(1080,l.observe(19000,720,3400.0,.1,28.0,null,true,4080)!!.height)
         val retry = l.transportFailure(1080,10000,3400.0,null)!!
         assertEquals(720,retry.height); assertEquals(4080,retry.kbps)
     }
