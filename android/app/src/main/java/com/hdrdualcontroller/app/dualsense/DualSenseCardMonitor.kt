@@ -209,7 +209,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
         }
         val tag = if(edge) " [DualSense Edge]" else ""
 		var status: DualSenseStatusParser.Status? = null
-		if(bt != null && rd != null && rd.ready)
+		if(bt != null && rd != null && rd.ready && transport != "Unknown (multiple connections)")
 		{
 			// Probe only from idle status polling. Never request firmware in the gameplay input path.
             if(!edge && CompatibleVibration.shouldProbe(bt.address, now)) {
@@ -246,7 +246,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 			publish(State(true, name, status.batteryPercent, status.charging, status.headphonesPlugged, if(reportTransport == "USB") Source.USB_REPORT else Source.BT_REPORT, edge, transport),
 				"connected '" + name + "'" + tag + ", source=HID input report, battery=" + (status.batteryPercent?.toString() ?: "?") +
 					"% (" + status.charge + "), headphones=" + (if(status.headphonesPlugged) "plugged" else "unplugged") +
-					(if(status.micPlugged) ", mic plugged" else ""))
+					(if(status.micPlugged) ", mic plugged" else "") + " status0/1/2=" + listOf(status.rawStatus0, status.rawStatus1, status.rawStatus2).joinToString("/") { it.toString(16) })
 			return
 		}
 		if(bt != null)

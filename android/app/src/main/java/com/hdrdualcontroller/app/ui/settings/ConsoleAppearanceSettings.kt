@@ -258,14 +258,24 @@ fun ConsoleAppearanceSettingsPane()
 fun UniversalSyncSettingsPane()
 {
 	val context = LocalContext.current
-	val engine = remember { UniversalSyncEngine(context) }
+	val engine = remember { UniversalSyncEngine.get(context) }
 	val state by engine.state.collectAsState()
 	val scope = rememberCoroutineScope()
 	var appearance by remember { mutableStateOf(true) }
 	var consoles by remember { mutableStateOf(true) }
 	var controller by remember { mutableStateOf(true) }
 	var streaming by remember { mutableStateOf(true) }
-    var receiveLogs by remember { mutableStateOf(false) }
+    var receiveLogs by remember { mutableStateOf(com.hdrdualcontroller.app.sync.SyncReceiveService.enabled(context)) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences(UniversalSyncEngine.PREFS, 0)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if(key == com.hdrdualcontroller.app.sync.SyncReceiveService.ENABLED)
+                receiveLogs = com.hdrdualcontroller.app.sync.SyncReceiveService.enabled(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     var sendingLog by remember { mutableStateOf(false) }
     var syncingSettings by remember { mutableStateOf(false) }
     var showPairQr by remember { mutableStateOf(false) }
@@ -319,15 +329,12 @@ fun UniversalSyncSettingsPane()
 		kotlinx.coroutines.delay(60)
 		runCatching { firstFocus.requestFocus() }
 	}
-	DisposableEffect(engine) {
-        onDispose { engine.receiveSessionLogs = false }
-    }
     LaunchedEffect(engine) {
         try {
-            withContext(Dispatchers.IO) { engine.start() }
+            withContext(Dispatchers.IO) { engine.openUi() }
             awaitCancellation()
         } finally {
-            withContext(NonCancellable + Dispatchers.IO) { engine.stop() }
+            withContext(NonCancellable + Dispatchers.IO) { engine.closeUi() }
         }
     }
 	// Parent Settings already scrolls. A nested verticalScroll here crashed on open
@@ -427,8 +434,12 @@ fun UniversalSyncSettingsPane()
             Text(if(syncingSettings) "Syncing settings…" else "Sync now")
         }
         Text("Session logs", style = MaterialTheme.typography.titleMedium)
-        Text("Both devices need Rev 10 or newer, paired on trusted local Wi-Fi. On the receiving device, keep Universal Sync open and enable Receive session logs. All retained local sessions, performance CSVs, PSN and crash logs, and controller diagnostics are sent together as one redacted report (up to 4 MB). Received bundles appear in Session Logs. Receive is off by default.", style = MaterialTheme.typography.bodySmall)
-        SyncToggle(stringResource(R.string.first_sin_sync_receive_logs), receiveLogs) { receiveLogs = it; engine.receiveSessionLogs = it }
+        Text("Both devices need Rev 10 or newer, paired on trusted local Wi-Fi. Enable Receive session logs on the receiving device to keep its paired listener running in the background. All retained local sessions, performance CSVs, PSN and crash logs, and controller diagnostics are sent together as one redacted report (up to 32 MB). Received bundles appear in Session Logs. Receive is off by default.", style = MaterialTheme.typography.bodySmall)
+        SyncToggle(stringResource(R.string.first_sin_sync_receive_logs), receiveLogs) { receiveLogs = it
+            if(it && android.os.Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            com.hdrdualcontroller.app.sync.SyncReceiveService.setEnabled(context, it) }
         val sendDiagnostics: () -> Unit = {
             if(!sendingLog) {
                 sendingLog = true
@@ -446,7 +457,7 @@ fun UniversalSyncSettingsPane()
         if(state.pairedName != null) {
             val unpair: () -> Unit = {
                 receiveLogs = false
-                engine.receiveSessionLogs = false
+                com.hdrdualcontroller.app.sync.SyncReceiveService.setEnabled(context, false)
                 scope.launch { withContext(Dispatchers.IO) { engine.unpair() } }
             }
             TextButton(onClick = unpair, enabled = !sendingLog && !syncingSettings,

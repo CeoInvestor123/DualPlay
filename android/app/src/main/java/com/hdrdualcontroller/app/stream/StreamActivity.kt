@@ -534,6 +534,7 @@ class StreamActivity : AppCompatActivity()
 	@Volatile private var pipHid = false
 	private var pipEntryPending = false
 	private var pictureStale = false
+    private var hasResumedStreamScreen = false
 	private var tvBackArmedAt = 0L
 	/** A call took the screen (this screen paused) while the stream keeps running in the background: the HID poller and the watchdog stay on. */
 	@Volatile private var callHold = false
@@ -1459,8 +1460,9 @@ class StreamActivity : AppCompatActivity()
 		updatePipParams()
 		if(keepBackground() && !serviceStarted && sessionActive && viewModel.session.session != null)
 			serviceStarted = StreamBackground.start(this, consoleLabel())
-		if(pictureStale || viewModel.session.pictureLost())
+		if(hasResumedStreamScreen && (pictureStale || viewModel.session.pictureLost()))
 			schedulePictureRecovery("resumed after leaving the stream")
+        hasResumedStreamScreen = true
 		startPictureWatchdog()
 		if(statusOverlayOn)
 			setStatusOverlay(true, log = true) // NIXANI: logs "Status overlay: on" once the stream screen is shown

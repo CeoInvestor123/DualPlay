@@ -66,12 +66,12 @@ internal class HdPcmBuffer(private val capacity: Int = MAX_QUEUE_FRAMES) {
 
     companion object {
         const val END_GAP_NS = 60_000_000L
-        const val MAX_QUEUE_FRAMES = 119 // strictly below 40 ms at 3 kHz
-        fun prefillFrames(block: Int) = maxOf(60, block)
+        const val MAX_QUEUE_FRAMES = 192 // 64 ms hard cap
+        fun prefillFrames(block: Int) = maxOf(72, block)
 
         /** Enhancement is gain only; one stereo scale preserves shape and balance. */
         fun frameGain(pcm: ByteArray, strength: Float, enhancement: Float): Float {
-            val wanted = strength.coerceAtLeast(0f) * (1f + enhancement.coerceIn(0f, 1f) * 0.5f)
+            val wanted = 64f * strength.coerceAtLeast(0f) * (1f + enhancement.coerceIn(0f, 1f) * 0.5f)
             if (wanted <= 1f) return wanted
             var limit = wanted
             for (i in pcm.indices step 2) {
@@ -82,10 +82,12 @@ internal class HdPcmBuffer(private val capacity: Int = MAX_QUEUE_FRAMES) {
             return limit
         }
 
-        /** No rounding, compression, boost or asymmetric saturation at unity. */
-        fun quantize(sample: Int, gain: Float): Int =
-            if (gain == 1f) sample shr 8
-            else (sample * gain / 256f).toInt().coerceIn(-128, 127)
+        /** Symmetric nearest-integer rounding and clipping. */
+        fun quantize(sample: Int, gain: Float): Int {
+            if (kotlin.math.abs(sample) <= 8) return 0
+            val magnitude = (kotlin.math.abs(sample) * gain / 256f + 0.5f).toInt().coerceIn(0, 127)
+            return if (sample < 0) -magnitude else magnitude
+        }
     }
 }
 

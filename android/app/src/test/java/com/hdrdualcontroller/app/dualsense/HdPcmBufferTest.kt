@@ -4,10 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HdPcmBufferTest {
-    @Test fun naturalConversionIsBitTransparentForEveryInt16Value() {
-        for (value in -32768..32767) assertEquals(value shr 8, HdPcmBuffer.quantize(value, 1f))
-        assertEquals(-128, HdPcmBuffer.quantize(-32768, 1f))
+    @Test fun quantizationIsSymmetricAndPreservesQuietTransients() {
+        for(value in 0..32767) assertEquals(HdPcmBuffer.quantize(value, 1f), -HdPcmBuffer.quantize(-value, 1f))
+        assertEquals(-127, HdPcmBuffer.quantize(-32768, 1f))
         assertEquals(127, HdPcmBuffer.quantize(32767, 1f))
+        assertEquals(114, HdPcmBuffer.quantize(457, 64f))
+        assertEquals(-114, HdPcmBuffer.quantize(-457, 64f))
+        for(value in -8..8) assertEquals(0, HdPcmBuffer.quantize(value,64f))
     }
 
     @Test fun continuousTenMsPacketsPreserveEverySampleWithEightMsWritesAndSingleBlockContention() {
@@ -84,7 +87,7 @@ class HdPcmBufferTest {
         val q = HdPcmBuffer()
         repeat(30) { q.add(42, -42, 1L, it.toLong()) }
         assertFalse(q.ready(35_000_001L,64,true))
-        repeat(34) { q.add(43, -43, 35_000_001L, (30+it).toLong()) }
+        repeat(42) { q.add(43, -43, 35_000_001L, (30+it).toLong()) }
         assertTrue(q.ready(35_000_001L,64,true))
         val data = ByteArray(128)
         val ids = LongArray(64)
@@ -92,19 +95,20 @@ class HdPcmBufferTest {
         assertEquals((0L..63L).toList(),ids.toList())
         assertEquals(42.toByte(),data[0]); assertEquals((-42).toByte(),data[1])
         assertEquals(43.toByte(),data[60]); assertEquals((-43).toByte(),data[61])
-        repeat(180) { q.add(1,-1,100_000_000L,it.toLong()) }
+        q.clear()
+        repeat(220) { q.add(1,-1,100_000_000L,it.toLong()) }
         assertEquals(HdPcmBuffer.MAX_QUEUE_FRAMES,q.size)
-        assertEquals(61L,q.overflow)
+        assertEquals(28L,q.overflow)
         q.take(data,LongArray(64),ids)
-        assertEquals(61L,ids[0])
-        assertEquals(124L,ids[63])
-        assertEquals(55,q.discardExpired(250_000_000L,120_000_000L))
+        assertEquals(28L,ids[0])
+        assertEquals(91L,ids[63])
+        assertEquals(128,q.discardExpired(250_000_000L,120_000_000L))
         assertEquals(0,q.size)
     }
 
     @Test fun enhancementPreservesStereoWaveformAndNeverAmplifiesBeyondPeak() {
         val pcm = byteArrayOf(0, 125, 0, -125) // +32000, -32000
-        assertEquals(1f,HdPcmBuffer.frameGain(pcm,1f,0f),0f)
+        assertTrue(HdPcmBuffer.frameGain(pcm,1f,0f) in 1f..1.03f)
         val gain = HdPcmBuffer.frameGain(pcm,1f,1f)
         assertTrue(gain > 1f && gain < 1.03f)
         assertEquals(127,HdPcmBuffer.quantize(32000,gain))

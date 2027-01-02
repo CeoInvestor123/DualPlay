@@ -14,6 +14,8 @@ class DualSenseStatusParserTest
 		it[0] = 0x31
 		it[54] = status0.toByte()
 		it[55] = status1.toByte()
+        val crc = java.util.zip.CRC32().apply { update(0xA1); update(it,0,74) }.value
+        for(i in 0..3) it[74+i] = (crc shr (i*8)).toByte()
 	}
 
 	@Test fun btBatteryAndJack()
@@ -82,7 +84,13 @@ class DualSenseStatusParserTest
         ControllerBatterySnapshot.invalidate("test-pad")
     }
 
-	@Test fun rejectsShortOrUnknown()
+	@Test fun rejectsCorruptFullReport() {
+        val report = bt(0x17,0)
+        report[55] = 3
+        assertNull(DualSenseStatusParser.parse(report))
+    }
+
+    @Test fun rejectsShortOrUnknown()
 	{
 		assertNull(DualSenseStatusParser.parse(null))
 		assertNull(DualSenseStatusParser.parse(byteArrayOf(0x31, 0, 0)))

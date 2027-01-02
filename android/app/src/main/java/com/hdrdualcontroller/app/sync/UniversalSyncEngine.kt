@@ -57,6 +57,27 @@ internal class UniversalSyncEngine(private val context: Context)
     private val clientSlots = Semaphore(2)
 	private var multicast: WifiManager.MulticastLock? = null
     @Volatile var receiveSessionLogs = false
+    @Volatile private var uiOpen = false
+    fun openUi() { uiOpen = true; start() }
+    fun closeUi() { uiOpen = false; if(!receiveSessionLogs) stop() }
+    fun setBackgroundReceive(enabled: Boolean) {
+        receiveSessionLogs = enabled
+        if(enabled) start() else if(!uiOpen) stop()
+    }
+    private val outbox get() = java.io.File(context.filesDir, "sync-pending-wire")
+    private var retryTask: java.util.concurrent.ScheduledFuture<*>? = null
+    @Synchronized fun resumeOutbox() {
+        if(!outbox.isFile) return
+        _state.update { it.copy(logTransferStatus = "Waiting for phone") }
+        if(retryTask?.isDone == false) return
+        retryTask = retryExecutor.scheduleWithFixedDelay({
+            if(outbox.isFile) sendLatestSessionLog(retry = true)
+        }, 10, 20, TimeUnit.SECONDS)
+    }
+    @Synchronized private fun clearOutbox() {
+        outbox.delete()
+        retryTask?.cancel(false); retryTask = null
+    }
 	private val deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also {
 		prefs.edit().putString("device_id", it).apply()
 	}
@@ -119,6 +140,7 @@ internal class UniversalSyncEngine(private val context: Context)
 					return false
 				}
 				val secret = reply.removePrefix("OK ").trim()
+                clearOutbox()
 				prefs.edit()
 					.putString("paired_name", peer.name)
 					.putString("paired_host", peer.host)
@@ -181,12 +203,12 @@ internal class UniversalSyncEngine(private val context: Context)
 
     /** Explicit one-way send of every retained local diagnostic. Only an authenticated
      * acknowledgement of the complete encrypted bundle counts as delivery. */
-    fun sendLatestSessionLog(): Boolean {
+    fun sendLatestSessionLog(retry: Boolean = false): Boolean {
         fun updateTransfer(status: String?, error: String? = null) {
             _state.update { it.copy(logTransferStatus = status, lastError = error) }
         }
         if(!sendingDiagnostics.compareAndSet(false, true)) {
-            updateTransfer(null, "A diagnostics transfer is already running")
+            if(!retry) updateTransfer("Waiting for phone", "A diagnostics transfer is already running")
             return false
         }
         try {
@@ -194,10 +216,20 @@ internal class UniversalSyncEngine(private val context: Context)
                 ?: error("No paired device. Pair both devices in Universal Sync first.")
             val secret = prefs.getString("paired_secret", null)
                 ?: error("Pairing is incomplete. Pair both devices again.")
-            updateTransfer("Preparing combined local session diagnostics…")
-            val report = com.hdrdualcontroller.app.ui.settings.SessionReport.syncBundle(context)
-            val compressed = true // Always compress combined diagnostic reports.
-            val wire = if(compressed) SessionLogSync.sealCompressed(secret, report) else SessionLogSync.seal(secret, report)
+            val compressed = true
+            val wire = if(outbox.isFile) outbox.readText() else {
+                if(retry) return false
+                updateTransfer("Preparing combined local session diagnostics…")
+                val report = com.hdrdualcontroller.app.ui.settings.SessionReport.syncBundle(context)
+                val sealed = SessionLogSync.sealCompressed(secret, report)
+                check(prefs.getString("paired_secret", null) == secret && prefs.getString("paired_host", null) == host)
+                val temp = java.io.File(context.filesDir, "sync-pending-wire.tmp")
+                temp.writeText(sealed)
+                check(temp.renameTo(outbox)) { "Could not queue diagnostics" }
+                sealed
+            }
+            resumeOutbox()
+            check(prefs.getString("paired_secret", null) == secret && prefs.getString("paired_host", null) == host)
             updateTransfer("Sending complete encrypted diagnostics…")
             Socket().use { socket ->
                 // Read and write are bounded: SO_TIMEOUT only covers reads.
@@ -221,17 +253,20 @@ internal class UniversalSyncEngine(private val context: Context)
                     }
                 } finally { deadline.cancel(false) }
             }
+            check(prefs.getString("paired_secret", null) == secret && prefs.getString("paired_host", null) == host)
+            clearOutbox()
             _state.update { it.copy(status = honestStatus() + " · diagnostics bundle sent",
-                logTransferStatus = "Combined local diagnostics delivered (verified receipt).", lastError = null) }
+                logTransferStatus = "Sent · verified receipt", lastError = null) }
             return true
         } catch(t: Exception) {
-            updateTransfer(null, t.message ?: "Session log transfer failed")
+            if(outbox.isFile) { updateTransfer("Waiting for phone", null); resumeOutbox() } else updateTransfer(null, t.message ?: "Session log transfer failed")
             return false
         } finally { sendingDiagnostics.set(false) }
     }
 
 	fun unpair()
 	{
+        clearOutbox()
 		prefs.edit().remove("paired_name").remove("paired_host").remove("paired_port").remove("paired_secret").apply()
 		_state.value = _state.value.copy(pairedName = null, pairedHost = null, status = "Not paired")
 	}
@@ -350,12 +385,13 @@ internal class UniversalSyncEngine(private val context: Context)
 				{
 					val parts = line.split(' ')
 					val code = parts.getOrNull(1).orEmpty()
-					if(code != _state.value.pairingCode)
+					if(!uiOpen || code != _state.value.pairingCode)
 					{
 						writer.println("NO")
 						return
 					}
-					val secret = UniversalSyncProtocol.hmac(deviceId, code + System.currentTimeMillis())
+					clearOutbox()
+                    val secret = UniversalSyncProtocol.hmac(deviceId, code + System.currentTimeMillis())
 					val peerName = parts.drop(2).joinToString(" ").ifBlank { it.inetAddress.hostAddress ?: "peer" }
 					prefs.edit().putString("paired_name", peerName).putString("paired_host", it.inetAddress.hostAddress)
 						.putInt("paired_port", UniversalSyncProtocol.PORT).putString("paired_secret", secret).apply()
@@ -397,6 +433,7 @@ internal class UniversalSyncEngine(private val context: Context)
                             return
                         }
                         writer.println("OK " + SessionLogSync.receipt(secret, wire))
+                        SyncReceiveService.notifyReceived(context, prefs.getString("paired_name", null), SessionLogSync.receivedFile(manager.baseDir, text))
                         val download = if(bundleTransfer) runCatching {
                             com.hdrdualcontroller.app.ui.settings.SessionReport.saveReceivedBundle(context, text)
                         }.getOrNull() else null
@@ -411,6 +448,7 @@ internal class UniversalSyncEngine(private val context: Context)
                 }
 				line.startsWith("SYNC ") ->
 				{
+                    if(!uiOpen) { writer.println("NO"); return }
 					val mac = line.removePrefix("SYNC ").trim()
 					val lines = ArrayList<String>()
 					while(true)
@@ -598,6 +636,12 @@ internal class UniversalSyncEngine(private val context: Context)
 		const val PREFS = "firstSinUniversalSync"
         private val lifecycleLock = Any()
         private var activeEngine: UniversalSyncEngine? = null
+        @Volatile private var shared: UniversalSyncEngine? = null
+        @Synchronized fun get(context: Context): UniversalSyncEngine =
+            shared ?: UniversalSyncEngine(context.applicationContext).also { shared = it; it.resumeOutbox() }
+        private val retryExecutor = ScheduledThreadPoolExecutor(1) { task ->
+            Thread(task, "firstsin-sync-retry").apply { isDaemon = true }
+        }.apply { removeOnCancelPolicy = true }
         private val sendingDiagnostics = AtomicBoolean(false)
         private val transferTimeout = ScheduledThreadPoolExecutor(1) { task ->
             Thread(task, "firstsin-sync-deadline").apply { isDaemon = true }

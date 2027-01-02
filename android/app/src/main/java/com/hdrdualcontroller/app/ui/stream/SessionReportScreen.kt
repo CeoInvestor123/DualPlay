@@ -71,7 +71,8 @@ fun SessionReportScreen(
 			Text(note, style = MaterialTheme.typography.bodyMedium)
 		}
 		MetricTile("Avg FPS", fmt(stats.avgFps), stats.gradeFps(stats.avgFps))
-		MetricTile(if(stats.releaseCadenceSamples != null) "1% low release cadence" else "1% low (CSV FPS estimate)", fmt(stats.low1PctFps), stats.gradeFps(stats.low1PctFps, 50.0))
+		MetricTile(if(stats.releaseCadenceSamples != null) if(stats.startupCadenceSamples != null) "Steady 1% low release cadence" else "1% low release cadence" else "1% low (CSV FPS estimate)", fmt(stats.low1PctFps), stats.gradeFps(stats.low1PctFps, 50.0))
+		if(stats.startupCadenceSamples != null) MetricTile("Startup 1% low (" + stats.startupCadenceSamples + " gaps)", fmt(stats.startupLow1PctFps), stats.gradeFps(stats.startupLow1PctFps, 50.0))
 		MetricTile(if(stats.releaseCadenceSamples != null) "0.1% low release cadence" else "0.1% low (CSV FPS estimate)", fmt(stats.low01PctFps), stats.gradeFps(stats.low01PctFps, 40.0))
 		stats.releaseCadenceSamples?.let { Text("Surface release samples: $it (histogram estimate, not display presentation)", style = MaterialTheme.typography.bodySmall) }
 		MetricTile("Stutters", stats.stutters?.toString() ?: "n/a", stats.gradeLower(stats.stutters?.toDouble(), 3.0, 12.0))

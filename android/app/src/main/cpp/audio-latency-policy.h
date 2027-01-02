@@ -154,7 +154,7 @@ static inline double audio_latency_playback_step(bool catching_up, double buffer
 static inline double audio_latency_trim_water(double target, bool away, uint64_t since_resume_us, uint64_t since_underflow_us)
 {
     double water = audio_latency_recovery_high_water(target, away, since_resume_us);
-    return since_underflow_us < 1000000u ? water + (away ? 20.0 : 5.0) : water;
+    return since_underflow_us < 1000000u ? water + (away ? 20.0 : 12.0) : water + (away ? 0.0 : 5.0);
 }
 
 // Repeated emergency trims in one LAN burst can leave too little recovery
@@ -163,7 +163,7 @@ static inline double audio_latency_trim_keep_for_path(double target, bool away, 
 {
     if(away) return target + (since_last_trim_us < 250000u ? 20.0 : 12.0);
     double local = audio_latency_local_target(target);
-    return local + (since_last_trim_us < 250000u ? 5.0 : 2.0);
+    return local + (since_last_trim_us < 250000u ? 8.0 : 4.0);
 }
 
 // Exact unity-rate PCM path: no interpolation or rounding needed. The caller

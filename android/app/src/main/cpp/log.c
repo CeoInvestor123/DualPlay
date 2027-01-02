@@ -6,6 +6,9 @@
 
 #include <string.h>
 #include <errno.h>
+#include <time.h>
+#include <stdio.h>
+#include <stdbool.h>
 #include <jni.h>
 
 #include "chiaki-jni.h"
@@ -46,30 +49,34 @@ static void log_cb_android_file(ChiakiLogLevel level, const char *msg, void *use
 	FILE *f = user;
 	if(!f)
 		return;
-	flockfile(f);
-	switch(level)
-	{
-		case CHIAKI_LOG_DEBUG:
-			fwrite("[D] ", 4, 1, f);
-			break;
-		case CHIAKI_LOG_VERBOSE:
-			fwrite("[V] ", 4, 1, f);
-			break;
-		case CHIAKI_LOG_INFO:
-			fwrite("[I] ", 4, 1, f);
-			break;
-		case CHIAKI_LOG_WARNING:
-			fwrite("[W] ", 4, 1, f);
-			break;
-		case CHIAKI_LOG_ERROR:
-			fwrite("[E] ", 4, 1, f);
-			break;
-		default:
-			fwrite("[?] ", 4, 1, f);
-			break;
-	}
-	fwrite(msg, strlen(msg), 1, f);
-	fwrite("\n", 1, 1, f);
+    const char *prefix = "[?] ";
+    switch(level) {
+        case CHIAKI_LOG_DEBUG: prefix = "[D] "; break;
+        case CHIAKI_LOG_VERBOSE: prefix = "[V] "; break;
+        case CHIAKI_LOG_INFO: prefix = "[I] "; break;
+        case CHIAKI_LOG_WARNING: prefix = "[W] "; break;
+        case CHIAKI_LOG_ERROR: prefix = "[E] "; break;
+        default: break;
+    }
+    struct timespec wall;
+    struct tm utc;
+    char timestamp[48] = "";
+    if(clock_gettime(CLOCK_REALTIME, &wall) == 0 && gmtime_r(&wall.tv_sec, &utc)) {
+        char stamp[32];
+        if(strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S", &utc))
+            snprintf(timestamp, sizeof(timestamp), "%s.%03ldZ ", stamp, wall.tv_nsec / 1000000);
+    }
+    flockfile(f);
+    const char *start = msg;
+    do {
+        const char *end = strchr(start, '\n');
+        fputs(prefix, f);
+        fputs(timestamp, f);
+        fwrite(start, 1, end ? (size_t)(end - start) : strlen(start), f);
+        fputc('\n', f);
+        if(!end || !end[1]) break;
+        start = end + 1;
+    } while(true);
 	funlockfile(f);
 }
 

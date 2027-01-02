@@ -94,7 +94,9 @@ fun rememberDualSenseCardState(): DualSenseCardMonitor.State
  * pattern, white DualSense image, title and jack status, headphone icon in a circle and the battery ring.
  */
 @Composable
-fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier, onOpenDiagnostics: (() -> Unit)? = null, liveArtwork: Boolean = false, interactive: Boolean = true)
+fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier, onOpenDiagnostics: (() -> Unit)? = null, liveArtwork: Boolean = false, interactive: Boolean = true,
+    controls: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
+    headsetModifier: Modifier = Modifier)
 {
 	val appearanceContext = LocalContext.current
 	val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
@@ -189,12 +191,20 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 				contentScale = ContentScale.Fit,
 				modifier = Modifier.width(if(tv || liveArtwork) (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * .10f).coerceIn(52f, 96f).dp else 68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
 			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
-			Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
+			Column(Modifier.weight(if(controls != null) 1.35f else 1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
 				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
 				Text(if(state.connected) "${state.transport} · $subtitle" else subtitle, color = Color(0xDFFFFFFF), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
 			}
-			HeadphoneCircle(plugged = if(state.connected) state.headphonesPlugged else null, enabled = state.connected)
-			BatteryRing(percent = if(state.connected) state.batteryPercent else null, charging = state.connected && state.charging, enabled = state.connected)
+			if(controls != null) {
+                controls()
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    HeadphoneCircle(if(state.connected) state.headphonesPlugged else null, state.connected, headsetModifier)
+                    BatteryRing(if(state.connected) state.batteryPercent else null, state.connected && state.charging, state.connected)
+                }
+            } else {
+                HeadphoneCircle(plugged = if(state.connected) state.headphonesPlugged else null, enabled = state.connected)
+                BatteryRing(percent = if(state.connected) state.batteryPercent else null, charging = state.connected && state.charging, enabled = state.connected)
+            }
 		}
 	}
 }
@@ -202,30 +212,47 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 /** Home owns the live preview only while explicitly expanded; TV opens the widescreen mapping screen. */
 @Composable
 fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () -> Unit, onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier, logFocus: FocusRequester? = null, liveFocus: FocusRequester? = null, diagnosticFocus: FocusRequester? = null) {
+    modifier: Modifier = Modifier, logFocus: FocusRequester? = null, liveFocus: FocusRequester? = null, diagnosticFocus: FocusRequester? = null, connectionFocus: FocusRequester? = null, singleRow: Boolean = false) {
     val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
     var expanded by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf(false) }
     var inputRateTest by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = expanded) { expanded = false }
     val shape = RoundedCornerShape(18.dp)
-    Column(modifier.then(if(tv) Modifier.background(Color(0xF218181F), shape).border(1.dp, Color(0x667C5DBA), shape).padding(4.dp) else Modifier),
-        verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        DualSenseStatusCard(state, Modifier.fillMaxWidth().height(if(tv) 82.dp else DualSenseCardHeight),
-            onOpenDiagnostics = { if(tv) onOpenMapping() else expanded = !expanded }, liveArtwork = true, interactive = !tv)
-        val openLive: () -> Unit = { if(tv) onOpenMapping() else expanded = !expanded }
-        val openDiagnostics: () -> Unit = { diagnostics = true }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = openLive,
-                modifier = Modifier.weight(1f).then(if(liveFocus != null) Modifier.focusRequester(liveFocus).focusProperties {
-                    left = logFocus ?: FocusRequester.Default
-                    right = diagnosticFocus ?: FocusRequester.Default
-                } else Modifier).tvConfirm(onClick = openLive).dpadTarget()) {
-                Text(if(expanded && !tv) "Hide live controls" else "Live controls")
-            }
-            OutlinedButton(onClick = openDiagnostics, modifier = Modifier.weight(1f).then(if(diagnosticFocus != null) Modifier.focusRequester(diagnosticFocus).focusProperties {
+    val headsetFocus = remember { FocusRequester() }
+    val openLive: () -> Unit = { if(tv || singleRow) onOpenMapping() else expanded = !expanded }
+    val openDiagnostics: () -> Unit = { diagnostics = true }
+    val actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+        OutlinedButton(onClick = openLive, modifier = Modifier.weight(1f).height(48.dp)
+            .then(if(liveFocus != null) Modifier.focusRequester(liveFocus).focusProperties {
+                left = logFocus ?: FocusRequester.Default
+                right = diagnosticFocus ?: FocusRequester.Default
+                down = connectionFocus ?: FocusRequester.Default
+            } else Modifier).tvConfirm(onClick = openLive).dpadTarget(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) {
+            Text(if(expanded && !tv) "Hide live controls" else "Live controls", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        OutlinedButton(onClick = openDiagnostics, modifier = Modifier.weight(1f).height(48.dp)
+            .then(if(diagnosticFocus != null) Modifier.focusRequester(diagnosticFocus).focusProperties {
                 left = liveFocus ?: FocusRequester.Default
-            } else Modifier).tvConfirm(onClick = openDiagnostics).dpadTarget()) { Text("Diagnostics") }
+                right = headsetFocus
+                down = connectionFocus ?: FocusRequester.Default
+            } else Modifier).tvConfirm(onClick = openDiagnostics).dpadTarget(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) {
+            Text("Diagnostics", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if(tv || singleRow) {
+            DualSenseStatusCard(state, Modifier.fillMaxWidth().height(86.dp), liveArtwork = true, interactive = false,
+                controls = actions, headsetModifier = Modifier.focusRequester(headsetFocus).focusProperties {
+                    left = diagnosticFocus ?: FocusRequester.Default
+                    down = connectionFocus ?: FocusRequester.Default
+                }.tvActivate { openDiagnostics() }.dpadTarget(CircleShape))
+        } else {
+            DualSenseStatusCard(state, Modifier.fillMaxWidth().height(DualSenseCardHeight),
+                onOpenDiagnostics = { expanded = !expanded }, liveArtwork = true, interactive = true)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), content = actions)
         }
         if(expanded && !tv) {
             com.hdrdualcontroller.app.ui.settings.HomeLiveMappingPanel()
@@ -348,7 +375,7 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
 }
 
 @Composable
-private fun HeadphoneCircle(plugged: Boolean?, enabled: Boolean)
+private fun HeadphoneCircle(plugged: Boolean?, enabled: Boolean, focusModifier: Modifier = Modifier)
 {
 	val active = plugged == true
 	val description = stringResource(when(plugged) {
@@ -357,7 +384,7 @@ private fun HeadphoneCircle(plugged: Boolean?, enabled: Boolean)
 		null -> R.string.first_sin_headset_unknown
 	})
 	Box(
-		modifier = Modifier
+		modifier = focusModifier
 			.size(36.dp)
 			.clip(CircleShape)
 			.background(if(active) Color(0x668B5CF6) else Color(0x33FFFFFF))

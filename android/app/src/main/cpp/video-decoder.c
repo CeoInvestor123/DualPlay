@@ -155,7 +155,10 @@ static void lat_report(AndroidChiakiVideoDecoder *decoder, uint64_t now_us, bool
 			(unsigned long long)__atomic_load_n(&decoder->release_stutters, __ATOMIC_RELAXED));
 	}
 	__atomic_store_n(&decoder->pipeline_max_us, decoder->pipeline_max_window_us, __ATOMIC_RELAXED);
-	if(decoder->session_gaps.count && (decoder->gap_count || force))
+	if(decoder->startup_gaps.count)
+        CHIAKI_LOGI(decoder->log, "Pacing: startup release cadence samples=%llu low1_millifps=%u (first two seconds of release, not display presentation)",
+            (unsigned long long)decoder->startup_gaps.count, video_gap_histogram_low(&decoder->startup_gaps, 100));
+    if(decoder->session_gaps.count && (decoder->gap_count || force))
         CHIAKI_LOGI(decoder->log, "Pacing: session release cadence samples=%llu low1_millifps=%u low01_millifps=%u (histogram estimate, not display presentation)",
             (unsigned long long)decoder->session_gaps.count,
             video_gap_histogram_low(&decoder->session_gaps, 100),
@@ -235,6 +238,8 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	decoder->last_release_us = 0;
 	decoder->gap_count = 0;
 	memset(&decoder->session_gaps, 0, sizeof(decoder->session_gaps));
+    memset(&decoder->startup_gaps, 0, sizeof(decoder->startup_gaps));
+    decoder->session_first_release_us = 0;
 	decoder->release_stutters = 0;
 	decoder->release_gap_max_us = 0;
 	decoder->release_low1_millifps = 0;
@@ -749,14 +754,19 @@ static void release_picture(AndroidChiakiVideoDecoder *decoder, AMediaCodec *cod
 		uint64_t gap = now - decoder->last_release_us;
 		if(gap > 0) {
             uint32_t bounded_gap = gap > UINT32_MAX ? UINT32_MAX : (uint32_t)gap;
-            if(decoder->gap_count < 1024)
-                decoder->release_gaps_us[decoder->gap_count++] = bounded_gap;
-            video_gap_histogram_record(&decoder->session_gaps, bounded_gap);
+            if (decoder->session_first_release_us && decoder->last_release_us - decoder->session_first_release_us < 2000000) {
+                video_gap_histogram_record(&decoder->startup_gaps, bounded_gap);
+            } else {
+                if(decoder->gap_count < 1024)
+                    decoder->release_gaps_us[decoder->gap_count++] = bounded_gap;
+                video_gap_histogram_record(&decoder->session_gaps, bounded_gap);
+            }
         }
 		if(video_pacing_stutter(gap, decoder->target_fps))
 			__atomic_add_fetch(&decoder->release_stutters, 1, __ATOMIC_RELAXED);
 	}
 	if(!decoder->startup_first_release_us) decoder->startup_first_release_us = now;
+    if(!decoder->session_first_release_us) decoder->session_first_release_us = now;
     decoder->last_release_us = now;
 	size_t idx = (size_t)info->presentationTimeUs & 255;
 	uint64_t arrived = decoder->sample_arrival_us[idx];

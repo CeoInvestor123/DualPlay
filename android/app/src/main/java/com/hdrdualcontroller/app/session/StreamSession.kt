@@ -293,10 +293,20 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 	private var lastSubmittedState: ControllerState? = null
 	private var inputSubmissions = 0L
 	private var recoverySubmissionPending = false
-	private fun submitInput(state: ControllerState): Unit = synchronized(inputSubmitLock) {
+	private val lastSlowInputLogAt = java.util.concurrent.atomic.AtomicLong(0)
+    private fun submitInput(state: ControllerState) {
+        val entered = android.os.SystemClock.elapsedRealtimeNanos()
+        val sourceAge = com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.sourceAgeUs()
+        var lockWait = 0L
+        var jniUs = 0L
+        synchronized(inputSubmitLock) {
+        lockWait = (android.os.SystemClock.elapsedRealtimeNanos() - entered) / 1000
+
 		val active = session ?: return@synchronized
 		if(lastSubmittedSession !== active || lastSubmittedState != state) {
-			active.setControllerState(state, com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.sourceAgeUs())
+			val jniStart = android.os.SystemClock.elapsedRealtimeNanos()
+            active.setControllerState(state, com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.sourceAgeUs())
+            jniUs = (android.os.SystemClock.elapsedRealtimeNanos() - jniStart) / 1000
             if(lastSubmittedSession !== active) {
                 com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.reset()
                 com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.reset()
@@ -314,6 +324,16 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 			lastSubmittedState = state.copy(touches = state.touches.map { it.copy() }.toTypedArray())
 		}
 	}
+
+        val elapsed = (android.os.SystemClock.elapsedRealtimeNanos() - entered) / 1000
+        val now = android.os.SystemClock.elapsedRealtime()
+        val previous = lastSlowInputLogAt.get()
+        if(jniUs > 0 && (sourceAge >= 12000 || elapsed >= 8000)) {
+            if(now - previous >= 1000 && lastSlowInputLogAt.compareAndSet(previous, now))
+                lifecycleHandler.post { session?.log(0, "Slow input: event_age_at_submit_us=" + sourceAge +
+                    " submit_lock_wait_us=" + lockWait + " jni_state_us=" + jniUs + " total_submit_us=" + elapsed) }
+        }
+    }
 
 	fun logControllerSubmissionCount() = synchronized(inputSubmitLock) {
 		session?.log(0, "Controller input: cumulative JNI submissions=" + inputSubmissions)
@@ -581,19 +601,19 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 		// NIXANI: the session log file is created first so the PSN connection steps are recorded in Settings > Session Logs
 		// even when the connection fails before the stream starts.
 		val logFile = logManager.createNewFile()
-		runCatching { logFile.file.appendText("[I] Nixani away-from-home connection to console " + duid + " (" + (if(connectInfo.ps5) "PS5" else "PS4") + ")\n") }
+		runCatching { logFile.file.appendText("[I] " + java.time.Instant.now() + " Nixani away-from-home connection to console (" + (if(connectInfo.ps5) "PS5" else "PS4") + ")\n") }
 		val fast = Preferences(context).fastConnect
 		fun timing(text: String)
 		{
 			PsnDiag.log(text)
-			runCatching { logFile.file.appendText("[I] " + text + "\n") }
+			runCatching { logFile.file.appendText("[I] " + java.time.Instant.now() + " " + com.hdrdualcontroller.app.common.LogRedactor.redactSession(text) + "\n") }
 		}
 		// NIXANI: Fast connect: STUN server lists are fetched (or taken from the cache) while the token and holepunch steps run.
 		if(fast)
 			Thread({ runCatching { PsnHolepunch.prewarm() } }, "NixaniPSNPrewarm").start()
 		psnThread = Thread({
 			PsnDiag.init(appContext)
-			PsnDiag.log("==== Play over Internet: console=" + (if(connectInfo.ps5) "PS5" else "PS4") + " duid=" + duid + " session log=" + logFile.file.name + " ====")
+			PsnDiag.log("==== Play over Internet: console=" + (if(connectInfo.ps5) "PS5" else "PS4") + " session log=" + logFile.file.name + " ====")
 			val result = runCatching {
 				var t = android.os.SystemClock.elapsedRealtime()
 				fun phase(name: String) { val n = android.os.SystemClock.elapsedRealtime(); timing("Connect: " + name + " took " + (n - t) + " ms"); t = n }
@@ -602,7 +622,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 				val token = PsnRemote.validToken(appContext)
 				phase("PSN token")
 				val accountId = PsnRemote.accountIdBytes(appContext)
-				PsnDiag.log("account id=" + Base64.encodeToString(accountId, Base64.NO_WRAP) + " (" + accountId.size + " bytes), starting holepunch")
+				PsnDiag.log("PSN account credential available; starting holepunch")
 				var hp = 0L
 				var last: Exception? = null
 				for(attempt in 0..HostDownRetry.delaysMs.size)
@@ -631,7 +651,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 			}
 			result.exceptionOrNull()?.let {
 				PsnDiag.logError("PSN connection failed", it)
-				runCatching { logFile.file.appendText("[E] PSN connection failed: " + (it.message ?: it.javaClass.simpleName) + "\n") }
+				runCatching { logFile.file.appendText("[E] " + java.time.Instant.now() + " PSN connection failed: " + com.hdrdualcontroller.app.common.LogRedactor.redactSession(it.message ?: it.javaClass.simpleName) + "\n") }
 			}
 			if(result.isSuccess)
 				PsnDiag.log("holepunch OK, starting the stream session")

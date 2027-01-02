@@ -43,11 +43,8 @@ internal object SessionLogSync {
     fun storeReceived(directory: File, text: String, stillAllowed: () -> Boolean): Boolean {
         require(text.toByteArray(Charsets.UTF_8).size in 1..(if(isBundle(text)) MAX_BUNDLE_BYTES else MAX_BYTES))
         check(stillAllowed())
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-        val prefix = if(isBundle(text)) "chiaki_session_synced_bundle_" else "chiaki_session_synced_"
         directory.mkdirs()
-        val file = File(directory, prefix + digest + ".log")
+        val file = receivedFile(directory, text)
         if(file.exists()) return true
         if(directory.listFiles().orEmpty().count { it.name.startsWith("chiaki_session_synced_") && it.extension == "log" } >= MAX_RECEIVED_REPORTS)
             return false
@@ -58,6 +55,13 @@ internal object SessionLogSync {
             check(temp.renameTo(file) || file.exists())
         } finally { temp.delete() }
         return true
+    }
+
+    fun receivedFile(directory: File, text: String): File {
+        val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val prefix = if(isBundle(text)) "chiaki_session_synced_bundle_" else "chiaki_session_synced_"
+        return File(directory, prefix + digest + ".log")
     }
 
     /** Bound command parsing before allocating the authenticated transfer body. */

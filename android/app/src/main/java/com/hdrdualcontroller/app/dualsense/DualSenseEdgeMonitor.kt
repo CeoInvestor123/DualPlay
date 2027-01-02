@@ -212,7 +212,13 @@ class DualSenseEdgeMonitor(
                     // Otherwise only the asynchronous request submission occupies the HID gate.
                     report = reader.takePassiveReport(bt)
                     passiveReport = report != null
-                    if(report == null) report = reader.requestInputReport(bt, DualSenseEdge.REPORT_BT, 250L)
+                    if(report == null) {
+                        report = reader.requestInputReport(bt, DualSenseEdge.REPORT_BT, 250L)
+                        if(report == null) {
+                            report = reader.takePassiveReport(bt)
+                            passiveReport = report != null
+                        }
+                    }
                     if(report == null && reader.lastRequestDeferred) {
                         // Another request or writer owns the submission gate; this is not a broken connection.
                         sleep(8)
@@ -270,8 +276,14 @@ class DualSenseEdgeMonitor(
                 }
                 val expectedId = if(transport == "USB") DualSenseStatusParser.REPORT_USB else DualSenseStatusParser.REPORT_BT
                 val parsedStatus = DualSenseStatusParser.parse(report, expectedId)
-                if(parsedStatus != null) ControllerBatterySnapshot.record(device.descriptor, transport, parsedStatus)
-                if(onStatus != null && (lastStatusAt == 0L || started - lastStatusAt >= 500L)) {
+                val previousStatus = ControllerBatterySnapshot.current(device.descriptor, transport)
+                if(parsedStatus != null) {
+                    ControllerBatterySnapshot.record(device.descriptor, transport, parsedStatus)
+                    if(previousStatus != parsedStatus) log("DualSense status controller=" + device.name + " transport=" + transport +
+                        " status0/1/2=" + listOf(parsedStatus.rawStatus0, parsedStatus.rawStatus1, parsedStatus.rawStatus2).joinToString("/") { it.toString(16) } +
+                        " battery=" + parsedStatus.batteryPercent + " charge=" + parsedStatus.charge + " headphones=" + parsedStatus.headphonesPlugged + " mic=" + parsedStatus.micPlugged)
+                }
+                if(onStatus != null && (lastStatusAt == 0L || (parsedStatus != null && parsedStatus != previousStatus) || started - lastStatusAt >= 500L)) {
                     lastStatusAt = started
                     val isEdge = DualSenseEdge.isEdge(device.vendorId, device.productId, device.name)
                     val status = ControllerBatterySnapshot.current(device.descriptor, transport)

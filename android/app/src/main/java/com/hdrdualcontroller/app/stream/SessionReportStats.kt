@@ -43,7 +43,9 @@ data class SessionReportStats(
     val audioOutputEstimateMs: Double? = null,
     val nativeDecodeSamples: Long? = null,
     val requestedBitrateKbps: Int? = null,
-    val bitrateMode: String? = null
+    val bitrateMode: String? = null,
+    val startupLow1PctFps: Double? = null,
+    val startupCadenceSamples: Long? = null
 )
 {
 	fun gradeFps(value: Double?, target: Double = 60.0) = when
@@ -150,6 +152,9 @@ data class SessionReportStats(
             // Older logs retain their explicitly labeled CSV estimate.
             val cadence = Regex("""Pacing: session release cadence samples=(\d+) low1_millifps=(\d+) low01_millifps=(\d+)""")
                 .findAll(logText).lastOrNull()
+            val startupCadence = Regex("""Pacing: startup release cadence samples=(\d+) low1_millifps=(\d+)""").findAll(logText).lastOrNull()
+            val startupCount = startupCadence?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
+            val startupLow = startupCadence?.groupValues?.get(2)?.toLongOrNull()?.takeIf { it > 0 }?.div(1000.0)
             val cadenceCount = cadence?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
             fun releaseLow(index: Int, minimum: Long, legacy: Double): Double? =
                 if(cadenceCount == null) percentileLow(legacy)
@@ -255,7 +260,8 @@ data class SessionReportStats(
                 releaseCadenceSamples = cadenceCount,
                 nativeAckPeakMs = nativePeak, startupRttMs = startupRtt,
                 audioOutputEstimateMs = audioOutput, nativeDecodeSamples = nativeDecodeSamples,
-                requestedBitrateKbps = request, bitrateMode = launch?.groupValues?.get(1)
+                requestedBitrateKbps = request, bitrateMode = launch?.groupValues?.get(1),
+                startupLow1PctFps = startupLow, startupCadenceSamples = startupCount
 			)
 		}
 	}

@@ -118,7 +118,7 @@ internal object SessionReport
 	}
 
 	/** Same complete redacted bundle for QR download and a local text export. */
-	fun combinedText(files: List<File>): String = files.joinToString("\n\n") { "== ${it.name} ==\n" + it.readText() }
+	fun combinedText(files: List<File>): String = files.joinToString("\n\n") { "== ${it.name} ==\n" + it.readText().let { body -> if(body.endsWith("\n")) body else body + "\n" } }
 
     /** One shareable text attachment, with explicit source sections. */
     fun singleReportFile(context: Context, files: List<File>): File {
@@ -135,7 +135,9 @@ internal object SessionReport
         files.forEachIndexed { index, file ->
             if(index > 0) writer.write("\n\n")
             writer.write("== ${file.name} ==\n")
-            file.bufferedReader(Charsets.UTF_8).use { it.copyTo(writer) }
+            val body = file.readText()
+            writer.write(body)
+            if(!body.endsWith("\n")) writer.write("\n")
         }
     }
 

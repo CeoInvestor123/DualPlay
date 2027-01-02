@@ -721,6 +721,20 @@ fun MainScreen(
 		} else {
 		val railFocus = remember { FocusRequester() }
         val selectedConsoleFocus = remember { FocusRequester() }
+        val liveChoiceFocus = remember { FocusRequester() }
+        val localChoiceFocus = remember { FocusRequester() }
+        val awayChoiceFocus = remember { FocusRequester() }
+        val detailsChoiceFocus = remember { FocusRequester() }
+        val wideHome = tv || androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val selectedHeaderRoute = gameRoutes.find { it.id == (selectedConsoleId?.let { routeAliases[it] ?: it }) } ?: gameRoutes.firstOrNull()
+        val selectedHeaderCard = mergedCards.find { it.id == selectedHeaderRoute?.id }
+        val downChoice = when {
+            selectedHeaderCard?.localEnabled == true && selectedHeaderRoute?.local == true -> localChoiceFocus
+            selectedHeaderCard?.awayAvailable == true -> awayChoiceFocus
+            selectedHeaderCard?.localEnabled == true -> localChoiceFocus
+            selectedHeaderRoute != null -> detailsChoiceFocus
+            else -> null
+        }
         val homeList = androidx.compose.foundation.lazy.rememberLazyListState()
 		if(tv) TvNavRail(
 			active = when(activeTab) { 1 -> "controllers"; 2 -> "performance"; else -> "home" },
@@ -767,7 +781,7 @@ fun MainScreen(
 						onDiscover = { viewModel.discoveryManager.active = !discoveryActive },
 						discoveryActive = discoveryActive,
 						onOpenLogs = onOpenLogs,
-                        onOpenMapping = onOpenMapping, onOpenControllerSettings = onOpenControllerSettings)
+                        onOpenMapping = onOpenMapping, onOpenControllerSettings = onOpenControllerSettings, liveChoiceFocus = liveChoiceFocus, connectionFocus = downChoice)
 				}
                 if(!tv) item {
                     Text(networkLabel, style = MaterialTheme.typography.labelLarge)
@@ -796,13 +810,10 @@ fun MainScreen(
                             }
                         )
                     }
-                    val localChoiceFocus = remember { FocusRequester() }
-                    val awayChoiceFocus = remember { FocusRequester() }
-                    val detailsChoiceFocus = remember { FocusRequester() }
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
                     val selectedCard = mergedCards.find { it.id == selectedRoute.id }
                     val connectBar: @Composable () -> Unit = {
-                    ConsoleConnectBar(selectedItem, television = tv, detailsFocus = detailsChoiceFocus, localFocus = localChoiceFocus, awayFocus = awayChoiceFocus, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
+                    ConsoleConnectBar(selectedItem, television = wideHome, detailsFocus = detailsChoiceFocus, localFocus = localChoiceFocus, awayFocus = awayChoiceFocus, upFocus = if(wideHome) liveChoiceFocus else null, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
                         val host = orderedHosts.firstOrNull { h ->
                             (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == selectedRoute.id
                         }
@@ -816,7 +827,7 @@ fun MainScreen(
                         if(remote != null) connectRemote(remote)
                     })
                     }
-                    if(tv) connectBar()
+                    if(wideHome) connectBar()
                     ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv, railFocus = if(tv) railFocus else null,
                         selectedFocus = if(tv) selectedConsoleFocus else null,
                         onOpenChoice = { item ->
@@ -830,7 +841,7 @@ fun MainScreen(
                         TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.dpadTarget()) {
                             Text(if(showHidden) "Hide hidden consoles" else "Show hidden consoles")
                         }
-                    if(!tv) connectBar()
+                    if(!wideHome) connectBar()
                     if(tv) OutlinedButton(onClick = { fabExpanded = true },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Add console") }
                     if(linkAccount != null && primaryRoute != null && selectedCard != null && selectedCard.remoteDuid == primaryRoute.duid) {
@@ -916,7 +927,7 @@ fun MainScreen(
                     }
                 }
 
-                if(!tv) item {
+                if(!wideHome) item {
 					HomeLiveControllerCard(dualSenseCard, onOpenMapping, onOpenControllerSettings)
 				}
 			}
@@ -1072,14 +1083,17 @@ internal fun HomeHeaderBar(
 	discoveryActive: Boolean,
 	onOpenLogs: () -> Unit,
     onOpenMapping: () -> Unit = {},
-    onOpenControllerSettings: () -> Unit = {}
+    onOpenControllerSettings: () -> Unit = {},
+    liveChoiceFocus: FocusRequester? = null,
+    connectionFocus: FocusRequester? = null
 )
 {
     val tv = rememberTelevision()
-    if(tv) {
+    val wideHome = tv || androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    if(wideHome) {
         val musicFocus = remember { FocusRequester() }
         val logFocus = remember { FocusRequester() }
-        val liveFocus = remember { FocusRequester() }
+        val liveFocus = liveChoiceFocus ?: remember { FocusRequester() }
         val diagnosticFocus = remember { FocusRequester() }
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconToggleButton(checked = musicEnabled, onCheckedChange = { onToggleMusic() },
@@ -1087,10 +1101,13 @@ internal fun HomeHeaderBar(
                     .tvConfirm(onClick = onToggleMusic).dpadTarget(CircleShape)) {
                 Icon(painter = androidx.compose.ui.res.painterResource(if(musicEnabled) R.drawable.ic_home_music_on else R.drawable.ic_home_music_off), contentDescription = stringResource(if(musicEnabled) R.string.first_sin_music_turn_off else R.string.first_sin_music_turn_on))
             }
+            if(!tv) IconButton(onClick = onDiscover, modifier = Modifier.dpadTarget(CircleShape)) {
+                DrawableIcon(if(discoveryActive) R.drawable.ic_discover_on else R.drawable.ic_discover_off, stringResource(R.string.action_discover))
+            }
             IconButton(onClick = onOpenLogs, modifier = Modifier.focusRequester(logFocus).focusProperties { left = musicFocus; right = liveFocus }.tvConfirm(onClick = onOpenLogs).dpadTarget(CircleShape)) {
                 DrawableIcon(R.drawable.ic_log, stringResource(R.string.preferences_logs_title))
             }
-            HomeLiveControllerCard(controller, onOpenMapping, onOpenControllerSettings, Modifier.weight(1f), logFocus, liveFocus, diagnosticFocus)
+            HomeLiveControllerCard(controller, onOpenMapping, onOpenControllerSettings, Modifier.weight(1f), logFocus, liveFocus, diagnosticFocus, connectionFocus, singleRow = true)
         }
         return
     }

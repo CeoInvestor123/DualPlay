@@ -54,6 +54,9 @@ class HdHapticsStreamer internal constructor(
     private val periodNs = blockSamples * 1_000_000_000L / OutputReportBuilder.HAPTICS_SAMPLE_RATE
     private val lock = stats
     private val buffer = HdPcmBuffer()
+    private val previousInput = FloatArray(2)
+    private val previousOutput = FloatArray(2)
+    private fun resetDc() { previousInput.fill(0f); previousOutput.fill(0f) }
     @Volatile private var running = true
     @Volatile private var menuMuted = false
     @Volatile private var isolatedUntilNs = 0L
@@ -96,11 +99,12 @@ class HdHapticsStreamer internal constructor(
                 if(menuMuted) stats.suppressedMute += n else stats.suppressedRecovery += n
                 return
             }
+            if (lastRealFrameNs == 0L || now - lastRealFrameNs >= HdPcmBuffer.END_GAP_NS) resetDc()
             lastRealFrameNs = now
             val scale = HdPcmBuffer.frameGain(pcm, gain * gainScale, enhancement)
             val overflowBefore = buffer.overflow
             for (i in pcm.indices step 4) {
-                buffer.add(convert(pcm[i], pcm[i + 1], scale), convert(pcm[i + 2], pcm[i + 3], scale), receivedNs, firstId + i / 4)
+                buffer.add(convert(pcm[i], pcm[i + 1], scale, 0), convert(pcm[i + 2], pcm[i + 3], scale, 1), receivedNs, firstId + i / 4)
             }
             stats.overflow += buffer.overflow - overflowBefore
             stats.peakQueue = maxOf(stats.peakQueue, buffer.size)
@@ -108,12 +112,18 @@ class HdHapticsStreamer internal constructor(
         LockSupport.unpark(thread)
     }
 
-    private fun convert(lo: Byte, hi: Byte, scale: Float): Byte {
+    private fun convert(lo: Byte, hi: Byte, scale: Float, channel: Int): Byte {
         val sample = (hi.toInt() shl 8) or (lo.toInt() and 255)
-        val scaled = sample * scale
+        val filtered = sample - previousInput[channel] + 0.995f * previousOutput[channel]
+        previousInput[channel] = sample.toFloat()
+        previousOutput[channel] = filtered
+        val clean = if (kotlin.math.abs(sample) <= 8) 0 else filtered.toInt()
+        val scaled = clean * scale
         // Floating point roundoff at the signed endpoints is not clipping.
         if (scaled < -32768.01f || scaled > 32767.01f) stats.clipped++
-        return HdPcmBuffer.quantize(sample, scale).toByte()
+        val output = HdPcmBuffer.quantize(clean, scale)
+        stats.trace.converted(sample, output)
+        return output.toByte()
     }
 
     fun setMenuMuted(muted: Boolean) {
@@ -167,13 +177,14 @@ class HdHapticsStreamer internal constructor(
         val ids = LongArray(blockSamples)
         while (running) {
             val now = System.nanoTime()
+            stats.trace.emit(now, log)
             if (now - lastLog >= 5_000_000_000L) {
                 lastLog = now
                 if (synchronized(lock) { stats.frames > 0 }) log?.invoke(summary("cumulative"))
             }
             if (blocked(now)) { active = false; LockSupport.parkNanos(2_000_000L); continue }
             val ready = synchronized(lock) {
-                stats.stale += buffer.discardExpired(now, 120_000_000L)
+                stats.stale += buffer.discardExpired(now, 100_000_000L)
                 if (buffer.size == 0 && now - lastRealFrameNs >= HdPcmBuffer.END_GAP_NS) active = false
                 buffer.ready(now, blockSamples, !active)
             }
@@ -208,7 +219,9 @@ class HdHapticsStreamer internal constructor(
                 if (!running || blocked(System.nanoTime())) continue
                 val generation = modeGeneration
                 if (initialized != device || initializedGeneration != generation) {
-                    if (!sender.send(device, OutputReportBuilder.hapticsStateBluetooth(nextSequence(), restoreAudio = true))) {
+                    val stateReport = OutputReportBuilder.hapticsStateBluetooth(nextSequence(), restoreAudio = true)
+                    log?.invoke("HD_MODE report=0x31 common_flags=" + stateReport.slice(3..6).joinToString(",") { (it.toInt() and 255).toString() } + " valid_flag2=" + (stateReport[3 + OutputReportBuilder.OFFSET_ENABLE_BITS_3].toInt() and 255))
+                    if (!sender.send(device, stateReport)) {
                         synchronized(lock) { stats.stateFailed++ }
                         initialized = null
                         continue

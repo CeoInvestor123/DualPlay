@@ -25,6 +25,9 @@ object DualSenseStatusParser
 		val charge: Charge,
 		val headphonesPlugged: Boolean,
 		val micPlugged: Boolean,
+        val rawStatus0: Int = 0,
+        val rawStatus1: Int = 0,
+        val rawStatus2: Int = 0,
 	)
 	{
 		val charging: Boolean get() = charge == Charge.CHARGING || charge == Charge.FULL
@@ -44,9 +47,16 @@ object DualSenseStatusParser
 		}
 		// BT reports are 78 bytes (with CRC); USB full reports are 64 bytes.
 		val minSize = if(id == REPORT_BT) 78 else 64
-        if(id == REPORT_BT && report.size == 78 && (report[1].toInt() and 2) != 0) return null
 		if(report.size != minSize)
-			return null
+            return null
+        if(id == REPORT_BT) {
+            val crc = java.util.zip.CRC32()
+            crc.update(0xA1)
+            crc.update(report, 0, 74)
+            var expected = 0L
+            for(i in 0..3) expected = expected or ((report[74+i].toLong() and 255L) shl (8*i))
+            if(crc.value != expected) return null
+        }
 		val status0 = report[status0Index].toInt() and 0xFF
 		val status1 = report[status0Index + 1].toInt() and 0xFF
 		val level = status0 and 0x0F
@@ -72,6 +82,7 @@ object DualSenseStatusParser
 			charge = charge,
 			headphonesPlugged = (status1 and 0x01) != 0,
 			micPlugged = (status1 and 0x02) != 0,
+            rawStatus0 = status0, rawStatus1 = status1, rawStatus2 = report[status0Index+2].toInt() and 255,
 		)
 	}
 
