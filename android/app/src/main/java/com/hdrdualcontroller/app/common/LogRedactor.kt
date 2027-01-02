@@ -56,7 +56,7 @@ object LogRedactor
 		redactLines(text.lineSequence(), this)
 	}
 
-	private fun redactLines(lines: Sequence<String>, out: Appendable) {
+	internal fun redactLines(lines: Sequence<String>, out: Appendable) {
 		var first = true
 		var lastWasHexdump = false
 		for(rawLine in lines) {

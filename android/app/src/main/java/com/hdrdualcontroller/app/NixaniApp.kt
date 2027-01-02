@@ -12,6 +12,10 @@ class NixaniApp : Application()
 	override fun onCreate()
 	{
 		super.onCreate()
+		if((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+			android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder(android.os.StrictMode.getThreadPolicy())
+				.detectDiskReads().detectDiskWrites().detectCustomSlowCalls().penaltyLog().build())
+		}
 		CrashLogger.install(this)
 		CrashLogger.startupTasks(this)
 		runCatching { com.hdrdualcontroller.app.psn.PsnCrashCleanup.install(this) }.onFailure { CrashLogger.backgroundFailure(this, "PSN cleanup install", it) }

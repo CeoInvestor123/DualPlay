@@ -115,8 +115,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 			else
 				appContext.registerReceiver(btReceiver, filter, null, handler)
 		}
-		log("DualSense card: monitor started")
-		handler?.post(tick)
+		handler?.post { log("DualSense card: monitor started"); tick.run() }
 	}
 
 	fun stop()
@@ -158,7 +157,9 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		if(!running)
 			return // stop() ran while this poll was queued: do not open a reader nobody will close
 		if(reader == null)
-			reader = DualSenseBluetoothInputReader(appContext) { log(it) }
+			reader = DualSenseBluetoothInputReader(appContext) { line ->
+				handler?.post { if(running) log(line) }
+			}
 		val rd = reader
 		if(rd != null)
 		{

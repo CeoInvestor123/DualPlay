@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.lang.reflect.Method
+import java.util.concurrent.Executors
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -100,12 +101,16 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 			if(closed)
 			{
 				// close() ran before the system answered: nobody owns this proxy any more, give it back (it used to leak)
-				try { adapter?.closeProfileProxy(PROFILE_HID_HOST, p) } catch(_: Throwable) {}
+				profileWorker.execute { runCatching { adapter?.closeProfileProxy(PROFILE_HID_HOST, p) } }
 				return
 			}
 			proxy = p
+			getReportMethod = null
 			proxyRequested = false
-			resolveGetReport(p)
+			profileWorker.execute {
+				if(!closed && proxy === p) runCatching { resolveGetReport(p) }
+					.onFailure { if(!closed && proxy === p) unavailable(it.javaClass.simpleName) }
+			}
 		}
 
 		override fun onServiceDisconnected(profile: Int)
@@ -170,6 +175,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 			if(m != null)
 			{
 				m.isAccessible = true
+				if(closed || proxy !== p) return
 				getReportMethod = m
 				log("DualSense card: BluetoothHidHost.getReport available (" + m.parameterTypes.joinToString { it.simpleName } + ")")
 				return
@@ -302,6 +308,9 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 
 	private companion object
 	{
+		val profileWorker = Executors.newSingleThreadExecutor { task ->
+			Thread(task, "DualSenseProfile").apply { isDaemon = true }
+		}
 		const val PROFILE_HID_HOST = 4
 		const val REPORT_TYPE_INPUT = 1
 		const val ACTION_REPORT = "android.bluetooth.input.profile.action.REPORT"

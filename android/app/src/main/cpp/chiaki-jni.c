@@ -22,6 +22,7 @@
 
 #include <stdlib.h>
 #include <stdio.h>
+#include <sys/stat.h>
 
 #include <string.h>
 #include <pthread.h>
@@ -1491,6 +1492,17 @@ static void nixani_diag_write(ChiakiLogLevel level, const char *msg)
 	snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d.%03d [%c] %s\n", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
 		tmv.tm_hour, tmv.tm_min, tmv.tm_sec, (int)(tv.tv_usec / 1000), lc, redacted);
 	pthread_mutex_lock(&nixani_diag_mutex);
+	// PSN diagnostics only: cap active file and retain one rotation.
+	if(nixani_diag_path[0])
+	{
+		struct stat st;
+		if(stat(nixani_diag_path, &st) == 0 && st.st_size + (off_t)strlen(line) > 256 * 1024)
+		{
+			char rotated[sizeof(nixani_diag_path) + 3];
+			snprintf(rotated, sizeof(rotated), "%s.1", nixani_diag_path);
+			if(rename(nixani_diag_path, rotated) != 0) { pthread_mutex_unlock(&nixani_diag_mutex); return; }
+		}
+	}
 	nixani_append_file(nixani_diag_path, line);
 	pthread_mutex_unlock(&nixani_diag_mutex);
 }

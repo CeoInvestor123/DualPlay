@@ -55,18 +55,19 @@ internal object SessionReport
             val diag = File(dir, "controller-diagnostics.txt")
             diag.writeText(LogRedactor.redact(diagnosticsText(controller)))
             files += diag
-            for(source in additionalLocalLogs(context)) {
+            val psn = File(dir, "redacted_${PsnDiag.FILE_NAME}")
+            if(PsnDiag.export(context, psn)) files += psn
+            for(source in crashLogs(context)) {
                 files += LogRedactor.redactFile(source, File(dir, "redacted_${source.name}"))
             }
         }
 		return files
 	}
 
-    private fun additionalLocalLogs(context: Context): List<File> {
+    private fun crashLogs(context: Context): List<File> {
         val history = File(CrashLogger.dir(context), "crash-history.txt")
         val last = File(CrashLogger.dir(context), "last-crash.txt")
-        return listOf(File(context.applicationContext.filesDir, PsnDiag.FILE_NAME),
-            if(history.isFile && history.length() > 0) history else last).filter { it.isFile && it.length() > 0 }
+        return listOf(if(history.isFile && history.length() > 0) history else last).filter { it.isFile && it.length() > 0 }
     }
 
     /** Explicit paired transfer uses the same combined collector and text as QR Download
@@ -74,7 +75,7 @@ internal object SessionReport
      * Imported bundles remain exportable from Session Logs on the receiving device. */
     fun syncBundle(context: Context): String {
         val logs = LogManager(context).files.filterNot { it.isSynced }
-        val sources = logs.map { it.file } + additionalLocalLogs(context)
+        val sources = logs.map { it.file } + crashLogs(context) + PsnDiag.sourceFiles(context)
         check(sources.isNotEmpty()) { "No local diagnostics to send" }
         check(sources.all { it.length() <= SessionLogSync.MAX_BUNDLE_BYTES } &&
             sources.sumOf { it.length() } <= SessionLogSync.MAX_BUNDLE_BYTES) {

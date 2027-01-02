@@ -511,7 +511,6 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 		{
 			runCatching { NetworkProfile.record(context, upnpNetwork) }
 			PsnDiag.log("stream session shut down")
-			PsnDiag.publishAsync(context)
 		}
 		if(!preserveAwayRetry) _state.value = StreamStateIdle
 		releaseOwnershipIfStopped()
@@ -656,7 +655,6 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 			if(result.isSuccess)
 				PsnDiag.log("holepunch OK, starting the stream session")
 			timing("Connect: PSN preparation total took " + (android.os.SystemClock.elapsedRealtime() - connectStartMs) + " ms (fast connect " + (if(fast) "on" else "off") + ")")
-			PsnDiag.publish(appContext)
 			main.post {
 				if(generation != psnGeneration)
 				{
@@ -682,7 +680,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
                         if(retryable && reconnectAway(text, null, begin = false)) return@post
                         awayRetry.clear()
 						releaseOwnershipIfStopped()
-						_state.value = StreamStatePsnError(text + "\n\nDetails: Download/nixani-psn-log.txt")
+						_state.value = StreamStatePsnError(text + "\n\nDetails: Settings > Session Logs")
 					}
 			}
 		}, "NixaniPSNConnect").also { it.start() }

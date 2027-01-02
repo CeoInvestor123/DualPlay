@@ -356,11 +356,15 @@ class StreamActivity : AppCompatActivity()
 							if(isTvDevice) {
 								startActivity(android.content.Intent(this@StreamActivity, com.hdrdualcontroller.app.main.MainActivity::class.java).putExtra("open_logs", true))
 								Toast.makeText(this@StreamActivity, "Select Send Report to open the phone QR code", Toast.LENGTH_LONG).show()
-							} else runCatching {
-								val logs = com.hdrdualcontroller.app.common.LogManager(this@StreamActivity).files.take(1)
-								com.hdrdualcontroller.app.ui.settings.SessionReport.share(this@StreamActivity,
-									com.hdrdualcontroller.app.ui.settings.SessionReport.build(this@StreamActivity, logs), "Session Report")
-							}.onFailure { Toast.makeText(this@StreamActivity, "Could not export session report", Toast.LENGTH_SHORT).show() }
+							} else lifecycleScope.launch {
+								runCatching {
+									val files = withContext(Dispatchers.IO) {
+										val logs = com.hdrdualcontroller.app.common.LogManager(this@StreamActivity).files.take(1)
+										com.hdrdualcontroller.app.ui.settings.SessionReport.build(this@StreamActivity, logs)
+									}
+									com.hdrdualcontroller.app.ui.settings.SessionReport.share(this@StreamActivity, files, "Session Report")
+								}.onFailure { Toast.makeText(this@StreamActivity, "Could not export session report", Toast.LENGTH_SHORT).show() }
+							}
 						},
 						onClose = { finish() })
 					return@DualPlayTheme

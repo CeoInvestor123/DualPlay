@@ -238,9 +238,9 @@ fun MainScreen(
 		psnError = null
 		scope.launch {
 			try {
-				// Crash-log publish, token reload and PSN I/O stay off the main thread.
+				// Token reload and PSN I/O stay off the main thread; publish only on explicit export.
 				withContext(Dispatchers.IO) {
-					runCatching { PsnDiag.init(context); PsnDiag.publish(context) }
+					runCatching { PsnDiag.init(context) }
 				}
 				scope.launch(Dispatchers.IO) { runCatching { PsnDiag.selfTest(context) }.onFailure { com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(context, "PSN self test", it) } }
 				val snapshot = withContext(Dispatchers.IO) {
