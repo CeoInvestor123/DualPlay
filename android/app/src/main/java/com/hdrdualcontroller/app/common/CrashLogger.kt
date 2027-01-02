@@ -105,7 +105,7 @@ object CrashLogger
 		}
 		runCatching { PsnDiag.init(context); PsnDiag.log("CRASH: " + title + "\n" + text) }
 		runCatching {
-			LogManager(context).files.firstOrNull()?.file?.appendText("[E] CRASH: " + title + "\n" + text.lines().joinToString("\n") { "[E] " + it } + "\n")
+			LogManager(context).files.firstOrNull { !it.isSynced }?.file?.appendText("[E] CRASH: " + title + "\n" + text.lines().joinToString("\n") { "[E] " + it } + "\n")
 		}
 	}
 

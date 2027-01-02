@@ -70,12 +70,15 @@ import com.hdrdualcontroller.app.session.*
 import com.hdrdualcontroller.app.touchcontrols.TouchControlsFragment
 import com.hdrdualcontroller.app.touchcontrols.TouchpadOnlyFragment
 import com.hdrdualcontroller.app.ui.stream.StreamOptions
+import com.hdrdualcontroller.app.ui.stream.StreamQuickActions
 import com.hdrdualcontroller.app.ui.stream.StreamOverlay
 import com.hdrdualcontroller.app.ui.stream.StreamMappingInfo
 import com.hdrdualcontroller.app.ui.stream.StreamStatusInfo
 import com.hdrdualcontroller.app.ui.stream.StreamXrInfo
 import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.launchIn
@@ -113,7 +116,11 @@ class StreamActivity : AppCompatActivity()
 
 	// Estado del overlay en Compose.
 	private var panelOpen by mutableStateOf(false)
+    private var quickHapticsEnabled by mutableStateOf(true)
 	private var sessionReport by mutableStateOf<com.hdrdualcontroller.app.stream.SessionReportStats?>(null)
+	private var sessionReportLoading by mutableStateOf(false)
+	private var sessionReportJob: Job? = null
+	private fun reportActive() = sessionReportLoading || sessionReport != null
 	private var sessionReachedConnected = false
 	private var controllerRecoverStatus by mutableStateOf<String?>(null)
 	private var controllerCardState by mutableStateOf(DualSenseCardMonitor.State())
@@ -144,7 +151,7 @@ class StreamActivity : AppCompatActivity()
     private var statusRatings by mutableStateOf<Map<String, MetricHealth>>(emptyMap())
     private var statusCompactLines by mutableStateOf<List<String>>(emptyList())
 	private var statusSize by mutableIntStateOf(1)
-	private var statusCorner by mutableIntStateOf(0)
+	private var statusCorner by mutableIntStateOf(OverlayLayoutPolicy.DEFAULT_STATUS_CORNER)
 	private var statusPrevSample: StreamStatsSample? = null
 	private var statusRates: StreamRates? = null
 	private var autoTuneStatus by mutableStateOf("")
@@ -165,7 +172,8 @@ class StreamActivity : AppCompatActivity()
 				samples += com.hdrdualcontroller.app.stream.AutoTune.Sample(rates?.bitrateKbps, rates?.lossPercent?.takeIf { statusLossMeasured }, rates?.rttMs)
 			}
 			val away = viewModel.session.connectInfo.psnDuid != null
-			val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else viewModel.preferences.bitrateHomeCapKbps
+			val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else
+                minOf(viewModel.preferences.bitrateHomeCapKbps, BitrateAutoLogic.STANDARD_LOCAL_KBPS)
 			val result = com.hdrdualcontroller.app.stream.AutoTune.suggest(samples, viewModel.session.connectInfo.videoProfile.bitrate, cap, android.os.SystemClock.elapsedRealtime() - started)
 			autoTuneSuggested = result.suggestedKbps
 			autoTuneStatus = result.message
@@ -175,10 +183,11 @@ class StreamActivity : AppCompatActivity()
 	private var statusRaw: LongArray? = null // NIXANI v36: last native counters, for the performance stats
 	private var statusSurfaceFps: Double? = null
 	private var statusPerfLogged = false
-	private val statusRefreshRunnable = object: Runnable {
+	private val awayFreshness = AwayTelemetryFreshness()
+    private val statusRefreshRunnable = object: Runnable {
 		override fun run()
 		{
-			if(!statusOverlayOn)
+			if(!statusOverlayOn && !viewModel.session.adaptiveAwayEnabled())
 				return
 			updateStatusLines()
 			uiVisibilityHandler.postDelayed(this, STATUS_REFRESH_MS)
@@ -215,6 +224,7 @@ class StreamActivity : AppCompatActivity()
 		controlsOpacity = viewModel.preferences.touchControlsOpacity
 
 		// NIXANI v34: background / PiP / keep awake
+		quickHapticsEnabled = !viewModel.session.hapticsMuted
 		StreamBackground.logSink = { viewModel.session.backgroundLog(it) }
 		StreamBackground.endHandler = { reason -> runOnUiThread { endSession(reason) } }
 		setSessionActive(true, "stream screen opened")
@@ -231,7 +241,7 @@ class StreamActivity : AppCompatActivity()
 		}
 
 		// DUALPLAY: sin COLOR_MODE_HDR la ventana se compone en SDR y el HDR10 sale lavado. Solo si el stream es HDR
-		// (el perfil ya pasó por HdrSupport.adjust, así que la pantalla lo soporta).
+		// The decoder gate allows HDR even if the display report is incomplete; actual output is logged.
 		if(connectInfo.videoProfile.codec == Codec.CODEC_H265_HDR)
 			window.colorMode = ActivityInfo.COLOR_MODE_HDR
 
@@ -246,9 +256,12 @@ class StreamActivity : AppCompatActivity()
 			// Al arrancar las barras están visibles un instante: el panel solo se abre tras haberlas visto ocultas.
 			if(!systemBars)
 				systemBarsWereHidden = true
-			else if(systemBarsWereHidden && !inPip && !pipFocusRecoveryPending)
+			else if(systemBarsWereHidden && !inPip && !pipFocusRecoveryPending &&
+                viewModel.session.state.value === StreamStateConnected && autoPauseInfo == null && !panelOpen)
 			{
 				panelOpen = true
+                syncOverlayInput("system bars opened options")
+                updatePointerCapture("system bars opened options")
 				uiVisibilityHandler.removeCallbacks(hideSystemUIRunnable)
 				uiVisibilityHandler.postDelayed(hideSystemUIRunnable, HIDE_SYSTEM_UI_TIMEOUT_MS)
 			}
@@ -278,6 +291,7 @@ class StreamActivity : AppCompatActivity()
 		else if(!xrGlassesOn)
 			logStatus("Latency: Low latency mode is off")
 		viewModel.input.onFnShortcut = { action -> handleFnShortcut(action) }
+		applyXrSurfaceBuffer()
 		viewModel.session.attachToSurfaceView(binding.surfaceView)
 
 		// DUALPLAY: el touchpad del DualSense llega como puntero; con la captura no sale el cursor y entrega los dedos.
@@ -315,7 +329,7 @@ class StreamActivity : AppCompatActivity()
 
 		statusOverlayOn = Preferences(this).statusOverlayEnabled
 		statusMini = Preferences(this).statusOverlayMini
-		if(statusOverlayOn)
+		if(statusOverlayOn || viewModel.session.adaptiveAwayEnabled())
 			uiVisibilityHandler.post(statusRefreshRunnable)
 		statusSize = Preferences(this).statusOverlaySize
 		statusCorner = Preferences(this).statusOverlayCorner
@@ -326,16 +340,23 @@ class StreamActivity : AppCompatActivity()
 				val state by viewModel.session.state.observeAsState(StreamStateIdle)
 				val onScreenControls by viewModel.onScreenControlsEnabled.observeAsState(true)
 				val touchpadOnly by viewModel.touchpadOnlyEnabled.observeAsState(false)
+				if(sessionReportLoading) {
+					com.hdrdualcontroller.app.ui.stream.SessionReportLoadingScreen(onClose = { finish() })
+					return@DualPlayTheme
+				}
 				sessionReport?.let { report ->
 					com.hdrdualcontroller.app.ui.stream.SessionReportScreen(
 						stats = report,
 						onOpenLog = { startActivity(android.content.Intent(this@StreamActivity, com.hdrdualcontroller.app.main.MainActivity::class.java).putExtra("open_logs", true)) },
 						onShare = {
-							runCatching {
+							if(isTvDevice) {
+								startActivity(android.content.Intent(this@StreamActivity, com.hdrdualcontroller.app.main.MainActivity::class.java).putExtra("open_logs", true))
+								Toast.makeText(this@StreamActivity, "Select Send Report to open the phone QR code", Toast.LENGTH_LONG).show()
+							} else runCatching {
 								val logs = com.hdrdualcontroller.app.common.LogManager(this@StreamActivity).files.take(1)
 								com.hdrdualcontroller.app.ui.settings.SessionReport.share(this@StreamActivity,
 									com.hdrdualcontroller.app.ui.settings.SessionReport.build(this@StreamActivity, logs), "Session Report")
-							}
+							}.onFailure { Toast.makeText(this@StreamActivity, "Could not export session report", Toast.LENGTH_SHORT).show() }
 						},
 						onClose = { finish() })
 					return@DualPlayTheme
@@ -345,10 +366,10 @@ class StreamActivity : AppCompatActivity()
 					state = state,
 					panelOpen = panelOpen,
 					onPanelOpenChange = {
-						panelOpen = it
-						syncOverlayInput(if(it) "options panel opened" else "options panel closed")
-						updatePointerCapture(if(it) "options panel opened" else "options panel closed")
-						if(it) focusOptionsPanelForTv("options panel opened")
+                        panelOpen = it && state === StreamStateConnected && autoPauseInfo == null
+						syncOverlayInput(if(panelOpen) "options panel opened" else "options panel closed")
+						updatePointerCapture(if(panelOpen) "options panel opened" else "options panel closed")
+						if(panelOpen) focusOptionsPanelForTv("options panel opened")
 						else binding.surfaceView.post { binding.surfaceView.requestFocus() }
 					},
 					options = StreamOptions(
@@ -393,17 +414,47 @@ class StreamActivity : AppCompatActivity()
 							xrPocketWoken = false
 							applyXrPocketBlackout(if(enabled) "options toggle on" else "options toggle off")
 						},
+                        quick = StreamQuickActions(
+                            ps5 = viewModel.session.connectInfo.ps5,
+                            launchCodec = viewModel.session.connectInfo.videoProfile.codec.name,
+                            launchBitrateKbps = viewModel.session.connectInfo.videoProfile.bitrate,
+                            pacingLive = viewModel.session.livePacingAvailable,
+                            hapticsEnabled = quickHapticsEnabled,
+                            onPs = {
+                                if(panelOpen && ownsGameplayWindow() && state === StreamStateConnected)
+                                    viewModel.input.pulseMenuPs()
+                            },
+                            onHaptics = { enabled ->
+                                quickHapticsEnabled = enabled
+                                viewModel.session.setHapticsEnabled(enabled)
+                                if(!enabled) (getSystemService(VIBRATOR_SERVICE) as? Vibrator)?.cancel()
+                            },
+                            onLatency = { profile ->
+                                if(!viewModel.session.selectLatencyProfile(profile))
+                                    Toast.makeText(this@StreamActivity, "Latency profile saved for next stream", Toast.LENGTH_SHORT).show()
+                            },
+                            onSleep = {
+                                val queued = viewModel.session.requestConsoleSleep()
+                                Toast.makeText(this@StreamActivity, if(queued) "Rest Mode request queued; waiting for console" else "Could not queue Rest Mode request", Toast.LENGTH_SHORT).show()
+                            }),
 						autoTuneStatus = autoTuneStatus,
 						onAutoTune = { startAutoTune() },
 						onApplyAutoTune = autoTuneSuggested?.let { suggested -> {
 							val away = viewModel.session.connectInfo.psnDuid != null
-							val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else viewModel.preferences.bitrateHomeCapKbps
-							viewModel.preferences.autoTuneNextKbps = suggested.coerceAtMost(cap)
-							autoTuneStatus = "Saved $suggested kbps for the next session. This stream keeps its starting bitrate."
+							val cap = if(away) viewModel.preferences.bitrateAwayCapKbps else
+                minOf(viewModel.preferences.bitrateHomeCapKbps, BitrateAutoLogic.STANDARD_LOCAL_KBPS)
+							if(viewModel.preferences.bitrate == null) {
+                                viewModel.preferences.autoTuneNextKbps = suggested.coerceAtMost(cap)
+                                autoTuneStatus = "Saved ${suggested.coerceAtMost(cap)} kbps for the next session (subject to link limits). This stream keeps its starting bitrate."
+                            } else {
+                                viewModel.preferences.autoTuneNextKbps = 0
+                                autoTuneStatus = "Manual bitrate is selected; Auto-tune was not saved. Manual request remains ${viewModel.preferences.bitrate} kbps."
+                            }
 							autoTuneSuggested = null
 						} }),
 					onReconnect = ::reconnect,
 					onQuit = { finish() },
+                    onEndSession = { endSession("stream options") },
 					onSubmitPin = { viewModel.session.setLoginPin(it) },
 					connectNote = viewModel.session.connectNote,
 					status = StreamStatusInfo(
@@ -453,7 +504,7 @@ class StreamActivity : AppCompatActivity()
 		{
 			val vibrator = getSystemService(VIBRATOR_SERVICE) as Vibrator
 			viewModel.session.rumbleState.observe(this, Observer {
-				if(viewModel.session.controllerHandlesRumble)
+				if(viewModel.session.controllerHandlesRumble || viewModel.session.hapticsMuted)
 					return@Observer
 				val amplitude = min(255, (it.left.toInt() + it.right.toInt()) / 2)
 				vibrator.cancel()
@@ -472,7 +523,6 @@ class StreamActivity : AppCompatActivity()
 	private var mappingOpen by mutableStateOf(false) // NIXANI v29: button mapping sheet over the stream
 	private var lightbarOpen by mutableStateOf(false) // NIXANI lightbar sheet
 	private var reopenPanelAfterSheet = false
-	private var lastBatteryPercent: Int? = null
 	private var lastNetworkLabel: String? = null
 	private var lastResumeAtMs = 0L
 	private var backgroundAudioMuted = false
@@ -539,6 +589,10 @@ class StreamActivity : AppCompatActivity()
 
 	private fun onSessionStateChanged(state: StreamState)
 	{
+        if(state !== StreamStateConnected && (panelOpen || mappingOpen || lightbarOpen)) {
+            panelOpen = false; mappingOpen = false; lightbarOpen = false
+            syncOverlayInput("stream no longer connected")
+        }
 		when(state)
 		{
 			StreamStateConnecting, StreamStateConnected ->
@@ -731,14 +785,15 @@ class StreamActivity : AppCompatActivity()
 		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		StreamBackground.log("ending the session: " + reason)
 		runCatching { releaseAllControls("session ended: " + reason) }
-		if(sessionReachedConnected)
-			showSessionReport()
-		runCatching { viewModel.session.shutdown() }
+		panelOpen = false
+        runCatching { viewModel.session.shutdown() }
+        if(sessionReachedConnected)
+            showSessionReport()
 		runCatching { restoreXrPocketBlackout("session ended") }
 		runCatching { stopKeepAwake("session ended") }
 		runCatching { StreamBackground.stop(this) }
 		serviceStarted = false
-		if(sessionReport == null)
+		if(!reportActive())
 			finishAndRemoveTask()
 	}
 
@@ -1060,7 +1115,7 @@ class StreamActivity : AppCompatActivity()
 				setMicrophone(!micEnabled)
 			physicalMicPressed = pressed
 		}
-	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || pipFocusRecoveryPending || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
+	}, { viewModel.input.edgeLog(it) }, { true }, null, { pipHid || pipFocusRecoveryPending || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
 		{ status -> runOnUiThread { if(resumedNow || pipHid || pipFocusRecoveryPending || callHold || (keepBackground() && !isFinishing)) {
                 val feedbackTransport = if(::viewModel.isInitialized) viewModel.session.controllerFeedbackTransport else null
                 val incoming = if(status.connected && status.transport == "Unknown" && feedbackTransport != null)
@@ -1068,12 +1123,12 @@ class StreamActivity : AppCompatActivity()
                 val hold = com.hdrdualcontroller.app.session.ControllerResumePolicy.retainConnectedState(
                     controllerCardState.connected, incoming.connected, android.os.SystemClock.elapsedRealtime() - lastResumeAtMs)
                 if(!hold) {
-                    if(incoming.connected && incoming.batteryPercent != null) lastBatteryPercent = incoming.batteryPercent
                     controllerCardState = incoming
                 }
             } } },
 		{ viewModel.input.windowInputActive }, { viewModel.input.recoveryConservative || viewModel.input.inputRoute() == "bridge" },
-		{ !viewModel.input.isolatingController() }) }
+		{ !viewModel.input.isolatingController() },
+        { state, startedAt, deviceId -> viewModel.input.onHidState(state, startedAt, deviceId) }) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
 	/**
@@ -1250,6 +1305,12 @@ class StreamActivity : AppCompatActivity()
 		{
 			runCatching { viewModel.input.logInputState((currentFocus?.javaClass?.simpleName ?: "none") + ", window focus " + (if(windowHasFocusNow) "yes" else "no") + ", display " + displayId()) }
 			runCatching { viewModel.session.logControllerSubmissionCount() }
+            if(viewModel.session.state.value === StreamStateConnected) {
+                val report = com.hdrdualcontroller.app.dualsense.AndroidInputRateDiagnostics.stream.drain(android.os.SystemClock.uptimeMillis())
+                viewModel.input.edgeLog(report.format() + "; unbuffered Android request=" + unbufferedJoystick +
+                    "; grant not exposed by Android; not hardware polling; " +
+                    com.hdrdualcontroller.app.dualsense.AndroidInputRateDiagnostics.sensors.drain(android.os.SystemClock.uptimeMillis()))
+            }
 			uiVisibilityHandler.postDelayed(this, INPUT_DIAG_MS)
 		}
 	}
@@ -1376,13 +1437,20 @@ class StreamActivity : AppCompatActivity()
 		}
 		updateMonitor()
 		StreamBackground.log("resumed (stream kept running: " + (if(viewModel.session.session != null) "yes" else "no, reconnecting") + ", " + displayDescription() + ")")
-		uiVisibilityHandler.removeCallbacks(inputDiagRunnable)
+		com.hdrdualcontroller.app.dualsense.AndroidInputRateDiagnostics.stream.reset(android.os.SystemClock.uptimeMillis())
+        com.hdrdualcontroller.app.dualsense.AndroidInputRateDiagnostics.sensors.reset(android.os.SystemClock.uptimeMillis())
+        // onPause removes all UI callbacks. Away telemetry/adaptation must restart even when overlay is off.
+        if(viewModel.session.connectInfo.psnDuid != null && (statusOverlayOn || viewModel.session.adaptiveAwayEnabled())) {
+            uiVisibilityHandler.removeCallbacks(statusRefreshRunnable)
+            uiVisibilityHandler.post(statusRefreshRunnable)
+        }
+        uiVisibilityHandler.removeCallbacks(inputDiagRunnable)
 		uiVisibilityHandler.postDelayed(inputDiagRunnable, INPUT_DIAG_MS)
 		if(viewModel.session.session == null)
 			micEnabled = false // only a new session starts muted; preserve the existing mic state across PiP
 		applyControlsOpacity()
 		hideSystemUI()
-		if(sessionReport == null && (viewModel.session.state.value === StreamStateIdle || viewModel.session.state.value === StreamStateConnecting))
+		if(!reportActive() && (viewModel.session.state.value === StreamStateIdle || viewModel.session.state.value === StreamStateConnecting))
 			viewModel.session.resume()
 		updatePointerCapture("resumed")
 		restorePipFocus("onResume")
@@ -1434,7 +1502,8 @@ class StreamActivity : AppCompatActivity()
 				if(!resumedNow || isFinishing || isDestroyed || inPip || isInPictureInPictureMode)
 					return
 				val surface = binding.surfaceView.holder.surface
-				val recovered = viewModel.session.recoverPicture(surface, binding.surfaceView.width, binding.surfaceView.height, reason)
+				val frame = binding.surfaceView.holder.surfaceFrame
+                val recovered = viewModel.session.recoverPicture(surface, frame.width(), frame.height(), reason)
 				if(recovered && !viewModel.session.pictureLost())
 				{
 					pictureStale = false
@@ -1446,8 +1515,7 @@ class StreamActivity : AppCompatActivity()
 			}
 		}
 		pictureRecoveryHandler.removeCallbacksAndMessages(null)
-		binding.surfaceView.post(attempt)
-		pictureRecoveryHandler.postDelayed(attempt, 250)
+		pictureRecoveryHandler.post(attempt)
 		startPictureWatchdog()
 	}
 
@@ -1496,6 +1564,7 @@ class StreamActivity : AppCompatActivity()
 
 	override fun onDestroy()
 	{
+		sessionReportJob?.cancel()
 		if(!isChangingConfigurations && ::viewModel.isInitialized) LiveStream.release()
 		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		reminderHandler.removeCallbacks(reminderTick)
@@ -1546,11 +1615,11 @@ class StreamActivity : AppCompatActivity()
 		viewModel.preferences.statusOverlayMini = statusMini
 		// Presentation changes do not restart a live telemetry sample window.
 		uiVisibilityHandler.removeCallbacks(statusRefreshRunnable)
-		if(wasVisible != statusOverlayOn) {
+		if(wasVisible != statusOverlayOn && !viewModel.session.adaptiveAwayEnabled()) {
 			statusPrevSample = null
 			statusRates = null
 		}
-		if(statusOverlayOn) {
+		if(statusOverlayOn || viewModel.session.adaptiveAwayEnabled()) {
 			if(statusPrevSample == null) updateStatusLines()
 			uiVisibilityHandler.postDelayed(statusRefreshRunnable, STATUS_REFRESH_MS)
 		}
@@ -1665,11 +1734,14 @@ class StreamActivity : AppCompatActivity()
         val connectInfo = viewModel.session.connectInfo
         val state = viewModel.session.state.value ?: StreamStateIdle
 		val connected = state is StreamStateConnected
-		val raw = if(connected) runCatching { viewModel.session.session?.getStreamStats() }.getOrNull() else null
+		val away = connectInfo.psnDuid != null
+        val sampleTime = android.os.SystemClock.elapsedRealtime()
+        var fresh: AwayTelemetryFreshness.State? = null
+        val raw = if(connected) runCatching { viewModel.session.session?.getStreamStats() }.getOrNull() else null
 		if(raw != null && raw.size >= 7)
 		{
 			val now = StreamStatsSample(
-				timeMs = android.os.SystemClock.elapsedRealtime(),
+				timeMs = if(away) sampleTime else android.os.SystemClock.elapsedRealtime(),
 				rttUs = raw[0], videoBytes = raw[1], framesAssembled = raw[2], framesLost = (raw[3] - (raw.getOrNull(20) ?: 0L)).coerceAtLeast(0L),
 				framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6],
 				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19),
@@ -1685,13 +1757,29 @@ class StreamActivity : AppCompatActivity()
 			statusSurfaceFps = if(oldRelease != null && newRelease != null && priorTime != null && now.timeMs > priorTime && newRelease >= oldRelease)
 				(newRelease - oldRelease) * 1000.0 / (now.timeMs - priorTime) else null
 			// Fresh counters only; never retain a stale good rate.
-			statusRates = rates
+			if(away) {
+                val packetTotal = now.packetsReceivedTotal?.let { received -> now.packetsLostTotal?.let { received + it } }
+                val observed = awayFreshness.observe(sampleTime, packetTotal, now.videoBytes, now.framesDecoded,
+                    raw.getOrNull(25), raw.getOrNull(39), rates.rttMs, raw.getOrNull(41))
+                fresh = observed
+                statusRates = rates.copy(
+                    rttMs = rates.rttMs.takeIf { observed.rtt },
+                    bitrateKbps = rates.bitrateKbps.takeIf { observed.video },
+                    receivedFps = rates.receivedFps.takeIf { observed.video },
+                    decodedFps = rates.decodedFps.takeIf { observed.decode },
+                    lostFps = rates.lostFps.takeIf { observed.packets },
+                    decoderDroppedFps = rates.decoderDroppedFps.takeIf { observed.decode })
+                statusLossMeasured = statusLossMeasured && observed.packets
+                if(!observed.decode) statusSurfaceFps = null
+            } else statusRates = rates
 			statusPrevSample = now
 			statusRaw = raw
 		}
 		else
 		{
             metricWindow.clear()
+            if(away && connected) fresh = awayFreshness.observe(sampleTime, null, null, null, null, null, null)
+            else if(away) awayFreshness.reset()
             statusLossMeasured = false
             statusRaw = null
 			statusPrevSample = null
@@ -1699,7 +1787,17 @@ class StreamActivity : AppCompatActivity()
 			statusSurfaceFps = null
 		}
 		val rates = statusRates
-		val unknown = getString(R.string.stream_status_unknown)
+		val unknown = if(away && connected && fresh?.expired == true) "stale" else getString(R.string.stream_status_unknown)
+        if(away && viewModel.session.adaptiveAwayEnabled()) {
+            val safeToSwitch = connected && ownsGameplayWindow() && !endingSession && !panelOpen &&
+                !mappingOpen && !lightbarOpen && autoPauseInfo == null && !isInPictureInPictureMode
+            if(viewModel.session.considerAwayResolution(sampleTime, rates, statusLossMeasured, safeToSwitch)) {
+                statusPrevSample = null; statusRaw = null; statusRates = null; awayFreshness.reset()
+                sessionReachedConnected = false
+                micEnabled = false // each new native session starts muted
+                return
+            }
+        }
 		fun f1(v: Double?) = v?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: unknown
 		fun f2(v: Double?) = v?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: unknown
 		val profile = connectInfo.videoProfile
@@ -1711,18 +1809,21 @@ class StreamActivity : AppCompatActivity()
 			else -> R.string.stream_status_state_error
 		})
 		val stability = StreamStatsMath.stability(connected, rates?.lossPercent ?: 0.0, rates?.lostFps)
-		val dropped = rates?.let { (it.lostFps ?: 0.0) + (it.decoderDroppedFps ?: 0.0) }
+		val dropped = rates?.let {
+            if(away && (it.lostFps == null || it.decoderDroppedFps == null)) null
+            else (it.lostFps ?: 0.0) + (it.decoderDroppedFps ?: 0.0)
+        }
 		statusLines = listOf(
 			getString(R.string.stream_status_line_state, stateLabel),
 			getString(R.string.stream_status_line_mode, getString(if(connectInfo.psnDuid != null) R.string.stream_status_mode_internet else R.string.stream_status_mode_remote_play)),
 			getString(R.string.stream_status_line_target, if(connectInfo.ps5) "PS5" else "PS4"),
-			getString(R.string.stream_status_line_video, profile.width, profile.height, profile.maxFPS),
+			if(away) "Requested video: " + profile.width + "x" + profile.height + "@" + profile.maxFPS else getString(R.string.stream_status_line_video, profile.width, profile.height, profile.maxFPS),
 			getString(R.string.stream_status_line_codec, when(profile.codec) { Codec.CODEC_H264 -> "H264"; Codec.CODEC_H265 -> "H265"; else -> "H265 HDR" }),
 			getString(R.string.stream_status_line_bitrate, f2(rates?.bitrateKbps?.let { it / 1000.0 })),
-			getString(R.string.stream_status_line_latency, rates?.rttMs?.let { if(it < 10) String.format(java.util.Locale.US, "%.1f", it) else Math.round(it).toString() } ?: unknown),
+			getString(R.string.stream_status_line_latency, rates?.rttMs?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: unknown),
 			getString(R.string.stream_status_line_loss, f1(if(connected && statusLossMeasured) rates?.lossPercent else null)),
 			getString(R.string.stream_status_line_fps, f1(rates?.decodedFps), f1(dropped)),
-			getString(R.string.stream_status_line_stability, getString(when(stability) {
+			getString(R.string.stream_status_line_stability, if(away && connected && (!statusLossMeasured || fresh?.rtt != true)) unknown else getString(when(stability) {
 				StreamStability.GOOD -> R.string.stream_status_stability_good
 				StreamStability.FAIR -> R.string.stream_status_stability_fair
 				StreamStability.POOR -> R.string.stream_status_stability_poor })),
@@ -1730,6 +1831,11 @@ class StreamActivity : AppCompatActivity()
 		)
 		// Small size: bitrate, latency, packet loss and fps only
 		statusCompactLines = statusLines.subList(5, 9)
+        if(away && connected) {
+            val jitterLine = "Audio PCM arrival jitter: " + f2(raw?.getOrNull(40)?.takeIf { fresh?.pcmFresh == true }?.div(10.0)) + " ms"
+            statusLines = statusLines + listOf(jitterLine, "ACK RTT variation: " + f2(fresh?.variation) + " ms")
+            statusCompactLines = statusCompactLines + jitterLine
+        }
         val ratings = mutableMapOf<String, MetricHealth>()
         fun rateLine(line: String, key: String, rating: MetricHealth) {
             ratings[line] = metricWindow.update(key, rating)
@@ -1750,14 +1856,20 @@ class StreamActivity : AppCompatActivity()
 				getString(R.string.stream_v487_network, link?.label ?: unknown, hint),
 				getString(R.string.stream_v487_bitrate_target, profile.bitrate, consoleTarget),
 				getString(R.string.stream_v489_advisory, viewModel.session.advisoryKbps?.let { "$it kbps" } ?: if(viewModel.preferences.bitrate != null) getString(R.string.stream_v49_manual) else unknown),
-				getString(R.string.stream_v49_upload_evidence, BitrateAuto.uploadEvidence(this)?.let { "$it kbps" } ?: unknown))
+				getString(R.string.stream_v49_upload_evidence, BitrateAuto.uploadEvidence(this)?.let { "$it kbps" } ?: unknown),
+                "Thermal: " + viewModel.session.thermalSnapshot.label + "; peak " + viewModel.session.thermalSnapshot.peak.name.lowercase())
 		}
 
 		// NIXANI v36: performance stats (Settings "Show performance stats in status overlay", default on)
 		if(viewModel.preferences.statusPerformanceEnabled)
 		{
 			val rawNow = if(connected) statusRaw else null
-			fun ext(i: Int): Long? = rawNow?.takeIf { it.size > i }?.get(i)
+			fun ext(i: Int): Long? {
+                if(away && ((i in listOf(11, 12, 13, 14, 29, 30) && fresh?.decode != true) ||
+                        (i in listOf(7, 8, 3) && fresh?.packets != true) ||
+                        (i in listOf(9,10) && fresh?.video != true))) return null
+                return rawNow?.takeIf { it.size > i }?.get(i)
+            }
 			val perf = PerfStats(
 				reqWidth = profile.width, reqHeight = profile.height, reqFps = profile.maxFPS,
 				streamWidth = ext(9)?.toInt(), streamHeight = ext(10)?.toInt(),
@@ -1797,20 +1909,18 @@ class StreamActivity : AppCompatActivity()
 				logStatus("Status overlay: performance stats available: resolution requested " + profile.width + "x" + profile.height +
 					", received " + (if(rawNow[9] > 0) rawNow[9].toString() + "x" + rawNow[10] else "not yet") + ", decoded " + (if(rawNow[11] > 0) rawNow[11].toString() + "x" + rawNow[12] else "not yet") +
 					"; fps requested/decoded/received; bitrate measured and requested " + profile.bitrate + " kbps (Auto " + (if(viewModel.preferences.bitrate == null) "on" else "off") +
-					"); RTT live control ACK (unavailable after 3 s without sample); startup probe separate; packet loss + FEC recovered/failed + lost frames; decode time avg/p95 (last 5 s window); display Hz; audio buffer ms")
+					"); RTT live control ACK (Away stale after 2 s, Local unchanged); startup probe separate; packet loss + FEC recovered/failed + lost frames; decode time avg/p95 (last 5 s window); display Hz; audio buffer ms")
 			}
 		}
 		if(viewModel.session.fsrActive())
 			viewModel.session.fsrTimingLine.takeIf { it.isNotBlank() && it !in statusLines }?.let {
 				statusLines = statusLines + it
 			}
-		if(controllerCardState.connected && controllerCardState.batteryPercent != null)
-			lastBatteryPercent = controllerCardState.batteryPercent
-		val batteryText = MiniOverlayFormat.batteryValue(controllerCardState.connected, controllerCardState.batteryPercent, lastBatteryPercent)
+		val batteryText = MiniOverlayFormat.batteryValue(controllerCardState.connected, controllerCardState.batteryPercent, controllerCardState.charging)
 		val liveNetwork = if(connected) runCatching { BitrateAuto.readLink(this).label }.getOrNull() else null
 		if(!liveNetwork.isNullOrBlank() && liveNetwork != "Unknown") lastNetworkLabel = liveNetwork
 		val networkText = MiniOverlayFormat.networkValue(liveNetwork, lastNetworkLabel)
-		val rttText = rates?.rttMs?.let { if(it < 10) String.format(java.util.Locale.US, "%.1f", it) else Math.round(it).toString() } ?: unknown
+		val rttText = rates?.rttMs?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: unknown
 		statusMiniLines = MiniOverlayFormat.lines(
 			f1(rates?.decodedFps),
 			f2(rates?.bitrateKbps?.let { it / 1000.0 }),
@@ -1819,28 +1929,35 @@ class StreamActivity : AppCompatActivity()
 			batteryText,
 			networkText)
 		val rawNow = if(connected) statusRaw else null
-		val decodedW = rawNow?.getOrNull(11)?.toInt()
-		val decodedH = rawNow?.getOrNull(12)?.toInt()
-		val streamW = rawNow?.getOrNull(9)?.toInt()
-		val streamH = rawNow?.getOrNull(10)?.toInt()
+		val decodedW = rawNow?.getOrNull(11)?.takeIf { !away || fresh?.decode == true }?.toInt()
+		val decodedH = rawNow?.getOrNull(12)?.takeIf { !away || fresh?.decode == true }?.toInt()
+		val streamW = rawNow?.getOrNull(9)?.takeIf { !away || fresh?.video == true }?.toInt()
+		val streamH = rawNow?.getOrNull(10)?.takeIf { !away || fresh?.video == true }?.toInt()
 		val resolution = MiniOverlayFormat.resolutionLabel(decodedW, decodedH)
 			?: MiniOverlayFormat.resolutionLabel(streamW, streamH)
-			?: MiniOverlayFormat.resolutionLabel(profile.width, profile.height)
+			?: if(away) null else MiniOverlayFormat.resolutionLabel(profile.width, profile.height)
 		val codecLabel = when(profile.codec) {
 			Codec.CODEC_H264 -> "H264"
 			Codec.CODEC_H265 -> "HEVC"
-			else -> "HEVC-HDR"
+			else -> MiniOverlayFormat.hdrCodecLabel(rawNow?.getOrNull(35))
 		}
 		val pipeline = MiniOverlayFormat.pipelineLabel(
 			resolution, codecLabel, viewModel.session.fsrActive(), viewModel.session.fsrActive())
 		statusMiniBar = MiniOverlayFormat.bar(
 			pipeline,
-			rttText.takeIf { it != unknown },
-			f2(rates?.bitrateKbps?.let { it / 1000.0 }).takeIf { it != unknown },
-			f1(if(connected && statusLossMeasured) rates?.lossPercent else null).takeIf { it != unknown },
-			f1(rates?.decodedFps).takeIf { it != unknown },
+			rttText.takeIf { it != unknown || (away && it == "stale") },
+			f2(rates?.bitrateKbps?.let { it / 1000.0 }).takeIf { it != unknown || (away && it == "stale") },
+			f1(if(connected && statusLossMeasured) rates?.lossPercent else null).takeIf { it != unknown || (away && it == "stale") },
+			f1(rates?.decodedFps).takeIf { it != unknown || (away && it == "stale") },
 			batteryText,
-			networkText)
+			networkText,
+			decodeMs = MiniOverlayFormat.liveDecodeMs(rawNow?.getOrNull(33), rawNow?.getOrNull(34), rates?.decodedFps)
+                ?.let { f2(it) } ?: unknown.takeIf { away && it == "stale" })
+        if(away && connected) {
+            val jitter = f2(raw?.getOrNull(40)?.takeIf { fresh?.pcmFresh == true }?.div(10.0))
+            statusMiniBar += " | PCM jitter " + jitter + " ms | Drops " + f1(dropped) + "/s"
+            statusMiniLines = statusMiniLines + listOf("PCM jitter " + jitter + " ms", "Drops " + f1(dropped) + "/s")
+        }
 		rateLine(statusMiniLines[0], "mini-fps", fpsHealth)
 		rateLine(statusMiniLines[1], "mini-bitrate", bitrateHealth)
 		rateLine(statusMiniLines[2], "mini-rtt", rttHealth)
@@ -1886,6 +2003,9 @@ class StreamActivity : AppCompatActivity()
 
 	private fun reconnect()
 	{
+		sessionReportJob?.cancel()
+		sessionReportJob = null
+		sessionReportLoading = false
 		sessionReport = null
 		sessionReachedConnected = false
 		viewModel.session.shutdown()
@@ -2467,8 +2587,13 @@ class StreamActivity : AppCompatActivity()
 		val layout = binding.aspectRatioLayout
 		val holder = binding.surfaceView.holder
 		runCatching {
-			val wanted = if(xrGlassesOn && layout.contentScale < 0.999f && layout.lastUnscaledWidth > 0 && layout.lastUnscaledHeight > 0)
-				layout.lastUnscaledWidth to layout.lastUnscaledHeight else null
+			val mode = display?.mode
+            val upscale = if(::viewModel.isInitialized && mode != null)
+                viewModel.session.fixedUpscaleSize(mode.physicalWidth, mode.physicalHeight) else null
+            // A fixed client render buffer is independent of the view bounds/fit/zoom.
+            // Preserve the existing XR buffer policy when no explicit supported FSR size applies.
+            val wanted = upscale ?: if(xrGlassesOn && layout.contentScale < 0.999f && layout.lastUnscaledWidth > 0 && layout.lastUnscaledHeight > 0)
+                layout.lastUnscaledWidth to layout.lastUnscaledHeight else null
 			if(wanted != xrFixedBuffer) {
 				if(wanted != null) holder.setFixedSize(wanted.first, wanted.second) else holder.setSizeFromLayout()
 				xrFixedBuffer = wanted
@@ -2616,6 +2741,26 @@ class StreamActivity : AppCompatActivity()
 			syncGameplayInput("key without foreground ownership")
 			return super.dispatchKeyEvent(event)
 		}
+		// In the options panel Cross/A is local OK, Circle/B is local Back.
+		// Keep mapping and PIN capture on their existing physical-input paths.
+		if(StreamPanelKeys.enabled(controller, panelOpen, mappingOpen, lightbarOpen, autoPauseInfo != null,
+			viewModel.session.state.value === StreamStateConnected)) {
+			when(StreamPanelKeys.action(event.keyCode)) {
+				StreamPanelKeys.Action.CONFIRM -> {
+					// Feed Compose a normal confirm key, never a console button.
+					val confirm = KeyEvent(event.downTime, event.eventTime, event.action,
+						KeyEvent.KEYCODE_DPAD_CENTER, event.repeatCount, event.metaState,
+						event.deviceId, event.scanCode, event.flags, event.source)
+					super.dispatchKeyEvent(confirm)
+                    return true
+				}
+				StreamPanelKeys.Action.BACK -> {
+					if(event.action == KeyEvent.ACTION_UP && !event.isCanceled) handleStreamBack()
+					return true
+				}
+				StreamPanelKeys.Action.PASS -> Unit
+			}
+		}
 		if(controller && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE))
 			lastControllerBackAt = SystemClock.elapsedRealtime()
 		if(if(controller) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.dispatchKeyEvent(event) } else viewModel.input.dispatchKeyEvent(event))
@@ -2635,10 +2780,13 @@ class StreamActivity : AppCompatActivity()
 		return super.dispatchKeyEvent(event)
 	}
 
-	private fun overlayCapturesInput() = panelOpen || mappingOpen || lightbarOpen || autoPauseInfo != null || sessionReport != null
+	private fun overlayCapturesInput() = panelOpen || mappingOpen || lightbarOpen || autoPauseInfo != null || reportActive()
+
+	private var panelStickDirection = KeyEvent.KEYCODE_UNKNOWN
 
 	private fun syncOverlayInput(reason: String)
 	{
+		panelStickDirection = KeyEvent.KEYCODE_UNKNOWN
 		if(!::viewModel.isInitialized) return
 		viewModel.input.setGameInputSuppressed(overlayCapturesInput(), reason)
 	}
@@ -2713,6 +2861,7 @@ class StreamActivity : AppCompatActivity()
 						panelOpen = false
 						syncOverlayInput("TV remote closed options")
 						updatePointerCapture("TV remote closed options")
+						binding.surfaceView.post { binding.surfaceView.requestFocus() }
 					}
 				}
 			}
@@ -2724,7 +2873,7 @@ class StreamActivity : AppCompatActivity()
 			StreamBackPolicy.Result.EXIT ->
 			{
 				tvBackArmedAt = 0L
-				if(sessionReport != null)
+				if(reportActive())
 					finish()
 				else if(sessionReachedConnected)
 				{
@@ -2764,15 +2913,20 @@ class StreamActivity : AppCompatActivity()
 	 * working while movement was dead. Touch and touchpad events are not joystick class and are untouched.
 	 */
 	private var unbufferedJoystick = false
+	private var unbufferedFocus: android.view.View? = null
 	private fun updateJoystickDelivery() {
 		if(!::binding.isInitialized || !::viewModel.isInitialized || !binding.surfaceView.isAttachedToWindow) return
 		val requested = viewModel.preferences.controllerProcessingHz
-		val want = ownsGameplayWindow() && viewModel.session.state.value === StreamStateConnected &&
+		val want = viewModel.preferences.controllerUnbufferedDispatch && ownsGameplayWindow() && viewModel.session.state.value === StreamStateConnected &&
 			!panelOpen && !mappingOpen && !lightbarOpen && autoPauseInfo == null &&
 			!viewModel.input.gameInputSuppressed && !viewModel.input.autoPaused &&
 			viewModel.input.fasterDeliveryAllowed
-		if(want == unbufferedJoystick) return
-		if(want) {
+		val focus = if(want) currentFocus else null
+        if(want == unbufferedJoystick && focus === unbufferedFocus) return
+        unbufferedFocus?.let { if(it !== binding.surfaceView && it !== window.decorView) com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.clear(it) }
+        unbufferedFocus = focus
+        if(want) {
+            com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.request(focus)
 			com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.request(binding.surfaceView)
 			com.hdrdualcontroller.app.dualsense.UnbufferedJoystickDispatch.request(window.decorView)
 		} else {
@@ -2781,7 +2935,7 @@ class StreamActivity : AppCompatActivity()
 		}
 		unbufferedJoystick = want
 		viewModel.input.edgeLog("Controller: unbuffered Android joystick dispatch requested=" + want +
-			" processingCeilingHz=" + requested + "; not hardware polling")
+			" processingCeilingHz=" + requested + "; default ON, grant not exposed by Android; not hardware polling")
 	}
 	private val controllerTiming = com.hdrdualcontroller.app.dualsense.liveControllerTiming
 	private var timingDeviceId: Int? = null
@@ -2795,14 +2949,14 @@ class StreamActivity : AppCompatActivity()
 			return super.dispatchGenericMotionEvent(event)
 		}
 		val device = event.device
-		if(viewModel.input.windowInputActive && device != null && device.vendorId == 0x054c &&
-			(device.productId == 0x0ce6 || device.productId == 0x0df2) &&
+		if(viewModel.input.windowInputActive && device != null &&
 			event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.actionMasked == MotionEvent.ACTION_MOVE) {
 			if(timingDeviceId != device.id) {
 				controllerTiming.reset()
 				timingDeviceId = device.id
 			}
 			com.hdrdualcontroller.app.dualsense.ControllerMotionTiming.record(controllerTiming, event)
+            com.hdrdualcontroller.app.dualsense.AndroidInputRateDiagnostics.record(event, streaming = true)
 		}
 		if(event.isFromSource(InputDevice.SOURCE_JOYSTICK) && ownsGameplayWindow() &&
 			viewModel.session.state.value === StreamStateConnected && !panelOpen && !mappingOpen && !lightbarOpen && autoPauseInfo == null) {
@@ -2810,8 +2964,23 @@ class StreamActivity : AppCompatActivity()
 			return true
 		}
 		val handled = (if(event.isFromSource(InputDevice.SOURCE_JOYSTICK)) com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.observe { viewModel.input.onGenericMotionEvent(event) } else viewModel.input.onGenericMotionEvent(event))
-		if(overlayCapturesInput() && event.isFromSource(InputDevice.SOURCE_JOYSTICK))
+		if(overlayCapturesInput() && event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
+			if(ownsGameplayWindow() && event.actionMasked == MotionEvent.ACTION_MOVE &&
+				StreamPanelKeys.enabled(true, panelOpen, mappingOpen, lightbarOpen, autoPauseInfo != null,
+					viewModel.session.state.value === StreamStateConnected)) {
+				val hat = StreamPanelKeys.stickDirection(event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y))
+                val direction = if(hat != KeyEvent.KEYCODE_UNKNOWN) hat else StreamPanelKeys.stickDirection(event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y))
+				if(direction != panelStickDirection) {
+					panelStickDirection = direction
+					if(direction != KeyEvent.KEYCODE_UNKNOWN) {
+						val time = event.eventTime
+						super.dispatchKeyEvent(KeyEvent(time, time, KeyEvent.ACTION_DOWN, direction, 0))
+						super.dispatchKeyEvent(KeyEvent(time, time, KeyEvent.ACTION_UP, direction, 0))
+					}
+				}
+			}
 			return true
+		}
 		return handled || super.dispatchGenericMotionEvent(event)
 	}
 	override fun onGenericMotionEvent(event: MotionEvent) =
@@ -2821,7 +2990,14 @@ class StreamActivity : AppCompatActivity()
 	{
 		when(action)
 		{
-			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.OVERLAY -> panelOpen = !panelOpen
+			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.OVERLAY -> {
+                if(viewModel.session.state.value !== StreamStateConnected || autoPauseInfo != null || !ownsGameplayWindow() || mappingOpen || lightbarOpen) return
+				panelOpen = !panelOpen
+				syncOverlayInput("controller toggled options")
+				updatePointerCapture("controller toggled options")
+				if(panelOpen) focusOptionsPanelForTv("controller opened options")
+				else binding.surfaceView.post { binding.surfaceView.requestFocus() }
+			}
 			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.SESSION_REPORT -> showSessionReport()
 			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.TOGGLE_OVERLAY_STATS -> statusOverlayOn = !statusOverlayOn
 			com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.Action.BITRATE_UP,
@@ -2833,26 +3009,35 @@ class StreamActivity : AppCompatActivity()
 
 	private fun showSessionReport()
 	{
-		if(sessionReport != null) return
-		val logFile = runCatching { com.hdrdualcontroller.app.common.LogManager(this).files.firstOrNull()?.file }.getOrNull()
-		val logText = runCatching { logFile?.takeIf { it.isFile }?.readText() }.getOrNull().orEmpty()
-		val rows = runCatching { com.hdrdualcontroller.app.stream.PerformanceCsv.extract(logText.lineSequence()).toList() }.getOrDefault(emptyList())
-		val started = logFile?.lastModified()?.takeIf { it > 0L } ?: System.currentTimeMillis()
-		val liveFreq = runCatching { com.hdrdualcontroller.app.stream.BitrateAuto.readLink(this).freqMhz }.getOrNull()
-		val stats = runCatching {
-			com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(
-				consoleLabel(), started, (System.currentTimeMillis() - started).coerceAtLeast(0L), rows, null, null, logText)
-		}.getOrElse {
-			com.hdrdualcontroller.app.stream.SessionReportStats.fromCsv(consoleLabel(), started, 0L, emptyList(), null, null)
-		}
-		sessionReport = if(stats.wifiNote == null)
-			stats.copy(wifiNote = com.hdrdualcontroller.app.stream.SessionReportStats.dfsChannelNote(liveFreq))
-		else stats
-		syncOverlayInput("session report shown")
-		if(isTvDevice && ::binding.isInitialized)
-		{
-			binding.composeOverlay.isFocusable = true
-			binding.composeOverlay.post { if(sessionReport != null && !isFinishing) binding.composeOverlay.requestFocus() }
+		if(reportActive() || isFinishing || isDestroyed) return
+		val context = applicationContext
+		val console = consoleLabel()
+		val reportNow = System.currentTimeMillis()
+		sessionReportLoading = true
+		syncOverlayInput("session report loading")
+		focusComposeOverlayForTv("session report loading") { reportActive() }
+		sessionReportJob = lifecycleScope.launch {
+			val stats = withContext(Dispatchers.IO) {
+				val logFile = runCatching { com.hdrdualcontroller.app.common.LogManager(context).files.firstOrNull()?.file }.getOrNull()
+				val logText = runCatching { logFile?.takeIf { it.isFile }?.readText() }.getOrNull().orEmpty()
+				val rows = runCatching { PerformanceCsv.extract(logText.lineSequence()).toList() }.getOrDefault(emptyList())
+				val measuredDuration = SessionReportStats.elapsedDurationMs(rows)
+				val started = logFile?.name?.let { SessionReportStats.startedAtFromLogName(it) }
+					?: (reportNow - (measuredDuration ?: 0L))
+				val liveFreq = runCatching { BitrateAuto.readLink(context).freqMhz }.getOrNull()
+				val report = runCatching {
+					SessionReportStats.fromCsv(console, started, measuredDuration ?: (reportNow - started).coerceAtLeast(0L), rows, null, null, logText)
+				}.getOrElse {
+					SessionReportStats.fromCsv(console, started, 0L, emptyList(), null, null)
+				}
+				if(report.wifiNote == null) report.copy(wifiNote = SessionReportStats.dfsChannelNote(liveFreq)) else report
+			}
+			if(!isFinishing && !isDestroyed) {
+				sessionReport = stats
+				sessionReportLoading = false
+				syncOverlayInput("session report shown")
+				focusComposeOverlayForTv("session report shown") { reportActive() }
+			}
 		}
 	}
 }
@@ -2863,3 +3048,4 @@ enum class TransformMode
 	STRETCH,
 	ZOOM
 }
+

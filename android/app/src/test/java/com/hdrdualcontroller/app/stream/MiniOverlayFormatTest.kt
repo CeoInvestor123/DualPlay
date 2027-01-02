@@ -20,11 +20,12 @@ class MiniOverlayFormatTest {
 		assertFalse(MiniOverlayFormat.intact("Loss 0"))
 	}
 
-	@Test fun connectedControllerKeepsLastBatteryInsteadOfPlaceholder() {
-		assertEquals("79%", MiniOverlayFormat.batteryValue(true, 79, null))
-		assertEquals("79%", MiniOverlayFormat.batteryValue(true, null, 79))
-		assertEquals("--", MiniOverlayFormat.batteryValue(false, 79, 79))
-		assertEquals("--", MiniOverlayFormat.batteryValue(true, null, null))
+	@Test fun batteryDoesNotInventOrHoldAReading() {
+		assertEquals("79%", MiniOverlayFormat.batteryValue(true, 79, false))
+		assertEquals("79% ⚡", MiniOverlayFormat.batteryValue(true, 79, true))
+        assertEquals("--", MiniOverlayFormat.batteryValue(true, null, true))
+		assertEquals("--", MiniOverlayFormat.batteryValue(false, 79, true))
+		assertEquals("--", MiniOverlayFormat.batteryValue(true, null, false))
 	}
 
 	@Test fun networkKeepsLastLiveLabel() {
@@ -34,6 +35,10 @@ class MiniOverlayFormatTest {
 		assertEquals("--", MiniOverlayFormat.networkValue(null, null))
 	}
 
+	@Test fun miniShowsMeasuredDecodeTimeWithoutChangingOtherFields() {
+        assertEquals("RTT 2.0 ms | DT 3.76 ms | 59.9 FPS", MiniOverlayFormat.bar(null, "2.0", null, null, "59.9", null, null, "3.76"))
+        assertEquals("59.9 FPS", MiniOverlayFormat.bar(null, null, null, null, "59.9", null, null, "--"))
+    }
 	@Test fun horizontalBarOmitsUnknownFieldsAndNeverWraps() {
 		val bar = MiniOverlayFormat.bar(
 			pipeline = MiniOverlayFormat.pipelineLabel("1080p", "HEVC-HDR", fsr = true, gles = true),
@@ -50,4 +55,16 @@ class MiniOverlayFormatTest {
 		assertEquals("RTT 12 ms | 59.8 FPS", partial)
 		assertTrue(MiniOverlayFormat.intactBar(partial))
 	}
+    @Test fun decodeUsesFreshMatchedSamplesAndNeverFallsBackToOldStartupWindow() {
+        assertEquals(null, MiniOverlayFormat.liveDecodeMs(114190L, 1L, 60.0))
+        assertEquals(null, MiniOverlayFormat.liveDecodeMs(null, 60L, 60.0))
+        assertEquals(null, MiniOverlayFormat.liveDecodeMs(4300L, 60L, 0.0))
+        assertEquals(4.3, MiniOverlayFormat.liveDecodeMs(4300L, 60L, 60.0)!!, 0.001)
+        assertEquals(51.32, MiniOverlayFormat.liveDecodeMs(51320L, 60L, 60.0)!!, 0.001)
+    }
+    @Test fun hdrLabelRequiresDecoderOutputMetadata() {
+        assertEquals("HEVC HDR requested", MiniOverlayFormat.hdrCodecLabel(0L))
+        assertEquals("HEVC HDR unconfirmed", MiniOverlayFormat.hdrCodecLabel(1L))
+        assertEquals("HEVC+HDR", MiniOverlayFormat.hdrCodecLabel(2L))
+    }
 }

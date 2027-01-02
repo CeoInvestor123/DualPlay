@@ -82,6 +82,8 @@ import com.hdrdualcontroller.app.common.DisplayHost
 import com.hdrdualcontroller.app.common.ConsoleRouteMatcher
 import com.hdrdualcontroller.app.common.ManualDisplayHost
 import com.hdrdualcontroller.app.common.Preferences
+import com.hdrdualcontroller.app.common.Ps4HardwareModel
+import com.hdrdualcontroller.app.common.ConsoleAppearanceStore
 import com.hdrdualcontroller.app.common.ext.viewModelFactory
 import com.hdrdualcontroller.app.common.getDatabase
 import com.hdrdualcontroller.app.lib.ConnectInfo
@@ -107,8 +109,10 @@ import com.hdrdualcontroller.app.ui.TvFocusRestore
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
+import com.hdrdualcontroller.app.ui.tvConfirm
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -497,10 +501,44 @@ fun MainScreen(
         localHistory = withContext(Dispatchers.IO) { rememberLocalGames(context, observedGames) }
     }
     val games = RecentHistoryPolicy.displayGames(RecentHistoryPolicy.merge(recent, localHistory))
-    val consoleLooks = remember { com.hdrdualcontroller.app.common.ConsoleAppearanceStore(context) }
+    var appearanceRevision by remember { mutableStateOf(0) }
+    androidx.compose.runtime.DisposableEffect(context) {
+        val prefs = context.getSharedPreferences(ConsoleAppearanceStore.PREFS, 0)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> appearanceRevision++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val consoleLooks = remember(appearanceRevision, context) { ConsoleAppearanceStore(context) }
+    // Cache only explicit model evidence from registered LAN identities; never
+    // infer a Pro from a user-assigned nickname or successful 1080p negotiation.
+    val discoveredModels = orderedHosts.mapNotNull { host ->
+        if(host.isPS5 || !host.isRegistered) null else {
+            val reported = (host as? DiscoveredDisplayHost)?.discoveredHost?.hostType
+            val model = Ps4HardwareModel.fromReportedType(reported)
+            if(model == Ps4HardwareModel.UNKNOWN) null else ConsoleAppearanceStore.localKey(host) to model
+        }
+    }.distinct()
+    LaunchedEffect(discoveredModels) {
+        discoveredModels.forEach { (key, model) -> consoleLooks.rememberDetectedPs4Model(key, model) }
+    }
+    fun hardwareLabel(id: String, ps5: Boolean): String {
+        val host = orderedHosts.firstOrNull {
+            (it.registeredHost?.serverMac?.toString()?.let { mac -> "lan:$mac" } ?: ("disc:" + (it.id ?: it.host))) == id
+        }
+        val key = if(host != null) ConsoleAppearanceStore.localKey(host)
+            else id.replaceFirst("lan:", "local:").replaceFirst("disc:", "local:")
+        val synthetic = visibleRemote.any { it.synthetic && id == "psn:" + it.duid }
+        if(synthetic && !ps5) return consoleLooks.hardwareLabel(key, false)
+        return consoleLooks.hardwareLabel(key, ps5, (host as? DiscoveredDisplayHost)?.discoveredHost?.hostType)
+    }
     var pendingLocalRegister by remember { mutableStateOf<DisplayHost?>(null) }
+    val discoveredNicknames = orderedHosts.filter { it is DiscoveredDisplayHost && it.isRegistered }
+        .map { ConsoleAppearanceStore.localKey(it) to ConsoleDisplayName.prefer(it.name, it.registeredHost?.serverNickname) }
+    LaunchedEffect(discoveredNicknames) {
+        discoveredNicknames.forEach { (key, name) -> consoleLooks.rememberDiscoveredNickname(key, name) }
+    }
     val mergeLocals = orderedHosts.map { host ->
-        val lookName = consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host), host.name.orEmpty())
+        val lookName = consoleLooks.displayName(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host), ConsoleDisplayName.prefer(host.name, host.registeredHost?.serverNickname))
         HomeConsoleMerge.Local(
             id = host.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (host.id ?: host.host)),
             hostId = host.id,
@@ -528,7 +566,7 @@ fun MainScreen(
     // route without pretending Local is reachable, or requiring the user to link it again.
     val linkedOffline = registeredHosts.firstOrNull { !it.target.isPS5 && "lan:${it.serverMac}" == linkedPrimary &&
         mergeLocals.none { local -> local.id == linkedPrimary } }?.let { host ->
-        HomeConsoleMerge.Local("lan:${host.serverMac}", host.serverMac.toString(), host.serverNickname.orEmpty(),
+        HomeConsoleMerge.Local("lan:${host.serverMac}", host.serverMac.toString(), consoleLooks.displayName("local:${host.serverMac}", host.serverNickname.orEmpty()),
             false, true, false, null, false, false)
     }
     var hiddenConsoles by remember { mutableStateOf(context.getSharedPreferences("homeUi", 0).getStringSet("hiddenConsoles", emptySet())?.toSet() ?: emptySet()) }
@@ -564,7 +602,7 @@ fun MainScreen(
             confirmButton = { TextButton(onClick = { linkDialog = false }, modifier = Modifier.dpadTarget()) { Text("Cancel") } }
         )
     }
-    var localFirst by rememberSaveable { mutableStateOf(context.getSharedPreferences("homeUi", 0).getBoolean("localFirst", true)) }
+    val localFirst = true
     var selectedConsoleId by rememberSaveable { mutableStateOf<String?>(null) }
     var consoleDetailId by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(enabled = consoleDetailId != null) { consoleDetailId = null }
@@ -580,13 +618,14 @@ fun MainScreen(
             }
         }
     }
+    var networkLabel by remember { mutableStateOf("Checking network") }
+    LaunchedEffect(tv, activeTab, historyRefresh) {
+        if(!tv) networkLabel = withContext(Dispatchers.IO) { HomeNetworkStatus.label(context) }
+    }
     val gameRoutes = HomeConsolePolicy.sort(
         unsortedRoutes.map { HomeConsolePolicy.Entry(it.id, it.name, it.local, it.ps5) }, localFirst
     ).mapNotNull { entry -> unsortedRoutes.find { it.id == entry.id } }
-    var networkLabel by remember { mutableStateOf("Checking network") }
-    LaunchedEffect(activeTab, historyRefresh) {
-        networkLabel = withContext(Dispatchers.IO) { HomeNetworkStatus.label(context) }
-    }
+
 	LaunchedEffect(tv, homeTabLaidOut, activeTab) {
 		if(!HomeLaunchPolicy.canRequestTvFocus(tv, homeTabLaidOut, homeTabLaidOut) || activeTab != 0)
 			return@LaunchedEffect
@@ -617,7 +656,7 @@ fun MainScreen(
                 if (dualSenseCard.connected) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         DrawableIcon(R.drawable.ic_gamepad, "Controller battery")
-                        Text(dualSenseCard.batteryPercent?.let { "$it%" } ?: "—")
+                        Text(dualSenseCard.batteryPercent?.let { "$it%" + if(dualSenseCard.charging) " ⚡" else "" } ?: "—")
                     }
                 }
                     IconToggleButton(
@@ -663,7 +702,8 @@ fun MainScreen(
 					detailHost?.host ?: "",
 					dualSenseCard.name ?: "No controller",
 					if(dualSenseCard.connected) dualSenseCard.transport else "not connected",
-					games),
+					games,
+                    hardwareModel = hardwareLabel(consoleDetailId ?: "", detailRoute?.ps5 ?: detailHost?.isPS5 ?: false)),
 				onBack = { consoleDetailId = null },
 				onPlayLocal = {
 					val host = detailHost
@@ -680,13 +720,22 @@ fun MainScreen(
 				})
 		} else {
 		val railFocus = remember { FocusRequester() }
+        val selectedConsoleFocus = remember { FocusRequester() }
+        val homeList = androidx.compose.foundation.lazy.rememberLazyListState()
 		if(tv) TvNavRail(
 			active = when(activeTab) { 1 -> "controllers"; 2 -> "performance"; else -> "home" },
 			onHome = { activeTab = 0 },
 			onControllers = { activeTab = 1 },
 			onPerformance = { activeTab = 2 },
 			onSettings = onOpenSettings,
-			railFocus = railFocus)
+			railFocus = railFocus,
+            onHomeRight = if(activeTab == 0 && gameRoutes.isNotEmpty()) ({
+                scope.launch {
+                    homeList.scrollToItem(1)
+                    kotlinx.coroutines.delay(50)
+                    runCatching { selectedConsoleFocus.requestFocus() }
+                }
+            }) else null)
 		Column(Modifier.weight(1f).fillMaxSize()) {
         if(activeTab == 0) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth())
@@ -697,6 +746,7 @@ fun MainScreen(
 			val edgePadding = HomeConsolePolicy.contentPadding(tv).dp
 			val gameColumns = HomeConsolePolicy.columns(dashboardWidth.value.toInt(), tv)
 			LazyColumn(
+                state = homeList,
 				modifier = Modifier.align(Alignment.TopCenter).widthIn(max = dashboardWidth).fillMaxSize(),
 				contentPadding = PaddingValues(start = edgePadding, end = edgePadding, top = if(tv) 16.dp else 8.dp, bottom = 16.dp),
 				verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -715,18 +765,13 @@ fun MainScreen(
 							}
 						},
 						onDiscover = { viewModel.discoveryManager.active = !discoveryActive },
-						discoveryActive = discoveryActive)
+						discoveryActive = discoveryActive,
+						onOpenLogs = onOpenLogs,
+                        onOpenMapping = onOpenMapping, onOpenControllerSettings = onOpenControllerSettings)
 				}
-				item {
-					HomeNetworkSortBar(
-						networkLabel = networkLabel,
-						localFirst = localFirst,
-						showToggle = !tv,
-						onToggleLocalFirst = {
-							localFirst = !localFirst
-							context.getSharedPreferences("homeUi", 0).edit().putBoolean("localFirst", localFirst).apply()
-						})
-				}
+                if(!tv) item {
+                    Text(networkLabel, style = MaterialTheme.typography.labelLarge)
+                }
                 if (gameRoutes.isNotEmpty()) item {
                     val selectedRoute = gameRoutes.find { it.id == (selectedConsoleId?.let { routeAliases[it] ?: it }) } ?: gameRoutes.first()
                     val carousel = gameRoutes.map { route ->
@@ -735,7 +780,7 @@ fun MainScreen(
                         val look = consoleLooks.get(lookKey)
                         HomeCarouselItem(
                             id = route.id,
-                            name = look.displayName ?: route.name,
+                            name = route.name,
                             ps5 = route.ps5,
                             localAvailable = card?.localEnabled == true,
                             awayAvailable = card?.awayAvailable == true,
@@ -743,6 +788,7 @@ fun MainScreen(
                             status = card?.localStatusLine() ?: if(route.local) "Local console" else "PSN · Away",
                             notRegistered = card?.notRegistered == true,
                             localHint = card?.localDisabledReason(),
+                            hardwareModel = hardwareLabel(route.id, route.ps5),
                             artworkPs5 = when(look.artwork) {
                                 com.hdrdualcontroller.app.common.ConsoleAppearance.ARTWORK_PS5 -> true
                                 com.hdrdualcontroller.app.common.ConsoleAppearance.ARTWORK_PS4 -> false
@@ -751,34 +797,12 @@ fun MainScreen(
                         )
                     }
                     val localChoiceFocus = remember { FocusRequester() }
-                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv, railFocus = if(tv) railFocus else null,
-                        onOpenChoice = { item ->
-                            selectedConsoleId = item.id
-                            scope.launch {
-                                kotlinx.coroutines.delay(40)
-                                runCatching { localChoiceFocus.requestFocus() }
-                            }
-                        })
+                    val awayChoiceFocus = remember { FocusRequester() }
+                    val detailsChoiceFocus = remember { FocusRequester() }
                     val selectedItem = carousel.find { it.id == selectedRoute.id }
                     val selectedCard = mergedCards.find { it.id == selectedRoute.id }
-                    if(tv) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            localFirst = !localFirst
-                            context.getSharedPreferences("homeUi", 0).edit().putBoolean("localFirst", localFirst).apply()
-                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
-                            Text(if(localFirst) "Local first" else "Remote first")
-                        }
-                        OutlinedButton(onClick = { fabExpanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
-                            Text("Add console")
-                        }
-                    } else {
-                        // Rename, Hide, and Delete live in Settings > Console setup.
-                    }
-                    if(hiddenConsoles.isNotEmpty())
-                        TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.dpadTarget()) {
-                            Text(if(showHidden) "Hide hidden consoles" else "Show hidden consoles")
-                        }
-                    ConsoleConnectBar(selectedItem, localFocus = localChoiceFocus, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
+                    val connectBar: @Composable () -> Unit = {
+                    ConsoleConnectBar(selectedItem, television = tv, detailsFocus = detailsChoiceFocus, localFocus = localChoiceFocus, awayFocus = awayChoiceFocus, onDetails = { consoleDetailId = selectedRoute.id }, onLocal = {
                         val host = orderedHosts.firstOrNull { h ->
                             (h.registeredHost?.serverMac?.toString()?.let { "lan:$it" } ?: ("disc:" + (h.id ?: h.host))) == selectedRoute.id
                         }
@@ -791,6 +815,24 @@ fun MainScreen(
                         val remote = selectedCard?.remoteDuid?.let { duid -> visibleRemote.firstOrNull { it.duid == duid } }
                         if(remote != null) connectRemote(remote)
                     })
+                    }
+                    if(tv) connectBar()
+                    ConsoleCarousel(carousel, selectedRoute.id, onSelect = { selectedConsoleId = it.id }, onAdd = { fabExpanded = true }, television = tv, railFocus = if(tv) railFocus else null,
+                        selectedFocus = if(tv) selectedConsoleFocus else null,
+                        onOpenChoice = { item ->
+                            selectedConsoleId = item.id
+                            scope.launch {
+                                kotlinx.coroutines.delay(40)
+                                runCatching { (if(item.localAvailable) localChoiceFocus else if(item.awayAvailable) awayChoiceFocus else detailsChoiceFocus).requestFocus() }
+                            }
+                        })
+                    if(hiddenConsoles.isNotEmpty())
+                        TextButton(onClick = { showHidden = !showHidden }, modifier = Modifier.dpadTarget()) {
+                            Text(if(showHidden) "Hide hidden consoles" else "Show hidden consoles")
+                        }
+                    if(!tv) connectBar()
+                    if(tv) OutlinedButton(onClick = { fabExpanded = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) { Text("Add console") }
                     if(linkAccount != null && primaryRoute != null && selectedCard != null && selectedCard.remoteDuid == primaryRoute.duid) {
                         if(selectedCard.id == linkedPrimary) {
                             TextButton(onClick = {
@@ -810,6 +852,7 @@ fun MainScreen(
 				}
 				if(orderedHosts.isEmpty() && visibleRemote.isEmpty()) item {
 					PsnMessage(stringResource(R.string.main_empty_body))
+                    OutlinedButton(onClick = { fabExpanded = true }, modifier = Modifier.dpadTarget()) { Text("Add console") }
 				}
 				if(!psnSignedIn && !psnLoading) item { PsnSignInCard(psnError, onPsnLogin) }
 				if(psnError != null && !psnLoading) item { PsnMessage(stringResource(R.string.nixani_psn_error, psnError ?: "")) }
@@ -843,10 +886,7 @@ fun MainScreen(
                                         recentMenu = false
                                         if (psnSignedIn) onSyncPsnHistory() else onPsnLogin()
                                     }, modifier = Modifier.dpadTarget())
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.main_add_console)) }, onClick = {
-                                        recentMenu = false
-                                        fabExpanded = true
-                                    }, modifier = Modifier.dpadTarget())
+
                                 }
                             }
                         }
@@ -876,7 +916,7 @@ fun MainScreen(
                     }
                 }
 
-                item {
+                if(!tv) item {
 					HomeLiveControllerCard(dualSenseCard, onOpenMapping, onOpenControllerSettings)
 				}
 			}
@@ -1024,15 +1064,38 @@ fun MainScreen(
 }
 
 @Composable
-private fun HomeHeaderBar(
+internal fun HomeHeaderBar(
 	controller: com.hdrdualcontroller.app.dualsense.DualSenseCardMonitor.State,
 	musicEnabled: Boolean,
 	onToggleMusic: () -> Unit,
 	onDiscover: () -> Unit,
-	discoveryActive: Boolean
+	discoveryActive: Boolean,
+	onOpenLogs: () -> Unit,
+    onOpenMapping: () -> Unit = {},
+    onOpenControllerSettings: () -> Unit = {}
 )
 {
+    val tv = rememberTelevision()
+    if(tv) {
+        val musicFocus = remember { FocusRequester() }
+        val logFocus = remember { FocusRequester() }
+        val liveFocus = remember { FocusRequester() }
+        val diagnosticFocus = remember { FocusRequester() }
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconToggleButton(checked = musicEnabled, onCheckedChange = { onToggleMusic() },
+                modifier = Modifier.focusRequester(musicFocus).focusProperties { right = logFocus }
+                    .tvConfirm(onClick = onToggleMusic).dpadTarget(CircleShape)) {
+                Icon(painter = androidx.compose.ui.res.painterResource(if(musicEnabled) R.drawable.ic_home_music_on else R.drawable.ic_home_music_off), contentDescription = stringResource(if(musicEnabled) R.string.first_sin_music_turn_off else R.string.first_sin_music_turn_on))
+            }
+            IconButton(onClick = onOpenLogs, modifier = Modifier.focusRequester(logFocus).focusProperties { left = musicFocus; right = liveFocus }.tvConfirm(onClick = onOpenLogs).dpadTarget(CircleShape)) {
+                DrawableIcon(R.drawable.ic_log, stringResource(R.string.preferences_logs_title))
+            }
+            HomeLiveControllerCard(controller, onOpenMapping, onOpenControllerSettings, Modifier.weight(1f), logFocus, liveFocus, diagnosticFocus)
+        }
+        return
+    }
 	Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if(!tv) {
 		Image(
 			painter = androidx.compose.ui.res.painterResource(R.drawable.first_sin_art),
 			contentDescription = null,
@@ -1040,10 +1103,17 @@ private fun HomeHeaderBar(
 		Text(stringResource(R.string.first_sin_home_title), style = MaterialTheme.typography.titleLarge,
 			fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
 			modifier = Modifier.padding(start = 10.dp).weight(1f))
+        }
+		IconButton(onClick = onOpenLogs, modifier = Modifier.tvConfirm(onClick = onOpenLogs).dpadTarget(CircleShape)) {
+			DrawableIcon(R.drawable.ic_log, stringResource(R.string.preferences_logs_title))
+		}
+        if(tv) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+        else {
 		IconButton(onClick = onDiscover, modifier = Modifier.dpadTarget(CircleShape)) {
 			DrawableIcon(if(discoveryActive) R.drawable.ic_discover_on else R.drawable.ic_discover_off,
 				stringResource(R.string.action_discover))
 		}
+        }
 		IconToggleButton(checked = musicEnabled, onCheckedChange = { onToggleMusic() },
 			modifier = Modifier.dpadTarget(CircleShape)) {
 			Icon(
@@ -1053,35 +1123,21 @@ private fun HomeHeaderBar(
 					if(musicEnabled) R.string.first_sin_music_turn_off else R.string.first_sin_music_turn_on),
 				tint = if(musicEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
 		}
+        if(!tv) {
 		Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 18.dp).background(MaterialTheme.colorScheme.outlineVariant))
 		Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, end = 4.dp)) {
 			DrawableIcon(R.drawable.ic_gamepad, "Controller battery")
-			Text(if(controller.connected) controller.batteryPercent?.let { "$it%" } ?: "—" else "—",
+			Text(if(controller.connected) controller.batteryPercent?.let { "$it%" + if(controller.charging) " ⚡" else "" } ?: "—" else "—",
 				style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 4.dp))
 		}
+        }
+
 	}
 	Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
 }
 
 @Composable
-private fun HomeNetworkSortBar(networkLabel: String, localFirst: Boolean, onToggleLocalFirst: () -> Unit, showToggle: Boolean = true)
-{
-	Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-		Icon(
-			painter = androidx.compose.ui.res.painterResource(R.drawable.ic_wifi),
-			contentDescription = null,
-			tint = if(HomeNetworkStatus.online(networkLabel)) DualPlayColors.Ready else DualPlayColors.Off,
-			modifier = Modifier.size(18.dp))
-		Text(networkLabel, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp).weight(1f))
-		if(showToggle) TextButton(onClick = onToggleLocalFirst, modifier = Modifier.dpadTarget()) {
-			Text(if(localFirst) "Local first" else "Remote first")
-			Text("  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
-		}
-	}
-}
-
 @OptIn(ExperimentalLayoutApi::class)
-@Composable
 private fun HomeConsoleLegend(routes: List<GameRoute>, onSelect: (GameRoute) -> Unit)
 {
 	FlowRow(
@@ -1235,7 +1291,7 @@ private fun HostCard(
 
 	val look = com.hdrdualcontroller.app.common.ConsoleAppearanceStore(androidx.compose.ui.platform.LocalContext.current)
 		.get(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.localKey(host))
-	val title = look.displayName ?: host.name ?: host.host
+	val title = ConsoleDisplayName.prefer(look.displayName, host.name ?: host.host)
 	val accent = look.accentArgb?.let { androidx.compose.ui.graphics.Color(it) } ?: MaterialTheme.colorScheme.primary
 	val appName = (host as? DiscoveredDisplayHost)?.discoveredHost?.runningAppName
 
@@ -1260,7 +1316,8 @@ private fun HostCard(
 				{
 					Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
 					Text(
-						stringResource(R.string.main_console_subtitle, stringResource(if(host.isPS5) R.string.console_ps5 else R.string.console_ps4), host.host),
+						stringResource(R.string.main_console_subtitle, ConsoleAppearanceStore(androidx.compose.ui.platform.LocalContext.current)
+                            .hardwareLabel(ConsoleAppearanceStore.localKey(host), host.isPS5, (host as? DiscoveredDisplayHost)?.discoveredHost?.hostType), host.host),
 						style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
 						maxLines = 1, overflow = TextOverflow.Ellipsis)
 				}
@@ -1419,7 +1476,7 @@ private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 {
 	val look = com.hdrdualcontroller.app.common.ConsoleAppearanceStore(androidx.compose.ui.platform.LocalContext.current)
 		.get(com.hdrdualcontroller.app.common.ConsoleAppearanceStore.psnKey(console.duid))
-	val title = look.displayName ?: console.name
+	val title = ConsoleDisplayName.prefer(look.displayName, console.name)
 	val accent = look.accentArgb?.let { androidx.compose.ui.graphics.Color(it) } ?: MaterialTheme.colorScheme.primary
 	Card(
 		Modifier.fillMaxWidth().dpadTarget(RoundedCornerShape(24.dp), includeChildren = true),
@@ -1442,7 +1499,9 @@ private fun PsnConsoleCard(console: PsnRemoteConsole, onPlay: () -> Unit)
 				{
 					Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
 					Text(
-						stringResource(R.string.nixani_psn_console_subtitle, stringResource(if(console.isPS5) R.string.console_ps5 else R.string.console_ps4)),
+						stringResource(R.string.nixani_psn_console_subtitle, if(console.synthetic) "PS4" else
+                            ConsoleAppearanceStore(androidx.compose.ui.platform.LocalContext.current)
+                                .hardwareLabel(ConsoleAppearanceStore.psnKey(console.duid), console.isPS5)),
 						style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
 						maxLines = 1, overflow = TextOverflow.Ellipsis)
 				}

@@ -9,6 +9,11 @@
 
 static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *video_receiver);
 static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *why);
+static bool away_video_path(const ChiakiVideoReceiver *vr)
+{
+    return vr && vr->session && (vr->session->holepunch_session != NULL || vr->session->rudp != NULL);
+}
+
 
 CHIAKI_EXPORT uint32_t chiaki_video_receiver_get_recovery_skipped_total(ChiakiVideoReceiver *vr)
 {
@@ -19,14 +24,14 @@ CHIAKI_EXPORT void chiaki_video_receiver_set_decode_paused(ChiakiVideoReceiver *
 {
 	if(!video_receiver)
 		return;
-	video_receiver->decode_paused = paused;
+	__atomic_store_n(&video_receiver->decode_paused, paused, __ATOMIC_RELAXED);
 	if(paused)
 		chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 }
 
 CHIAKI_EXPORT bool chiaki_video_receiver_get_decode_paused(ChiakiVideoReceiver *video_receiver)
 {
-	return video_receiver && video_receiver->decode_paused;
+	return video_receiver && __atomic_load_n(&video_receiver->decode_paused, __ATOMIC_RELAXED);
 }
 
 static void note_missing_reference(ChiakiVideoReceiver *video_receiver, int ref_frame, int frame, int changed_to, bool recovered)
@@ -104,7 +109,7 @@ CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receive
 	video_receiver->nixani_frames_total = 0;
 	video_receiver->nixani_idr_requests = 0;
 	video_receiver->nixani_idr_request_ms = 0;
-	video_receiver->last_video_packet_ms = 0;
+	video_receiver->last_video_packet_ms = chiaki_time_now_monotonic_ms();
 	video_receiver->last_silence_probe_ms = 0;
 	video_receiver->nixani_idr_wait_retries = 0;
 	video_receiver->decode_paused = false;
@@ -130,6 +135,8 @@ CHIAKI_EXPORT void chiaki_video_receiver_set_waiting_for_idr(ChiakiVideoReceiver
 {
 	chiaki_mutex_lock(&video_receiver->waiting_for_idr_mutex);
 	video_receiver->waiting_for_idr = waiting_for_idr;
+	if(away_video_path(video_receiver))
+		__atomic_store_n(&video_receiver->session->stream_connection.takion.away_video_recovery, waiting_for_idr, __ATOMIC_RELAXED);
 	chiaki_mutex_unlock(&video_receiver->waiting_for_idr_mutex);
 }
 
@@ -288,24 +295,35 @@ CHIAKI_EXPORT void chiaki_video_receiver_get_totals(ChiakiVideoReceiver *video_r
  */
 static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *why)
 {
+	if(chiaki_video_receiver_get_decode_paused(video_receiver)) return false;
 	uint64_t now = chiaki_time_now_monotonic_ms();
 	// Retry a missing keyframe with bounded backoff, not every arriving P-frame.
+    bool away = away_video_path(video_receiver);
 	bool waiting = chiaki_video_receiver_get_waiting_for_idr(video_receiver);
-	if(!chiaki_recovery_request_due(now, video_receiver->nixani_idr_request_ms, waiting, video_receiver->nixani_idr_wait_retries))
-		return false;
+    if(away && !waiting) {
+        chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
+        video_receiver->nixani_idr_request_ms = 0;
+        video_receiver->nixani_idr_wait_retries = 0;
+        waiting = true;
+        CHIAKI_LOGI(video_receiver->log, "Away recovery: hold last decoded picture until valid intra");
+    }
+    if(away ? !chiaki_away_recovery_request_due(now, video_receiver->nixani_idr_request_ms, video_receiver->nixani_idr_wait_retries)
+        : !chiaki_recovery_request_due(now, video_receiver->nixani_idr_request_ms, waiting, video_receiver->nixani_idr_wait_retries))
+        return false;
 	// Throttle failed sends too; a broken path must not retry on every P-frame.
 	video_receiver->nixani_idr_request_ms = now;
+    if(away && video_receiver->nixani_idr_wait_retries < 3) video_receiver->nixani_idr_wait_retries++;
 	ChiakiErrorCode err = stream_connection_send_idr_request(&video_receiver->session->stream_connection);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		CHIAKI_LOGW(video_receiver->log, "Quality: IDR request (%s) could not be sent: %s", why, chiaki_error_string(err));
 		return false;
 	}
-	if(waiting && video_receiver->nixani_idr_wait_retries < 2)
+	if(!away && waiting && video_receiver->nixani_idr_wait_retries < 2)
 		video_receiver->nixani_idr_wait_retries++;
-	else if(!waiting)
+	else if(!away && !waiting)
 		video_receiver->nixani_idr_wait_retries = 0;
-	if(!chiaki_beta49_recovery_enabled())
+	if(away || !chiaki_beta49_recovery_enabled())
 		chiaki_video_receiver_set_waiting_for_idr(video_receiver, true);
 	chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
 	video_receiver->nixani_idr_requests++;
@@ -317,14 +335,15 @@ static bool nixani_request_idr(ChiakiVideoReceiver *video_receiver, const char *
 
 CHIAKI_EXPORT void chiaki_video_receiver_audio_tick(ChiakiVideoReceiver *vr)
 {
-    if(!vr || !vr->session->connect_info.enable_idr_on_fec_failure || !vr->last_video_packet_ms)
+    if(!vr || chiaki_video_receiver_get_decode_paused(vr) || !vr->session->connect_info.enable_idr_on_fec_failure || !vr->last_video_packet_ms)
         return;
     uint64_t now = chiaki_time_now_monotonic_ms();
     if(chiaki_video_receiver_get_waiting_for_idr(vr)) {
         nixani_request_idr(vr, "audio continues, recovery picture missing");
         return;
     }
-    if(!chiaki_video_silence_probe_due(now, vr->last_video_packet_ms, vr->last_silence_probe_ms)) return;
+    if(away_video_path(vr) ? !chiaki_away_video_silence_probe_due(now, vr->last_video_packet_ms, vr->last_silence_probe_ms)
+        : !chiaki_video_silence_probe_due(now, vr->last_video_packet_ms, vr->last_silence_probe_ms)) return;
     vr->last_silence_probe_ms = now;
     // No reference corruption has been established. Request a refresh without
     // forcing P-frame skips; source silence is different from an IDR wait.
@@ -390,7 +409,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				// while a keyframe request is outstanding.
 				bool idr_request_sent = nixani_request_idr(video_receiver, "frame lost, FEC could not recover it");
 				if(idr_request_sent)
-					CHIAKI_LOGI(video_receiver->log, "FEC failed, continuing with reference-frame recovery");
+					CHIAKI_LOGI(video_receiver->log, "%s", away_video_path(video_receiver) ? "FEC failed, Away holding last picture pending intra" : "FEC failed, continuing with reference-frame recovery");
 				ChiakiEvent event = { 0 };
 				event.type = CHIAKI_EVENT_VIDEO_FEC_FAILURE;
 				event.video_fec_failure.frame_index = video_receiver->frame_index_cur;
@@ -409,7 +428,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 	bool succ = flush_result != CHIAKI_FRAME_PROCESSOR_FLUSH_RESULT_FEC_FAILED;
 	bool recovered = false;
 
-	if(video_receiver->decode_paused)
+	if(chiaki_video_receiver_get_decode_paused(video_receiver))
 	{
 		// No decoder or surface. Cache codec config if the callback wants it, but do not rewrite
 		// references, count recovery skips, or treat the missing decoder as a reject.
@@ -420,7 +439,18 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 	}
 
 	ChiakiBitstreamSlice slice = { 0 };
-	if(chiaki_bitstream_slice(&video_receiver->bitstream, frame, frame_size, &slice))
+    bool parsed = chiaki_bitstream_slice(&video_receiver->bitstream, frame, frame_size, &slice);
+    if(away_video_path(video_receiver) && chiaki_video_receiver_get_waiting_for_idr(video_receiver) &&
+        (!parsed || slice.slice_type != CHIAKI_BITSTREAM_SLICE_I)) {
+        // Retain the last rendered picture. Do not feed dependent or unverified
+        // access units into the codec while the reference chain is broken.
+        nixani_request_idr(video_receiver, "Away recovery picture missing");
+        __atomic_add_fetch(&video_receiver->recovery_skipped_total, 1, __ATOMIC_RELAXED);
+        count_lost_frames(video_receiver, 1);
+        video_receiver->frame_index_prev = video_receiver->frame_index_cur;
+        return CHIAKI_ERR_SUCCESS;
+    }
+	if(parsed)
 	{
 		if(!chiaki_beta49_recovery_enabled() && chiaki_video_receiver_get_waiting_for_idr(video_receiver) && slice.slice_type != CHIAKI_BITSTREAM_SLICE_I)
 		{
@@ -488,6 +518,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 				memset(video_receiver->reference_frames, -1, sizeof(video_receiver->reference_frames));
 				chiaki_video_receiver_set_waiting_for_idr(video_receiver, false);
 				video_receiver->nixani_idr_wait_retries = 0;
+                if(away_video_path(video_receiver)) video_receiver->nixani_idr_request_ms = 0;
 				CHIAKI_LOGI(video_receiver->log, "Intra frame accepted, resuming decode");
 			}
 			add_ref_frame(video_receiver, video_receiver->frame_index_cur);

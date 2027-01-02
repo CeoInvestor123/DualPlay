@@ -27,12 +27,12 @@
     <string name="preferences_dualsense_fallback_title">Alternativa del DualSense (USB / vibración)</string>
     <string name="preferences_dualsense_fallback_summary">Si los gatillos no se pueden enviar por Bluetooth, prueba el cable USB y luego los motores de vibración del mando para la háptica. Necesita los gatillos adaptativos activados.</string>
     <string name="preferences_dualsense_intensity_title">Intensidad de vibración y háptica</string>
-    <string name="preferences_dualsense_intensity_low">Baja</string>
-    <string name="preferences_dualsense_intensity_medium">Media</string>
-    <string name="preferences_dualsense_intensity_high">Alta (predeterminada)</string>
+    <string name="preferences_dualsense_intensity_low">Suave</string>
+    <string name="preferences_dualsense_intensity_medium">Natural (predeterminada)</string>
+    <string name="preferences_dualsense_intensity_high">Fuerte</string>
     <string name="preferences_dualsense_intensity_max">Máxima</string>
-    <string name="preferences_dualsense_haptics_boost_title">Vibración a partir de la háptica</string>
-    <string name="preferences_dualsense_haptics_boost_summary">Con la háptica HD, añade un golpe grave y corto solo en impactos y disparos; la háptica suave no añade nada. 0 significa desactivado.</string>
+    <string name="preferences_dualsense_haptics_boost_title">Mejora de háptica HD</string>
+    <string name="preferences_dualsense_haptics_boost_summary">Ganancia opcional limitada por picos, sin vibración sintética. 0% conserva la señal PCM original con intensidad Natural.</string>
     <string name="stream_lightbar_toggle">Barra de luz</string>
     <string name="stream_lightbar_title">Barra de luz del mando</string>
     <string name="stream_lightbar_current">Color actual: %1$s</string>
@@ -45,4 +45,6 @@
     <string name="stream_lightbar_presets">Preajustes</string>
     <string name="stream_lightbar_hue">Tono</string>
     <string name="stream_lightbar_brightness">Brillo</string>
+    <string name="hd_haptics_pattern_title">Patrón de prueba háptica HD</string>
+    <string name="hd_haptics_pattern_summary">Reproduce 20 pulsos alternos izquierdo/derecho a 10 Hz mediante el formato Bluetooth HD seleccionado.</string>
 </resources>

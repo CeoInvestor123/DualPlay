@@ -5,6 +5,7 @@ package com.hdrdualcontroller.app.ui.main
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import com.hdrdualcontroller.app.ui.tvActivate
+import com.hdrdualcontroller.app.ui.tvConfirm
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,7 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -90,7 +94,7 @@ fun rememberDualSenseCardState(): DualSenseCardMonitor.State
  * pattern, white DualSense image, title and jack status, headphone icon in a circle and the battery ring.
  */
 @Composable
-fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier, onOpenDiagnostics: (() -> Unit)? = null, liveArtwork: Boolean = false)
+fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = Modifier, onOpenDiagnostics: (() -> Unit)? = null, liveArtwork: Boolean = false, interactive: Boolean = true)
 {
 	val appearanceContext = LocalContext.current
 	val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
@@ -144,8 +148,7 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 			.onFocusChanged { cardFocused = it.hasFocus }
 			.background(Color(0xF218181F))
 			.border(if(cardFocused) 3.dp else 1.dp, if(cardFocused) Color(0xFFE8C547) else Color(0x667C5DBA), shape)
-			.tvActivate { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }
-			.dpadTarget(shape)
+            .then(if(interactive) Modifier.tvActivate { if(onOpenDiagnostics != null) onOpenDiagnostics() else diagnosticsOpen = true }.dpadTarget(shape) else Modifier)
 	) {
 		if(!tv) {
 			Canvas(Modifier.matchParentSize()) {
@@ -181,8 +184,10 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
                     else -> R.drawable.dualsense_standard_front_white
                 }),
 				contentDescription = stringResource(R.string.dualsense_card_icon_description),
+                colorFilter = if(state.edge && (if(liveArtwork) liveShell == com.hdrdualcontroller.app.ui.settings.ControllerShellStore.BLACK else colorway == com.hdrdualcontroller.app.dualsense.ControllerAppearance.Colorway.MIDNIGHT_BLACK))
+                    androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.67f, 0.67f, 0.67f, 1f) }) else null,
 				contentScale = ContentScale.Fit,
-				modifier = Modifier.width(if(tv || liveArtwork) 96.dp else 68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
+				modifier = Modifier.width(if(tv || liveArtwork) (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * .10f).coerceIn(52f, 96f).dp else 68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
 			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
 			Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
 				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -196,20 +201,31 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 
 /** Home owns the live preview only while explicitly expanded; TV opens the widescreen mapping screen. */
 @Composable
-fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () -> Unit, onOpenSettings: () -> Unit) {
+fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () -> Unit, onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier, logFocus: FocusRequester? = null, liveFocus: FocusRequester? = null, diagnosticFocus: FocusRequester? = null) {
     val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
     var expanded by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf(false) }
+    var inputRateTest by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = expanded) { expanded = false }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        DualSenseStatusCard(state, Modifier.fillMaxWidth().height(DualSenseCardHeight),
-            onOpenDiagnostics = { if(tv) onOpenMapping() else expanded = !expanded }, liveArtwork = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { if(tv) onOpenMapping() else expanded = !expanded },
-                modifier = Modifier.weight(1f).dpadTarget()) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(modifier.then(if(tv) Modifier.background(Color(0xF218181F), shape).border(1.dp, Color(0x667C5DBA), shape).padding(4.dp) else Modifier),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        DualSenseStatusCard(state, Modifier.fillMaxWidth().height(if(tv) 82.dp else DualSenseCardHeight),
+            onOpenDiagnostics = { if(tv) onOpenMapping() else expanded = !expanded }, liveArtwork = true, interactive = !tv)
+        val openLive: () -> Unit = { if(tv) onOpenMapping() else expanded = !expanded }
+        val openDiagnostics: () -> Unit = { diagnostics = true }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = openLive,
+                modifier = Modifier.weight(1f).then(if(liveFocus != null) Modifier.focusRequester(liveFocus).focusProperties {
+                    left = logFocus ?: FocusRequester.Default
+                    right = diagnosticFocus ?: FocusRequester.Default
+                } else Modifier).tvConfirm(onClick = openLive).dpadTarget()) {
                 Text(if(expanded && !tv) "Hide live controls" else "Live controls")
             }
-            OutlinedButton(onClick = { diagnostics = true }, modifier = Modifier.dpadTarget()) { Text("Diagnostics") }
+            OutlinedButton(onClick = openDiagnostics, modifier = Modifier.weight(1f).then(if(diagnosticFocus != null) Modifier.focusRequester(diagnosticFocus).focusProperties {
+                left = liveFocus ?: FocusRequester.Default
+            } else Modifier).tvConfirm(onClick = openDiagnostics).dpadTarget()) { Text("Diagnostics") }
         }
         if(expanded && !tv) {
             com.hdrdualcontroller.app.ui.settings.HomeLiveMappingPanel()
@@ -220,9 +236,13 @@ fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () 
     if(diagnostics) {
         AlertDialog(onDismissRequest = { diagnostics = false },
             title = { Text("Controller diagnostics") },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { DualSenseDiagnosticsContent(state, requestInitialFocus = tv) } },
-            confirmButton = { TextButton(onClick = { diagnostics = false }, modifier = Modifier.dpadTarget()) { Text("Close") } })
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                DualSenseDiagnosticsContent(state, requestInitialFocus = tv)
+                TextButton(onClick = { diagnostics = false; inputRateTest = true }, modifier = Modifier.dpadTarget()) { Text("Input rate test · 10 s") }
+            } },
+            confirmButton = { TextButton(onClick = { diagnostics = false }, modifier = Modifier.tvConfirm { diagnostics = false }.dpadTarget()) { Text("Close") } })
     }
+    if(inputRateTest) InputRateTestDialog(state.transport) { inputRateTest = false }
 }
 
 /** Shared controller details; in-game callers keep the existing activity window and scroll parent. */
@@ -259,6 +279,13 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
 					(if(state.connected && state.charging) " · Charging" else "") +
 					" · " + batteryHealth.label(), color = batteryHealth.color(),
 					modifier = Modifier)
+				val batterySource = when(state.source) {
+					DualSenseCardMonitor.Source.BT_REPORT -> "Bluetooth HID estimate (10% bucket midpoint)"
+                    DualSenseCardMonitor.Source.USB_REPORT -> "USB HID estimate (10% bucket midpoint)"
+					DualSenseCardMonitor.Source.ANDROID_BATTERY -> "Android controller battery estimate"
+					DualSenseCardMonitor.Source.NONE -> "Unavailable"
+				}
+				Text("Battery source: $batterySource", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
 				val headsetHealth = when {
 					!state.connected || state.headphonesPlugged == null -> MetricHealth.UNKNOWN
 					state.headphonesPlugged == true -> MetricHealth.GOOD
@@ -294,14 +321,15 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
                 Text("Hardware HID polling rate: Unavailable")
                 Text("HID GET_REPORT response rate: " + (hid.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
                 Text("HID response jitter: " + (hid.jitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
-                Text(if(!sticksMoving) "Move the sticks to measure" else "Android sample rate: " + (timing.activeRateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable") + " · " + rateRating.label(), color = if(!sticksMoving) MetricHealth.UNKNOWN.color() else rateRating.color())
+                Text("Android sample rate (window): " + (timing.rateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
                 Text("Maximum sample interval: " + (timing.maxIntervalMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + gapRating.label(), color = gapRating.color())
                 Text("Samples in window: " + timing.samples)
                 Text("Sample jitter: " + (timing.jitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable") + " · " + jitterRating.label(), color = jitterRating.color())
                 Text("Idle gaps over 250 ms: " + timing.idleGaps)
-                Text("Active-motion sample rate: " + (timing.activeRateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable"))
+                Text("Active-motion sample rate: " + (timing.activeRateHz?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.1f Hz", it) } ?: "Unavailable") +
+                    " · " + rateRating.label(), color = rateRating.color())
                 Text("Active-motion jitter: " + (timing.activeJitterMs?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "Unavailable"))
-                Text("Window metrics include idle gaps. Active-motion figures skip gaps longer than 250 ms. Neither value is a hardware HID poll rate.", fontSize = 11.sp)
+                Text("Move the sticks to measure. Window metrics include idle gaps; active-motion figures skip gaps longer than 250 ms. Neither value is a hardware HID poll rate.", fontSize = 11.sp)
                 Text("Updates submitted/s: " + String.format(java.util.Locale.US, "%.1f", submissionRate))
                 Text("Dispatch to JNI: " + (dispatchLatency?.takeIf { state.connected }?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable") + " · " + dispatchRating.label(), color = dispatchRating.color())
                 Text("Raw report to sent: Unavailable")
@@ -381,4 +409,5 @@ private fun BatteryRing(percent: Int?, charging: Boolean, enabled: Boolean)
 		}
 	}
 }
+
 

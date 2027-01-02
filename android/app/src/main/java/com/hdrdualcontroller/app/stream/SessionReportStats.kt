@@ -36,7 +36,14 @@ data class SessionReportStats(
 	val networkLossPeriods: List<String> = emptyList(),
 	val timeToFirstFrameMs: Long? = null,
 	val backgroundPeriods: List<String> = emptyList(),
-	val wifiNote: String? = null
+	val wifiNote: String? = null,
+	val releaseCadenceSamples: Long? = null,
+    val nativeAckPeakMs: Double? = null,
+    val startupRttMs: Double? = null,
+    val audioOutputEstimateMs: Double? = null,
+    val nativeDecodeSamples: Long? = null,
+    val requestedBitrateKbps: Int? = null,
+    val bitrateMode: String? = null
 )
 {
 	fun gradeFps(value: Double?, target: Double = 60.0) = when
@@ -59,7 +66,20 @@ data class SessionReportStats(
 
 	companion object
 	{
-		fun wifiFrequencyMhz(logText: String): Int?
+		fun elapsedDurationMs(rows: List<String>): Long? =
+            rows.mapNotNull { it.substringBefore(',').toLongOrNull()?.takeIf { n -> n >= 0 } }.maxOrNull()
+
+        fun startedAtFromLogName(name: String): Long? {
+            val stamp = Regex("""^chiaki_session_(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3})\.log$""")
+                .matchEntire(name)?.groupValues?.get(1) ?: return null
+            return runCatching {
+                java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS", java.util.Locale.US).apply {
+                    isLenient = false
+                }.parse(stamp)?.time
+            }.getOrNull()
+        }
+
+        fun wifiFrequencyMhz(logText: String): Int?
 		{
 			val logged = Regex("freq=(\\d+)").findAll(logText).mapNotNull { it.groupValues[1].toIntOrNull() }.filter { it > 0 }.lastOrNull()
 			return logged
@@ -74,8 +94,16 @@ data class SessionReportStats(
 
 		fun bluetoothLatency(logText: String): Pair<Double?, Double?>
 		{
-			val match = Regex("input report read latency over Bluetooth: avg (\\d+) ms, max (\\d+) ms").find(logText) ?: return null to null
+			val match = Regex("input report read latency over Bluetooth: avg (\\d+(?:\\.\\d+)?) ms, max (\\d+(?:\\.\\d+)?) ms").find(logText) ?: return null to null
 			return match.groupValues[1].toDouble() to match.groupValues[2].toDouble()
+		}
+
+		// CSV telemetry is decimal numeric data. Avoid the per-cell Kotlin regex
+		// validation that dominated the session-report ANR, and reject non-finite values.
+		private fun csvNumber(value: String?): Double? {
+			if(value.isNullOrEmpty()) return null
+			return try { java.lang.Double.parseDouble(value).takeIf { it.isFinite() } }
+			catch(_: NumberFormatException) { null }
 		}
 
 		fun fromCsv(consoleName: String, startedAtMs: Long, durationMs: Long, rows: List<String>, mtuIn: Int?, mtuOut: Int?, logText: String = ""): SessionReportStats
@@ -84,13 +112,13 @@ data class SessionReportStats(
 				val f = row.split(',')
 				if(f.size < 10) null else f
 			}
-			fun nums(index: Int) = parsed.mapNotNull { it.getOrNull(index)?.toDoubleOrNull() }
+			fun nums(index: Int) = parsed.mapNotNull { csvNumber(it.getOrNull(index)) }
 			fun background(fields: List<String>) = fields.getOrNull(29) == "1"
 			val foreground = parsed.filterNot { background(it) }
-			val firstFrameMs = foreground.firstOrNull { (it.getOrNull(4)?.toDoubleOrNull() ?: 0.0) > 0.0 || (it.getOrNull(5)?.toDoubleOrNull() ?: 0.0) > 0.0 }
+			val firstFrameMs = foreground.firstOrNull { (csvNumber(it.getOrNull(4)) ?: 0.0) > 0.0 || (csvNumber(it.getOrNull(5)) ?: 0.0) > 0.0 }
 				?.getOrNull(0)?.toLongOrNull()
 			val gameplay = (if(firstFrameMs == null) foreground else foreground.filter { (it.getOrNull(0)?.toLongOrNull() ?: 0L) >= firstFrameMs })
-			val fps = gameplay.mapNotNull { it.getOrNull(4)?.toDoubleOrNull() }
+			val fps = gameplay.mapNotNull { csvNumber(it.getOrNull(4)) }
 			val backgroundPeriods = ArrayList<String>()
 			var bgStart: Long? = null
 			var bgEnd: Long? = null
@@ -118,10 +146,43 @@ data class SessionReportStats(
 				val idx = ((sortedFps.size - 1) * p).toInt().coerceIn(0, sortedFps.lastIndex)
 				return sortedFps[idx]
 			}
-			val rtt = nums(3)
+			// Session-wide release-gap histogram, not percentiles of per-second decode FPS.
+            // Older logs retain their explicitly labeled CSV estimate.
+            val cadence = Regex("""Pacing: session release cadence samples=(\d+) low1_millifps=(\d+) low01_millifps=(\d+)""")
+                .findAll(logText).lastOrNull()
+            val cadenceCount = cadence?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
+            fun releaseLow(index: Int, minimum: Long, legacy: Double): Double? =
+                if(cadenceCount == null) percentileLow(legacy)
+                else if(cadenceCount < minimum) null
+                else cadence?.groupValues?.get(index)?.toLongOrNull()?.takeIf { it > 0 }?.div(1000.0)
+            val rtt = nums(3).filter { it.isFinite() && it > 0.0 }
+            fun loggedMs(label: String): List<Double> =
+                Regex(Regex.escape(label) + """([0-9]+(?:\.[0-9]+)?) ms""").findAll(logText)
+                    .mapNotNull { it.groupValues[1].toDoubleOrNull()?.takeIf { n -> n.isFinite() && n > 0.0 } }.toList()
+            val nativePeak = loggedMs("session max ACK RTT=").maxOrNull()
+            val startupRtt = loggedMs("startup RTT=").firstOrNull()
+            // Native windows contain disjoint decoded-frame counts. Do not
+            // reweight a one-frame startup measurement once per CSV row.
+            data class DecodeWindow(val avg: Double, val p95: Double, val frames: Long)
+            val nativeDecode = Regex("""Latency: decode \(input queued -> output (?:released|dequeued)\): avg ([0-9.]+) ms, p95 ([0-9.]+) ms, max [0-9.]+ ms over (\d+) frames""")
+                .findAll(logText).mapNotNull { match ->
+                    val avg = csvNumber(match.groupValues[1]) ?: return@mapNotNull null
+                    val p95 = csvNumber(match.groupValues[2]) ?: return@mapNotNull null
+                    val frames = match.groupValues[3].toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+                    DecodeWindow(avg, p95, frames)
+                }.toList()
+            val nativeDecodeSamples = nativeDecode.sumOf { it.frames }.takeIf { it > 0 }
+            val nativeDecodeAvg = nativeDecodeSamples?.let { count -> nativeDecode.sumOf { it.avg * it.frames } / count }
+            // A true session percentile cannot be reconstructed from window
+            // percentiles. Show worst p95 among windows with >=60 frames.
+            val nativeSteadyP95 = nativeDecode.filter { it.frames >= 60 }.maxOfOrNull { it.p95 }
+            val audioOutput = Regex("""Audio output presentation estimate: ([0-9.]+) ms""")
+                .findAll(logText).mapNotNull { csvNumber(it.groupValues[1])?.takeIf { n -> n in 0.0..1000.0 } }
+                .toList().takeIf { it.isNotEmpty() }?.average()
+
 			val loss = nums(2)
 			val stutterGaps = counted.mapNotNull { fields ->
-				val gap = fields.getOrNull(9)?.toDoubleOrNull()
+				val gap = csvNumber(fields.getOrNull(9))
 				val elapsed = fields.getOrNull(0)?.toLongOrNull()
 				if(gap != null && gap > 50.0 && elapsed != null) elapsed else null
 			}
@@ -138,7 +199,7 @@ data class SessionReportStats(
 			}
 			for(fields in counted) {
 				val elapsed = fields.getOrNull(0)?.toLongOrNull() ?: continue
-				val pct = fields.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+				val pct = csvNumber(fields.getOrNull(2)) ?: 0.0
 				if(pct >= 3.0) {
 					if(lossStart == null) lossStart = elapsed
 					lossEnd = elapsed
@@ -149,13 +210,17 @@ data class SessionReportStats(
 			val fsrGpu = Regex("FSR GPU time avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
 			val fsrWall = Regex("FSR pass wall avg ([0-9.]+) ms, max ([0-9.]+) ms").findAll(logText).lastOrNull()
 			val fsrTiming = fsrGpu ?: fsrWall
+			val bluetooth = bluetoothLatency(logText)
+            val launch = Regex("""Bitrate: (Auto chose|Auto-tune|manual setting) (\d+) kbps""").findAll(logText).lastOrNull()
+            val request = Regex("""Bitrate: session summary: \d+ s, requested (\d+) kbps""").findAll(logText).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+                ?: launch?.groupValues?.get(2)?.toIntOrNull()
 			return SessionReportStats(
 				consoleName = consoleName,
 				startedAtMs = startedAtMs,
-				durationMs = durationMs,
+				durationMs = elapsedDurationMs(rows) ?: durationMs,
 				avgFps = fps.takeIf { it.isNotEmpty() }?.average(),
-				low1PctFps = percentileLow(0.01),
-				low01PctFps = percentileLow(0.001),
+				low1PctFps = releaseLow(2, 100, 0.01),
+				low01PctFps = releaseLow(3, 1000, 0.001),
 				stutters = counted.lastOrNull()?.getOrNull(15)?.toIntOrNull() ?: stutterGaps.size.takeIf { counted.isNotEmpty() },
 				framesSkipped = counted.lastOrNull()?.getOrNull(11)?.toIntOrNull(),
 				latencyAvgMs = rtt.takeIf { it.isNotEmpty() }?.average(),
@@ -165,14 +230,14 @@ data class SessionReportStats(
 				bitrateKbps = nums(1).takeIf { it.isNotEmpty() }?.average(),
 				lossAvgPct = loss.takeIf { it.isNotEmpty() }?.average(),
 				lossPeakPct = loss.maxOrNull(),
-				decodeAvgMs = nums(6).takeIf { it.isNotEmpty() }?.average(),
-				decodeP95Ms = nums(7).maxOrNull(),
+				decodeAvgMs = nativeDecodeAvg ?: nums(6).takeIf { it.isNotEmpty() }?.average(),
+				decodeP95Ms = if(nativeDecodeSamples != null) nativeSteadyP95 else nums(7).maxOrNull(),
 				audioDelayMs = nums(18).takeIf { it.isNotEmpty() }?.average(),
 				controllerActiveHz = nums(23).filter { it >= 100.0 }.takeIf { it.isNotEmpty() }?.average(),
 				mtuIn = mtuIn,
 				mtuOut = mtuOut,
-				bluetoothReadAvgMs = bluetoothLatency(logText).first,
-				bluetoothReadMaxMs = bluetoothLatency(logText).second,
+				bluetoothReadAvgMs = bluetooth.first,
+				bluetoothReadMaxMs = bluetooth.second,
 				lateKeyDecrypted = keyWindow?.groupValues?.get(1)?.toIntOrNull(),
 				lateKeyDropped = keyWindow?.groupValues?.get(2)?.toIntOrNull(),
 				fsrGpuAvgMs = fsrTiming?.groupValues?.get(1)?.toDoubleOrNull(),
@@ -186,7 +251,11 @@ data class SessionReportStats(
 				networkLossPeriods = lossPeriods,
 				timeToFirstFrameMs = firstFrameMs,
 				backgroundPeriods = backgroundPeriods,
-				wifiNote = dfsChannelNote(wifiFrequencyMhz(logText))
+				wifiNote = dfsChannelNote(wifiFrequencyMhz(logText)),
+                releaseCadenceSamples = cadenceCount,
+                nativeAckPeakMs = nativePeak, startupRttMs = startupRtt,
+                audioOutputEstimateMs = audioOutput, nativeDecodeSamples = nativeDecodeSamples,
+                requestedBitrateKbps = request, bitrateMode = launch?.groupValues?.get(1)
 			)
 		}
 	}

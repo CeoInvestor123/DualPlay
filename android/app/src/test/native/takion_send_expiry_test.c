@@ -34,4 +34,21 @@ int main(void)
     assert(takion.control_rtt_samples == 0);
     for (size_t i = 0; i < buffer.packets_count; i++) free(buffer.packets[i].buf);
     free(buffer.packets);
+
+    // An exact original ACK is sampled at the supplied dequeue timestamp,
+    // not when parsing/locks eventually complete.
+    ChiakiTakionSendBuffer timed = {0};
+    timed.takion = &takion;
+    timed.packets = calloc(1, sizeof(*timed.packets));
+    assert(timed.packets);
+    timed.packets_count = timed.packets_size = 1;
+    timed.packets[0].seq_num = 200;
+    timed.packets[0].buf = malloc(1);
+    timed.packets[0].first_send_us = 1000000;
+    assert(chiaki_mutex_init(&timed.mutex, false) == CHIAKI_ERR_SUCCESS);
+    assert(chiaki_takion_send_buffer_ack_timed(&timed, 200, NULL, NULL, 1002000) == CHIAKI_ERR_SUCCESS);
+    assert(takion.control_rtt_us == 2000 && takion.control_rtt_at_us == 1002000);
+    assert(takion.control_rtt_samples == 1 && timed.packets_count == 0);
+    chiaki_mutex_fini(&timed.mutex);
+    free(timed.packets);
 }

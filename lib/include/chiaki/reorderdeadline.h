@@ -2,6 +2,7 @@
 #ifndef CHIAKI_REORDERDEADLINE_H
 #define CHIAKI_REORDERDEADLINE_H
 #include <stdint.h>
+#include <stdbool.h>
 #define CHIAKI_VIDEO_REORDER_MIN_US 12000u
 #define CHIAKI_VIDEO_REORDER_INITIAL_US 22000u
 #define CHIAKI_VIDEO_REORDER_MAX_US 40000u
@@ -42,6 +43,29 @@ static inline uint32_t chiaki_video_reorder_away_wait_us(uint64_t jitter_us)
 	return (uint32_t)wait;
 }
 
+// Explicit PSN/RUDP Away only: observed jitter/actually recovered gap drives
+// the wait. Don't pay the old 80 ms deadline at every head gap. Audio gets
+// extra FEC headroom; video during an IDR wait advances to useful newer data.
+static inline uint32_t chiaki_away_reorder_budget_us(uint64_t jitter_us, uint32_t recovered_deadline_us,
+    bool audio, bool waiting_for_idr)
+{
+    uint32_t wait = chiaki_video_reorder_away_wait_us(jitter_us);
+    uint32_t observed = recovered_deadline_us / 2;
+    if(!audio) {
+        // The prior 20 ms floor skipped recoverable gaps on a ~29 ms WAN path.
+        // Hold up to 60 ms under jitter or observed reordered arrivals, even during IDR wait.
+        uint64_t video_wait = 35000u + jitter_us;
+        if(video_wait > 60000u) video_wait = 60000u;
+        if(observed > video_wait) video_wait = observed;
+        if(waiting_for_idr && video_wait < 35000u) video_wait = 35000u;
+        return (uint32_t)(video_wait > 60000u ? 60000u : video_wait);
+    }
+    if(observed > wait) wait = observed;
+    if(wait < 30000u) wait = 30000u;
+    uint32_t max_wait = 45000u;
+    return wait > max_wait ? max_wait : wait;
+}
+
 static inline uint32_t chiaki_video_reorder_budget_for_path(uint32_t adaptive_us, uint64_t queued_span, uint64_t rtt_us)
 {
 	uint32_t budget = adaptive_us;
@@ -63,6 +87,26 @@ static inline uint32_t chiaki_video_reorder_budget_for_path(uint32_t adaptive_us
 			budget = fec_wait;
 	}
 	return budget;
+}
+
+// V20 stereo carries redundant audio units and has a second frame-index jitter
+// buffer. On a measured low-RTT path, avoid waiting 40 ms at both stages.
+// Do not shorten video/FEC recovery, unmeasured paths or elevated live RTT.
+static inline uint32_t chiaki_audio_reorder_budget_v20(uint32_t fallback_us, uint64_t path_rtt_us, uint64_t fresh_ack_us)
+{
+    if(path_rtt_us == 0 || path_rtt_us > 8000u || fresh_ack_us == 0 || fresh_ack_us > 8000u)
+        return fallback_us;
+    return fallback_us < 20000u ? fallback_us : 20000u;
+}
+
+// Keep the existing fallback budget briefly after a short audio deadline
+// expired. Avoid flapping between 20 and 40 ms during a receive burst.
+static inline uint32_t chiaki_audio_reorder_budget_v20_pressure(uint32_t fallback_us,
+    uint64_t path_rtt_us, uint64_t fresh_ack_us, uint64_t now_us, uint64_t pressure_until_us)
+{
+    if(now_us < pressure_until_us)
+        return fallback_us;
+    return chiaki_audio_reorder_budget_v20(fallback_us, path_rtt_us, fresh_ack_us);
 }
 
 static inline uint32_t chiaki_video_reorder_budget(uint32_t adaptive_us, uint64_t queued_span)

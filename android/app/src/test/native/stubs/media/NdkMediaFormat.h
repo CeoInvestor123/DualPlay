@@ -4,6 +4,8 @@
 #include <stdbool.h>
 typedef struct AMediaFormat AMediaFormat;
 #define AMEDIAFORMAT_KEY_MIME "mime"
+#define AMEDIAFORMAT_KEY_CHANNEL_COUNT "channel-count"
+#define AMEDIAFORMAT_KEY_SAMPLE_RATE "sample-rate"
 #define AMEDIAFORMAT_KEY_WIDTH "width"
 #define AMEDIAFORMAT_KEY_HEIGHT "height"
 AMediaFormat *AMediaFormat_new(void);

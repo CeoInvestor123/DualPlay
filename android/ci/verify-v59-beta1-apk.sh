@@ -11,9 +11,9 @@ unzip -tq "$apk"
 badging=$("$tools/aapt" dump badging "$apk")
 printf '%s\n' "$badging"
 grep -F "package: name='com.hdrdualcontroller.app.v48test'" <<< "$badging"
-grep -F "versionCode='640'" <<< "$badging"
-grep -F "versionName='59-Beta49.1'" <<< "$badging"
-grep -F "application-label:'First Sin v59 Beta 49.1'" <<< "$badging"
+grep -F "versionCode='673'" <<< "$badging"
+grep -F "versionName='59-Beta49.22'" <<< "$badging"
+grep -F "application-label:'First Sin v59 Beta 49.22'" <<< "$badging"
 manifest=$("$tools/aapt" dump xmltree "$apk" AndroidManifest.xml)
 grep -F 'android.intent.category.LEANBACK_LAUNCHER' <<< "$manifest"
 if grep -E 'android:testOnly.*(0xffffffff|true)' <<< "$manifest"; then
@@ -27,7 +27,8 @@ test "$expected" = c698981ddf3ab5dad3269aaf02ecb81877cc21a7f1a2a05a2d8e5e3df2177
 certs=$("$tools/apksigner" verify --print-certs "$apk")
 grep -Fi "certificate SHA-256 digest: $expected" <<< "$certs"
 python3 - "$apk" "$@" <<'PY'
-import struct, sys, zipfile
+import struct, subprocess, sys, tempfile, zipfile
+from pathlib import Path
 apk, *expected = sys.argv[1:]
 with zipfile.ZipFile(apk) as z, open(apk, 'rb') as raw:
     names = z.namelist()
@@ -57,6 +58,25 @@ with zipfile.ZipFile(apk) as z, open(apk, 'rb') as raw:
                     off, addr = struct.unpack_from('<QQ', data, pos + 8)
                     align = struct.unpack_from('<Q', data, pos + 48)[0]
                     assert align >= 16384 and (addr - off) % 16384 == 0, f'ARM64 ELF alignment: {i.filename}'
+        if i.filename.endswith('/libchiaki-jni.so'):
+            # Both shipped ABIs must dynamically import real MediaCodec from
+            # Android's Media NDK, not define the mock from host-only tests.
+            with tempfile.TemporaryDirectory() as tmp:
+                jni = Path(tmp) / 'libchiaki-jni.so'
+                jni.write_bytes(data)
+                dynamic = subprocess.check_output(['readelf', '-d', str(jni)], text=True)
+                symbols = subprocess.check_output(['readelf', '--dyn-syms', '--wide', str(jni)], text=True)
+                assert '[libmediandk.so]' in dynamic, f'Media NDK not linked: {i.filename}'
+                for symbol in ('AMediaCodec_createDecoderByType', 'AMediaCodec_dequeueInputBuffer',
+                               'AMediaCodec_queueInputBuffer', 'AMediaCodec_dequeueOutputBuffer'):
+                    rows = [row.split() for row in symbols.splitlines()
+                            if row.split() and row.split()[-1].split('@')[0] == symbol]
+                    # GNU readelf can add a trailing version index to the name.
+                    if not rows:
+                        rows = [row.split() for row in symbols.splitlines()
+                                if any(col.split('@')[0] == symbol for col in row.split())]
+                    assert rows and all('UND' in row for row in rows), f'Missing real NDK import: {symbol} ({i.filename})'
+                print(f'Validated real MediaCodec imports: {i.filename}')
         print(f'Validated {i.filename}')
 PY
 mkdir -p "$(dirname "$out")"
@@ -68,4 +88,6 @@ cmp "$apk" "$out"
   sha256sum -c SHA256SUMS.txt
 )
 stat -c 'APK size: %s bytes' "$out"
+
+
 
