@@ -3,9 +3,10 @@ package com.hdrdualcontroller.app.dualsense
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
-/** One outstanding HID request across monitor instances; optional HD output yields to input. */
+/** One outstanding HID request across monitor instances; reads and writes serialize only command submission. */
 internal object HidTransportGate {
     private val lock = ReentrantLock(true)
+    private val reportPending = java.util.concurrent.atomic.AtomicBoolean()
     private val streamReaders = java.util.concurrent.atomic.AtomicInteger()
     fun streamStarted() { streamReaders.incrementAndGet() }
     fun streamStopped() { streamReaders.decrementAndGet() }
@@ -15,6 +16,17 @@ internal object HidTransportGate {
         end()
         return false
     }
+    // Only the Binder submission is serialized with output. The response arrives
+    // on a broadcast receiver; retaining this reservation (not the transport lock)
+    // prevents overlapping GET_REPORTs across monitor instances.
+    fun beginReportRequest(statusOnly: Boolean): Boolean {
+        if (!reportPending.compareAndSet(false, true)) return false
+        val acquired = if (statusOnly) beginStatusRead() else beginRead()
+        if (!acquired) reportPending.set(false)
+        return acquired
+    }
+    fun finishReportRequest() { reportPending.set(false) }
+
     fun beginRead(): Boolean = try {
         lock.tryLock(20L, TimeUnit.MILLISECONDS)
     } catch (e: InterruptedException) {

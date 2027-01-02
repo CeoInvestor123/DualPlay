@@ -695,6 +695,13 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
                 // A 16-character Git prefix survives the log redactor's long-secret rule.
                 session.log(0, "First Sin build: version=${packageInfo.versionName}, versionCode=${packageInfo.longVersionCode}, commit=${source.take(16)}, revision=$source")
             }.onFailure { session.log(0, "First Sin build: identity unavailable") }
+            val hapticPrefs = Preferences(context)
+            val hdBlock = if(hapticPrefs.hdHapticsSingleBlock) 32 else 64
+            session.log(0, "Controller feedback settings: HD=" + connectInfo.enableHdHaptics +
+                ", HD delay prefill=" + (2 * hdBlock * 1000.0 / 3000) + " ms, small packets=" + hapticPrefs.hdHapticsSingleBlock +
+                ", BT controller buffer=" + hapticPrefs.hdHapticsBuffer + ", HD gain=" + hapticPrefs.hdHapticsGainPercent +
+                "%, enhancement=" + hapticPrefs.dualsenseHapticsBoostPercent + "%, classic rumble=" + hapticPrefs.rumbleEnabled +
+                ", adaptive triggers=" + connectInfo.enableDualSense)
             session.log(0, "Takion compatibility: PS5 v20 offer=${useTakionV20}; legacy PS5 v12 / PS4 v9 retained; actual version negotiated by console")
 			for(line in com.hdrdualcontroller.app.stream.HdrSupport.pendingLog) session.log(0, line)
             com.hdrdualcontroller.app.stream.HdrSupport.pendingLog = emptyList()
@@ -839,7 +846,10 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 				triggerFeedback?.onClassicRumble(event.left.toInt(), event.right.toInt())
 				_rumbleState.postValue(event)
 			}
-			is HapticFrameEvent -> triggerFeedback?.onHapticFrame(event.pcm)
+			is HapticFrameEvent -> triggerFeedback?.let {
+                it.onHapticFrame(event.pcm, event.receivedNs)
+                event.routed = true
+            }
 			is HapticRumbleEvent ->
 			{
 				if(!hapticLogged)

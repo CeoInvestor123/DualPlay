@@ -200,6 +200,8 @@ typedef struct android_chiaki_session_t
 	bool haptic_on;
 	bool hd_haptics; // DUALPLAY: se reenvían los frames crudos de háptica (3 kHz int16) en vez de calcular rumble
 	jmethodID java_session_event_haptic_frame_meth;
+    uint64_t haptic_callbacks, haptic_callback_samples, haptic_invalid, haptic_jni_failed, haptic_jni_delivered;
+    uint64_t haptic_emulated_callbacks, haptic_emulated_silent;
 	// NIXANI v40: automatic (PIN-less) registration: eventRegist(RegistHost); classes cached on the Java thread in sessionCreate
 	jmethodID java_session_event_regist_meth;
 	jclass java_target_class;
@@ -257,7 +259,7 @@ static JNIEnv *attach_thread_jni_persistent()
 
 // DUALPLAY: constantes de gui/src/streamsession.cpp (HAPTIC_RUMBLE_MIN_STRENGTH, RUMBLE_HAPTICS_PACKETS_PER_RUMBLE)
 #define HAPTIC_RUMBLE_MIN_STRENGTH 100
-#define HAPTIC_RUMBLE_PACKETS_PER_RUMBLE 2 // NIXANI: 20 ms instead of 30 ms between updates (more responsive)
+#define HAPTIC_RUMBLE_PACKETS_PER_RUMBLE 1 // 10 ms: do not average a short transient into a later silence
 
 /**
  * DUALPLAY: háptica de la PS5 (PCM estéreo int16) -> fuerza de rumble de 16 bits. Port de StreamSession::PushHapticsFrame
@@ -267,23 +269,36 @@ static void android_chiaki_haptics_frame_cb(uint8_t *buf, size_t buf_size, void 
 {
 	AndroidChiakiSession *session = user;
 	const size_t sample_size = 2 * sizeof(int16_t);
-	if(buf_size == 0 || (buf_size % sample_size) != 0)
-		return;
+	session->haptic_callbacks++;
+    if(buf_size == 0 || (buf_size % sample_size) != 0) {
+        session->haptic_invalid++;
+        return;
+    }
+    session->haptic_callback_samples += buf_size / sample_size;
 	if(session->hd_haptics)
 	{
 		// Háptica HD: el PCM crudo va a Kotlin, que lo convierte y lo manda al control por Bluetooth.
-		JNIEnv *env = attach_thread_jni_persistent();
-		if(!env)
-			return;
+		jlong received_ns = (jlong)chiaki_time_now_monotonic_us() * 1000;
+        JNIEnv *env = attach_thread_jni_persistent();
+        if(!env) { session->haptic_jni_failed++; return; }
 		jbyteArray pcm = E->NewByteArray(env, (jsize)buf_size);
 		if(pcm)
 		{
 			E->SetByteArrayRegion(env, pcm, 0, (jsize)buf_size, (const jbyte *)buf);
-			E->CallVoidMethod(env, session->java_session, session->java_session_event_haptic_frame_meth, pcm);
-			E->DeleteLocalRef(env, pcm);
-			if(E->ExceptionCheck(env)) // NIXANI: see nixani_jni_end
-				E->ExceptionClear(env);
-		}
+			jboolean delivered = JNI_FALSE;
+            if(!E->ExceptionCheck(env))
+                delivered = E->CallBooleanMethod(env, session->java_session, session->java_session_event_haptic_frame_meth, pcm, received_ns);
+            E->DeleteLocalRef(env, pcm);
+            if(E->ExceptionCheck(env)) {
+                E->ExceptionClear(env);
+                delivered = JNI_FALSE;
+            }
+            if(delivered) session->haptic_jni_delivered++;
+            else session->haptic_jni_failed++;
+        } else {
+            if(E->ExceptionCheck(env)) E->ExceptionClear(env);
+            session->haptic_jni_failed++;
+        }
 		return;
 	}
 	// NIXANI: two-band conversion. The PS5 haptics are a 3 kHz waveform per voice coil; the DualSense "compatible rumble" has a heavy
@@ -329,8 +344,7 @@ static void android_chiaki_haptics_frame_cb(uint8_t *buf, size_t buf_size, void 
 	session->haptic_sum_light = 0;
 	session->haptic_count = 0;
 	bool any = average > 0 || average_light > 0;
-	if(!any && !session->haptic_on)
-		return; // sigue en silencio: no hace falta avisar
+	if(!any && !session->haptic_on) { session->haptic_emulated_silent++; return; }
 	session->haptic_on = any;
 
 	bool attached;
@@ -338,6 +352,7 @@ static void android_chiaki_haptics_frame_cb(uint8_t *buf, size_t buf_size, void 
 	if(!env)
 		return;
 	E->CallVoidMethod(env, session->java_session, session->java_session_event_haptic_rumble_meth, (jint)average, (jint)average_light);
+    session->haptic_emulated_callbacks++;
 	nixani_jni_end(env, attached, "haptic rumble");
 }
 
@@ -604,7 +619,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 	session->haptic_sum_light = 0;
 	session->haptic_count = 0;
 	session->haptic_on = false;
-	session->java_session_event_haptic_frame_meth = E->GetMethodID(env, session->java_session_class, "eventHapticFrame", "([B)V"); // DUALPLAY
+	session->java_session_event_haptic_frame_meth = E->GetMethodID(env, session->java_session_class, "eventHapticFrame", "([BJ)Z"); // DUALPLAY
 	session->hd_haptics = E->GetBooleanField(env, connect_info_obj, E->GetFieldID(env, connect_info_class, "enableHdHaptics", "Z"));
 	// NIXANI v40: automatic registration callback (FindClass only works on this Java thread, not on the session thread)
 	session->java_session_event_regist_meth = E->GetMethodID(env, session->java_session_class, "eventRegist", "(L"BASE_PACKAGE"/RegistHost;)V");
@@ -696,7 +711,12 @@ JNIEXPORT void JNICALL JNI_FCN(sessionFree)(JNIEnv *env, jobject obj, jlong ptr)
 	E->DeleteGlobalRef(env, session->java_session_class);
 	if(session->java_target_class) E->DeleteGlobalRef(env, session->java_target_class); // NIXANI v40
 	if(session->java_regist_host_class) E->DeleteGlobalRef(env, session->java_regist_host_class);
-	CHIAKI_LOGI(session->log, "JNI Session has quit");
+	CHIAKI_LOGI(session->log, "Haptics JNI totals: native_frames=%llu stereo_samples=%llu invalid=%llu hd_event_calls=%llu hd_event_failures=%llu emulated_event_calls=%llu emulated_silent_suppressed=%llu",
+        (unsigned long long)session->haptic_callbacks, (unsigned long long)session->haptic_callback_samples,
+        (unsigned long long)session->haptic_invalid, (unsigned long long)session->haptic_jni_delivered,
+        (unsigned long long)session->haptic_jni_failed, (unsigned long long)session->haptic_emulated_callbacks,
+        (unsigned long long)session->haptic_emulated_silent);
+    CHIAKI_LOGI(session->log, "JNI Session has quit");
 	android_chiaki_file_log_fini(session->log);
 	free(session->log);
 	free(session);

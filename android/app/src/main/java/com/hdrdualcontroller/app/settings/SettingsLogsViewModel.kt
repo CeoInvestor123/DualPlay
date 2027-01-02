@@ -20,7 +20,18 @@ class SettingsLogsViewModel(val logManager: LogManager): ViewModel()
     val sessionLogs: LiveData<List<LogFile>> get() = _sessionLogs
     private val operations = Mutex()
 
-    init { refresh() }
+    private val imports = object : android.os.FileObserver(logManager.baseDir.absolutePath, android.os.FileObserver.MOVED_TO or android.os.FileObserver.CLOSE_WRITE) {
+        override fun onEvent(event: Int, path: String?) {
+            if(path?.startsWith("chiaki_session_synced_") == true && path.endsWith(".log")) refresh()
+        }
+    }
+
+    init { imports.startWatching(); refresh() }
+
+    override fun onCleared() {
+        imports.stopWatching()
+        super.onCleared()
+    }
 
     private fun updateLogs(delete: LogFile? = null) {
         viewModelScope.launch {

@@ -254,28 +254,28 @@ int main(void)
 	// Game relaunch recreates the codec while a previous pending queue may still exist.
 	// Detach must drop that queue, and a full queue must refuse new frames instead of writing past the array.
 	__atomic_store_n(&g_block_input, 1, __ATOMIC_RELAXED);
-	for(int n = 0; n < 12; n++)
-		android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec);
-	chiaki_mutex_lock(&dec.pending_mutex);
-	if(dec.pending_input_count > 3)
-		FAIL("steady-state pending queue grew past three (%u)", dec.pending_input_count);
-    if(dec.pending_input_count != 3)
-        FAIL("expected three queued units for low-payload regression (%u)", dec.pending_input_count);
-    // Simulate one genuinely delayed, low-payload backlog, like a paused screen.
-    // The instant-flood assertion above stays in place.
-    dec.pending_input_arrival_us[0] = chiaki_time_now_monotonic_us() - 20000u;
-	chiaki_mutex_unlock(&dec.pending_mutex);
-    if(!android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec))
-        FAIL("small 20ms backlog was not admitted");
-    chiaki_mutex_lock(&dec.pending_mutex);
-    if(dec.pending_input_count != 4)
-        FAIL("expected four queued units after transient admission (%u)", dec.pending_input_count);
-    dec.pending_input_arrival_us[0] = chiaki_time_now_monotonic_us() - 60000u;
-    chiaki_mutex_unlock(&dec.pending_mutex);
-    if(android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec)) {
-        FAIL("stale 60ms backlog admitted instead of recovering");
+    for(int n = 0; n < 12; n++) {
+        if(!android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec))
+            FAIL("short steady-state burst rejected at %d", n);
     }
-	android_chiaki_video_decoder_set_surface(&dec, NULL, NULL);
+    chiaki_mutex_lock(&dec.pending_mutex);
+    if(dec.pending_input_count != 12)
+        FAIL("short burst did not preserve encoded references (%u)", dec.pending_input_count);
+    dec.pending_input_arrival_us[0] = chiaki_time_now_monotonic_us() - 20000u;
+    chiaki_mutex_unlock(&dec.pending_mutex);
+    for(int n = 0; n < 4; n++) {
+        if(!android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec))
+            FAIL("20ms backlog rejected before bounded capacity");
+    }
+    if(android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec))
+        FAIL("pending queue exceeded 16 slots");
+    chiaki_mutex_lock(&dec.pending_mutex);
+    if(dec.pending_input_count != 16) FAIL("full transient queue count mismatch");
+    dec.pending_input_arrival_us[0] = chiaki_time_now_monotonic_us() - 160000u;
+    chiaki_mutex_unlock(&dec.pending_mutex);
+    if(android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec))
+        FAIL("sustained backlog exceeded limit");
+    android_chiaki_video_decoder_set_surface(&dec, NULL, NULL);
 	chiaki_mutex_lock(&dec.pending_mutex);
 	if(dec.pending_input_count != 0)
 		FAIL("decoder detach left %u pending inputs", dec.pending_input_count);

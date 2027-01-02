@@ -1116,7 +1116,7 @@ class StreamActivity : AppCompatActivity()
 				setMicrophone(!micEnabled)
 			physicalMicPressed = pressed
 		}
-	}, { viewModel.input.edgeLog(it) }, { true }, { viewModel.input.onHidState(it) }, { pipHid || pipFocusRecoveryPending || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
+	}, { viewModel.input.edgeLog(it) }, { true }, null, { pipHid || pipFocusRecoveryPending || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
 		{ status -> runOnUiThread { if(resumedNow || pipHid || pipFocusRecoveryPending || callHold || (keepBackground() && !isFinishing)) {
                 val feedbackTransport = if(::viewModel.isInitialized) viewModel.session.controllerFeedbackTransport else null
                 val incoming = if(status.connected && status.transport == "Unknown" && feedbackTransport != null)
@@ -1129,7 +1129,8 @@ class StreamActivity : AppCompatActivity()
                 }
             } } },
 		{ viewModel.input.windowInputActive }, { viewModel.input.recoveryConservative || viewModel.input.inputRoute() == "bridge" },
-		{ !viewModel.input.isolatingController() }) }
+		{ !viewModel.input.isolatingController() },
+        { state, startedAt, deviceId -> viewModel.input.onHidState(state, startedAt, deviceId) }) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
 	/**

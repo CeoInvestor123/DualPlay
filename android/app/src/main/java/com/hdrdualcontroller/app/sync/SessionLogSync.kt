@@ -20,15 +20,16 @@ internal object SessionLogSync {
     /** Build one complete report with named sections. Reject oversized reports instead of truncating. */
     fun bundleText(sections: List<Pair<String, String>>): String {
         require(sections.isNotEmpty())
-        val result = buildString {
-            appendLine(BUNDLE_HEADER)
-            sections.forEach { (name, contents) ->
-                require(name.isNotBlank() && name.none { it == '\n' || it == '\r' })
-                appendLine()
-                appendLine("== " + name + " ==")
-                appendLine(contents)
-            }
-        }
+        return wrapCombinedText(sections.joinToString("\n\n") { (name, contents) ->
+            require(name.isNotBlank() && name.none { it == '\n' || it == '\r' })
+            "== $name ==\n$contents"
+        })
+    }
+
+    /** The QR collector's exact combined payload plus the existing wire marker. */
+    fun wrapCombinedText(combined: String): String {
+        require(combined.isNotBlank())
+        val result = BUNDLE_HEADER + "\n" + combined
         check(result.toByteArray(Charsets.UTF_8).size <= MAX_BUNDLE_BYTES) {
             "Complete diagnostic bundle exceeds 16 MB; use QR download or Save to Downloads."
         }

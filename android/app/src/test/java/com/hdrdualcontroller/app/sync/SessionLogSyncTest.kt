@@ -38,6 +38,9 @@ class SessionLogSyncTest {
         )
         val bundle = SessionLogSync.bundleText(sections)
         assertTrue(SessionLogSync.isBundle(bundle))
+        val qrText = sections.joinToString("\n\n") { (name, body) -> "== $name ==\n$body" }
+        assertEquals(qrText, bundle.substringAfter("\n"))
+        assertEquals(bundle, SessionLogSync.wrapCombinedText(qrText))
         assertFalse(SessionLogSync.isBundle("legacy session log"))
         sections.forEach { (name, body) -> assertTrue(bundle.contains("== ${name} ==\n" + body)) }
         assertEquals(bundle, SessionLogSync.open("test-key", SessionLogSync.seal("test-key", bundle)))

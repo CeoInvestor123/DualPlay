@@ -64,6 +64,8 @@ static int lat_cmp_u32(const void *a, const void *b)
  * output dequeue, before release/pacing. Includes codec queue/worker scheduling, not display scanout. */
 static void decode_live_reset(AndroidChiakiVideoDecoder *decoder)
 {
+    decoder->startup_first_release_us = 0;
+    decoder->startup_decode_count = decoder->startup_decode_max_us = 0;
     decoder->recent_decode_count = decoder->recent_decode_cursor = 0;
     decoder->recent_decode_sum_us = 0;
     __atomic_store_n(&decoder->recent_decode_avg_us, 0, __ATOMIC_RELAXED);
@@ -89,6 +91,14 @@ static void lat_record(AndroidChiakiVideoDecoder *decoder, int64_t pts, uint64_t
 	{
 		uint64_t age = now_us - decoder->submit_us[idx];
         uint32_t sample = age > UINT32_MAX ? UINT32_MAX : (uint32_t)age;
+        if(!decoder->startup_first_release_us || decoder->submit_us[idx] <= decoder->startup_first_release_us) {
+            if(!decoder->startup_decode_count)
+                CHIAKI_LOGI(decoder->log, "Video startup first decode: %.1f ms (excluded from steady decode statistics)", sample / 1000.0);
+            decoder->startup_decode_count++;
+            if(sample > decoder->startup_decode_max_us) decoder->startup_decode_max_us = sample;
+            decoder->lat_total_frames++;
+            return;
+        }
         if(decoder->lat_count < 1024)
             decoder->lat_us[decoder->lat_count++] = sample;
         uint32_t slot = decoder->recent_decode_cursor;
@@ -110,7 +120,12 @@ static void lat_report(AndroidChiakiVideoDecoder *decoder, uint64_t now_us, bool
 		decoder->lat_report_us = now_us;
 	if(!force && now_us - decoder->lat_report_us < 5000000)
 		return;
-	if(decoder->lat_count > 0)
+	if(decoder->startup_decode_count) {
+        CHIAKI_LOGI(decoder->log, "Video startup decode: %u samples, max %.1f ms (excluded from steady statistics)",
+            decoder->startup_decode_count, decoder->startup_decode_max_us / 1000.0);
+        decoder->startup_decode_count = decoder->startup_decode_max_us = 0;
+    }
+    if(decoder->lat_count > 0)
 	{
 		uint64_t sum = 0;
 		for(uint32_t i = 0; i < decoder->lat_count; i++)
@@ -656,7 +671,7 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
             size_t config_size = 0;
             if(d->codec_config_pending && d->codec_config_size && !sample_has_ps)
                 config_size = d->codec_config_size;
-            if(d->pending_input_count >= limit && !config_size) {
+            if(d->pending_input_count && d->pending_input_count + (config_size ? 2u : 1u) > limit) {
                 uint64_t oldest = d->pending_input_arrival_us[0];
                 uint64_t age = arrival >= oldest ? arrival - oldest : UINT64_MAX;
                 limit = video_pending_transient_limit(limit, age, d->pending_input_bytes, buf_size);
@@ -741,7 +756,8 @@ static void release_picture(AndroidChiakiVideoDecoder *decoder, AMediaCodec *cod
 		if(video_pacing_stutter(gap, decoder->target_fps))
 			__atomic_add_fetch(&decoder->release_stutters, 1, __ATOMIC_RELAXED);
 	}
-	decoder->last_release_us = now;
+	if(!decoder->startup_first_release_us) decoder->startup_first_release_us = now;
+    decoder->last_release_us = now;
 	size_t idx = (size_t)info->presentationTimeUs & 255;
 	uint64_t arrived = decoder->sample_arrival_us[idx];
 	if(info->presentationTimeUs >= 0 && decoder->submit_pts[idx] == (uint64_t)info->presentationTimeUs && arrived && now >= arrived)
@@ -942,7 +958,7 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 		chiaki_mutex_lock(&decoder->pending_mutex);
         pending = decoder->pending_input_count != 0;
         chiaki_mutex_unlock(&decoder->pending_mutex);
-        uint32_t idle_poll_us = pending && android_chiaki_low_latency() ? 500u : OUTPUT_POLL_SLEEP_US;
+        uint32_t idle_poll_us = pending && android_chiaki_low_latency() ? 250u : OUTPUT_POLL_SLEEP_US;
 		if(status == AMEDIACODEC_INFO_TRY_AGAIN_LATER && decoder->timestamp_cur > 0)
 		{
 			const uint64_t pts = decoder->timestamp_cur - 1;

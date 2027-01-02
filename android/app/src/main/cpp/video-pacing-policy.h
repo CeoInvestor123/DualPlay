@@ -30,21 +30,22 @@ static inline unsigned video_pending_limit(bool picture_released, uint64_t first
     return first_input_age_us < 1000000u ? 16u : 3u;
 }
 
-// A small queue of already-aged complete units can arise during low-payload
-// playback when MediaCodec briefly stops accepting input. Do not expand a
-// fresh flood or a large-frame backlog. Keep the absolute 8 MiB cap independently.
+// An ordinary short backlog can involve either small or full-sized pictures.
+ // Admit complete references up to the existing 16-slot and 8 MiB hard bounds
+ // while the oldest queued unit is still recent. A full sustained backlog is
+ // still an explicit rejection rather than an unbounded latency queue.
 static inline unsigned video_pending_transient_limit(unsigned base, uint64_t oldest_age_us,
                                                      size_t queued_bytes, size_t incoming_bytes)
 {
-    return base == 3u && oldest_age_us >= 16000u && oldest_age_us <= 50000u &&
-        queued_bytes <= 4096u && incoming_bytes <= 4096u ? 6u : base;
+    (void)queued_bytes; (void)incoming_bytes;
+    return base == 3u && oldest_age_us <= 150000u ? 16u : base;
 }
 
 // Drain a full queue promptly rather than increasing the steady-state capacity.
 // Prefer draining over growing the transient admission bound.
 static inline unsigned video_pending_burst_drain(unsigned base, unsigned queued)
 {
-    return queued >= 3u ? 4u : base;
+    return queued >= 8u ? 8u : queued >= 3u ? 4u : base;
 }
 
 // Keep exact reject counters, but avoid synchronous logging per rejected AU.
@@ -56,7 +57,7 @@ static inline bool video_ingress_log_rejection(uint64_t total)
 // Drain cold-codec backlog faster, but always yield to output once per pass.
 static inline unsigned video_pending_drain_limit(bool picture_released, uint64_t first_input_age_us)
 {
-    return video_pending_limit(picture_released, first_input_age_us) == 16u ? 4u : 2u;
+    return !picture_released ? 8u : first_input_age_us < 1000000u ? 4u : 2u;
 }
 
 static inline bool video_pacing_pipeline_old(uint64_t codec_age_us, uint64_t arrival_age_us, uint32_t fps)
@@ -95,7 +96,7 @@ static inline uint32_t video_pacing_low1_millifps(const uint32_t *sorted, uint32
 // is held for pacing, and an idle decoder retains the normal 1 ms sleep.
 static inline uint32_t video_pacing_poll_us(bool low_latency, uint64_t age_us, uint32_t fps, bool pending_input)
 {
-    if(low_latency && pending_input) return 500u;
+    if(low_latency && pending_input) return 250u;
     return low_latency && fps >= 50 && age_us >= 3000 && age_us <= 1000000u / fps ? 500u : 1000u;
 }
 

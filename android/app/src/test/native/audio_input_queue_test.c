@@ -22,7 +22,9 @@ int main(void)
     payload = 8;
     assert(audio_input_queue_push(&queue, &payload, 1, 50000));
     assert(audio_input_queue_pop(&queue, &frame, 50001));
-    assert(frame.data[0] == 8 && queue.stale == 1);
+    assert(frame.data[0] == 7 && queue.stale == 0);
+    assert(audio_input_queue_pop(&queue, &frame, 50002));
+    assert(frame.data[0] == 8);
     assert(!audio_input_queue_push(&queue, &payload, AUDIO_INPUT_MAX_BYTES+1, 60000));
     assert(queue.rejected == 1);
     assert(!audio_input_queue_push(&queue, NULL, 0, 60000));
@@ -31,7 +33,7 @@ int main(void)
     assert(queue.count == 0 && queue.reset_drops == 1);
     // A delayed worker cannot accumulate stale frames even when storage is free.
     assert(audio_input_queue_push(&queue, &payload, 1, 70000));
-    assert(audio_input_queue_push(&queue, &payload, 1, 110001));
-    assert(queue.count == 1 && queue.stale == 2);
+    assert(audio_input_queue_push(&queue, &payload, 1, 230001));
+    assert(queue.count == 1 && queue.stale == 1);
     puts("Encoded audio queue: copy ownership, FIFO, oldest-drop, age bound, reset passed");
 }

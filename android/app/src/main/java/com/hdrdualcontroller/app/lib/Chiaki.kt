@@ -366,7 +366,9 @@ data class RumbleEvent(val left: UByte, val right: UByte): Event()
 // DUALPLAY: tipo + 10 bytes por gatillo, tal cual los manda la PS5.
 // DUALPLAY: fuerza de rumble (0..65535) derivada de la háptica de la PS5 en modo DualSense.
 // DUALPLAY: PCM crudo de háptica de la PS5 (estéreo int16 little-endian a 3000 Hz).
-class HapticFrameEvent(val pcm: ByteArray): Event()
+class HapticFrameEvent(val pcm: ByteArray, val receivedNs: Long = System.nanoTime()): Event() {
+    internal var routed = false
+}
 // NIXANI: left = heavy motor, right = light motor (0..65535), derived from the PS5 haptics bands.
 class HapticRumbleEvent(val left: Int, val right: Int): Event()
 {
@@ -531,10 +533,12 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, h
 		event(RumbleEvent(left.toUByte(), right.toUByte()))
 	}
 
-	private fun eventHapticFrame(pcm: ByteArray)
-	{
-		event(HapticFrameEvent(pcm))
-	}
+	private fun eventHapticFrame(pcm: ByteArray, receivedNs: Long): Boolean
+    {
+        val callback = eventCallback ?: return false
+        return try { val frame = HapticFrameEvent(pcm, receivedNs); callback(frame); frame.routed }
+        catch(e: Throwable) { android.util.Log.e("DualPlay", "Haptic frame event failed", e); false }
+    }
 
 	private fun eventHapticRumble(left: Int, right: Int)
 	{

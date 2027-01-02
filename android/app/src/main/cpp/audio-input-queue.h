@@ -12,7 +12,7 @@
 // or allocation may run while it is held.
 #define AUDIO_INPUT_QUEUE_CAPACITY 16 // burst storage, not a 160 ms playback target
 #define AUDIO_INPUT_MAX_BYTES 1500
-#define AUDIO_INPUT_MAX_AGE_US 40000u
+#define AUDIO_INPUT_MAX_AGE_US 160000u // retain short codec stalls; not a PCM playback target
 typedef struct {
     uint8_t data[AUDIO_INPUT_MAX_BYTES];
     size_t size;

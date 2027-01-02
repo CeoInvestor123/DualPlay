@@ -191,11 +191,11 @@ class Preferences(context: Context)
 
 	// DUALPLAY: háptica HD por Bluetooth (experimental). Sin esto, el rumble se emula con la fuerza media de la háptica.
 	// NIXANI: when Bluetooth output reports can't reach the DualSense, try USB and then vibration motors.
-	// NIXANI: "rumble from haptics": low-frequency boost that follows the HD haptics envelope (on by default).
+	// NIXANI: "rumble from haptics": optional low-frequency enhancement (off by default).
 	// NIXANI (v29): now a 0..100 % amount, default 20 % (v27/v28 had an on/off switch that defaulted on and felt like constant rumbling).
 	val dualsenseHapticsBoostPercentKey get() = resources.getString(R.string.preferences_dualsense_haptics_boost_percent_key)
 	var dualsenseHapticsBoostPercent
-		get() = sharedPreferences.getInt(dualsenseHapticsBoostPercentKey, 20).coerceIn(0, 100)
+		get() = sharedPreferences.getInt(dualsenseHapticsBoostPercentKey, 0).coerceIn(0, 100)
 		set(value) { sharedPreferences.edit().putInt(dualsenseHapticsBoostPercentKey, value.coerceIn(0, 100)).apply() }
 
 	// NIXANI: adaptive trigger strength (0..200 %, L2 and R2) and "follow the PS5's Vibration / Trigger Intensity" (see TriggerTuning).
@@ -296,7 +296,7 @@ class Preferences(context: Context)
 	// DUALPLAY: búfer interno de háptica del control (16..127). Menos = menos retraso, más riesgo de cortes.
 	val hdHapticsBufferKey get() = resources.getString(R.string.preferences_hd_haptics_buffer_key)
 	var hdHapticsBuffer
-		get() = sharedPreferences.getInt(hdHapticsBufferKey, 32).coerceIn(16, 127)
+		get() = sharedPreferences.getInt(hdHapticsBufferKey, 16).coerceIn(16, 127)
 		set(value) { sharedPreferences.edit().putInt(hdHapticsBufferKey, value.coerceIn(16, 127)).apply() }
 
 	// DUALPLAY: háptica HD con reportes 0x32 (1 bloque cada ~10,7 ms) en lugar de 0x39 (2 bloques cada ~21,3 ms).

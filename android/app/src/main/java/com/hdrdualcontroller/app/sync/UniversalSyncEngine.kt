@@ -179,7 +179,7 @@ internal class UniversalSyncEngine(private val context: Context)
 		}
 	}
 
-    /** Explicit one-way send of every retained local diagnostic. Only an authenticated
+    /** Explicit one-way send of every retained diagnostic. Only an authenticated
      * acknowledgement of the complete encrypted bundle counts as delivery. */
     fun sendLatestSessionLog(): Boolean {
         fun updateTransfer(status: String?, error: String? = null) {
@@ -194,7 +194,7 @@ internal class UniversalSyncEngine(private val context: Context)
                 ?: error("No paired device. Pair both devices in Universal Sync first.")
             val secret = prefs.getString("paired_secret", null)
                 ?: error("Pairing is incomplete. Pair both devices again.")
-            updateTransfer("Preparing all retained local diagnostics…")
+            updateTransfer("Preparing combined session diagnostics…")
             val report = com.hdrdualcontroller.app.ui.settings.SessionReport.syncBundle(context)
             val compressed = report.toByteArray(Charsets.UTF_8).size > SessionLogSync.MAX_BYTES
             val wire = if(compressed) SessionLogSync.sealCompressed(secret, report) else SessionLogSync.seal(secret, report)
@@ -222,7 +222,7 @@ internal class UniversalSyncEngine(private val context: Context)
                 } finally { deadline.cancel(false) }
             }
             _state.update { it.copy(status = honestStatus() + " · diagnostics bundle sent",
-                logTransferStatus = "All local diagnostics delivered (verified receipt).", lastError = null) }
+                logTransferStatus = "Combined diagnostics delivered (verified receipt).", lastError = null) }
             return true
         } catch(t: Exception) {
             updateTransfer(null, t.message ?: "Session log transfer failed")

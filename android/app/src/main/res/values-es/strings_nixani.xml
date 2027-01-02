@@ -31,8 +31,8 @@
     <string name="preferences_dualsense_intensity_medium">Natural (predeterminada)</string>
     <string name="preferences_dualsense_intensity_high">Fuerte</string>
     <string name="preferences_dualsense_intensity_max">Máxima</string>
-    <string name="preferences_dualsense_haptics_boost_title">Vibración a partir de la háptica</string>
-    <string name="preferences_dualsense_haptics_boost_summary">Con la háptica HD, añade un golpe grave y corto solo en impactos y disparos; la háptica suave no añade nada. 0 significa desactivado.</string>
+    <string name="preferences_dualsense_haptics_boost_title">Mejora de háptica HD</string>
+    <string name="preferences_dualsense_haptics_boost_summary">Énfasis opcional de graves para Suave y Fuerte. Natural siempre conserva la señal PCM original. 0 significa desactivado.</string>
     <string name="stream_lightbar_toggle">Barra de luz</string>
     <string name="stream_lightbar_title">Barra de luz del mando</string>
     <string name="stream_lightbar_current">Color actual: %1$s</string>

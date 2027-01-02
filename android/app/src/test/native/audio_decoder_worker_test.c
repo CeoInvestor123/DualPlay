@@ -12,7 +12,7 @@
 struct AMediaCodec { uint8_t input[1500]; };
 struct AMediaFormat { int unused; };
 static atomic_bool configured, hold_codec, entered_codec, rx_returned;
-static atomic_uint input_submissions;
+static atomic_uint input_submissions, busy_returns;
 static atomic_bool output_pending;
 static atomic_uint_fast64_t output_pts;
 static uint8_t output_pcm[1920];
@@ -32,6 +32,12 @@ void AMediaFormat_setInt32(AMediaFormat *f, const char *k, int32_t v) { (void)f;
 ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *c, int64_t timeout_us)
 {
     (void)c; (void)timeout_us;
+    unsigned busy = atomic_load(&busy_returns);
+    if(busy) {
+        atomic_fetch_sub(&busy_returns, 1);
+        usleep(4000);
+        return AMEDIACODEC_INFO_TRY_AGAIN_LATER;
+    }
     if(atomic_load(&hold_codec)) {
         assert(!pthread_equal(pthread_self(), caller));
         atomic_store(&entered_codec, true);
@@ -111,6 +117,12 @@ int main(void)
         if(!traced) usleep(1000);
     }
     assert(traced); // matching codec output was associated with an actual compressed input
+    for(int i=0;i<2000 && atomic_load(&input_submissions)<16;i++) usleep(1000);
+    assert(atomic_load(&input_submissions)==16);
+    atomic_store(&busy_returns, 10);
+    sink.frame_cb(bytes,sizeof(bytes),sink.user);
+    for(int i=0;i<2000 && atomic_load(&input_submissions)<17;i++) usleep(1000);
+    assert(atomic_load(&input_submissions)==17 && decoder.input_busy_drops==0);
     android_chiaki_audio_decoder_fini(&decoder);
     // Away keeps its original synchronous setup and input submission.
     atomic_store(&configured,false);

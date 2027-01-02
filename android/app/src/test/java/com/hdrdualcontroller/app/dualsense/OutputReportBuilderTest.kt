@@ -170,4 +170,29 @@ class OutputReportBuilderTest
 		val stored = (0 until 4).sumOf { (report[543 + it].toLong() and 0xff) shl (8 * it) }
 		assertEquals(crc, stored)
 	}
+    @Test fun singleBlockMatchesProtocolReferenceAndCrc() {
+        val report = OutputReportBuilder.hapticsBluetoothSingle(ByteArray(64),0,0,255)
+        assertEquals(142,report.size)
+        assertEquals(listOf(0x32,0,0x91,7,0xfe,0,0,0,0,255,0,0x92,64), report.take(13).map { it.toInt() and 255 })
+        assertEquals(listOf(0x96,0x0c,0xe2,0x26),report.takeLast(4).map { it.toInt() and 255 })
+        val pcm = ByteArray(64) { (it - 32).toByte() }
+        val r = OutputReportBuilder.hapticsBluetoothSingle(pcm,15,255,16)
+        assertEquals(0xf0,r[1].toInt() and 255)
+        assertEquals(255,r[10].toInt() and 255)
+        assertTrue(pcm.contentEquals(r.copyOfRange(13,77)))
+    }
+
+    @Test fun audioModeAndAdaptiveTriggersNeverSelectMotorEmulation() {
+        for(v2 in listOf(false,true)) {
+            val release = OutputReportBuilder.outputBluetooth(TriggerEffect.PULSE,TriggerEffect.CONSTANT_RESISTANCE,0,
+                rumbleRight=0,vibrationV2=v2,releaseToAudio=true)
+            assertEquals(0x0c,release[3].toInt() and 255)
+            assertEquals(0,release[41].toInt() and 4)
+            assertEquals(0x01,release[13].toInt())
+            assertEquals(0x06,release[24].toInt())
+            val state = OutputReportBuilder.hapticsStateBluetooth(1,true)
+            assertEquals(0,state[3].toInt() and 3)
+            assertEquals(0,state[41].toInt() and 4)
+        }
+    }
 }

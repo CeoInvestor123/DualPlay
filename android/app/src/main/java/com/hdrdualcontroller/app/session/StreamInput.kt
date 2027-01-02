@@ -44,6 +44,9 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	val fasterDeliveryAllowed: Boolean get() = ControllerProcessingPolicy.unbufferedAllowed(thermalStatus, recoveryProbe.analogConservative(android.os.SystemClock.elapsedRealtime()))
 	private var lastMotionDevice = -1
 	private var lastMotionSampleMs = 0L
+	private var lastKeySampleMs = 0L
+	private var hidMotionReleaseMs = 0L
+	private var hidKeyReleaseMs = 0L
 	private var processingBackoffUntil = 0L
 	@Volatile private var historicalSamples = 0
 	private var diagHistorical = 0
@@ -321,18 +324,31 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	 * only fed to the game while the foreground bridge is active or the foreground watchdog finds Android events missing.
 	 */
 	@Synchronized
-	fun onHidState(sample: ControllerState?)
+	fun onHidState(sample: ControllerState?, observedAfterMs: Long = 0L, deviceId: Int = -1)
 	{
 		if(!pipRouting.allowsGameplay || isolatingController()) return
         if(sample == null) menuHidGate.capture(null)
         val state = if(!gameInputSuppressed) sample?.let(menuHidGate::filter) else sample
+		val previousHid = hidLatest
 		hidLatest = state
+		var reconciled = false
 		if(state != null)
 		{
 			controllerSeen = true
 			val now = android.os.SystemClock.elapsedRealtime()
 			lastHidSnapshotAt = now
-			// Compare only gamepad buttons/axes; PS and touchpad can be routed
+            // A real HID release must defeat a latched Android motion/key value immediately.
+            // The monitor supplies the request start in uptime, not the callback arrival time:
+            // never erase a newer Android press, and never reconcile a different controller.
+            if(!gameInputSuppressed && !autoPaused && deviceId == activeDeviceId && deviceId >= 0 && observedAfterMs > 0) {
+                val release = HidReleaseReconciliation.apply(previousHid, state, motionControllerState,
+                    keyControllerState, lastMotionSampleMs, lastKeySampleMs, observedAfterMs)
+                if(release.motion) hidMotionReleaseMs = maxOf(hidMotionReleaseMs, observedAfterMs)
+                if(release.keys) hidKeyReleaseMs = maxOf(hidKeyReleaseMs, observedAfterMs)
+                reconciled = release.motion || release.keys
+                if(reconciled) touchLog("Controller input: confirmed HID release reconciled stale Android axes/triggers")
+            }
+            // Compare only gamepad buttons/axes; PS and touchpad can be routed
 			// through separate Android paths. Wide tolerance ignores stick noise.
 			val buttons = (keyControllerState.buttons or motionControllerState.buttons) and
 				(ControllerState.BUTTON_PS or ControllerState.BUTTON_TOUCHPAD).inv()
@@ -365,14 +381,15 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				}
 				if(inUse && (pipRouting.feedHid || synchronized(watchdog) { watchdog.feeding }) && !gameInputSuppressed && !autoPaused)
 					observeRecovery(ControllerRecoveryProbe.Route.HID, true)
-			} else return // heartbeat only; no duplicate gameplay submission
+			} else if(!reconciled) return // heartbeat only; no duplicate gameplay submission
 		}
 		else {
 			lastHidKey = null
 			lastHidSnapshotAt = 0L
 			synchronized(watchdog) { watchdog.expireHid() }
 		}
-		applyHidFeed()
+		if(reconciled && hidState == null && !pipRouting.feedHid && !synchronized(watchdog) { watchdog.feeding }) controllerStateUpdated()
+		else applyHidFeed()
 	}
 
 	private fun applyHidFeed()
@@ -976,6 +993,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(device == null || device.isVirtual || !(SystemInput.gameController(source) || SystemInput.gameController(device.sources)) || device.id == activeDeviceId)
 			return
 		activeDeviceId = device.id
+		hidMotionReleaseMs = 0L; hidKeyReleaseMs = 0L; lastKeySampleMs = 0L
 		activeDescriptor = device.descriptor
 	}
 
@@ -1177,6 +1195,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		// DUALPLAY: la tecla se traduce con la tabla de remapeo (ver input/ButtonMapping.kt) en vez de un `when` fijo.
 		val target = buttonMapping.resolve(event.keyCode) ?: return false
 		val down = event.action == KeyEvent.ACTION_DOWN
+        if(controller && event.deviceId == activeDeviceId) {
+            if(target.analogTrigger != 0 && event.eventTime <= hidKeyReleaseMs && hidKeyReleaseMs > 0) return true
+            lastKeySampleMs = maxOf(lastKeySampleMs, event.eventTime)
+        }
 		if(com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.fnHeld(polledBits))
 		{
 			val action = com.hdrdualcontroller.app.dualsense.EdgeFnShortcuts.actionFor(
@@ -1361,6 +1383,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		historicalOffered += event.historySize
 		recordAndroidAge(event.eventTime)
 		noteController(event.device, event.source)
+        if(event.eventTime <= hidMotionReleaseMs && hidMotionReleaseMs > 0) return true
 		// Consume only recent real samples, keeping the current sample last.
 		// Never replay history into a paused or recovering route.
 		if (lastMotionDevice != event.deviceId) {
@@ -1371,7 +1394,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			!synchronized(watchdog) { watchdog.feeding }) {
 			for (i in ControllerProcessingPolicy.historyStart(event.historySize) until event.historySize) {
 				val stamp = event.getHistoricalEventTime(i)
-				if (stamp > lastMotionSampleMs && ControllerProcessingPolicy.recentHistory(stamp, event.eventTime,
+				if (stamp > maxOf(lastMotionSampleMs, hidMotionReleaseMs) && ControllerProcessingPolicy.recentHistory(stamp, event.eventTime,
 						android.os.SystemClock.uptimeMillis())) {
 					historicalSamples++
 					lastMotionSampleMs = stamp

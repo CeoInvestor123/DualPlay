@@ -10,7 +10,7 @@
 #define CHIAKI_AUDIO_JITTER_BUFFER_SIZE 8
 #define CHIAKI_AUDIO_LOCAL_LOOKAHEAD 2 // actual media frames, not packet-index gaps
 
-static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, ChiakiSeqNum16 frame_index, bool is_haptics, uint8_t *buf, size_t buf_size);
+static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, ChiakiSeqNum16 frame_index, bool is_haptics, bool redundant, uint8_t *buf, size_t buf_size);
 static void chiaki_audio_receiver_clear_jitter_buffer(ChiakiAudioReceiver *audio_receiver);
 static bool chiaki_audio_receiver_store_audio_frame_locked(ChiakiAudioReceiver *audio_receiver, ChiakiSeqNum16 frame_index, const uint8_t *buf, size_t buf_size);
 static int chiaki_audio_receiver_find_audio_slot(const ChiakiAudioReceiver *audio_receiver, ChiakiSeqNum16 frame_index);
@@ -31,6 +31,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_audio_receiver_init(ChiakiAudioReceiver *au
 	audio_receiver->playback_started = false;
 	audio_receiver->frame_index_startup = true;
 	audio_receiver->jitter_buffer_count = 0;
+	memset(&audio_receiver->haptic_stats, 0, sizeof(audio_receiver->haptic_stats));
 	memset(audio_receiver->jitter_buffer, 0, sizeof(audio_receiver->jitter_buffer));
 
 	ChiakiErrorCode err = chiaki_mutex_init(&audio_receiver->mutex, false);
@@ -42,6 +43,14 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_audio_receiver_init(ChiakiAudioReceiver *au
 
 CHIAKI_EXPORT void chiaki_audio_receiver_fini(ChiakiAudioReceiver *audio_receiver)
 {
+    if(audio_receiver->haptic_stats.datagrams) {
+        #define HS(name) (unsigned long long)audio_receiver->haptic_stats.name
+        CHIAKI_LOGI(audio_receiver->log, "Haptics native totals: datagrams=%llu malformed_datagrams=%llu source_units=%llu fec_units=%llu startup_fec=%llu source_duplicate=%llu source_late=%llu fec_duplicate=%llu fec_late=%llu invalid_pcm=%llu missing_sink=%llu lock_failed=%llu delivered_frames=%llu stereo_samples=%llu silent_frames=%llu",
+            HS(datagrams), HS(malformed_datagrams), HS(source_units), HS(fec_units), HS(startup_fec),
+            HS(source_duplicate), HS(source_late), HS(fec_duplicate), HS(fec_late), HS(invalid_pcm), HS(missing_sink),
+            HS(lock_failed), HS(delivered), HS(delivered_samples), HS(silent));
+        #undef HS
+    }
 	chiaki_audio_receiver_clear_jitter_buffer(audio_receiver);
 	chiaki_mutex_fini(&audio_receiver->mutex);
 }
@@ -88,8 +97,10 @@ CHIAKI_EXPORT void chiaki_audio_receiver_stream_info(ChiakiAudioReceiver *audio_
 
 CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_receiver, ChiakiTakionAVPacket *packet)
 {
+	if(packet->is_haptics) audio_receiver->haptic_stats.datagrams++;
 	if(packet->codec != 5)
 	{
+		if(packet->is_haptics) audio_receiver->haptic_stats.malformed_datagrams++;
 		CHIAKI_LOGE(audio_receiver->log, "Received Audio Packet with unknown Codec");
 		return;
 	}
@@ -100,18 +111,21 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
 
 	if(!packet->data_size)
 	{
+		if(packet->is_haptics) audio_receiver->haptic_stats.malformed_datagrams++;
 		CHIAKI_LOGE(audio_receiver->log, "Audio AV Packet is empty");
 		return;
 	}
 
 	if((uint16_t)fec_units_count + (uint16_t)source_units_count != packet->units_in_frame_total)
 	{
+		if(packet->is_haptics) audio_receiver->haptic_stats.malformed_datagrams++;
 		CHIAKI_LOGE(audio_receiver->log, "Source Units + FEC Units != Total Units in Audio AV Packet");
 		return;
 	}
 
 	if(packet->data_size != (size_t)unit_size * (size_t)packet->units_in_frame_total)
 	{
+		if(packet->is_haptics) audio_receiver->haptic_stats.malformed_datagrams++;
 		CHIAKI_LOGE(audio_receiver->log, "Audio AV Packet size mismatch %#llx vs %#llx",
 			(unsigned long long)packet->data_size,
 			(unsigned long long)(unit_size * packet->units_in_frame_total));
@@ -124,8 +138,13 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
     // Stereo source units are followed by redundant older frames on the wire.
     // Deliver the older redundancy first, otherwise a new source unit may
     // trigger concealment before the missing frame in this very packet is
-    // offered to the jitter buffer. Preserve haptics' existing ordering.
+    // offered to the jitter buffer. Haptic FEC is also offered before source so
+    // missing recent haptic frames can be recovered before advancing the cursor.
     size_t units = (size_t)source_units_count + fec_units_count;
+    if(packet->is_haptics) {
+        audio_receiver->haptic_stats.source_units += source_units_count;
+        audio_receiver->haptic_stats.fec_units += fec_units_count;
+    }
     bool local_frames = packet->audio_frame_ordered && !packet->is_haptics;
     // In the direct Local path, ingest every source and redundancy unit in a
     // datagram before considering a missing frame. This protects FEC and true
@@ -135,15 +154,17 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
     }
     for(size_t order = 0; order < units; order++)
 	{
-        size_t i = packet->is_haptics ? order : (order + source_units_count) % units;
+        size_t i = (order + source_units_count) % units;
 		ChiakiSeqNum16 frame_index;
 		if(i < source_units_count)
 			frame_index = packet->frame_index + i;
 		else
 		{
 			size_t fec_index = i - source_units_count;
-			if(audio_receiver->frame_index_startup && packet->frame_index + fec_index < fec_units_count + 1)
-				continue;
+			if(audio_receiver->frame_index_startup && packet->frame_index + fec_index < fec_units_count + 1) {
+                if(packet->is_haptics) audio_receiver->haptic_stats.startup_fec++;
+                continue;
+            }
 			frame_index = packet->frame_index - fec_units_count + fec_index;
 		}
 
@@ -162,7 +183,7 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
                 chiaki_seq_num_16_gt(frame_index, audio_receiver->next_frame_index))
                 chiaki_audio_receiver_store_audio_frame_locked(audio_receiver, frame_index, packet->data + unit_size * i, unit_size);
         } else {
-            chiaki_audio_receiver_frame(audio_receiver, frame_index, packet->is_haptics, packet->data + unit_size * i, unit_size);
+            chiaki_audio_receiver_frame(audio_receiver, frame_index, packet->is_haptics, i >= source_units_count, packet->data + unit_size * i, unit_size);
         }
     }
     if(local_frames) {
@@ -178,7 +199,7 @@ CHIAKI_EXPORT void chiaki_audio_receiver_av_packet(ChiakiAudioReceiver *audio_re
             chiaki_packet_stats_push_seq(audio_receiver->packet_stats, (ChiakiSeqNum16)(packet->frame_index + i));
 }
 
-static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, ChiakiSeqNum16 frame_index, bool is_haptics, uint8_t *buf, size_t buf_size)
+static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, ChiakiSeqNum16 frame_index, bool is_haptics, bool redundant, uint8_t *buf, size_t buf_size)
 {
 	while(true)
 	{
@@ -191,25 +212,50 @@ static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, Chi
 		ChiakiErrorCode err = chiaki_mutex_lock(&audio_receiver->mutex);
 		if(err != CHIAKI_ERR_SUCCESS)
 		{
+			if(is_haptics) audio_receiver->haptic_stats.lock_failed++;
 			CHIAKI_LOGE(audio_receiver->log, "Failed to lock audio receiver mutex: %s", chiaki_error_string(err));
 			return;
 		}
 
 		if(is_haptics)
 		{
-			if(!audio_receiver->next_frame_index_valid || chiaki_seq_num_16_gt(frame_index, audio_receiver->frame_index_prev))
-			{
+			if(!buf_size || buf_size % 4 != 0) {
+                audio_receiver->haptic_stats.invalid_pcm++;
+            } else if(!audio_receiver->next_frame_index_valid || chiaki_seq_num_16_gt(frame_index, audio_receiver->frame_index_prev))
+            {
 				if(!audio_receiver->next_frame_index_valid)
 					CHIAKI_LOGI(audio_receiver->log, "Haptics: first validated native PCM unit (%zu bytes), sink=%s", buf_size,
 						audio_receiver->session->haptics_sink.frame_cb ? "configured" : "missing");
-				audio_receiver->next_frame_index_valid = true;
-				audio_receiver->frame_index_prev = frame_index;
+				uint16_t advance = (uint16_t)(frame_index - audio_receiver->frame_index_prev);
+                if(!audio_receiver->next_frame_index_valid || advance >= 64)
+                    audio_receiver->haptic_stats.recent_frames = 1;
+                else
+                    audio_receiver->haptic_stats.recent_frames = (audio_receiver->haptic_stats.recent_frames << advance) | 1;
+                audio_receiver->next_frame_index_valid = true;
+                audio_receiver->frame_index_prev = frame_index;
 				frame_cb = audio_receiver->session->haptics_sink.frame_cb;
 				frame_cb_user = audio_receiver->session->haptics_sink.user;
 				deliver_buf = buf;
 				deliver_buf_size = buf_size;
-			}
-			err = chiaki_mutex_unlock(&audio_receiver->mutex);
+                if(frame_cb) {
+                    audio_receiver->haptic_stats.delivered++;
+                    audio_receiver->haptic_stats.delivered_samples += buf_size / 4;
+                    bool silent = true;
+                    for(size_t j = 0; j < buf_size; j++) if(buf[j]) { silent = false; break; }
+                    if(silent) audio_receiver->haptic_stats.silent++;
+                } else audio_receiver->haptic_stats.missing_sink++;
+            } else {
+                uint16_t age = (uint16_t)(audio_receiver->frame_index_prev - frame_index);
+                bool duplicate = age < 64 && (audio_receiver->haptic_stats.recent_frames & (UINT64_C(1) << age));
+                if(redundant) {
+                    if(duplicate) audio_receiver->haptic_stats.fec_duplicate++;
+                    else audio_receiver->haptic_stats.fec_late++;
+                } else {
+                    if(duplicate) audio_receiver->haptic_stats.source_duplicate++;
+                    else audio_receiver->haptic_stats.source_late++;
+                }
+            }
+            err = chiaki_mutex_unlock(&audio_receiver->mutex);
 			if(err != CHIAKI_ERR_SUCCESS)
 			{
 				CHIAKI_LOGE(audio_receiver->log, "Failed to unlock audio receiver mutex: %s", chiaki_error_string(err));

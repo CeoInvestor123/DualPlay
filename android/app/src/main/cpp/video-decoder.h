@@ -55,6 +55,8 @@ typedef struct android_chiaki_video_decoder_t
 	uint32_t lat_dropped;
 	uint32_t lat_dropped_total;
 	uint32_t lat_total_frames;
+    uint64_t startup_first_release_us;
+    uint32_t startup_decode_count, startup_decode_max_us;
 	// NIXANI v36: status overlay: the last reported decode latency (avg / p95, microseconds) and the decoded picture size (atomic)
 	uint32_t nixani_lat_avg_us;
 	uint32_t nixani_lat_p95_us;

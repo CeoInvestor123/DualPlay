@@ -33,9 +33,10 @@ ChiakiErrorCode android_chiaki_audio_decoder_init(AndroidChiakiAudioDecoder *dec
 	decoder->frame_cb = NULL;
 
 	decoder->async_input = false;
-    decoder->input_stop = decoder->input_header_pending = decoder->input_header_seen = false;
+    __atomic_store_n(&decoder->input_stop, false, __ATOMIC_RELEASE);
+    decoder->input_header_pending = decoder->input_header_seen = false;
     memset(&decoder->input_queue, 0, sizeof(decoder->input_queue));
-    decoder->input_max_wait_us = decoder->input_last_log_us = decoder->input_misses = 0;
+    decoder->input_max_wait_us = decoder->input_last_log_us = decoder->input_misses = decoder->input_busy_drops = 0;
     memset(decoder->trace, 0, sizeof(decoder->trace));
     decoder->trace_samples = decoder->trace_queue_sum_us = decoder->trace_codec_sum_us = decoder->trace_total_max_us = 0;
     ChiakiErrorCode err = chiaki_mutex_init(&decoder->codec_mutex, true);
@@ -84,7 +85,7 @@ void android_chiaki_audio_decoder_fini(AndroidChiakiAudioDecoder *decoder)
     // The session has stopped delivering sink callbacks. Discard pending work
     // and join before stopping the codec or freeing the PCM output.
     chiaki_mutex_lock(&decoder->input_mutex);
-    decoder->input_stop = true;
+    __atomic_store_n(&decoder->input_stop, true, __ATOMIC_RELEASE);
     audio_input_queue_reset(&decoder->input_queue);
     chiaki_cond_signal(&decoder->input_cond);
     chiaki_mutex_unlock(&decoder->input_mutex);
@@ -265,19 +266,26 @@ static void audio_decoder_submit(uint8_t *buf, size_t buf_size, AndroidChiakiAud
 
 	while(buf_size > 0)
 	{
-		ssize_t codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, INPUT_BUFFER_TIMEOUT_MS * 1000);
-		if(codec_buf_index < 0)
-		{
-			// DUALPLAY: retry briefly before dropping. Repeated misses are backpressure, not a fatal mic error.
-			codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, 12 * 1000);
-			if(codec_buf_index < 0)
-			{
-				uint64_t misses = ++decoder->input_misses;
-                if(misses <= 3 || (misses % 50) == 0)
-                    CHIAKI_LOGW(decoder->log, "Audio decoder input buffer busy (%llu); dropping this packet", (unsigned long long)misses);
-				goto beach;
-			}
-		}
+        // Retain this owned packet across short MediaCodec backpressure. The Local
+        // worker is separate from RX and output; never spin or hold the RX queue lock.
+        // A permanently wedged codec remains bounded, with explicit loss reporting.
+        const uint64_t retry_started = chiaki_time_now_monotonic_us();
+        const uint64_t retry_budget = decoder->async_input ? AUDIO_INPUT_MAX_AGE_US : 16000u;
+        ssize_t codec_buf_index;
+        do {
+            codec_buf_index = AMediaCodec_dequeueInputBuffer(decoder->codec, INPUT_BUFFER_TIMEOUT_MS * 1000);
+            if(codec_buf_index >= 0) break;
+            if(__atomic_load_n(&decoder->input_stop, __ATOMIC_ACQUIRE)) goto beach;
+            uint64_t misses = ++decoder->input_misses;
+            if(misses == 1 || (misses % 50) == 0)
+                CHIAKI_LOGI(decoder->log, "Audio decoder input busy (%llu); retaining packet for retry", (unsigned long long)misses);
+        } while(chiaki_time_now_monotonic_us() - retry_started < retry_budget);
+        if(codec_buf_index < 0) {
+            ++decoder->input_busy_drops;
+            CHIAKI_LOGW(decoder->log, "Audio decoder input stalled beyond retry budget; packet drops total=%llu",
+                (unsigned long long)decoder->input_busy_drops);
+            goto beach;
+        }
 
 		size_t codec_buf_size;
 		uint8_t *codec_buf = AMediaCodec_getInputBuffer(decoder->codec, (size_t)codec_buf_index, &codec_buf_size);
@@ -321,7 +329,7 @@ beach:
 void android_chiaki_audio_decoder_set_async(AndroidChiakiAudioDecoder *decoder, bool enabled)
 {
     decoder->async_input = enabled;
-    CHIAKI_LOGI(decoder->log, "Audio decoder input: %s", enabled ? "Local burst worker (16 frames / 40 ms age)" : "Away existing synchronous path");
+    CHIAKI_LOGI(decoder->log, "Audio decoder input: %s", enabled ? "Local burst worker (16 frames / 160 ms emergency age; retain busy packet)" : "Away existing synchronous path");
 }
 
 static void android_chiaki_audio_decoder_header(ChiakiAudioHeader *header, void *user)
@@ -332,7 +340,7 @@ static void android_chiaki_audio_decoder_header(ChiakiAudioHeader *header, void 
         return;
     }
     chiaki_mutex_lock(&decoder->input_mutex);
-    if(!decoder->input_stop) {
+    if(!__atomic_load_n(&decoder->input_stop, __ATOMIC_ACQUIRE)) {
         audio_input_queue_reset(&decoder->input_queue);
         decoder->pending_header = *header;
         decoder->input_header_pending = decoder->input_header_seen = true;
@@ -351,7 +359,7 @@ static void android_chiaki_audio_decoder_frame(uint8_t *buf, size_t buf_size, vo
     }
     uint64_t now_us = chiaki_time_now_monotonic_us();
     chiaki_mutex_lock(&decoder->input_mutex);
-    if(!decoder->input_stop && decoder->input_header_seen) {
+    if(!__atomic_load_n(&decoder->input_stop, __ATOMIC_ACQUIRE) && decoder->input_header_seen) {
         if(audio_input_queue_push(&decoder->input_queue, buf, buf_size, now_us))
             chiaki_cond_signal(&decoder->input_cond);
     }
@@ -366,9 +374,9 @@ static void *audio_decoder_input_worker(void *user)
         ChiakiAudioHeader header;
         bool configure = false, have_frame = false;
         chiaki_mutex_lock(&decoder->input_mutex);
-        while(!decoder->input_stop && !decoder->input_header_pending && !decoder->input_queue.count)
+        while(!__atomic_load_n(&decoder->input_stop, __ATOMIC_ACQUIRE) && !decoder->input_header_pending && !decoder->input_queue.count)
             chiaki_cond_wait(&decoder->input_cond, &decoder->input_mutex);
-        if(decoder->input_stop) {
+        if(__atomic_load_n(&decoder->input_stop, __ATOMIC_ACQUIRE)) {
             chiaki_mutex_unlock(&decoder->input_mutex);
             break;
         }

@@ -37,8 +37,8 @@
     <string name="preferences_dualsense_intensity_high">Strong</string>
     <string name="preferences_dualsense_intensity_max">Max</string>
     <string name="preferences_dualsense_haptics_boost_key" translatable="false">dualsense_haptics_boost</string>
-    <string name="preferences_dualsense_haptics_boost_title">Rumble from haptics</string>
-    <string name="preferences_dualsense_haptics_boost_summary">With HD haptics, adds a short low-frequency thump on hits, shots and impacts only; quiet haptics add nothing. 0 means off.</string>
+    <string name="preferences_dualsense_haptics_boost_title">HD haptics enhancement</string>
+    <string name="preferences_dualsense_haptics_boost_summary">Optional low-frequency emphasis for Light and Strong. Natural always passes the original PCM through. 0 means off.</string>
     <string name="stream_lightbar_toggle">Lightbar</string>
     <string name="stream_lightbar_title">Controller lightbar</string>
     <string name="stream_lightbar_current">Current colour: %1$s</string>

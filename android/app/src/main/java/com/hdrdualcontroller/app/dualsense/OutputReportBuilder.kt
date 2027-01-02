@@ -108,14 +108,14 @@ object OutputReportBuilder
 		outputBluetooth(left, right, rumble = null, sequence = sequence)
 
     /** Compatible vibration per hid-playstation: select emulation, then exactly one version flag. */
-    fun outputBluetooth(left: TriggerEffect?, right: TriggerEffect?, rumble: Int?, sequence: Int = 0, rumbleRight: Int? = null, vibrationV2: Boolean = true): ByteArray
+    fun outputBluetooth(left: TriggerEffect?, right: TriggerEffect?, rumble: Int?, sequence: Int = 0, rumbleRight: Int? = null, vibrationV2: Boolean = true, releaseToAudio: Boolean = false): ByteArray
 	{
 		val report = ByteArray(BT_REPORT_SIZE)
 		report[0] = REPORT_ID_BT.toByte()
 		report[1] = ((sequence and 0x0f) shl 4).toByte()
 		report[2] = BT_TAG.toByte()
 		fillTriggers(report, 3, left, right)
-		if(rumble != null)
+		if(rumble != null && !releaseToAudio)
 		{
 			// NIXANI: left = heavy (low-frequency) motor, right = light (high-frequency) motor; null right = same as left.
 			report[3 + OFFSET_ENABLE_BITS_1] = (report[3 + OFFSET_ENABLE_BITS_1].toInt() or ENABLE_HAPTICS_SELECT or (if(vibrationV2) 0 else ENABLE_COMPATIBLE_VIBRATION)).toByte()
@@ -167,7 +167,7 @@ object OutputReportBuilder
 	 * Reporte Bluetooth 0x32 (142 bytes) con UN bloque de háptica: 32 muestras estéreo int8 a 3000 Hz = 64 bytes (~10,7 ms),
 	 * un reporte cada ~10,7 ms. Es el formato de SAxense (github.com/egormanga/SAxense, POC original) y de AnyPS5
 	 * (github.com/boykopovar/AnyPS5, issue #2056): [0]=0x32, [1]=seq<<4, [2..4]=0x91 0x07 0xFE (paquete de control, 7 bytes),
-	 * [5..9]=profundidad de cola del control, [10]=contador, [11..12]=0x92 0x40 (paquete de 64 bytes), [13..76]=muestras,
+	 * [5..8]=reservado (cero), [9]=profundidad de cola, [10]=contador, [11..12]=0x92 0x40 (paquete de 64 bytes), [13..76]=muestras,
 	 * resto a cero y CRC32 (semilla 0xA2) en los últimos 4 bytes. Reportes más pequeños y el doble de cadencia que 0x39.
 	 */
 	fun hapticsBluetoothSingle(block: ByteArray, sequence: Int, packetCounter: Int, bufferLength: Int = HAPTICS_BUFFER_LENGTH): ByteArray
@@ -179,7 +179,7 @@ object OutputReportBuilder
 		report[2] = 0x91.toByte()
 		report[3] = 7
 		report[4] = 0xFE.toByte()
-		for(i in 5..9) report[i] = bufferLength.toByte()
+		report[9] = bufferLength.toByte()
 		report[10] = packetCounter.toByte()
 		report[11] = 0x92.toByte()
 		report[12] = 64
@@ -206,7 +206,9 @@ object OutputReportBuilder
 		report[0] = REPORT_ID_BT.toByte()
 		report[1] = ((sequence and 0x0f) shl 4).toByte()
 		report[2] = BT_TAG.toByte()
-		if(restoreAudio) report[3 + OFFSET_ENABLE_BITS_1] = ENABLE_HAPTICS_SELECT.toByte()
+		// Zero motor bytes with all compatible-vibration / select flags clear
+        // release the firmware motor path. Setting the flags with zero silences PCM.
+        if(restoreAudio) report[3 + OFFSET_ENABLE_BITS_1] = 0
         report[3 + OFFSET_ENABLE_BITS_2] = (ENABLE_HAPTIC_LOW_PASS or ENABLE_MOTOR_POWER).toByte()
 		return withCrc(report)
 	}

@@ -66,10 +66,10 @@ internal object SessionReport
         File(CrashLogger.dir(context), "crash-history.txt")
     ).filter { it.isFile && it.length() > 0 }
 
-    /** Explicit paired transfer: all retained local session logs, their CSVs and supplemental diagnostics.
-     * Synced imports are excluded to prevent sending a peer's report back or mixing session timelines. */
+    /** Explicit paired transfer uses the same retained log set and text as QR Download.
+     * Received bundles stay labelled and are never reparsed as one performance timeline. */
     fun syncBundle(context: Context): String {
-        val logs = LogManager(context).files.filterNot { it.isSynced }
+        val logs = LogManager(context).files
         val sources = logs.map { it.file } + additionalLocalLogs(context)
         check(sources.isNotEmpty()) { "No local diagnostics to send" }
         check(sources.all { it.length() <= SessionLogSync.MAX_BUNDLE_BYTES } &&
@@ -83,7 +83,7 @@ internal object SessionReport
             check(files.sumOf { it.length() } <= SessionLogSync.MAX_BUNDLE_BYTES) {
                 "Complete diagnostic bundle exceeds 16 MB; use QR download or Save to Downloads."
             }
-            return SessionLogSync.bundleText(files.map { it.name to it.readText() })
+            return SessionLogSync.wrapCombinedText(combinedText(files))
         } finally { temp.deleteRecursively() }
     }
 
