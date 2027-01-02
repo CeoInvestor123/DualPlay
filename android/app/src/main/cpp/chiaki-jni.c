@@ -15,12 +15,14 @@
 #include <chiaki/regist.h>
 #include <chiaki/opusencoder.h> // DUALPLAY: micrófono
 #include <chiaki/remote/holepunch.h> // NIXANI: away-from-home play over PSN
+#include <chiaki/feedbacksender.h>
 #include <chiaki/dualplay_qos.h> // DUALPLAY: Wi-Fi input DSCP
 #include <chiaki/awayjitter.h>
 #include <chiaki/beta49_recovery.h>
 
 #include <stdlib.h>
 #include <stdio.h>
+#include <sys/stat.h>
 
 #include <string.h>
 #include <pthread.h>
@@ -199,6 +201,8 @@ typedef struct android_chiaki_session_t
 	bool haptic_on;
 	bool hd_haptics; // DUALPLAY: se reenvían los frames crudos de háptica (3 kHz int16) en vez de calcular rumble
 	jmethodID java_session_event_haptic_frame_meth;
+    uint64_t haptic_callbacks, haptic_callback_samples, haptic_invalid, haptic_jni_failed, haptic_jni_delivered;
+    uint64_t haptic_emulated_callbacks, haptic_emulated_silent;
 	// NIXANI v40: automatic (PIN-less) registration: eventRegist(RegistHost); classes cached on the Java thread in sessionCreate
 	jmethodID java_session_event_regist_meth;
 	jclass java_target_class;
@@ -256,7 +260,7 @@ static JNIEnv *attach_thread_jni_persistent()
 
 // DUALPLAY: constantes de gui/src/streamsession.cpp (HAPTIC_RUMBLE_MIN_STRENGTH, RUMBLE_HAPTICS_PACKETS_PER_RUMBLE)
 #define HAPTIC_RUMBLE_MIN_STRENGTH 100
-#define HAPTIC_RUMBLE_PACKETS_PER_RUMBLE 2 // NIXANI: 20 ms instead of 30 ms between updates (more responsive)
+#define HAPTIC_RUMBLE_PACKETS_PER_RUMBLE 1 // 10 ms: do not average a short transient into a later silence
 
 /**
  * DUALPLAY: háptica de la PS5 (PCM estéreo int16) -> fuerza de rumble de 16 bits. Port de StreamSession::PushHapticsFrame
@@ -266,23 +270,36 @@ static void android_chiaki_haptics_frame_cb(uint8_t *buf, size_t buf_size, void 
 {
 	AndroidChiakiSession *session = user;
 	const size_t sample_size = 2 * sizeof(int16_t);
-	if(buf_size == 0 || (buf_size % sample_size) != 0)
-		return;
+	session->haptic_callbacks++;
+    if(buf_size == 0 || (buf_size % sample_size) != 0) {
+        session->haptic_invalid++;
+        return;
+    }
+    session->haptic_callback_samples += buf_size / sample_size;
 	if(session->hd_haptics)
 	{
 		// Háptica HD: el PCM crudo va a Kotlin, que lo convierte y lo manda al control por Bluetooth.
-		JNIEnv *env = attach_thread_jni_persistent();
-		if(!env)
-			return;
+		// Timestamp at JNI ingress in Kotlin, using the same clock as BT write completion.
+        JNIEnv *env = attach_thread_jni_persistent();
+        if(!env) { session->haptic_jni_failed++; return; }
 		jbyteArray pcm = E->NewByteArray(env, (jsize)buf_size);
 		if(pcm)
 		{
 			E->SetByteArrayRegion(env, pcm, 0, (jsize)buf_size, (const jbyte *)buf);
-			E->CallVoidMethod(env, session->java_session, session->java_session_event_haptic_frame_meth, pcm);
-			E->DeleteLocalRef(env, pcm);
-			if(E->ExceptionCheck(env)) // NIXANI: see nixani_jni_end
-				E->ExceptionClear(env);
-		}
+			jboolean delivered = JNI_FALSE;
+            if(!E->ExceptionCheck(env))
+                delivered = E->CallBooleanMethod(env, session->java_session, session->java_session_event_haptic_frame_meth, pcm);
+            E->DeleteLocalRef(env, pcm);
+            if(E->ExceptionCheck(env)) {
+                E->ExceptionClear(env);
+                delivered = JNI_FALSE;
+            }
+            if(delivered) session->haptic_jni_delivered++;
+            else session->haptic_jni_failed++;
+        } else {
+            if(E->ExceptionCheck(env)) E->ExceptionClear(env);
+            session->haptic_jni_failed++;
+        }
 		return;
 	}
 	// NIXANI: two-band conversion. The PS5 haptics are a 3 kHz waveform per voice coil; the DualSense "compatible rumble" has a heavy
@@ -328,8 +345,7 @@ static void android_chiaki_haptics_frame_cb(uint8_t *buf, size_t buf_size, void 
 	session->haptic_sum_light = 0;
 	session->haptic_count = 0;
 	bool any = average > 0 || average_light > 0;
-	if(!any && !session->haptic_on)
-		return; // sigue en silencio: no hace falta avisar
+	if(!any && !session->haptic_on) { session->haptic_emulated_silent++; return; }
 	session->haptic_on = any;
 
 	bool attached;
@@ -337,6 +353,7 @@ static void android_chiaki_haptics_frame_cb(uint8_t *buf, size_t buf_size, void 
 	if(!env)
 		return;
 	E->CallVoidMethod(env, session->java_session, session->java_session_event_haptic_rumble_meth, (jint)average, (jint)average_light);
+    session->haptic_emulated_callbacks++;
 	nixani_jni_end(env, attached, "haptic rumble");
 }
 
@@ -480,6 +497,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 
 	ChiakiConnectInfo connect_info = { 0 };
 	connect_info.ps5 = ps5;
+	connect_info.enable_takion_v20 = ps5 && E->GetBooleanField(env, connect_info_obj, E->GetFieldID(env, connect_info_class, "enableTakionV20", "Z"));
 	connect_info.packet_loss_max = (float)nixani_packet_loss_max;
 	connect_info.enable_idr_on_fec_failure = nixani_idr_on_loss;
 	// DUALPLAY: declara el cliente como DualSense para que la PS5 mande efectos de gatillo (opcional en Ajustes).
@@ -584,6 +602,10 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 		goto beach;
 	}
 
+	// Establish Away policy before the audio callback can start, not just on the first stats poll.
+	bool initial_away = session->session.holepunch_session != NULL || session->session.rudp != NULL;
+    android_chiaki_audio_output_set_away(session->audio_output, initial_away);
+    android_chiaki_audio_decoder_set_async(&session->audio_decoder, !initial_away);
 	session->java_session = E->NewGlobalRef(env, java_session);
 	session->java_session_class = E->NewGlobalRef(env, E->GetObjectClass(env, session->java_session));
 	session->java_session_event_connected_meth = E->GetMethodID(env, session->java_session_class, "eventConnected", "()V");
@@ -598,7 +620,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 	session->haptic_sum_light = 0;
 	session->haptic_count = 0;
 	session->haptic_on = false;
-	session->java_session_event_haptic_frame_meth = E->GetMethodID(env, session->java_session_class, "eventHapticFrame", "([B)V"); // DUALPLAY
+	session->java_session_event_haptic_frame_meth = E->GetMethodID(env, session->java_session_class, "eventHapticFrame", "([B)Z"); // DUALPLAY
 	session->hd_haptics = E->GetBooleanField(env, connect_info_obj, E->GetFieldID(env, connect_info_class, "enableHdHaptics", "Z"));
 	// NIXANI v40: automatic registration callback (FindClass only works on this Java thread, not on the session thread)
 	session->java_session_event_regist_meth = E->GetMethodID(env, session->java_session_class, "eventRegist", "(L"BASE_PACKAGE"/RegistHost;)V");
@@ -690,7 +712,12 @@ JNIEXPORT void JNICALL JNI_FCN(sessionFree)(JNIEnv *env, jobject obj, jlong ptr)
 	E->DeleteGlobalRef(env, session->java_session_class);
 	if(session->java_target_class) E->DeleteGlobalRef(env, session->java_target_class); // NIXANI v40
 	if(session->java_regist_host_class) E->DeleteGlobalRef(env, session->java_regist_host_class);
-	CHIAKI_LOGI(session->log, "JNI Session has quit");
+	CHIAKI_LOGI(session->log, "Haptics JNI totals: native_frames=%llu stereo_samples=%llu invalid=%llu hd_event_calls=%llu hd_event_failures=%llu emulated_event_calls=%llu emulated_silent_suppressed=%llu",
+        (unsigned long long)session->haptic_callbacks, (unsigned long long)session->haptic_callback_samples,
+        (unsigned long long)session->haptic_invalid, (unsigned long long)session->haptic_jni_delivered,
+        (unsigned long long)session->haptic_jni_failed, (unsigned long long)session->haptic_emulated_callbacks,
+        (unsigned long long)session->haptic_emulated_silent);
+    CHIAKI_LOGI(session->log, "JNI Session has quit");
 	android_chiaki_file_log_fini(session->log);
 	free(session->log);
 	free(session);
@@ -733,10 +760,13 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetSurface)(JNIEnv *env, jobject obj, jlon
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	if(!session)
 		return;
-	android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
 	ChiakiVideoReceiver *vr = session->session.stream_connection.video_receiver;
-	if(vr)
-		chiaki_video_receiver_set_decode_paused(vr, surface == NULL);
+	if(vr && !surface)
+		chiaki_video_receiver_set_decode_paused(vr, true);
+	android_chiaki_video_decoder_set_surface(&session->video_decoder, env, surface);
+	vr = session->session.stream_connection.video_receiver;
+	if(vr && surface)
+		chiaki_video_receiver_set_decode_paused(vr, false);
 }
 
 JNIEXPORT jboolean JNICALL JNI_FCN(sessionHasVideoDecoder)(JNIEnv *env, jobject obj, jlong ptr)
@@ -758,8 +788,11 @@ JNIEXPORT void JNICALL JNI_FCN(sessionRequestIdr)(JNIEnv *env, jobject obj, jlon
 	chiaki_session_request_idr(&session->session);
 }
 
-JNIEXPORT void JNICALL JNI_FCN(sessionSetControllerState)(JNIEnv *env, jobject obj, jlong ptr, jobject controller_state_java)
+JNIEXPORT void JNICALL JNI_FCN(sessionSetControllerState)(JNIEnv *env, jobject obj, jlong ptr, jobject controller_state_java, jlong source_age_us)
 {
+    uint64_t input_now_us = chiaki_time_now_monotonic_us();
+    uint64_t source_us = source_age_us >= 0 && (uint64_t)source_age_us < input_now_us && source_age_us <= 1000000
+        ? input_now_us - (uint64_t)source_age_us : 0;
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	if(!session || !controller_state_java)
 		return;
@@ -800,7 +833,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionSetControllerState)(JNIEnv *env, jobject o
 	controller_state.orient_y = E->GetFloatField(env, controller_state_java, session->java_controller_state_orient_y);
 	controller_state.orient_z = E->GetFloatField(env, controller_state_java, session->java_controller_state_orient_z);
 	controller_state.orient_w = E->GetFloatField(env, controller_state_java, session->java_controller_state_orient_w);
-	chiaki_session_set_controller_state(&session->session, &controller_state);
+	chiaki_session_set_controller_state_timed(&session->session, &controller_state, source_us);
 }
 
 // DUALPLAY: micrófono. Mismo orden que gui/src/streamsession.cpp: connect una vez y luego toggle(estado ACTUAL de mute).
@@ -813,7 +846,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
 	// NIXANI v36: [7..15] performance stats for the status overlay (older callers only read the first 7)
-	jlong results[33] = { 0 };
+	jlong results[42] = { 0 }; // append Away recovery + separate reorder counts
 	if(session)
 	{
 		ChiakiSession *s = &session->session;
@@ -824,15 +857,25 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 			android_chiaki_audio_output_set_away(session->audio_output, away);
 			if(s->rtt_us > 0)
 				android_chiaki_audio_output_set_path_rtt_ms(session->audio_output, (uint32_t)(s->rtt_us / 1000));
+			android_chiaki_audio_output_poll_latency(session->audio_output);
+			android_chiaki_audio_decoder_poll(&session->audio_decoder);
+            if(away) {
+                uint32_t samples = 0;
+                results[40] = (jlong)android_chiaki_audio_output_away_jitter(session->audio_output, &samples);
+                results[41] = (jlong)samples;
+            }
 		}
 		ChiakiTakion *takion = &s->stream_connection.takion;
 		uint64_t observed = __atomic_load_n(&takion->control_rtt_at_us, __ATOMIC_ACQUIRE);
 		uint64_t now = chiaki_time_now_monotonic_us();
+        results[39] = observed && observed <= now ? (jlong)((now - observed) / 1000) : -1;
 		if(chiaki_control_rtt_fresh(observed, now))
 			results[0] = (jlong)__atomic_load_n(&takion->control_rtt_us, __ATOMIC_RELAXED);
 		results[24] = (jlong)observed;
 		results[25] = (jlong)__atomic_load_n(&takion->control_rtt_samples, __ATOMIC_ACQUIRE);
 		results[26] = (jlong)__atomic_load_n(&takion->control_rtt_max_us, __ATOMIC_RELAXED);
+        results[37] = (jlong)__atomic_load_n(&takion->av_reorder_path_skips[0], __ATOMIC_RELAXED);
+        results[38] = (jlong)__atomic_load_n(&takion->av_reorder_path_skips[1], __ATOMIC_RELAXED);
 		ChiakiVideoReceiver *vr = s->stream_connection.video_receiver;
 		if(vr)
 		{
@@ -846,6 +889,7 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 			results[17] = (jlong)idr_requests;
 			results[3] = (jlong)chiaki_video_receiver_get_frames_lost_total(vr);
 			results[20] = (jlong)chiaki_video_receiver_get_recovery_skipped_total(vr);
+            results[36] = chiaki_video_receiver_get_waiting_for_idr(vr) ? 1 : 0;
 			uint32_t fec_ok = 0, fec_bad = 0;
 			chiaki_video_receiver_get_fec_totals(vr, &fec_ok, &fec_bad);
 			results[7] = (jlong)fec_ok;
@@ -861,6 +905,12 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 		results[12] = (jlong)__atomic_load_n(&session->video_decoder.nixani_out_height, __ATOMIC_RELAXED);
 		results[13] = (jlong)__atomic_load_n(&session->video_decoder.nixani_lat_avg_us, __ATOMIC_RELAXED);
 		results[14] = (jlong)__atomic_load_n(&session->video_decoder.nixani_lat_p95_us, __ATOMIC_RELAXED);
+        uint64_t decode_at = __atomic_load_n(&session->video_decoder.recent_decode_at_us, __ATOMIC_ACQUIRE);
+        if(decode_at && now >= decode_at && now - decode_at <= 1000000u) {
+            results[33] = (jlong)__atomic_load_n(&session->video_decoder.recent_decode_avg_us, __ATOMIC_RELAXED);
+            results[34] = (jlong)__atomic_load_n(&session->video_decoder.recent_decode_published_count, __ATOMIC_RELAXED);
+        }
+        results[35] = (jlong)__atomic_load_n(&session->video_decoder.hdr_output_state, __ATOMIC_RELAXED);
 		results[15] = (jlong)android_chiaki_audio_output_buffered_tenths_ms(session->audio_output);
 		results[4] = (jlong)__atomic_load_n(&session->video_decoder.frames_submitted, __ATOMIC_RELAXED);
 		results[5] = (jlong)__atomic_load_n(&session->video_decoder.frames_decoded, __ATOMIC_RELAXED);
@@ -889,10 +939,21 @@ JNIEXPORT jlongArray JNICALL JNI_FCN(sessionGetStreamStats)(JNIEnv *env, jobject
 	}
 	if(session)
 		results[16] = (jlong)__atomic_load_n(&session->session.stream_connection.nixani_target_bitrate, __ATOMIC_RELAXED) / 1000;
-	jlongArray ret = (*env)->NewLongArray(env, 33);
+	jlongArray ret = (*env)->NewLongArray(env, 42);
 	if(ret)
-		(*env)->SetLongArrayRegion(env, ret, 0, 33, results);
+		(*env)->SetLongArrayRegion(env, ret, 0, 42, results);
 	return ret;
+}
+
+JNIEXPORT void JNICALL JNI_FCN(sessionUpdateRttWifiSnapshot)(JNIEnv *env, jobject obj, jlong ptr, jint rssi, jint link_mbps, jint freq_mhz)
+{
+    (void)env; (void)obj;
+    AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+    if(!session) return;
+    ChiakiTakion *takion = &session->session.stream_connection.takion;
+    uint64_t packed = (uint16_t)rssi | ((uint64_t)(uint16_t)link_mbps << 16) | ((uint64_t)(uint16_t)freq_mhz << 32);
+    __atomic_store_n(&takion->wifi_snapshot_packed, packed, __ATOMIC_RELAXED);
+    __atomic_store_n(&takion->wifi_snapshot_at_us, chiaki_time_now_monotonic_us(), __ATOMIC_RELEASE);
 }
 
 JNIEXPORT void JNICALL JNI_FCN(sessionLog)(JNIEnv *env, jobject obj, jlong ptr, jint level, jstring text)
@@ -932,6 +993,15 @@ JNIEXPORT void JNICALL JNI_FCN(sessionMicFrame)(JNIEnv *env, jobject obj, jlong 
 		return;
 	E->GetShortArrayRegion(env, pcm, 0, 960, buf);
 	chiaki_opus_encoder_frame(buf, &session->mic_encoder);
+}
+
+/** Queue the existing authenticated Remote Play rest-mode control message. */
+JNIEXPORT jboolean JNICALL JNI_FCN(sessionRequestConsoleSleep)(JNIEnv *env, jobject obj, jlong ptr)
+{
+    (void)env;
+    (void)obj;
+    AndroidChiakiSession *session = (AndroidChiakiSession *)(uintptr_t)ptr;
+    return session && chiaki_session_goto_bed(&session->session) == CHIAKI_ERR_SUCCESS ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL JNI_FCN(sessionSetLoginPin)(JNIEnv *env, jobject obj, jlong ptr, jstring pin_java)
@@ -1422,6 +1492,17 @@ static void nixani_diag_write(ChiakiLogLevel level, const char *msg)
 	snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d.%03d [%c] %s\n", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
 		tmv.tm_hour, tmv.tm_min, tmv.tm_sec, (int)(tv.tv_usec / 1000), lc, redacted);
 	pthread_mutex_lock(&nixani_diag_mutex);
+	// PSN diagnostics only: cap active file and retain one rotation.
+	if(nixani_diag_path[0])
+	{
+		struct stat st;
+		if(stat(nixani_diag_path, &st) == 0 && st.st_size + (off_t)strlen(line) > 256 * 1024)
+		{
+			char rotated[sizeof(nixani_diag_path) + 3];
+			snprintf(rotated, sizeof(rotated), "%s.1", nixani_diag_path);
+			if(rename(nixani_diag_path, rotated) != 0) { pthread_mutex_unlock(&nixani_diag_mutex); return; }
+		}
+	}
 	nixani_append_file(nixani_diag_path, line);
 	pthread_mutex_unlock(&nixani_diag_mutex);
 }
@@ -1761,6 +1842,12 @@ JNIEXPORT void JNICALL JNI_FCN(setLowLatency)(JNIEnv *env, jobject obj, jboolean
 	android_chiaki_set_low_latency(enabled ? true : false);
 }
 
+extern void android_chiaki_set_audio_buffer_ms(int ms);
+JNIEXPORT void JNICALL JNI_FCN(setAudioBufferMs)(JNIEnv *env, jobject obj, jint ms)
+{
+    android_chiaki_set_audio_buffer_ms(ms);
+}
+
 extern void android_chiaki_set_swap_stereo(bool enabled);
 JNIEXPORT void JNICALL JNI_FCN(setSwapStereo)(JNIEnv *env, jobject obj, jboolean enabled)
 {
@@ -1842,6 +1929,12 @@ JNIEXPORT void JNICALL JNI_FCN(setBeta49Recovery)(JNIEnv *env, jobject obj, jboo
 	(void)env;
 	(void)obj;
 	chiaki_set_beta49_recovery(enabled ? true : false);
+}
+
+JNIEXPORT void JNICALL JNI_FCN(setLocalFeedbackInterval)(JNIEnv *env, jobject obj, jint ms)
+{
+    (void)env; (void)obj;
+    chiaki_feedback_sender_set_local_interval(ms == 4 ? 4u : 1u);
 }
 
 JNIEXPORT void JNICALL JNI_FCN(setInputDscp)(JNIEnv *env, jobject obj, jboolean enabled)

@@ -10,6 +10,13 @@ import org.junit.Test
 
 class LiveInputTest
 {
+    @Test fun touchpadCoordinatesReflectOnlyActiveTouches() {
+        val raw = ControllerState(touches = arrayOf(
+            com.hdrdualcontroller.app.lib.ControllerTouch(x = 960U, y = 471U, id = 1),
+            com.hdrdualcontroller.app.lib.ControllerTouch(x = 5U, y = 6U)))
+        assertEquals(listOf(960 to 471), LiveMath.snapshot(raw, 0).touchPoints)
+    }
+
 	@Test fun digitalButtonsAndPolledBitsShowAsPressed()
 	{
 		val raw = ControllerState(buttons = ControllerState.BUTTON_CROSS)
@@ -44,6 +51,23 @@ class LiveInputTest
 		assertEquals(0f, LiveMath.magnitude(0, 0), 0.0001f)
 		assertEquals(1f, LiveMath.magnitude(32767, 32767), 0.0001f)
 		assertEquals(0.5f, LiveMath.magnitude(16384, 0), 0.01f)
+	}
+
+	@Test fun mappingPreviewShowsPhysicalButtonEvenIfRemapped() {
+		val state = PhysicalInputState(ButtonMapping().assign(android.view.KeyEvent.KEYCODE_BUTTON_L1, PsButton.CROSS))
+		assertTrue(state.key(android.view.KeyEvent.KEYCODE_BUTTON_L1, true))
+		assertTrue(MapSource.L1 in state.snapshot().pressed)
+		assertFalse(MapSource.CROSS in state.snapshot().pressed)
+		state.key(android.view.KeyEvent.KEYCODE_BUTTON_L1, false)
+		assertTrue(state.snapshot().pressed.isEmpty())
+	}
+
+	@Test fun physicalDpadKeyIsVisible() {
+		val state = PhysicalInputState(ButtonMapping())
+		assertTrue(state.key(android.view.KeyEvent.KEYCODE_DPAD_LEFT, true))
+		assertTrue(MapSource.DPAD_LEFT in state.snapshot().pressed)
+		state.key(android.view.KeyEvent.KEYCODE_DPAD_LEFT, false)
+		assertFalse(MapSource.DPAD_LEFT in state.snapshot().pressed)
 	}
 
 	@Test fun physicalStateFollowsHatTriggerAndStickAndClears()

@@ -22,13 +22,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.hdrdualcontroller.app.R
 import com.hdrdualcontroller.app.common.Preferences
 import com.hdrdualcontroller.app.common.getDatabase
 import com.hdrdualcontroller.app.stream.HomeAddressStore
 import com.hdrdualcontroller.app.stream.NetworkCheck
 import kotlinx.coroutines.flow.first
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.tvConfirm
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,16 +47,14 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 	var details by remember { mutableStateOf(emptyList<String>()) }
 	var homeCap by remember { mutableStateOf(prefs.bitrateHomeCapKbps) }
 	var awayCap by remember { mutableStateOf(prefs.bitrateAwayCapKbps) }
-	var minimumOn by remember { mutableStateOf(prefs.minimumBitrateEnabled) }
-	var minimum by remember { mutableStateOf(prefs.minimumBitrateKbps) }
-	var hold by remember { mutableStateOf(prefs.holdBitrate) }
 	var tryHome by remember { mutableStateOf(prefs.tryHomeFirst) }
 	var bitrate by remember { mutableStateOf(prefs.bitrate) }
+    var adaptive by remember { mutableStateOf(prefs.bitrateAdaptive) }
+    var adaptiveFloor by remember { mutableStateOf(prefs.adaptiveAwayResolutionFloor) }
 	var bitrateAuto by remember { mutableStateOf(runCatching { prefs.bitrateAuto }.getOrDefault(0)) }
 	var lastAutoRequest by remember { mutableStateOf(prefs.bitrateAutoLast) }
 	var showBitrate by remember { mutableStateOf(false) }
 	var showResetBandwidth by remember { mutableStateOf(false) }
-	val ink = MaterialTheme.colorScheme.onBackground
 	Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
 		Card(Modifier.fillMaxWidth()) {
 			Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -82,36 +83,23 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 			}
 		}
 		Text("Bitrate", style = MaterialTheme.typography.titleMedium)
+        Text("Auto chooses a safe launch bitrate from link evidence. Adaptive starts at your chosen bitrate and enables measured congestion feedback. Fixed rates remain available; the console decides actual variable bitrate.", style = MaterialTheme.typography.bodySmall)
 		Text(
-			bitrate?.let { "Manual $it kbps" }
+			bitrate?.let { if(adaptive) "Adaptive start $it kbps · Away minimum requested " + adaptiveFloor + "p" else "Manual $it kbps" }
 				?: lastAutoRequest.takeIf { it > 0 }?.let { "Auto, last request $it kbps" }
 				?: "Auto",
 			style = MaterialTheme.typography.bodyMedium)
 		Button(onClick = { bitrateAuto = runCatching { prefs.bitrateAuto }.getOrDefault(0); showBitrate = true }, modifier = Modifier.dpadTarget()) {
-			Text("Auto bitrate")
+			Text(stringResource(R.string.preferences_bitrate_mode))
 		}
 		Button(onClick = { showResetBandwidth = true }, modifier = Modifier.dpadTarget()) { Text("Reset learned bandwidth") }
-		SettingSlider("Bitrate at home", "Ceiling for local Auto. Above 50 Mbps, prefer Ethernet. The console may not send more than it can encode.", homeCap, 2000f..100000f) {
-			homeCap = it
-			prefs.bitrateHomeCapKbps = it
-		}
-		if(homeCap > 50000) Text("Above 50 Mbps, prefer Ethernet. The console may not send more.", style = MaterialTheme.typography.bodySmall, color = ink)
-		SettingSlider("Bitrate over the internet", "Ceiling for Away Auto. Keep this below the console's upload speed.", awayCap, 2000f..50000f) {
-			awayCap = it
-			prefs.bitrateAwayCapKbps = it
-		}
-		Text("Advanced", style = MaterialTheme.typography.titleSmall, color = ink)
-		ToggleRow("Minimum bitrate", "Off by default. When on, Auto asks the console not to drop below the chosen floor. A floor the link cannot carry causes stutter.", minimumOn) {
-			minimumOn = it
-			prefs.minimumBitrateEnabled = it
-		}
-		if(minimumOn) SettingSlider("Minimum bitrate value", "Used only while Minimum bitrate is on.", minimum, 2000f..20000f) {
-			minimum = it
-			prefs.minimumBitrateKbps = it
-		}
-		ToggleRow("Hold bitrate", "Off by default. When on, Auto keeps the previous bitrate and does not lower it after loss. A held bitrate can overload a weaker link.", hold) {
-			hold = it
-			prefs.holdBitrate = it
+		if(bitrate != null) {
+			SettingSlider("Manual Home bitrate maximum", "Manual mode only; Auto uses network evidence.", homeCap, 2000f..100000f) {
+				homeCap = it; prefs.bitrateHomeCapKbps = it
+			}
+			SettingSlider("Manual Away bitrate maximum", "Manual mode only; keep below console upload speed.", awayCap, 2000f..50000f) {
+				awayCap = it; prefs.bitrateAwayCapKbps = it
+			}
 		}
 		ToggleRow("Try home first", "When the console is not found locally, try its last home address before going over the internet.", tryHome) {
 			tryHome = it
@@ -121,8 +109,11 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 	if(showBitrate)
 		BitrateDialog(bitrate, bitrateAuto, { showBitrate = false }) {
 			prefs.bitrate = it
-			bitrate = prefs.bitrate
-		}
+            bitrate = prefs.bitrate
+            adaptive = prefs.bitrateAdaptive
+            adaptiveFloor = prefs.adaptiveAwayResolutionFloor
+            homeCap = prefs.bitrateHomeCapKbps
+        }
 	if(showResetBandwidth)
 		androidx.compose.material3.AlertDialog(
 			onDismissRequest = { showResetBandwidth = false },
@@ -139,24 +130,55 @@ internal fun ConnectionSettingsPane(addresses: List<String>, ps5: Boolean, demo:
 }
 
 @Composable
+internal fun ExpertBitrateSettings() {
+	val context = LocalContext.current
+	val prefs = remember { Preferences(context) }
+	var enabled by remember { mutableStateOf(prefs.expertBitrateControls) }
+	var home by remember { mutableStateOf(prefs.bitrateHomeCapKbps) }
+	var away by remember { mutableStateOf(prefs.bitrateAwayCapKbps) }
+	var minimumOn by remember { mutableStateOf(prefs.minimumBitrateEnabled) }
+	var minimum by remember { mutableStateOf(prefs.minimumBitrateKbps) }
+	var hold by remember { mutableStateOf(prefs.holdBitrate) }
+	Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+		ToggleRow("Expert Auto bitrate overrides", "Off by default. Enable only for controlled experiments.", enabled) {
+			enabled = it; prefs.expertBitrateControls = it
+		}
+		if(enabled) {
+			SettingSlider("Home Auto ceiling", "Optional upper limit; Auto still respects the link and evidence-based launch budget.", home, 2000f..100000f) { home = it; prefs.bitrateHomeCapKbps = it }
+			SettingSlider("Away Auto ceiling", "Optional limit; respect upload capacity.", away, 2000f..50000f) { away = it; prefs.bitrateAwayCapKbps = it }
+			ToggleRow("Minimum bitrate", "A floor can cause stutter if the path cannot carry it.", minimumOn) { minimumOn = it; prefs.minimumBitrateEnabled = it }
+			if(minimumOn) SettingSlider("Minimum bitrate", "Used only while the floor is enabled.", minimum, 2000f..20000f) { minimum = it; prefs.minimumBitrateKbps = it }
+			ToggleRow("Hold bitrate", "Experimental. May overload a weaker link.", hold) { hold = it; prefs.holdBitrate = it }
+		}
+	}
+}
+
+@Composable
 private fun SettingSlider(title: String, explanation: String, value: Int, range: ClosedFloatingPointRange<Float>, onChange: (Int) -> Unit)
 {
-	Column(Modifier.fillMaxWidth().dpadTarget()) {
+	Column(Modifier.fillMaxWidth()) {
 		Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
 		Text(explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 		Text("${value / 1000} Mbps", color = MaterialTheme.colorScheme.onBackground)
-		Slider(value = value.toFloat(), onValueChange = { onChange(it.toInt()) }, valueRange = range, modifier = Modifier.fillMaxWidth().dpadTarget())
+		if(!com.hdrdualcontroller.app.ui.rememberTelevision()) {
+			Slider(value = value.toFloat(), onValueChange = { onChange(it.toInt()) }, valueRange = range, modifier = Modifier.fillMaxWidth())
+		} else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			val down = { onChange((value - 1000).coerceAtLeast(range.start.toInt())) }
+			val up = { onChange((value + 1000).coerceAtMost(range.endInclusive.toInt())) }
+			Button(onClick = down, enabled = value > range.start, modifier = Modifier.dpadTarget().tvConfirm(value > range.start, down)) { Text("− 1 Mbps") }
+			Button(onClick = up, enabled = value < range.endInclusive, modifier = Modifier.dpadTarget().tvConfirm(value < range.endInclusive, up)) { Text("+ 1 Mbps") }
+		}
 	}
 }
 
 @Composable
 private fun ToggleRow(title: String, explanation: String, checked: Boolean, onChange: (Boolean) -> Unit)
 {
-	Row(Modifier.fillMaxWidth().dpadTarget(), verticalAlignment = Alignment.CenterVertically) {
+	Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
 		Column(Modifier.weight(1f)) {
 			Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
 			Text(explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 		}
-		Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.dpadTarget())
+		Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.dpadTarget().tvConfirm { onChange(!checked) })
 	}
 }

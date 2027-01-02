@@ -39,26 +39,40 @@ class ControllerFeedback(
     private val triggerSettings: () -> TriggerSettings,
     private val sessionLog: (String) -> Unit,
     /** NIXANI lightbar: false when the DualSense features are off in Settings: only lightbar colours are sent, triggers/rumble/haptics are ignored. */
-    private val effectsEnabled: Boolean = true
+    private val effectsEnabled: Boolean = true,
+    private val privateTraceLog: ((String) -> Unit)? = null
 )
 {
     private enum class Route { NONE, BLUETOOTH, USB, VIBRATOR }
 
     /** rumble = heavy (left) motor, rumbleLight = light (right) motor; both 0..255 before shaping. */
-    private class Pending(val triggers: TriggerEffects?, val rumble: Int?, val rumbleLight: Int?)
+    private class Pending(val triggers: TriggerEffects?, val rumble: Int?, val rumbleLight: Int?, val classicEvent: Int? = null) {
+        val stop get() = rumble == 0 && rumbleLight == 0
+    }
 
     private val appContext = context.applicationContext
     private val sender = DualSenseBluetoothSender(appContext)
     private val usbOut = DualSenseUsbOutput(appContext) { log(it) }
     private val executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "DualSenseOutput").also { t -> t.isDaemon = true } }
     private val pending = AtomicReference<Pending?>(null)
+    private val urgentStop = AtomicReference<Pending?>(null)
+    private val emulatedMotors = EmulatedMotorQueue()
+    private val emulatedQueueCleared = java.util.concurrent.atomic.AtomicLong()
+    private val deferredClassic = AtomicReference<Pending?>(null)
+    private val lastClassic = AtomicReference<Pending?>(null)
+    private val classicDeferredCount = java.util.concurrent.atomic.AtomicLong()
+    private val emulatedSuppressed = java.util.concurrent.atomic.AtomicLong()
+    private fun hasPending() = urgentStop.get() != null || pending.get() != null ||
+        deferredClassic.get() != null || emulatedMotors.hasPending()
     @Volatile private var route = Route.NONE
     @Volatile private var closed = false
     @Volatile private var hdStreamer: HdHapticsStreamer? = null
+    private val hdSessionTotals = HdHapticsSessionTotals()
     private val drainScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
     private var lastBluetoothOpenAttempt = 0L
     private val lightbarRetryPending = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var lastMuteLed: Boolean? = null
+    private val muteLedExecutor = java.util.concurrent.ScheduledThreadPoolExecutor(1) { task -> Thread(task, "DualSenseMuteLed").apply { isDaemon = true } }
     private var vibrator: ControllerVibrator? = null
     private var usbFailures = 0
 
@@ -69,18 +83,21 @@ class ControllerFeedback(
     private var triggerDropped = 0
     private var rumbleUpdates = 0
     private var hapticFrames = 0L
+    private var hapticSamples = 0L
+    private var hapticToStreamer = 0L
+    private var hapticFallback = 0L
+    private var hapticSuppressed = 0L
+    private var hapticMalformed = 0L
+    private val emulatedHapticEvents = java.util.concurrent.atomic.AtomicLong()
     private var firstTriggerLogged = false
     private var firstRumbleLogged = false
     private var firstFrameLogged = false
     private var droppedLogged = false
     @Volatile private var btGoneLogged = false
-    private var hapticAvgCount = 0
-    private var hapticAvgSum = 0L
     private var classicRumbleEvents = 0
-    private var classicRumbleLogged = 0
-    @Volatile private var synthLeft = 0
-    @Volatile private var synthRight = 0
-    private var synthThread: Thread? = null
+    @Volatile private var classicOwnsOutput = false
+    private var lastVibrationDevice: String? = null
+    private var lastVibrationV2: Boolean? = null
     private var rumblePeakIn = 0
     private var rumblePeakOut = 0
     private var rumbleStatsAt = 0L
@@ -110,13 +127,18 @@ class ControllerFeedback(
     /** PS5 vibration factor (Settings: follow the PS5's intensity). 1 = unchanged. */
     private fun vibrationFactor(): Float = if (triggerSettings().followPs5) ps5Haptic.factor else 1f
 
-    private fun applyVibrationScale() { hdStreamer?.gainScale = vibrationFactor() }
+    private fun hdVibrationFactor() = if (intensity == FeedbackIntensity.MEDIUM && vibrationFactor() != 0f) 1f else vibrationFactor()
+    private fun applyVibrationScale() {
+        hdStreamer?.gainScale = hdVibrationFactor()
+        log("DualSense: effective HD strength_percent=${hdGain * intensity.hdGain * hdVibrationFactor() * 100}")
+    }
+    private fun hdBoost() = hapticsBoost.coerceIn(0f, 1f)
 
     /** Sends the last effect the game asked for again, with the current settings (a held resistance stays until the game changes it). */
     private fun reapplyTriggers()
     {
         val last = lastTriggers.get() ?: return
-        pending.updateAndGet { Pending(last, it?.rumble, it?.rumbleLight) }
+        pending.updateAndGet { Pending(last, it?.rumble, it?.rumbleLight, it?.classicEvent) }
         submit()
     }
 
@@ -143,10 +165,11 @@ class ControllerFeedback(
         log("DualSense: feedback starting (device " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + " / SDK " + Build.VERSION.SDK_INT +
             ", hdHaptics=" + hdHaptics + ", fallback=" + fallbackEnabled + ", phoneVibration=" + allowPhoneVibration + ")")
         log("DualSense: intensity=" + intensity.label() + " (rumble gain x" + intensity.rumbleGain + ", curve ^" + intensity.exponent + ", floor " + intensity.floor +
-            "/255, HD haptics gain x" + intensity.hdGain + " on top of the " + "%.0f".format(hdGain * 100) + "% setting with soft clipping, motor power reduction off, " +
-            "rumble = 2 bands: heavy left motor / light right motor, update every 20 ms)")
-        log("DualSense: HD haptics processing: gain x" + (hdGain * intensity.hdGain) + ", weak-signal compression ^" + intensity.hdExponent +
-            ", rumble from haptics (transient-emphasis tone, noise-gated) " + (if (hapticsBoost > 0f) "%.0f%%".format(hapticsBoost * 100) else "off") + "; classic PS5 rumble events are routed to the controller")
+            "/255, HD haptics gain x" + intensity.hdGain + " on top of the " + "%.0f".format(hdGain * 100) + "% setting, compatible vibration, " +
+            "rumble = 2 bands: heavy left motor / light right motor, changed motor reports, zero stops without motor cadence wait)")
+        log("DualSense: effective HD settings: enabled=$hdHaptics strength_percent=${hdGain * intensity.hdGain * 100} enhancement_percent=${hdBoost() * 100} " +
+            "classic_phone_rumble=$allowPhoneVibration adaptive_triggers=$effectsEnabled small_packets=$hdSingleBlock report=0x32 blocks=${if(hdSingleBlock) 1 else 2} controller_delay=$hdControllerBuffer " +
+            "prefill_ms=${HdPcmBuffer.prefillFrames(if(hdSingleBlock) 32 else 64) / 3.0} queue_limit_ms=${HdPcmBuffer.MAX_QUEUE_FRAMES / 3.0}; no tone, low-pass or compression; classic rumble only outside PCM")
         if (!hdHaptics)
             log("DualSense: HD haptics disabled in session configuration; classic rumble is not proof of HD transport")
         val opened = sender.open()
@@ -167,10 +190,19 @@ class ControllerFeedback(
         vibrator?.stop()
         vibrator = null
         if (route == Route.USB) usbOut.close()
-        if (hdHaptics && hdStreamer == null)
+        if (hdHaptics && hdStreamer == null) {
+            emulatedQueueCleared.addAndGet(emulatedMotors.clear().toLong())
             hdStreamer = HdHapticsStreamer(sender, sender::nextSequence, hdGain * intensity.hdGain, hdControllerBuffer, hdSingleBlock,
-                intensity.hdExponent, hapticsBoost) { log(it) }.also { it.gainScale = vibrationFactor() }
+                hdBoost(), hdSessionTotals) { log(it) }.also {
+                it.gainScale = hdVibrationFactor()
+                it.setMenuMuted(menuHapticsMuted)
+                if(android.os.SystemClock.elapsedRealtime() < hapticsIsolatedUntil) it.discardBufferedFrames()
+            }
+        }
         route = Route.BLUETOOTH
+        rumbleDedupe.reset()
+        lastVibrationDevice = null; lastVibrationV2 = null
+        nextMotorMs = 0L
         btGoneLogged = false
     }
 
@@ -183,8 +215,6 @@ class ControllerFeedback(
                 btGoneLogged = true
                 hdStreamer?.close()
                 hdStreamer = null
-                synthLeft = 0
-                synthRight = 0
                 return
             }
         }
@@ -202,8 +232,14 @@ class ControllerFeedback(
         useBluetooth()
         log("DualSense: Bluetooth output recovered; restoring trigger, lightbar and mute state")
         lightbar?.let { lightbarDirty.set(true); drainLightbar() }
-        lastMuteLed?.let { sender.send(bt, OutputReportBuilder.muteLedBluetooth(it, sender.nextSequence())) }
-        if (effectsEnabled) reapplyTriggers()
+        lastMuteLed?.let { sendAux(bt) { seq -> OutputReportBuilder.muteLedBluetooth(it, seq) } }
+        if (effectsEnabled) {
+            reapplyTriggers()
+            if(!hapticsIsolated()) lastClassic.get()?.let {
+                if(hdStreamer == null) enqueueRumble(it.rumble ?: 0, it.rumbleLight ?: 0, it.classicEvent)
+                submit()
+            }
+        }
     }
 
     /** PiP/fullscreen or a manual recovery can request a check on the existing serial output queue. */
@@ -218,7 +254,7 @@ class ControllerFeedback(
                     if (route == Route.BLUETOOTH) {
                         val bt = sender.connectedController()
                         if (bt != null) {
-                            lastMuteLed?.let { sender.send(bt, OutputReportBuilder.muteLedBluetooth(it, sender.nextSequence())) }
+                            lastMuteLed?.let { sendAux(bt) { seq -> OutputReportBuilder.muteLedBluetooth(it, seq) } }
                             lightbar?.let { lightbarDirty.set(true); drainLightbar() }
                         }
                     }
@@ -278,6 +314,7 @@ class ControllerFeedback(
         vibrator = null
         usbFailures = 0
         route = Route.USB
+        rumbleDedupe.reset()
         log("DualSense: route=USB (triggers + rumble by SET_REPORT; HD haptics are not available on this route)")
     }
 
@@ -292,6 +329,7 @@ class ControllerFeedback(
         }
         vibrator = v
         route = Route.VIBRATOR
+        rumbleDedupe.reset()
         log("DualSense: route=VIBRATOR via " + v.description + "; rumble/haptics as vibration, adaptive triggers can't be sent on this route")
     }
 
@@ -299,15 +337,41 @@ class ControllerFeedback(
     fun onTriggerEffects(effects: TriggerEffects)
     {
         lastTriggers.set(effects)
-        pending.updateAndGet { Pending(effects, it?.rumble, it?.rumbleLight) }
+        pending.updateAndGet { Pending(effects, it?.rumble, it?.rumbleLight, it?.classicEvent) }
         submit()
     }
 
     /** heavy (left) and light (right) motor strength 0..255, before the intensity shaping. */
+    fun onEmulatedHapticRumble(heavy: Int, light: Int) {
+        emulatedHapticEvents.incrementAndGet()
+        onRumble(heavy, light)
+    }
+
     fun onRumble(heavy: Int, light: Int = heavy)
     {
-        if(hapticsIsolated()) return
-        pending.updateAndGet { Pending(it?.triggers, heavy, light) }
+        if(hapticsIsolated() || classicOwnsOutput || (route == Route.BLUETOOTH && hdStreamer != null)) {
+            emulatedSuppressed.incrementAndGet()
+            return
+        }
+        // Preserve the order of changed 10 ms motor states, especially nonzero
+        // immediately followed by zero. The classic path retains its existing priority.
+        rumbleCandidates.incrementAndGet()
+        emulatedMotors.offer(heavy, light)
+        submit()
+    }
+
+    private fun enqueueRumble(heavy: Int, light: Int, event: Int?) {
+        // Stop must survive a following nonzero callback before the executor wakes.
+        val replaced = if(heavy == 0 && light == 0 && event != null) {
+            val old = pending.getAndUpdate { it?.triggers?.let { t -> Pending(t, null, null) } }
+            urgentStop.getAndSet(Pending(null, 0, 0, event))?.let { traceClassic(it.classicEvent, "duplicate queued stop") }
+            old
+        } else pending.getAndUpdate { Pending(it?.triggers, heavy, light, event) }
+        rumbleCandidates.incrementAndGet()
+        if(replaced?.rumble != null) {
+            rumbleCoalesced.incrementAndGet()
+            traceClassic(replaced.classicEvent, "coalesced before send")
+        }
         submit()
     }
 
@@ -320,83 +384,97 @@ class ControllerFeedback(
         else -> null
     }
 
-    /**
-     * NIXANI: classic PS5 rumble event (left = heavy motor, right = light motor, 0..255). Games (and the PS5 for legacy titles) send
-     * these instead of / besides haptics audio; before v27 they only reached the phone vibrator. On Bluetooth with HD haptics on, the
-     * motors can't be driven by a 0x31 rumble report without muting the haptics stream, so a synthetic waveform (60 Hz heavy, 150 Hz
-     * light) goes through the haptics path instead. Otherwise it is a normal (shaped) rumble report.
-     */
-    fun onClassicRumble(left: Int, right: Int)
-    {
-        if(hapticsIsolated()) return
-        classicRumbleEvents++
-        if (classicRumbleLogged < 8 && (left > 0 || right > 0))
-        {
-            classicRumbleLogged++
-            log("DualSense: classic PS5 rumble event L=" + left + " R=" + right + " (#" + classicRumbleEvents + ", route " + route +
-                (if (route == Route.BLUETOOTH && hdStreamer != null) ", played as synthetic haptics" else ", sent as rumble report") + ")")
-        }
-        val streamer = hdStreamer
-        if (route == Route.BLUETOOTH && streamer != null)
-        {
-            val f = vibrationFactor()
-            synthLeft = (intensity.shape(left) * f).toInt()
-            synthRight = (intensity.shape(right) * f).toInt()
-            if (synthLeft > 0 || synthRight > 0) startSynth(streamer)
-        }
-        else
-            onRumble(left, right)
+    private fun traceClassic(event: Int?, message: String) {
+        if(event != null && event <= 50) try {
+            executor.execute { log("DualSense: classic rumble #$event $message") }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {}
     }
 
-    private fun startSynth(streamer: HdHapticsStreamer)
+    /** Firmware-compatible rumble even when HD was negotiated. No synthesized waveform. */
+    fun onClassicRumble(left: Int, right: Int)
     {
-        synchronized(this)
-        {
-            if (synthThread?.isAlive == true) return
-            synthThread = Thread({
-                val synth = RumbleSynth()
-                var next = System.nanoTime()
-                val frame = ByteArray(60) // 30 stereo int8 samples = 10 ms at 3 kHz
-                while (!closed && hdStreamer === streamer)
-                {
-                    val l = synthLeft
-                    val r = synthRight
-                    if (l == 0 && r == 0 && !synth.active) { java.util.concurrent.locks.LockSupport.parkNanos(20_000_000); if (synthLeft == 0 && synthRight == 0) break else continue }
-                    next += 10_000_000L
-                    // The waveform follows the game's motor values (smoothed ~15 ms, RumbleSynth), and stops when the game says 0.
-                    synth.fill(frame, l / 2, r / 2)
-                    // Real haptics win: the synthetic waveform only plays while no PS5 haptics frame arrived in the last 60 ms.
-                    if (!hapticsIsolated() && streamer.realFrameAgeMs() > 60) streamer.onSynthFrame(frame)
-                    val wait = next - System.nanoTime()
-                    if (wait > 0) java.util.concurrent.locks.LockSupport.parkNanos(wait) else next = System.nanoTime()
-                }
-            }, "DualSenseRumbleSynth").also { it.isDaemon = true; it.start() }
+        val event = ++classicRumbleEvents
+        traceClassic(event, "received L=$left R=$right mode=${intensity.label()}")
+        if(hapticsIsolated() && (left != 0 || right != 0)) {
+            traceClassic(event, "suppressed by mute/input recovery")
+            return
         }
+        if(route == Route.BLUETOOTH && hdStreamer != null) {
+            // A continuous classic rumble can switch the actuator from PCM to motor
+            // mode between reports. Keep HD exclusive; non-HD routes retain classic.
+            deferredClassic.set(null); lastClassic.set(null); classicOwnsOutput = false
+            traceClassic(event, "suppressed: exclusive HD Bluetooth PCM")
+            return
+        }
+        classicOwnsOutput = true
+        lastClassic.set(if(left == 0 && right == 0) null else Pending(null, left, right, event))
+        emulatedQueueCleared.addAndGet(emulatedMotors.clear().toLong())
+        if (route == Route.BLUETOOTH && hdStreamer != null) {
+            // Keep the latest genuine classic state separately. PCM takes precedence;
+            // a zero arriving before the PCM ends cancels the deferred motor effect.
+            deferredClassic.set(Pending(null, left, right, event))
+            if(hdStreamer?.hasRecentPcm() == true) classicDeferredCount.incrementAndGet()
+            submit()
+        } else enqueueRumble(left, right, event)
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun vibrationV2(device: android.bluetooth.BluetoothDevice): Boolean {
+        val address = device.address
+        val edge = DualSenseEdge.isEdge(0, 0, safeName(device))
+        val version = CompatibleVibration.version(address)
+        val v2 = CompatibleVibration.supportsV2(edge, version)
+        if(lastVibrationDevice != address || lastVibrationV2 != v2) {
+            rumbleDedupe.reset()
+            lastVibrationDevice = address; lastVibrationV2 = v2
+            log("DualSense: compatible vibration ${if(v2) "V2" else "V1"}; controller=${safeName(device)}, firmware feature version=${version?.let { "0x" + it.toString(16) } ?: "unavailable"}; ${if(edge) "Edge supports V2" else if(version == null) "conservative V1 fallback" else "firmware-selected"}")
+        }
+        return v2
     }
 
     @Volatile private var hapticsIsolatedUntil = 0L
+    @Volatile private var menuHapticsMuted = false
+
+    /** Mute presentation only; never change console negotiation, triggers, or lightbar state. */
+    fun setHapticsMuted(muted: Boolean) {
+        if(menuHapticsMuted == muted) return
+        menuHapticsMuted = muted
+        hdStreamer?.setMenuMuted(muted)
+        if(muted) {
+            emulatedQueueCleared.addAndGet(emulatedMotors.clear().toLong()); deferredClassic.set(null); lastClassic.set(null)
+            pending.updateAndGet { it?.triggers?.let { t -> Pending(t, null, null) } }
+            urgentStop.set(Pending(null, 0, 0))
+            submit()
+        }
+        log("DualSense: live haptics output " + if(muted) "muted" else "enabled")
+    }
     fun isolateHapticsForInputRecovery() {
         hapticsIsolatedUntil = android.os.SystemClock.elapsedRealtime() + 2500L
-        synthLeft = 0; synthRight = 0
-        pending.updateAndGet { it?.triggers?.let { triggers -> Pending(triggers, null, null) } }
+        emulatedQueueCleared.addAndGet(emulatedMotors.clear().toLong()); deferredClassic.set(null); lastClassic.set(null)
+        pending.updateAndGet { it?.triggers?.let { t -> Pending(t, null, null) } }
+        urgentStop.set(Pending(null, 0, 0))
+        submit()
         hdStreamer?.discardBufferedFrames()
     }
-    private fun hapticsIsolated() = android.os.SystemClock.elapsedRealtime() < hapticsIsolatedUntil
+    private fun hapticsIsolated() = menuHapticsMuted || android.os.SystemClock.elapsedRealtime() < hapticsIsolatedUntil
 
     /** Raw PS5 haptics (stereo int16, 3 kHz); only arrives in HD haptics mode. */
-    fun onHapticFrame(pcm: ByteArray)
+    fun onHapticFrame(pcm: ByteArray, receivedNs: Long = System.nanoTime())
     {
-        if(hapticsIsolated()) return
+        hapticFrames++
+        if(pcm.isEmpty() || pcm.size % 4 != 0) { hapticMalformed++; return }
+        hapticSamples += pcm.size / 4
         val streamer = hdStreamer
         if (route == Route.BLUETOOTH && streamer != null)
         {
-            hapticFrames++
+            hapticToStreamer++
             if (!firstFrameLogged) { firstFrameLogged = true; log("DualSense: first PS5 haptics frame (" + pcm.size + " bytes) -> HD haptics over Bluetooth") }
-            streamer.onFrame(pcm)
+            streamer.onFrame(pcm, receivedNs)
             return
         }
+        if(hapticsIsolated() || (hdHaptics && route == Route.BLUETOOTH)) { hapticSuppressed++; return }
         // Not on Bluetooth: turn the frame into a rumble strength like the native code does (mean |sample| * 2, 3 frames).
-        hapticFrames++
+        hapticFallback++
         var sum = 0L
         var n = 0
         var i = 0
@@ -408,17 +486,13 @@ class ControllerFeedback(
             i += 2
         }
         val strength = if (n == 0) 0 else (sum / n).let { if (it > 100) it else 0 }.coerceAtMost(65535)
-        hapticAvgSum += strength
-        if (++hapticAvgCount < 3) return
-        val avg = (hapticAvgSum / 3).toInt()
-        hapticAvgSum = 0
-        hapticAvgCount = 0
+        val avg = strength.toInt()
         if (!firstFrameLogged) { firstFrameLogged = true; log("DualSense: PS5 HD haptics frames converted to rumble strength (route " + route + ")") }
         onRumble(avg shr 8)
     }
 
-    private fun shapedRumble(raw: Int?): Int? = raw?.let {
-        val out = (intensity.shape(it) * vibrationFactor()).toInt()
+    private fun shapedRumble(raw: Int?, classic: Boolean): Int? = raw?.let {
+        val out = if(classic) intensity.shape(it) else (intensity.shape(it) * vibrationFactor()).toInt()
         if (it > rumblePeakIn) rumblePeakIn = it
         if (out > rumblePeakOut) rumblePeakOut = out
         out
@@ -434,23 +508,28 @@ class ControllerFeedback(
     }
 
     /** Send only the microphone indicator using the existing Bluetooth output queue. */
-    fun setMuteLed(muted: Boolean)
-    {
+    fun setMuteLed(muted: Boolean) {
         lastMuteLed = muted
-        if (closed) return
-        try {
-            executor.execute {
-                if (!closed && route == Route.BLUETOOTH) {
-                    val device = sender.connectedController()
-                    if (device != null)
-                        sender.send(device, OutputReportBuilder.muteLedBluetooth(muted, sender.nextSequence()))
-                }
-            }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {}
+        fun attempt(remaining: Int) {
+            if(closed || lastMuteLed != muted || route != Route.BLUETOOTH) return
+            val device = sender.connectedController()
+            if(device != null && sendAux(device) { seq -> OutputReportBuilder.muteLedBluetooth(muted, seq) }) return
+            if(remaining > 0 && !closed) runCatching { muteLedExecutor.schedule({ attempt(remaining - 1) }, 10, TimeUnit.MILLISECONDS) }
+        }
+        if(!closed) runCatching { muteLedExecutor.execute { attempt(20) } }
     }
 
     // Deadline belongs to the single output executor. Never sleep under the HID gate.
     private var nextOutputMs = 0L
+    private val rumbleDedupe = BluetoothRumbleDedupe()
+    private var rumbleDuplicates = 0
+    private var rumbleSent = 0
+    private var rumbleFailed = 0
+    private var feedbackGateDeferrals = 0
+    private val feedbackStartMs = android.os.SystemClock.elapsedRealtime()
+    private val rumbleCandidates = java.util.concurrent.atomic.AtomicLong()
+    private val rumbleCoalesced = java.util.concurrent.atomic.AtomicLong()
+    private var nextMotorMs = 0L
     private fun submit(delayMs: Long = 0L)
     {
         if (closed || !drainScheduled.compareAndSet(false, true)) return
@@ -458,20 +537,30 @@ class ControllerFeedback(
             executor.schedule({
                 // Leave the latest rumble in the single pending slot while HID is busy.
                 // Never queue a trail of old motor states or discard the stop report.
-                val waitMs = nextOutputMs - android.os.SystemClock.elapsedRealtime()
+                val now = android.os.SystemClock.elapsedRealtime()
+                val motorOnly = route == Route.BLUETOOTH && pending.get()?.let { it.triggers == null && it.rumble != null } == true
+                val stop = urgentStop.get() != null || pending.get()?.stop == true
+                val waitMs = if(stop) 0L else maxOf(nextOutputMs, if(motorOnly) nextMotorMs else 0L) - now
                 if (waitMs > 0L) {
                     drainScheduled.set(false)
-                    if (!closed && pending.get() != null) submit(waitMs)
+                    if (!closed && hasPending()) submit(minOf(waitMs, MIN_INTERVAL_MS))
+                    return@schedule
+                }
+                if (urgentStop.get() == null && pending.get() == null &&
+                    deferredClassic.get()?.let { !it.stop } == true && hdStreamer?.hasRecentPcm() == true) {
+                    drainScheduled.set(false)
+                    if (!closed && hasPending()) submit(20L)
                     return@schedule
                 }
                 val gated = route == Route.BLUETOOTH && effectsEnabled
-                val acquired = !gated || HidTransportGate.tryOutput()
+                val acquired = !gated || if(!stop && pending.get()?.triggers != null) HidTransportGate.tryFeedbackOutput() else HidTransportGate.tryOutput()
+                if(!acquired) feedbackGateDeferrals++
                 try { if (!closed && acquired) drain() }
                 finally {
                     if (gated && acquired) HidTransportGate.end()
-                    if (acquired) nextOutputMs = android.os.SystemClock.elapsedRealtime() + MIN_INTERVAL_MS
+                    if (acquired) nextOutputMs = now + MIN_INTERVAL_MS
                     drainScheduled.set(false)
-                    if (!closed && pending.get() != null) submit(if (acquired) MIN_INTERVAL_MS else if (pending.get()?.triggers != null) 2L else 4L)
+                    if (!closed && hasPending()) submit(if(urgentStop.get() != null || pending.get()?.stop == true) 2L else if (acquired) (if (emulatedMotors.hasPending()) 0L else MIN_INTERVAL_MS) else if (pending.get()?.triggers != null) 2L else 4L)
                 }
             }, delayMs, TimeUnit.MILLISECONDS)
         } catch (_: Exception) { drainScheduled.set(false) }
@@ -494,6 +583,12 @@ class ControllerFeedback(
         lightbar = rgb and 0xFFFFFF
         lightbarDirty.set(true)
         submitLightbar()
+    }
+
+    private fun sendAux(device: android.bluetooth.BluetoothDevice, build: (Int) -> ByteArray): Boolean {
+        if(!HidTransportGate.tryFeedbackOutput()) return false
+        return try { sender.send(device, build(sender.nextSequence())) }
+        finally { HidTransportGate.end() }
     }
 
     private fun submitLightbar()
@@ -537,7 +632,7 @@ class ControllerFeedback(
             {
                 val device = sender.connectedController()
                 if (device == null) { btGoneLogged = true; lightbarDirty.set(true); retryLightbar(); return }
-                ok = sender.send(device, OutputReportBuilder.lightbarBluetooth(rgb, sender.nextSequence()))
+                ok = sendAux(device) { seq -> OutputReportBuilder.lightbarBluetooth(rgb, seq) }
                 via = "Bluetooth 0x31"
             }
             Route.USB -> { ok = usbOut.send(OutputReportBuilder.lightbarUsb(rgb)); via = "USB 0x02" }
@@ -579,19 +674,54 @@ class ControllerFeedback(
 
     private fun drain()
     {
-        if (!effectsEnabled) { pending.set(null); drainLightbar(); return }
-        val raw = pending.getAndSet(null) ?: return
+        if (!effectsEnabled) { pending.set(null); urgentStop.set(null); deferredClassic.set(null); emulatedQueueCleared.addAndGet(emulatedMotors.clear().toLong()); drainLightbar(); return }
+        var raw: Pending
+        val stop = urgentStop.getAndSet(null)
+        if(stop != null) raw = stop else while(true) {
+            val current = pending.get()
+            if(current == null) {
+                val classic = deferredClassic.get()
+                if(classic != null && hdStreamer?.hasRecentPcm() != true &&
+                    (classic.stop || android.os.SystemClock.elapsedRealtime() >= nextMotorMs)) {
+                    if(!deferredClassic.compareAndSet(classic, null)) continue
+                    raw = classic
+                    break
+                }
+                // A deferred classic stop during PCM must not switch audio off.
+                if(classic?.stop == true && hdStreamer?.hasRecentPcm() == true) {
+                    if(deferredClassic.compareAndSet(classic, null)) {
+                        traceClassic(classic.classicEvent, "stop during PCM; no motor mode change")
+                        finishClassicStop()
+                    }
+                }
+                if(classicOwnsOutput) return
+                val emulated = emulatedMotors.poll() ?: return
+                raw = Pending(null, emulated.heavy, emulated.light)
+                break
+            }
+            val delayMotor = !current.stop && BluetoothMotorCadence.deferMotor(route == Route.BLUETOOTH, current.rumble != null,
+                android.os.SystemClock.elapsedRealtime(), nextMotorMs)
+            if(delayMotor && current.triggers == null) return
+            val remainder = if(delayMotor) Pending(null, current.rumble, current.rumbleLight, current.classicEvent) else null
+            if(pending.compareAndSet(current, remainder)) {
+                raw = if(delayMotor) Pending(current.triggers, null, null) else current
+                break
+            }
+        }
         // NIXANI: intensity curve applied once here, so Bluetooth, USB and the vibrator all get the same shaped strength.
         val isolated = hapticsIsolated()
-        val change = Pending(raw.triggers?.let { tuneTriggers(it) },
-            if (isolated) null else shapedRumble(raw.rumble), if (isolated) null else shapedRumble(raw.rumbleLight))
-        if (change.triggers == null && change.rumble == null && change.rumbleLight == null) return
+        val classic = raw.classicEvent != null
+        var change = Pending(raw.triggers?.let { tuneTriggers(it) },
+            if (menuHapticsMuted) raw.rumble?.let { 0 } else if (isolated && !raw.stop) null else shapedRumble(raw.rumble, classic),
+            if (menuHapticsMuted) raw.rumbleLight?.let { 0 } else if (isolated && !raw.stop) null else shapedRumble(raw.rumbleLight, classic), raw.classicEvent)
+        if (change.triggers == null && change.rumble == null && change.rumbleLight == null) { traceClassic(raw.classicEvent, "suppressed"); return }
         logRumbleStats()
         if (change.triggers != null) triggerEvents++
-        if (change.rumble != null)
+        val motor = change.rumble
+        if (motor != null)
         {
             rumbleUpdates++
-            if (!firstRumbleLogged && change.rumble > 0) { firstRumbleLogged = true; log("DualSense: first rumble from PS5 haptics, strength " + change.rumble + "/255, route " + route) }
+            if (!firstRumbleLogged && motor > 0) { firstRumbleLogged = true; log("DualSense: first rumble from PS5 haptics, strength " + motor + "/255, route " + route) }
         }
         when (route)
         {
@@ -600,14 +730,45 @@ class ControllerFeedback(
                 val device = sender.connectedController()
                 if (device == null)
                 {
+                    traceClassic(change.classicEvent, "not sent: Bluetooth device absent")
+                    if(change.stop) finishClassicStop()
                     if (!btGoneLogged) { btGoneLogged = true; log("DualSense: Bluetooth controller not connected any more") }
                     if (!sender.available) { hdStreamer?.close(); hdStreamer = null; fallback("Bluetooth output stopped") }
                     return
                 }
+                val now = android.os.SystemClock.elapsedRealtime()
+                val v2 = vibrationV2(device)
+                if((hdStreamer == null || (hdStreamer?.motorMode == true && !change.stop)) && rumbleDedupe.duplicate(change.rumble, change.rumbleLight, now)) {
+                    rumbleDuplicates++
+                    traceClassic(change.classicEvent, "unchanged; no motor report (L=${change.rumble} R=${change.rumbleLight})")
+                    if(change.stop) finishClassicStop()
+                    if(change.triggers == null) return
+                    change = Pending(change.triggers, null, null)
+                }
+                if (hdStreamer != null && change.rumble != null && (!classic || hdStreamer?.hasRecentPcm() == true)) {
+                    if(classic && !change.stop) {
+                        val deferred = change
+                        deferredClassic.updateAndGet { newer ->
+                            if(newer != null && (newer.classicEvent ?: 0) > (deferred.classicEvent ?: 0)) newer else deferred
+                        }
+                        classicDeferredCount.incrementAndGet()
+                    } else if(change.stop) finishClassicStop()
+                    if(change.triggers == null) return
+                    change = Pending(change.triggers, null, null)
+                }
                 val lb = lightbar
-                var report = OutputReportBuilder.outputBluetooth(change.triggers?.left, change.triggers?.right, change.rumble, sender.nextSequence(), change.rumbleLight)
+                var report = OutputReportBuilder.outputBluetooth(change.triggers?.left, change.triggers?.right, change.rumble, sender.nextSequence(), change.rumbleLight, vibrationV2 = v2, releaseToAudio = hdHaptics && change.stop)
                 if (lb != null) report = OutputReportBuilder.withLightbarBluetooth(report, lb) // NIXANI lightbar: keep the colour in the same output state
                 val ok = sender.send(device, report)
+                if(change.rumble != null) {
+                    if (classic) nextMotorMs = BluetoothMotorCadence.nextDeadline(android.os.SystemClock.elapsedRealtime())
+                    if (ok) hdStreamer?.setClassicRumbleActive(!change.stop) // zero motor flags would otherwise keep PCM muted
+                    if(ok) rumbleSent++ else rumbleFailed++
+                    traceClassic(change.classicEvent, "motor report ${if(ok) "sent" else "failed"} L=${change.rumble} R=${change.rumbleLight} compatible V${if(v2) 2 else 1}")
+                    if(ok && change.stop) finishClassicStop()
+                    if(!ok && change.stop && sender.available) urgentStop.compareAndSet(null, change)
+                }
+                if(ok) rumbleDedupe.record(change.rumble, change.rumbleLight, now) else if(change.rumble != null) rumbleDedupe.reset()
                 countTrigger(change, ok)
                 if (!ok && !sender.available)
                 {
@@ -619,7 +780,17 @@ class ControllerFeedback(
             }
             Route.USB ->
             {
+                if(rumbleDedupe.duplicate(change.rumble, change.rumbleLight, android.os.SystemClock.elapsedRealtime())) {
+                    traceClassic(change.classicEvent, "unchanged; no USB motor report")
+                    if(change.stop) finishClassicStop()
+                    if(change.triggers == null) return
+                    change = Pending(change.triggers, null, null)
+                }
                 val ok = usbOut.send(DualSenseFeedbackReports.usbWithLightbar(change.triggers?.left, change.triggers?.right, change.rumble, change.rumbleLight, lightbar))
+                if(change.rumble != null) {
+                    traceClassic(change.classicEvent, "USB motor report ${if(ok) "sent" else "failed"} L=${change.rumble} R=${change.rumbleLight}")
+                    if(ok) { rumbleDedupe.record(change.rumble, change.rumbleLight, android.os.SystemClock.elapsedRealtime()); if(change.stop) finishClassicStop() }
+                }
                 countTrigger(change, ok)
                 usbFailures = if (ok) 0 else usbFailures + 1
                 if (usbFailures >= 5)
@@ -631,12 +802,23 @@ class ControllerFeedback(
             }
             Route.VIBRATOR ->
             {
-                if (change.rumble != null || change.rumbleLight != null) vibrator?.set(maxOf(change.rumble ?: 0, change.rumbleLight ?: 0))
+                if (change.rumble != null || change.rumbleLight != null) {
+                    if(!rumbleDedupe.duplicate(change.rumble, change.rumbleLight, android.os.SystemClock.elapsedRealtime())) {
+                        vibrator?.set(maxOf(change.rumble ?: 0, change.rumbleLight ?: 0))
+                        rumbleDedupe.record(change.rumble, change.rumbleLight, android.os.SystemClock.elapsedRealtime())
+                        traceClassic(change.classicEvent, "vibrator fallback (combined motor, not dual-motor verification)")
+                    } else traceClassic(change.classicEvent, "unchanged vibrator state")
+                    if(change.stop) finishClassicStop()
+                }
                 dropTrigger(change)
             }
-            Route.NONE -> dropTrigger(change)
+            Route.NONE -> { traceClassic(change.classicEvent, "no output route"); if(change.stop) finishClassicStop(); dropTrigger(change) }
         }
 
+    }
+
+    private fun finishClassicStop() {
+        if(urgentStop.get() == null && pending.get()?.classicEvent == null && deferredClassic.get() == null) { classicOwnsOutput = false; hdStreamer?.setClassicRumbleActive(false) }
     }
 
     /** Scales the force of the game's effect by the strength setting and the PS5's trigger intensity; logs the first few. */
@@ -679,9 +861,10 @@ class ControllerFeedback(
     {
         closed = true
         try { androidx.preference.PreferenceManager.getDefaultSharedPreferences(appContext).unregisterOnSharedPreferenceChangeListener(prefsListener) } catch (_: Throwable) {}
-        synthLeft = 0
-        synthRight = 0
         pending.set(null)
+        urgentStop.set(null)
+        deferredClassic.set(null)
+        emulatedQueueCleared.addAndGet(emulatedMotors.clear().toLong())
         try {
             executor.execute {
                 hdStreamer?.close()
@@ -689,19 +872,29 @@ class ControllerFeedback(
                 when (route)
                 {
                     Route.BLUETOOTH -> if (sender.available) sender.connectedController()?.let {
-                        sender.send(it, OutputReportBuilder.outputBluetooth(TriggerEffect.CLEAR, TriggerEffect.CLEAR, rumble = 0, sequence = sender.nextSequence()))
+                        val v2 = vibrationV2(it)
+                        sender.send(it, OutputReportBuilder.outputBluetooth(TriggerEffect.CLEAR, TriggerEffect.CLEAR, rumble = if(rumbleDedupe.duplicate(0, 0, android.os.SystemClock.elapsedRealtime())) null else 0, sequence = sender.nextSequence(), vibrationV2 = v2, releaseToAudio = hdHaptics))
                     }
                     Route.USB -> usbOut.send(DualSenseFeedbackReports.usb(TriggerEffect.CLEAR, TriggerEffect.CLEAR, 0))
                     else -> {}
                 }
                 vibrator?.stop()
                 log("DualSense: session summary: route=" + route + ", trigger events=" + triggerEvents + " (sent " + triggerSent + ", failed " + triggerFailed +
-                    ", dropped " + triggerDropped + "), rumble updates=" + rumbleUpdates + ", classic rumble events=" + classicRumbleEvents + ", haptics frames=" + hapticFrames + ", HD requested=" + hdHaptics)
+                    ", dropped " + triggerDropped + "), rumble updates=" + rumbleUpdates + ", duplicate Bluetooth rumble reports suppressed=" + rumbleDuplicates + ", motor cap=" + MOTOR_INTERVAL_MS + " ms, motor candidates=" + rumbleCandidates.get() + ", latest-state replacements=" + rumbleCoalesced.get() + ", Bluetooth motor reports sent=" + rumbleSent + ", failed=" + rumbleFailed + ", classic rumble events=" + classicRumbleEvents + ", haptics frames=" + hapticFrames + ", HD requested=" + hdHaptics)
+                val duration = ((android.os.SystemClock.elapsedRealtime() - feedbackStartMs).coerceAtLeast(1L)) / 1000.0
+                log("DualSense: feedback rates (session elapsed seconds=" + duration + "): motor candidates/s=" + rumbleCandidates.get() / duration +
+                    ", successful BT motor reports/s=" + rumbleSent / duration + ", classic events/s=" + classicRumbleEvents / duration +
+                    ", emulated haptic callback/s=" + emulatedHapticEvents.get() / duration + ", HD PCM frames/s=" + hapticFrames / duration + ", HID gate deferrals=" + feedbackGateDeferrals +
+                    "; motor reports are coalesced states, not PCM frames")
+                log("DualSense: HD callback totals: frames=$hapticFrames stereo_samples=$hapticSamples streamer_frames=$hapticToStreamer fallback_frames=$hapticFallback suppressed_frames=$hapticSuppressed malformed_frames=$hapticMalformed classic_deferred=$classicDeferredCount")
+                log("DualSense: emulated motor FIFO: overflow=${emulatedMotors.overflow} duplicates=${emulatedMotors.duplicates} cleared=$emulatedQueueCleared suppressed=$emulatedSuppressed")
                 if (hdHaptics && hapticFrames == 0L) log("DualSense: no PS5 HD PCM frames received; Bluetooth delivery cannot be verified")
                 usbOut.close()
                 sender.close()
+                runCatching { hdSessionTotals.trace.flush(privateTraceLog) }.onFailure { log("DualSense: private PCM trace could not be saved") }
             }
         } catch (_: Exception) {}
+        muteLedExecutor.shutdownNow()
         executor.shutdown()
         try { executor.awaitTermination(1, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
     }
@@ -710,6 +903,7 @@ class ControllerFeedback(
     {
         const val TAG = "DualPlay"
         const val MIN_INTERVAL_MS = 8L
+        const val MOTOR_INTERVAL_MS = BluetoothMotorCadence.INTERVAL_MS
         const val MAX_TRIGGER_LOGS = 8
     }
 }

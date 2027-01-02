@@ -45,6 +45,13 @@ typedef struct chiaki_audio_receiver_t
 		size_t buf_size;
 	} jitter_buffer[8];
 	size_t jitter_buffer_count;
+    // Haptics-only accounting; never changes audio/video reception policy.
+    struct {
+        uint64_t datagrams, malformed_datagrams, source_units, fec_units, startup_fec;
+        uint64_t source_duplicate, source_late, fec_duplicate, fec_late;
+        uint64_t invalid_pcm, missing_sink, delivered, delivered_samples, silent, lock_failed;
+        uint64_t recent_frames; // bit 0 = last accepted frame; tracks recent duplicates across wrap
+    } haptic_stats;
 } ChiakiAudioReceiver;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_audio_receiver_init(ChiakiAudioReceiver *audio_receiver, struct chiaki_session_t *session, ChiakiPacketStats *packet_stats);

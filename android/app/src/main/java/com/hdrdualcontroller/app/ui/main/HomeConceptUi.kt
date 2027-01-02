@@ -46,7 +46,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hdrdualcontroller.app.ui.dpadTarget
 import com.hdrdualcontroller.app.ui.tvActivate
+import com.hdrdualcontroller.app.ui.tvConfirm
 
 internal data class HomeCarouselItem(
 	val id: String,
@@ -74,7 +77,8 @@ internal data class HomeCarouselItem(
 	val status: String,
 	val notRegistered: Boolean = false,
 	val localHint: String? = null,
-	val artworkPs5: Boolean = ps5
+	val artworkPs5: Boolean = ps5,
+    val hardwareModel: String = if(ps5) "PS5" else "PS4"
 )
 
 @Composable
@@ -84,7 +88,8 @@ internal fun TvNavRail(
 	onControllers: () -> Unit,
 	onPerformance: () -> Unit,
 	onSettings: () -> Unit,
-	railFocus: FocusRequester? = null
+	railFocus: FocusRequester? = null,
+    onHomeRight: (() -> Unit)? = null
 )
 {
 	Column(
@@ -93,7 +98,7 @@ internal fun TvNavRail(
 	) {
 		Text("FIRST SIN", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
 			modifier = Modifier.padding(8.dp))
-		RailItem("Home", active == "home", onHome, if(active == "home") railFocus else null)
+		RailItem("Home", active == "home", onHome, if(active == "home") railFocus else null, onHomeRight)
 		RailItem("Controllers", active == "controllers", onControllers, if(active == "controllers") railFocus else null)
 		RailItem("Performance", active == "performance", onPerformance, if(active == "performance") railFocus else null)
 		RailItem("Settings", active == "settings", onSettings, if(active == "settings") railFocus else null)
@@ -101,22 +106,29 @@ internal fun TvNavRail(
 }
 
 @Composable
-private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit, focus: FocusRequester? = null)
+private fun RailItem(label: String, selected: Boolean, onClick: () -> Unit, focus: FocusRequester? = null, onRight: (() -> Unit)? = null)
 {
 	val shape = RoundedCornerShape(12.dp)
 	var focused by remember { mutableStateOf(false) }
 	Box(
 		Modifier.fillMaxWidth().heightIn(min = 56.dp)
 			.then(if(focus != null) Modifier.focusRequester(focus) else Modifier)
+            .onPreviewKeyEvent {
+                if(onRight != null && it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                    it.key == androidx.compose.ui.input.key.Key.DirectionRight) {
+                    onRight()
+                    true
+                } else false
+            }
 			.clip(shape)
 			.onFocusChanged { focused = it.hasFocus }
-			.background(if(focused) Color(0x33E8C547) else if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
-			.border(if(focused) 3.dp else 0.dp, if(focused) Color(0xFFE8C547) else Color.Transparent, shape)
+			.background(if(focused) Color(0x265CFFFF) else if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+			.border(if(focused) 3.dp else 0.dp, if(focused) Color(0xFF5CFFFF) else Color.Transparent, shape)
 			.tvActivate(onClick = onClick)
 			.dpadTarget(shape)
 			.padding(horizontal = 12.dp, vertical = 12.dp),
 		contentAlignment = Alignment.CenterStart
-	) { Text(label, color = if(focused || selected) Color(0xFFE8C547) else MaterialTheme.colorScheme.onSurface) }
+	) { Text(label, color = if(focused) Color.White else if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -128,6 +140,7 @@ internal fun ConsoleCarousel(
 	onAdd: () -> Unit,
 	television: Boolean,
 	railFocus: FocusRequester? = null,
+    selectedFocus: FocusRequester? = null,
 	onOpenChoice: ((HomeCarouselItem) -> Unit)? = null
 )
 {
@@ -168,24 +181,38 @@ internal fun ConsoleCarousel(
             }
         } else if(items.isNotEmpty()) {
             val listState = rememberLazyListState()
+            val ownFocus = remember(items.map { it.id }) { List(items.size) { FocusRequester() } }
+            val cardFocus = ownFocus.mapIndexed { index, requester -> if(index == selectedIndex) selectedFocus ?: requester else requester }
+            val scope = rememberCoroutineScope()
             LaunchedEffect(selectedIndex, items.size) { listState.animateScrollToItem(selectedIndex) }
             LazyRow(state = listState, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(vertical = 4.dp)) {
                 itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                     ConsoleArtworkCard(
                         item, index, item.id == selectedId,
-                        Modifier.width(220.dp).height(220.dp).then(
-                            if(index == 0 && railFocus != null) Modifier.focusProperties { left = railFocus } else Modifier
-                        ).then(
-                            if(onOpenChoice != null) Modifier.onPreviewKeyEvent { event ->
-                                if(event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
-                                    event.key == androidx.compose.ui.input.key.Key.DirectionLeft && index != 0) {
-                                    onSelect(item)
-                                    onOpenChoice(item)
+                        Modifier.width((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * .24f).coerceIn(150f, 260f).dp).height(230.dp)
+                            .focusRequester(cardFocus[index])
+                            .focusProperties {
+                                if(index == 0 && railFocus != null) left = railFocus
+                                else if(index > 0) left = cardFocus[index - 1]
+                                if(index < items.lastIndex) right = cardFocus[index + 1]
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if(event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                if(event.key == androidx.compose.ui.input.key.Key.DirectionRight && index < items.lastIndex) {
+                                    scope.launch {
+                                        listState.animateScrollToItem(index + 1)
+                                        runCatching { cardFocus[index + 1].requestFocus() }
+                                    }
+                                    true
+                                } else if(event.key == androidx.compose.ui.input.key.Key.DirectionLeft && index > 0) {
+                                    scope.launch {
+                                        listState.animateScrollToItem(index - 1)
+                                        runCatching { cardFocus[index - 1].requestFocus() }
+                                    }
                                     true
                                 } else false
-                            } else Modifier
-                        )
+                            }
                     ) {
                         onSelect(item)
                         onOpenChoice?.invoke(item)
@@ -201,16 +228,16 @@ private fun ConsoleArtworkCard(item: HomeCarouselItem, index: Int, selected: Boo
     val shape = RoundedCornerShape(18.dp)
     Column(modifier.clip(shape).background(MaterialTheme.colorScheme.surface)
         .border(if(selected) 4.dp else 1.dp, if(selected) item.accent else MaterialTheme.colorScheme.outlineVariant, shape)
-        .tvActivate(onClick = onSelect).dpadTarget(shape).padding(12.dp)) {
+        .dpadTarget(shape).tvActivate(onClick = onSelect).padding(12.dp)) {
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            Image(painterResource(if(item.artworkPs5) R.drawable.firstsin_ps5_art else R.drawable.firstsin_ps4_art),
+            Image(painterResource(if(item.artworkPs5) R.drawable.firstsin_ps5_art else if(item.hardwareModel == "PS4 Pro") R.drawable.firstsin_ps4_pro_art else R.drawable.firstsin_ps4_art),
                 contentDescription = null, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Fit)
             Box(Modifier.align(Alignment.TopStart).size(28.dp).background(item.accent, CircleShape), contentAlignment = Alignment.Center) {
                 Text("${index + 1}", color = Color.Black, fontWeight = FontWeight.Bold)
             }
         }
-        Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(if(item.ps5) "PS5" else "PS4", color = item.accent, style = MaterialTheme.typography.labelLarge)
+        Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.hardwareModel, color = item.accent, style = MaterialTheme.typography.labelLarge)
         Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if(item.notRegistered) Text("Not registered", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -239,7 +266,11 @@ internal fun ConsoleConnectBar(
 	onLocal: () -> Unit,
 	onAway: () -> Unit,
 	onDetails: (() -> Unit)? = null,
-	localFocus: FocusRequester? = null
+	localFocus: FocusRequester? = null,
+	awayFocus: FocusRequester? = null,
+    television: Boolean = false,
+    detailsFocus: FocusRequester? = null,
+    upFocus: FocusRequester? = null
 )
 {
 	if(item == null) return
@@ -252,16 +283,23 @@ internal fun ConsoleConnectBar(
 			Button(
 				onClick = onLocal,
 				enabled = item.localAvailable,
-				modifier = Modifier.weight(1f).heightIn(min = 48.dp).then(if(localFocus != null) Modifier.focusRequester(localFocus) else Modifier).dpadTarget(),
+				modifier = Modifier.weight(1f).heightIn(min = 48.dp).then(if(localFocus != null) Modifier.focusRequester(localFocus) else Modifier).focusProperties { up = upFocus ?: FocusRequester.Default; if(television && item.awayAvailable && awayFocus != null) right = awayFocus else if(television && detailsFocus != null) right = detailsFocus }.tvConfirm(enabled = item.localAvailable, onClick = onLocal).dpadTarget(),
 				colors = ButtonDefaults.buttonColors()
 			) { Text("Local") }
 			OutlinedButton(
 				onClick = onAway,
 				enabled = item.awayAvailable,
-				modifier = Modifier.weight(1f).heightIn(min = 48.dp).dpadTarget()
+				modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+					.then(if(awayFocus != null) Modifier.focusRequester(awayFocus) else Modifier)
+					.focusProperties { up = upFocus ?: FocusRequester.Default; if(television && item.localAvailable && localFocus != null) left = localFocus; if(television && detailsFocus != null) right = detailsFocus }.tvConfirm(enabled = item.awayAvailable, onClick = onAway).dpadTarget()
 			) { Text("Away (PSN)") }
-		}
-		if(onDetails != null)
+            if(television && onDetails != null)
+                OutlinedButton(onClick = onDetails, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .then(if(detailsFocus != null) Modifier.focusRequester(detailsFocus) else Modifier)
+                    .focusProperties { up = upFocus ?: FocusRequester.Default; if(item.awayAvailable && awayFocus != null) left = awayFocus else if(item.localAvailable && localFocus != null) left = localFocus }
+                    .tvConfirm(enabled = true, onClick = onDetails).dpadTarget()) { Text("Console details") }
+        }
+        if(!television && onDetails != null)
 			OutlinedButton(onClick = onDetails, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
 				Text("Console details")
 			}

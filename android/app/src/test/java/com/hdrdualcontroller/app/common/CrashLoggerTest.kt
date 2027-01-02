@@ -48,6 +48,38 @@ class CrashLoggerTest
 		assertEquals(text, CrashLogger.trimHistory(text, 10_000))
 	}
 
+    @Test fun trimHistoryDeduplicatesRepeatedCrashBodyAndEndsCleanly() {
+        val text = "==== first\nstack\n==== second\nstack\n==== third\nother\n"
+        val trimmed = CrashLogger.trimHistory(text, 1000)
+        assertEquals("==== second\nstack\n==== third\nother\n", trimmed)
+    }
+
+    @Test fun trimHistoryKeepsOneExitAndDropsPartialLastLine() {
+        val text = "==== a\nPrevious process ended: ANR, status 0, 2027-01-02 05:30, importance 100\ntrace A\n" +
+            "==== b\nPrevious process ended: ANR, status 0, 2027-01-02 05:30, importance 200\ntrace B\npartial"
+        val clean = CrashLogger.trimHistory(text, 1000)
+        assertFalse(clean.contains("trace A"))
+        assertTrue(clean.endsWith("trace B\n"))
+    }
+
+    @Test fun failedBackgroundRefreshIsContainedAndReported() {
+        val failure = LinkageError("PSN history unavailable")
+        var captured: Throwable? = null
+        val result = CrashLogger.guardBackground("PSN history", { task, error ->
+            assertEquals("PSN history", task)
+            captured = error
+        }) { throw failure }
+        assertNull(result)
+        assertSame(failure, captured)
+        assertEquals("ok", CrashLogger.guardBackground("retry", { _, _ -> }) { "ok" })
+        try {
+            CrashLogger.guardBackground("cancel", { _, _ -> fail("cancel is not a crash") }) {
+                throw java.util.concurrent.CancellationException()
+            }
+            fail("cancellation must propagate")
+        } catch (_: java.util.concurrent.CancellationException) {}
+    }
+
 	@Test
 	fun printableStringsSkipsBinary()
 	{

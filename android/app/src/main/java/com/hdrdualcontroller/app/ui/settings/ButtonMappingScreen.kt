@@ -4,6 +4,7 @@ package com.hdrdualcontroller.app.ui.settings
 
 import android.view.KeyEvent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -103,12 +104,12 @@ fun ButtonMappingScreen(onBack: () -> Unit)
 
 	learning?.let { target ->
 		val focus = remember { FocusRequester() }
-		LaunchedEffect(Unit) { focus.requestFocus() }
 		AlertDialog(
 			onDismissRequest = { learning = null },
 			confirmButton = { TextButton(onClick = { learning = null }, modifier = Modifier.dpadTarget()) { Text(stringResource(android.R.string.cancel)) } },
 			title = { Text(stringResource(R.string.remap_press_prompt, stringResource(target.labelRes()))) },
 			text = {
+                LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; runCatching { focus.requestFocus() } }
 				Box(
 					Modifier
 						.fillMaxWidth()
@@ -128,7 +129,8 @@ fun ButtonMappingScreen(onBack: () -> Unit)
 								true
 							}
 						}
-						.padding(vertical = 16.dp))
+						.focusable()
+                        .padding(vertical = 16.dp))
 				{
 					Text(stringResource(R.string.remap_press_hint))
 				}

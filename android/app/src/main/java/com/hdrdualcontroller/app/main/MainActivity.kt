@@ -27,7 +27,8 @@ import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 class MainActivity: ComponentActivity()
 {
 	// NIXANI v29: while the Button mapping screen is visible it receives the controller's key and joystick events (live highlight).
-	private val isTvDevice by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+	private val inputDeliveryPreferences by lazy { com.hdrdualcontroller.app.common.Preferences(this) }
+    private val isTvDevice by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
 		(resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION }
 
 	private fun applyAutoRotation()
@@ -38,14 +39,21 @@ class MainActivity: ComponentActivity()
 		else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
 	}
 
-	override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+	private inline fun dispatchComposeKeySafely(block: () -> Boolean): Boolean =
+        try { block() } catch (e: IllegalStateException) {
+            if (!isDetachedFocusRequester(e)) throw e
+            android.util.Log.w("FirstSin", "Ignored key routed to a detached Compose focus node")
+            true
+        }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
 		if(SystemInput.isVolumeKey(event.keyCode) ||
 			(isTvDevice && SystemInput.isTvRemoteNavigation(event.keyCode, event.source, event.device?.sources ?: 0)))
-			return super.dispatchKeyEvent(event)
+			return dispatchComposeKeySafely { super.dispatchKeyEvent(event) }
 		// PiP has neutral gameplay input. Do not let the gamepad also activate console cards.
 		if(StreamBackground.pipHomeInput.active && (SystemInput.gameController(event.source) ||
 			SystemInput.gameController(event.device?.sources ?: 0) || KeyEvent.isGamepadButton(event.keyCode))) return true
-		return LivePhysicalInput.onKey(event) || super.dispatchKeyEvent(event)
+		return LivePhysicalInput.onKey(event) || dispatchComposeKeySafely { super.dispatchKeyEvent(event) }
 	}
 
 	override fun onNewIntent(intent: android.content.Intent) {
@@ -56,9 +64,10 @@ class MainActivity: ComponentActivity()
 
 	override fun onResume() {
 		super.onResume()
+        window.decorView.post { Thread({ com.hdrdualcontroller.app.common.CrashLogger.guardBackground("SyncStartup", { task, error -> com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(applicationContext, task, error) }) { com.hdrdualcontroller.app.sync.SyncReceiveService.startIfEnabled(applicationContext) } }, "SyncStartup").start() }
 		volumeControlStream = AudioManager.STREAM_MUSIC
 		applyAutoRotation()
-		UnbufferedJoystickDispatch.request(window.decorView)
+		if(inputDeliveryPreferences.controllerUnbufferedDispatch) UnbufferedJoystickDispatch.request(window.decorView) else UnbufferedJoystickDispatch.clear(window.decorView)
 		// The TV launcher brings this root activity forward. A stream that survived Home
 		// lives in StreamActivity and has to be moved back on top.
 		if(LiveStream.shouldReturnToStream()) LiveStream.bringToFront(this)
@@ -66,7 +75,7 @@ class MainActivity: ComponentActivity()
 
 	override fun onWindowFocusChanged(hasFocus: Boolean) {
 		super.onWindowFocusChanged(hasFocus)
-		if(hasFocus) UnbufferedJoystickDispatch.request(window.decorView)
+		if(hasFocus && inputDeliveryPreferences.controllerUnbufferedDispatch) UnbufferedJoystickDispatch.request(window.decorView) else UnbufferedJoystickDispatch.clear(window.decorView)
 	}
 
 	private var timingDeviceId: Int? = null
@@ -108,3 +117,6 @@ class MainActivity: ComponentActivity()
 	}
 }
 
+
+internal fun isDetachedFocusRequester(error: IllegalStateException): Boolean =
+    error.message?.contains("FocusRequester is not initialized", ignoreCase = true) == true

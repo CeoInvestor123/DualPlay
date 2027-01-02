@@ -52,7 +52,6 @@ import com.hdrdualcontroller.app.input.ControllerLayout
 import com.hdrdualcontroller.app.input.ControllerProfile
 import com.hdrdualcontroller.app.input.LiveSnapshot
 import com.hdrdualcontroller.app.ui.settings.ControllerMappingContent
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +63,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -84,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
@@ -114,6 +115,7 @@ import com.hdrdualcontroller.app.session.StreamStateIdle
 import com.hdrdualcontroller.app.session.StreamStateLoginPinRequest
 import com.hdrdualcontroller.app.session.StreamStateQuit
 import com.hdrdualcontroller.app.stream.MetricHealth
+import com.hdrdualcontroller.app.stream.OverlayLayoutPolicy
 import com.hdrdualcontroller.app.ui.color
 import com.hdrdualcontroller.app.stream.StreamErrorKind
 import com.hdrdualcontroller.app.stream.StreamToolOrder
@@ -124,6 +126,19 @@ import com.hdrdualcontroller.app.ui.theme.toComposeColor
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.ui.tvActivate
 import com.hdrdualcontroller.app.ui.tvConfirm
+
+/** The live actions are provided only by a connected real stream; negotiation-bound settings are labelled next-session. */
+class StreamQuickActions(
+    val ps5: Boolean,
+    val launchCodec: String,
+    val launchBitrateKbps: Int,
+    val pacingLive: Boolean,
+    val hapticsEnabled: Boolean,
+    val onPs: () -> Unit,
+    val onHaptics: (Boolean) -> Unit,
+    val onLatency: (com.hdrdualcontroller.app.stream.LatencyProfile) -> Unit,
+    val onSleep: () -> Unit
+)
 
 /** Estado y acciones del panel de opciones del stream; la actividad lo posee y lo conecta con la sesión. */
 class StreamOptions(
@@ -150,7 +165,8 @@ class StreamOptions(
 	val onXrMode: (Boolean) -> Unit = {},
 	val autoTuneStatus: String = "",
 	val onAutoTune: (() -> Unit)? = null,
-	val onApplyAutoTune: (() -> Unit)? = null
+	val onApplyAutoTune: (() -> Unit)? = null,
+    val quick: StreamQuickActions? = null
 )
 
 class StreamXrInfo(
@@ -173,6 +189,7 @@ fun StreamOverlay(
 	onQuit: () -> Unit,
 	onSubmitPin: (String) -> Unit,
 	connectNote: String? = null,
+    onEndSession: () -> Unit = onQuit,
 	status: StreamStatusInfo? = null, // NIXANI: status overlay
 	mapping: StreamMappingInfo? = null, // NIXANI v29: button mapping sheet
 	pip: StreamPipInfo? = null, // NIXANI v34: picture-in-picture button
@@ -182,6 +199,9 @@ fun StreamOverlay(
 	xr: StreamXrInfo? = null,
 )
 {
+    val overlayContext = LocalContext.current
+    val overlayPrefs = remember(overlayContext) { Preferences(overlayContext) }
+    var categorized by remember(overlayPrefs) { mutableStateOf(overlayPrefs.statusOverlayCategorized) }
 	Box(Modifier.fillMaxSize())
 	{
 		// NIXANI: status overlay; drawn under the options panel. Only the box itself takes touches (tap = next size,
@@ -194,7 +214,9 @@ fun StreamOverlay(
 			if(status.mini)
 			{
 				val miniTop = com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.miniAtTop(overlayCorner)
-				StreamMiniBar(
+                if(categorized) {
+                    CategorizedMini(status, Modifier.align(if(miniTop) Alignment.TopCenter else Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH + 8.dp, vertical = xrInsetV + 4.dp))
+                } else StreamMiniBar(
 					text = com.hdrdualcontroller.app.stream.MiniOverlayFormat.compactBar(status.miniBar.ifBlank { status.miniLines.joinToString(" | ") }),
 					onTap = status.onToggle,
 					onLongPress = status.onMoveCorner,
@@ -203,18 +225,21 @@ fun StreamOverlay(
 						.align(if(miniTop) Alignment.TopCenter else Alignment.BottomCenter)
 						.windowInsetsPadding(WindowInsets.safeDrawing)
 						.padding(horizontal = xrInsetH, vertical = xrInsetV)
-						.padding(horizontal = 8.dp, vertical = 4.dp))
+						.padding(horizontal = 8.dp, vertical = if(miniTop) 0.dp else 7.dp))
 			}
 			else
 			{
+				val geometry = OverlayLayoutPolicy.statusGeometry(status.size, rememberTelevision(),
+					LocalConfiguration.current.screenWidthDp - 2 * (xr?.insetHorizontalDp ?: 0))
 				val overlayMod = Modifier
 					.align(when(overlayCorner) { 1 -> Alignment.TopEnd; 2 -> Alignment.BottomEnd; 3 -> Alignment.BottomStart; else -> Alignment.TopStart })
 					.windowInsetsPadding(WindowInsets.safeDrawing)
 					.padding(horizontal = xrInsetH, vertical = xrInsetV)
-					.padding(if(status.size == 0) 8.dp else 16.dp)
+					.padding(geometry.outerPaddingDp.dp)
 				StreamStatusPanel(
 					lines = if(status.size == 0) status.compactLines else status.lines,
 					size = status.size,
+					geometry = geometry,
 					ratings = status.ratings,
 					controllerStatus = controllerStatus,
 					onTap = status.onCycleSize,
@@ -280,8 +305,12 @@ fun StreamOverlay(
 		if(state is StreamStateConnecting || state is StreamStateIdle)
 			ConnectingScreen(consoleName, onCancel = onQuit, note = connectNote)
 
-		if(panelOpen)
-			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onQuit, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr)
+		if(panelOpen && state is StreamStateConnected && autoPause == null)
+			OptionsPanel(options, onClose = { onPanelOpenChange(false) }, onQuit = onEndSession, status = status, mapping = mapping, pip = pip, lightbar = lightbar, controllerStatus = controllerStatus, xr = xr,
+                categorized = categorized, onCategorizedChange = {
+                    overlayPrefs.statusOverlayCategorized = it
+                    categorized = it
+                })
 
 		// Mapping and lightbar open inside the options panel. These sheets remain only if the panel is not showing them.
 		if(mapping != null && mapping.visible && !panelOpen && state is StreamStateConnected)
@@ -326,6 +355,14 @@ private fun errorDetail(reason: QuitReason, reasonString: String?)
 @Composable
 private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit, note: String? = null)
 {
+    var elapsed by remember { mutableStateOf(0L) }
+    LaunchedEffect(Unit) {
+        val started = android.os.SystemClock.elapsedRealtime()
+        while(true) {
+            elapsed = (android.os.SystemClock.elapsedRealtime() - started) / 1000
+            kotlinx.coroutines.delay(250)
+        }
+    }
 	Column(
 		Modifier
 			.fillMaxSize()
@@ -337,6 +374,8 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit, note: St
 		verticalArrangement = Arrangement.Center
 	) {
 		CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        Text("%d:%02d".format(elapsed / 60, elapsed % 60), color = Color.White,
+            modifier = Modifier.padding(top = 12.dp))
 		Text(
 			stringResource(R.string.stream_connecting_to, consoleName),
 			style = MaterialTheme.typography.titleMedium, color = Color.White,
@@ -356,7 +395,8 @@ private fun ConnectingScreen(consoleName: String, onCancel: () -> Unit, note: St
 
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null, controllerStatus: DualSenseCardMonitor.State, xr: StreamXrInfo? = null)
+private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null, controllerStatus: DualSenseCardMonitor.State, xr: StreamXrInfo? = null,
+    categorized: Boolean, onCategorizedChange: (Boolean) -> Unit)
 {
 	// Toque fuera del panel = cerrar.
 	Box(
@@ -371,13 +411,30 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 	val doneFocus = remember { FocusRequester() }
 	val firstActionFocus = remember { FocusRequester() }
 	var controllerDetails by remember { mutableStateOf(false) }
-	var advanced by remember { mutableStateOf(false) }
+	var section by remember { mutableStateOf(StreamOptionsSection.QUICK) }
+    val mappingFocus = remember { FocusRequester() }
+    val lightFocus = remember { FocusRequester() }
+    val sleepFocus = remember { FocusRequester() }
+    val colorFocus = remember { FocusRequester() }
+    val timingFocus = remember { FocusRequester() }
+    val disconnectFocus = remember { FocusRequester() }
+    val moreFocus = remember { FocusRequester() }
+    var returnFocus by remember { mutableStateOf(firstActionFocus) }
+    var sectionFromMore by remember { mutableStateOf(false) }
+    fun openSection(next: StreamOptionsSection, focus: FocusRequester) {
+        returnFocus = focus
+        sectionFromMore = false
+        section = next
+    }
 	fun stepBack() {
 		when {
 			mapping?.visible == true -> mapping.onClose()
 			lightbar?.visible == true -> lightbar.onClose()
 			controllerDetails -> controllerDetails = false
-			advanced -> advanced = false
+			sectionFromMore -> {
+                sectionFromMore = false; section = StreamOptionsSection.MORE
+            }
+            section != StreamOptionsSection.QUICK -> section = StreamOptionsSection.QUICK
 			else -> onClose()
 		}
 	}
@@ -392,37 +449,49 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 		onDispose { if(shown) lightbar?.onHidden?.invoke() }
 	}
 	BackHandler { stepBack() }
-	androidx.compose.runtime.DisposableEffect(controllerDetails, advanced) {
-		StreamOptionsNav.nested = controllerDetails || advanced
-		StreamOptionsNav.onBack = { stepBack(); true }
+	val currentBack by rememberUpdatedState(newValue = { stepBack(); true })
+	DisposableEffect(controllerDetails, section, mapping?.visible, lightbar?.visible) {
+		StreamOptionsNav.nested = controllerDetails || section != StreamOptionsSection.QUICK ||
+			mapping?.visible == true || lightbar?.visible == true
+		StreamOptionsNav.onBack = { currentBack() }
 		onDispose {
 			StreamOptionsNav.nested = false
 			StreamOptionsNav.onBack = null
 		}
 	}
-	LaunchedEffect(isTv, controllerDetails, advanced) {
-		if(isTv) runCatching { firstActionFocus.requestFocus() }
+	LaunchedEffect(isTv, controllerDetails, section, mapping?.visible, lightbar?.visible) {
+		if(isTv && !controllerDetails) {
+			// The root action disappears when a submenu opens. Never request an
+			// unattached requester; the persistent header is the submenu entry point.
+			val target = if(section == StreamOptionsSection.QUICK && lightbar?.visible != true && mapping?.visible != true) returnFocus else doneFocus
+			runCatching { target.requestFocus() }
+		}
 	}
 	val xrInsetH = (xr?.insetHorizontalDp ?: 0).dp
 	val xrInsetV = (xr?.insetVerticalDp ?: 0).dp
 	val panelContext = LocalContext.current
 	val panelPrefs = remember { Preferences(panelContext) }
-	var panelLeft by remember { mutableStateOf(panelPrefs.streamPanelOnLeft) }
+	var layout by remember { mutableStateOf(panelPrefs.streamQuickLayout) }
+    val centerQuick = layout == 1 && section == StreamOptionsSection.QUICK && mapping?.visible != true && lightbar?.visible != true && !controllerDetails
 	val sidePanel = isTv || landscape
-	Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH, vertical = xrInsetV),
+	androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = xrInsetH, vertical = xrInsetV),
 		contentAlignment = when {
-			sidePanel && panelLeft -> Alignment.CenterStart
+			layout == 1 -> Alignment.Center
+            sidePanel && layout == 0 -> Alignment.CenterStart
 			sidePanel -> Alignment.CenterEnd
 			else -> Alignment.BottomCenter
 		})
 	{
+        val panelWidth = if(maxWidth < 600.dp) 0.96f else if(centerQuick || mapping?.visible == true || layout == 1) 0.70f else 0.46f
+        val tileColumns = if(maxWidth < 600.dp) 2 else if(sidePanel) 4 else 3
 		Surface(
 			modifier = Modifier
-				.then(if(sidePanel) Modifier.fillMaxWidth(if(mapping?.visible == true) 0.62f else 0.34f).fillMaxHeight() else Modifier.fillMaxWidth().fillMaxHeight(0.58f))
+				.then(if(centerQuick) Modifier.fillMaxWidth(panelWidth).fillMaxHeight(0.88f) else if(sidePanel) Modifier.fillMaxWidth(panelWidth).fillMaxHeight() else Modifier.fillMaxWidth().fillMaxHeight(0.86f))
 				.padding(8.dp)
-				.focusGroup()
 				.focusProperties { exit = { FocusRequester.Cancel } }
-				// El panel consume sus propios toques (no cierran).
+				.focusGroup()
+				// Absorb outside taps without introducing an invisible focus target.
+				.focusProperties { canFocus = false }
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
 			color = if(xr?.lowGlare == true) Color(0xCC000000) else com.hdrdualcontroller.app.ui.theme.LocalAppearancePalette.current.overlay.toComposeColor().copy(alpha = 0.78f),
@@ -435,49 +504,218 @@ private fun OptionsPanel(options: StreamOptions, onClose: () -> Unit, onQuit: ()
 				Row(verticalAlignment = Alignment.CenterVertically)
 				{
 					Text(
-						if(mapping?.visible == true) "Controller mapping" else if(lightbar?.visible == true) "Lightbar" else if(controllerDetails) stringResource(R.string.first_sin_controller_details) else if(advanced) stringResource(R.string.title_settings) else stringResource(R.string.stream_options_title),
+						if(mapping?.visible == true) "Controller mapping" else if(lightbar?.visible == true) "Lightbar" else if(controllerDetails) stringResource(R.string.first_sin_controller_details) else when(section) {
+							StreamOptionsSection.PICTURE -> "Picture size"
+							StreamOptionsSection.AUDIO -> "Audio"
+                            StreamOptionsSection.COLOR -> stringResource(R.string.stream_color_mode)
+                            StreamOptionsSection.TIMING -> stringResource(R.string.stream_bitrate_latency)
+                            StreamOptionsSection.SLEEP -> "Sleep console"
+                            StreamOptionsSection.DISCONNECT -> stringResource(R.string.stream_disconnect)
+							StreamOptionsSection.MORE -> stringResource(R.string.title_settings)
+							StreamOptionsSection.QUICK -> stringResource(R.string.stream_options_title)
+						},
 						style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-					TextButton(onClick = { stepBack() }, modifier = Modifier.heightIn(min = 48.dp).dpadTarget().then(if(isTv) Modifier.focusRequester(doneFocus) else Modifier)) { Text(stringResource(if(mapping?.visible == true || lightbar?.visible == true || controllerDetails || advanced) R.string.action_back else R.string.action_done)) }
+					TextButton(onClick = { stepBack() }, modifier = Modifier.heightIn(min = 48.dp).focusRequester(doneFocus).tvConfirm { stepBack() }.dpadTarget()) { Text(stringResource(if(mapping?.visible == true || lightbar?.visible == true || controllerDetails || section != StreamOptionsSection.QUICK) R.string.action_back else R.string.action_done)) }
 				}
 
-                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, advanced, mapping?.visible, lightbar?.visible) { rememberScrollState() })) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(key(controllerDetails, section, mapping?.visible, lightbar?.visible) { rememberScrollState() })) {
 				if(mapping?.visible == true) {
-					val mappingFocus = remember { FocusRequester() }
-					LaunchedEffect(Unit) { kotlinx.coroutines.delay(60); runCatching { mappingFocus.requestFocus() } }
-					ControllerMappingContent(Preferences(panelContext), live = mapping.live, onChanged = mapping.onChanged, streamSheet = true, firstRowFocus = mappingFocus, doneFocus = doneFocus)
+					ControllerMappingContent(Preferences(panelContext), live = mapping.live, onChanged = mapping.onChanged, streamSheet = true, doneFocus = doneFocus)
 				} else if(controllerDetails) {
 					Column(Modifier.fillMaxWidth()) {
 						DualSenseDiagnosticsContent(controllerStatus, requestInitialFocus = isTv)
 					}
 				} else if(lightbar?.visible == true) {
 					LightbarPanelBody()
-				} else if(!advanced) {
-                    Text("Quick settings", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                    if(status != null) QuickRow("Performance overlay") { if(status.visible) { if(status.mini) status.onMini() else status.onToggle() } else status.onMini() }
-                    Box(Modifier.focusRequester(firstActionFocus)) { QuickRow("Picture size") { advanced = true } }
+				} else if(section == StreamOptionsSection.QUICK) {
+                    val quick = options.quick
+                    val lightbarState by com.hdrdualcontroller.app.dualsense.LightbarController.state.collectAsState()
+                    val moreLabel = stringResource(R.string.action_more)
+                    val psLabel = stringResource(R.string.ps_button_ps)
+                    val colorLabel = stringResource(R.string.stream_color_mode)
+                    val timingLabel = stringResource(R.string.stream_bitrate_latency)
+                    val disconnectLabel = stringResource(R.string.stream_disconnect)
+                    val actions = buildList {
+                        add(QuickMenuAction("Resume", "▶", focus = firstActionFocus, click = onClose))
+                        add(QuickMenuAction("Mic " + if(options.microphone) "on" else "off", "Mic",
+                            color = if(options.microphone) Color(0xFF55E69C) else Color(0xFFFF7777),
+                            click = { options.onMicrophone(!options.microphone) }))
+                        if(status != null) add(QuickMenuAction("Performance", if(!status.visible) "Off" else if(status.mini) "Mini" else "Full",
+                            click = status.onMini, hold = status.onToggle))
+                        if(quick != null) {
+                            add(QuickMenuAction("Haptics", if(quick.hapticsEnabled) "On" else "Off", click = { quick.onHaptics(!quick.hapticsEnabled) }))
+                            add(QuickMenuAction("Lightbar", if(lightbarState.enabled) "On" else "Off", focus = lightFocus,
+                                click = { returnFocus = lightFocus; lightbar?.onOpen?.invoke() },
+                                hold = { com.hdrdualcontroller.app.dualsense.LightbarController.setEnabled(!lightbarState.enabled) }))
+                        }
+                        if(mapping != null) add(QuickMenuAction("Mapping", "Pad", focus = mappingFocus,
+                            click = { returnFocus = mappingFocus; mapping.onOpen() }))
+                        if(quick != null) add(QuickMenuAction("Sleep console", "Zz", focus = sleepFocus,
+                            click = { openSection(StreamOptionsSection.SLEEP, sleepFocus) }))
+                        add(QuickMenuAction(moreLabel, "⋯", focus = moreFocus,
+                            click = { openSection(StreamOptionsSection.MORE, moreFocus) }))
+                    }
+                    if(centerQuick) {
+                        val count = tileColumns
+                        actions.chunked(count).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                row.forEach { action -> QuickActionTile(action, Modifier.weight(1f), true) }
+                                repeat(count - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    } else actions.forEach { QuickActionTile(it, Modifier.fillMaxWidth(), false) }
+                } else if(section == StreamOptionsSection.COLOR) {
+                    options.quick?.let { QuickColorControls(panelPrefs, it) }
+                } else if(section == StreamOptionsSection.TIMING) {
+                    options.quick?.let { QuickTimingControls(panelPrefs, it) }
+                } else if(section == StreamOptionsSection.SLEEP) {
+                    Text("Put the connected console into Rest Mode? The Remote Play session will end if the console accepts the request.")
+                    QuickRow("Cancel") { stepBack() }
+                    QuickRow("Confirm sleep") { options.quick?.onSleep?.invoke(); onClose() }
+                } else if(section == StreamOptionsSection.DISCONNECT) {
+                    Text(stringResource(R.string.stream_disconnect_message))
+                    QuickRow(stringResource(R.string.action_cancel)) { stepBack() }
+                    QuickRow(stringResource(R.string.stream_confirm_disconnect), onClick = onQuit)
+                } else if(section == StreamOptionsSection.PICTURE) {
+                    PictureControls(options)
+                } else if(section == StreamOptionsSection.AUDIO) {
+                    AudioControls(options)
+                } else {
+                    // Keep the compact root menu; restore connected-session controls here.
+                    options.quick?.let { quick ->
+                        QuickRow(stringResource(R.string.ps_button_ps), onClick = quick.onPs)
+                        QuickRow(stringResource(R.string.stream_color_mode)) {
+                            sectionFromMore = true; section = StreamOptionsSection.COLOR
+                        }
+                        QuickRow(stringResource(R.string.stream_bitrate_latency)) {
+                            sectionFromMore = true; section = StreamOptionsSection.TIMING
+                        }
+                    }
+                    QuickRow(stringResource(R.string.stream_disconnect)) {
+                        sectionFromMore = true; section = StreamOptionsSection.DISCONNECT
+                    }
+                    if(status != null) {
+                        Text(stringResource(R.string.stream_mini_style), style = MaterialTheme.typography.labelLarge)
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = !categorized, onClick = { onCategorizedChange(false) },
+                                label = { Text(stringResource(R.string.stream_mini_top_bar)) }, modifier = Modifier.dpadTarget())
+                            FilterChip(selected = categorized, onClick = { onCategorizedChange(true) },
+                                label = { Text(stringResource(R.string.stream_mini_categorized)) }, modifier = Modifier.dpadTarget())
+                        }
+                    }
+                    PictureControls(options)
+                    AudioControls(options)
                     QuickRow(if(options.xrEnabled) "XR glasses: On" else "XR glasses: Off") { options.onXrMode(!options.xrEnabled) }
                     if(options.xrEnabled) Text(options.xrOutputStatus, style = MaterialTheme.typography.bodySmall)
-                    QuickRow("Audio") { advanced = true }
-                    if(mapping != null) QuickRow("Controller mapping", mapping.onOpen)
-                    if(lightbar != null) QuickRow("Lightbar", lightbar.onOpen)
-                    GearPositionControls()
-                    QuickRow("Resume game", onClose)
-                    QuickRow(if(panelLeft) "Panel side: Left" else "Panel side: Right") {
-                        panelLeft = !panelLeft
-                        panelPrefs.streamPanelOnLeft = panelLeft
+                    if(mapping != null) QuickRow("Controller mapping", onClick = mapping.onOpen)
+                    if(lightbar != null) QuickRow("Lightbar settings", onClick = lightbar.onOpen)
+                    var gearDialog by remember { mutableStateOf(false) }
+                    QuickRow("Gear button position") { gearDialog = true }
+                    if(gearDialog) AlertDialog(onDismissRequest = { gearDialog = false },
+                        title = { Text("Gear button position") },
+                        text = { Column { GearPositionControls() } },
+                        confirmButton = { TextButton(onClick = { gearDialog = false }, modifier = Modifier.dpadTarget()) { Text("Done") } })
+                    Text("Quick menu layout")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("Left", "Center", "Right").forEachIndexed { index, label ->
+                            FilterChip(selected = layout == index, onClick = {
+                                layout = index; panelPrefs.streamQuickLayout = index
+                                if(index != 1) panelPrefs.streamPanelOnLeft = index == 0
+                            }, label = { Text(label) }, modifier = Modifier.weight(1f).dpadTarget())
+                        }
                     }
-                    TextButton(onClick = { advanced = true }, modifier = Modifier.dpadTarget()) { Text("More stream options") }
-                    TextButton(onClick = { controllerDetails = true }, modifier = Modifier.dpadTarget()) { Text("Controller diagnostics") }
-                } else
-				{
-					PanelToggles(options)
+                    QuickRow("Controller diagnostics") { controllerDetails = true }
+                    PanelToggles(options)
 					DualSenseStatusCard(controllerStatus, Modifier.fillMaxWidth().padding(top = 8.dp).height(DualSenseCardHeight), onOpenDiagnostics = { controllerDetails = true })
-					PanelPicture(options, onQuit, status, mapping, pip, lightbar)
+					PanelPicture(options, status, mapping, pip, lightbar)
 				}
                 }
 			}
 		}
 	}
+}
+
+@Composable
+private fun QuickColorControls(prefs: Preferences, quick: StreamQuickActions) {
+    var codec by remember { mutableStateOf(prefs.codec) }
+    var forceHdr by remember { mutableStateOf(prefs.forceHdr) }
+    if(!quick.ps5) {
+        Text("PS4 uses H.264 SDR. No color negotiation change is available.")
+        return
+    }
+    val selected = if(forceHdr) Preferences.Codec.CODEC_H265_HDR else codec
+    Text("Current stream: " + quick.launchCodec)
+    Text("Codec and HDR negotiation apply when starting a new stream. No restart is triggered.", style = MaterialTheme.typography.bodySmall)
+    val codes = listOf(Preferences.Codec.CODEC_H264, Preferences.Codec.CODEC_H265, Preferences.Codec.CODEC_H265_HDR)
+    codes.forEach { value ->
+        val title = when(value) {
+            Preferences.Codec.CODEC_H264 -> "SDR · H.264"
+            Preferences.Codec.CODEC_H265 -> "SDR · HEVC"
+            Preferences.Codec.CODEC_H265_HDR -> "HDR10 · HEVC"
+        }
+        FilterChip(selected = selected == value, onClick = {
+            // An explicit SDR selection must not be silently overridden by Force HDR.
+            if(value != Preferences.Codec.CODEC_H265_HDR) { forceHdr = false; prefs.forceHdr = false }
+            codec = value
+            prefs.codec = value
+        }, label = { Text(title) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
+    }
+}
+
+@Composable
+private fun QuickTimingControls(prefs: Preferences, quick: StreamQuickActions) {
+    var requested by remember { mutableStateOf(prefs.bitrate) }
+    var adaptive by remember { mutableStateOf(prefs.bitrateAdaptive) }
+    var quality by remember { mutableStateOf(prefs.bitrateQualityPriority) }
+    var pendingHigh by remember { mutableStateOf<Int?>(null) }
+    val context = LocalContext.current
+    var profile by remember { mutableStateOf(com.hdrdualcontroller.app.stream.LatencyProfile.fromId(context.getSharedPreferences("streamTools", 0).getInt("pacing", 0))) }
+    val high = pendingHigh
+    if(high != null) {
+        val cancelFocus = remember { FocusRequester() }
+        Text("High bitrate confirmation", style = MaterialTheme.typography.titleMedium)
+        Text(com.hdrdualcontroller.app.stream.ManualBitratePolicy.warning(high, prefs.bitrateHomeCapKbps))
+        QuickRow("Cancel", Modifier.focusRequester(cancelFocus)) { pendingHigh = null }
+        QuickRow("Use ${high / 1000} Mbps") {
+            prefs.bitrateHomeCapKbps = com.hdrdualcontroller.app.stream.ManualBitratePolicy.confirmedHomeMaximum(prefs.bitrateHomeCapKbps, high)
+            prefs.bitrateAdaptive = false
+            adaptive = false
+            prefs.bitrate = high
+            requested = prefs.bitrate
+            pendingHigh = null
+        }
+        LaunchedEffect(high) { runCatching { cancelFocus.requestFocus() } }
+        return
+    }
+    Text("Current launch request: ${quick.launchBitrateKbps / 1000f} Mbps")
+    Text("Bitrate changes apply to the next new stream; received bitrate is shown in the performance overlay.", style = MaterialTheme.typography.bodySmall)
+    QuickRow(if(requested == null) "Auto bitrate ✓" else "Select Auto bitrate") {
+        prefs.bitrateAdaptive = false; adaptive = false
+        prefs.bitrate = null; requested = null
+    }
+    if(requested == null) {
+        QuickRow(if(quality) "Quality-priority Auto: On" else "Quality-priority Auto: Off") {
+            quality = !quality; prefs.bitrateQualityPriority = quality
+        }
+    }
+    val presets = (listOf(10000, 15000, 20000, 25000, 30000) +
+        com.hdrdualcontroller.app.stream.ManualBitratePolicy.qualityPresetsKbps).distinct().sorted()
+    presets.forEach { kbps ->
+        FilterChip(selected = !adaptive && requested == kbps, onClick = {
+            if(com.hdrdualcontroller.app.stream.ManualBitratePolicy.requiresWarning(kbps)) pendingHigh = kbps
+            else { prefs.bitrateAdaptive = false; adaptive = false; prefs.bitrate = kbps; requested = prefs.bitrate }
+        }, label = { Text("Manual ${kbps / 1000} Mbps" +
+            if(com.hdrdualcontroller.app.stream.ManualBitratePolicy.requiresWarning(kbps)) " · Experimental" else "") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
+    }
+    if(requested != null && (adaptive || requested !in presets))
+        Text("Saved ${if(adaptive) "adaptive" else "manual"} request: ${requested!! / 1000f} Mbps")
+    Text("Latency profile" + if(quick.pacingLive) " · Live" else " · Next session", style = MaterialTheme.typography.titleMedium)
+    com.hdrdualcontroller.app.stream.LatencyProfile.entries.forEach { value ->
+        FilterChip(selected = profile == value, onClick = { profile = value; quick.onLatency(value) },
+            label = { Text(value.title) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget())
+    }
+    Text(profile.detail, style = MaterialTheme.typography.bodySmall)
+    Text("Does not change controller polling, audio buffering, resolution, HDR or FSR.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -514,10 +752,49 @@ private fun GearPositionControls()
 	}
 }
 
+private data class QuickMenuAction(
+    val label: String, val glyph: String, val color: Color? = null,
+    val focus: FocusRequester? = null, val click: () -> Unit, val hold: (() -> Unit)? = null
+)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun QuickRow(label: String, onClick: () -> Unit)
+private fun QuickActionTile(action: QuickMenuAction, modifier: Modifier, circular: Boolean) {
+    val tint = action.color ?: MaterialTheme.colorScheme.onSurface
+    val target = modifier.then(action.focus?.let { Modifier.focusRequester(it) } ?: Modifier)
+        .dpadTarget(RoundedCornerShape(14.dp))
+        .onPreviewKeyEvent { event ->
+            val key = event.nativeKeyEvent
+            if(key.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A)) {
+                if(key.action == KeyEvent.ACTION_UP && !key.isCanceled) {
+                    if(action.hold != null && key.eventTime - key.downTime >= 500L) action.hold.invoke() else action.click()
+                }
+                true
+            } else false
+        }
+        .combinedClickable(role = Role.Button, onClick = action.click, onLongClick = action.hold)
+        .padding(6.dp)
+    if(circular) {
+        Column(target, horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(52.dp).background(tint.copy(alpha = 0.15f), CircleShape)
+                .border(1.dp, tint.copy(alpha = 0.65f), CircleShape), contentAlignment = Alignment.Center) {
+                Text(action.glyph, color = tint, fontWeight = FontWeight.Bold)
+            }
+            Text(action.label, color = tint, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
+        }
+    } else {
+        Row(target.heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(action.glyph, color = tint, fontWeight = FontWeight.Bold, modifier = Modifier.widthIn(min = 48.dp))
+            Text(action.label, color = tint, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun QuickRow(label: String, modifier: Modifier = Modifier, onClick: () -> Unit)
 {
-	TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget()) {
+	TextButton(onClick = onClick, modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).tvConfirm(onClick = onClick).dpadTarget()) {
 		Text(label, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium)
 	}
 }
@@ -525,9 +802,10 @@ private fun QuickRow(label: String, onClick: () -> Unit)
 @Composable
 private fun PanelToggles(options: StreamOptions)
 {
-	SwitchRow(stringResource(R.string.stream_on_screen_controls), options.onScreenControls, onChange = options.onOnScreenControls)
-	SwitchRow(stringResource(R.string.stream_touchpad_only), options.touchpadOnly, onChange = options.onTouchpadOnly)
-	SwitchRow(stringResource(R.string.stream_microphone), options.microphone, onChange = options.onMicrophone)
+    if(!rememberTelevision()) {
+	    SwitchRow(stringResource(R.string.stream_on_screen_controls), options.onScreenControls, onChange = options.onOnScreenControls)
+	    SwitchRow(stringResource(R.string.stream_touchpad_only), options.touchpadOnly, onChange = options.onTouchpadOnly)
+    }
 	if(options.onRecoverController != null) {
 		val routeLabel = when(options.controllerRoute) {
 			"game" -> R.string.stream_controller_route_game
@@ -553,29 +831,8 @@ private fun PanelToggles(options: StreamOptions)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null)
+private fun PanelPicture(options: StreamOptions, status: StreamStatusInfo? = null, mapping: StreamMappingInfo? = null, pip: StreamPipInfo? = null, lightbar: StreamLightbarInfo? = null)
 {
-	Text(
-		stringResource(R.string.stream_display_mode),
-		style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-		modifier = Modifier.padding(top = 8.dp))
-	FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp))
-	{
-		DisplayModeChip(TransformMode.FIT, R.string.stream_display_fit, options)
-		DisplayModeChip(TransformMode.ZOOM, R.string.stream_display_zoom, options)
-		DisplayModeChip(TransformMode.STRETCH, R.string.stream_display_stretch, options)
-	}
-	SwitchRow("XR glasses mode", options.xrEnabled, onChange = options.onXrMode)
-	if(options.xrEnabled) Text(options.xrOutputStatus + " · Fit presentation", style = MaterialTheme.typography.bodySmall)
-
-	Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically)
-	{
-		Text(
-			stringResource(R.string.stream_controls_opacity),
-			style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-			modifier = Modifier.weight(1f))
-		Text("${options.controlsOpacityPercent}%", style = MaterialTheme.typography.labelLarge)
-	}
 	val prefs = LocalContext.current.getSharedPreferences("streamTools", 0)
     val defaults = StreamToolOrder.current
     var order by remember {
@@ -614,7 +871,7 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
             }
         }
     }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        order.forEach { id -> key(id) {
+        order.filterNot { it == "mapping" || it == "lightbar" }.forEach { id -> key(id) {
             DisposableEffect(id) { onDispose { boxes.remove(id) } }
             val toolMod = Modifier.heightIn(min = 48.dp).dpadTarget().onPlaced { boxes[id] = it.boundsInParent() }
                 .alpha(if (moving == id) 0.55f else 1f)
@@ -729,6 +986,39 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
         prefs.edit().putBoolean("breaks", it).apply()
     }
 
+	AudioControls(options)
+
+	if(options.pocketBlackoutAvailable) {
+		SwitchRow(stringResource(R.string.stream_xr_pocket_blackout), options.pocketBlackout, onChange = options.onPocketBlackout)
+	}
+
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PictureControls(options: StreamOptions)
+{
+	Text(
+		stringResource(R.string.stream_display_mode),
+		style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+		modifier = Modifier.padding(top = 8.dp))
+	FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp))
+	{
+		DisplayModeChip(TransformMode.FIT, R.string.stream_display_fit, options)
+		DisplayModeChip(TransformMode.ZOOM, R.string.stream_display_zoom, options)
+		DisplayModeChip(TransformMode.STRETCH, R.string.stream_display_stretch, options)
+	}
+	SwitchRow("XR glasses mode", options.xrEnabled, onChange = options.onXrMode)
+	if(options.xrEnabled) Text(options.xrOutputStatus + " · Fit presentation", style = MaterialTheme.typography.bodySmall)
+
+	Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically)
+	{
+		Text(
+			stringResource(R.string.stream_controls_opacity),
+			style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+			modifier = Modifier.weight(1f))
+		Text("${options.controlsOpacityPercent}%", style = MaterialTheme.typography.labelLarge)
+	}
 	Slider(
 		value = options.controlsOpacityPercent.toFloat(),
 		onValueChange = { options.onControlsOpacity(it.toInt()) },
@@ -736,6 +1026,13 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		modifier = Modifier.dpadTarget().tvNudge(
 			onLeft = { options.onControlsOpacity((options.controlsOpacityPercent - 5).coerceAtLeast(20)) },
 			onRight = { options.onControlsOpacity((options.controlsOpacityPercent + 5).coerceAtMost(100)) }))
+}
+
+@Composable
+private fun AudioControls(options: StreamOptions)
+{
+	SwitchRow(stringResource(R.string.stream_microphone), options.microphone, onChange = options.onMicrophone)
+
 	Text(stringResource(R.string.first_sin_gameplay_volume) + " ${options.gameplayVolumePercent}%",
 		style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	Slider(
@@ -745,14 +1042,6 @@ private fun PanelPicture(options: StreamOptions, onQuit: () -> Unit, status: Str
 		modifier = Modifier.dpadTarget().tvNudge(
 			onLeft = { options.onGameplayVolume((options.gameplayVolumePercent - 5).coerceAtLeast(0)) },
 			onRight = { options.onGameplayVolume((options.gameplayVolumePercent + 5).coerceAtMost(100)) }))
-
-	if(options.pocketBlackoutAvailable) {
-		SwitchRow(stringResource(R.string.stream_xr_pocket_blackout), options.pocketBlackout, onChange = options.onPocketBlackout)
-	}
-
-	OutlinedButton(onClick = onQuit, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget()) {
-		Text(stringResource(R.string.stream_end_session))
-	}
 }
 
 @Composable
@@ -778,7 +1067,7 @@ private fun DisplayModeChip(mode: TransformMode, label: Int, options: StreamOpti
 		selected = options.displayMode == mode,
 		onClick = { options.onDisplayMode(mode) },
 		label = { Text(stringResource(label)) },
-		modifier = Modifier.heightIn(min = 48.dp).dpadTarget())
+		modifier = Modifier.heightIn(min = 48.dp).tvConfirm { options.onDisplayMode(mode) }.dpadTarget())
 }
 
 @Composable
@@ -922,17 +1211,17 @@ class StreamStatusInfo(
 
 /**
  * NIXANI: translucent "Stream status" panel, ported from the Senshi stream screen. Tap on the box cycles Small / Medium /
- * Large (text, padding and width scale; all sizes scroll to the full set of stats); long-press moves it to the next
+ * Large (text, padding and width scale; compact keeps its summary, medium and large retain the complete stats); long-press moves it to the next
  * corner. It is the only part that handles pointer input.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<String, MetricHealth>, controllerStatus: DualSenseCardMonitor.State, onTap: () -> Unit, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
+private fun StreamStatusPanel(lines: List<String>, size: Int, geometry: OverlayLayoutPolicy.StatusGeometry, ratings: Map<String, MetricHealth>, controllerStatus: DualSenseCardMonitor.State, onTap: () -> Unit, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
 {
 	val textSize = when(size) { 0 -> 11.sp; 2 -> 17.sp; else -> 13.sp }
 	val titleSize = when(size) { 2 -> 19.sp; else -> 14.sp }
-	val pad = when(size) { 0 -> 6.dp; 2 -> 18.dp; else -> 12.dp }
-	val maxWidth = when(size) { 0 -> 210.dp; 2 -> 440.dp; else -> 320.dp }
+	val lineHeight = when(size) { 0 -> 13.sp; 2 -> 20.sp; else -> 16.sp }
+	val wideStatus = geometry.twoColumns
 	val shape = RoundedCornerShape(if(size == 0) 8.dp else 12.dp)
 	val hint = stringResource(R.string.first_sin_status_scroll_hint)
 	val scroll = rememberScrollState()
@@ -945,22 +1234,24 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
                 onClick = onTap, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
 			.semantics { contentDescription = hint }
-			.padding(pad)
-			.widthIn(max = maxWidth)
+			.widthIn(max = geometry.widthDp.dp)
 			.heightIn(max = heightLimit)
+			.padding(horizontal = geometry.horizontalPaddingDp.dp, vertical = geometry.verticalPaddingDp.dp)
 			.verticalScroll(scroll)
 	) {
 		if(size != 0)
 		{
-			Text(stringResource(R.string.stream_status_title), color = LocalAppearancePalette.current.onOverlay.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = titleSize)
-			Text(hint, color = Color.LightGray, fontSize = 10.sp)
-			Spacer(Modifier.height(if(size == 2) 12.dp else 8.dp))
+			Text(stringResource(R.string.stream_status_title), color = LocalAppearancePalette.current.onOverlay.toComposeColor(), fontWeight = FontWeight.Bold, fontSize = titleSize, lineHeight = if(size == 2) 22.sp else 16.sp)
+			Text(hint, color = Color.LightGray, fontSize = 10.sp, lineHeight = 12.sp)
+			Spacer(Modifier.height(if(size == 2) 5.dp else 3.dp))
 		}
-		for(line in lines) {
+		val renderLines: @Composable (List<String>) -> Unit = { values ->
+        for(line in values) {
             val rating = ratings[line]
-            Text(if(rating == null) line else line + " · " + rating.label(), color = rating?.color() ?: LocalAppearancePalette.current.onOverlay.toComposeColor(), fontSize = textSize)
+            Text(if(rating == null) line else line + " · " + rating.label(), color = rating?.color() ?: LocalAppearancePalette.current.onOverlay.toComposeColor(), fontSize = textSize, lineHeight = lineHeight)
         }
-        if(size != 0) {
+        }
+        val controllerMetrics: @Composable () -> Unit = {
         var timing by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.liveControllerTiming.snapshot(android.os.SystemClock.uptimeMillis() * 1_000_000L)) }
         var submissionRate by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.perSecond(android.os.SystemClock.uptimeMillis())) }
         var dispatchLatency by remember { mutableStateOf(com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.averageMs()) }
@@ -972,35 +1263,62 @@ private fun StreamStatusPanel(lines: List<String>, size: Int, ratings: Map<Strin
                 kotlinx.coroutines.delay(1000)
             }
         }
-        Text(String.format(java.util.Locale.US, "Pad submissions: %.1f/s", submissionRate), color = Color.White, fontSize = textSize)
+        Text(String.format(java.util.Locale.US, "Pad submissions: %.1f/s", submissionRate), color = Color.White, fontSize = textSize, lineHeight = lineHeight)
         val dispatchRating = MetricHealth.lower(dispatchLatency?.takeIf { controllerStatus.connected }, 2.0, 5.0)
-        Text("Pad dispatch to JNI: " + (dispatchLatency?.takeIf { controllerStatus.connected }?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable") + " · " + dispatchRating.label(), color = dispatchRating.color(), fontSize = textSize)
+        Text("Pad dispatch to JNI: " + (dispatchLatency?.takeIf { controllerStatus.connected }?.let { String.format(java.util.Locale.US, "%.3f ms", it) } ?: "Unavailable") + " · " + dispatchRating.label(), color = dispatchRating.color(), fontSize = textSize, lineHeight = lineHeight)
         val rate = timing.rateHz
         val jitter = timing.jitterMs
         if(controllerStatus.connected && rate != null && jitter != null) {
             val sticksMoving = com.hdrdualcontroller.app.dualsense.ControllerStickMotion.activeRecently()
             val rateRating = MetricHealth.controllerRate(timing.activeRateHz, timing.samples, controllerStatus.transport, controllerStatus.edge, sticksMoving)
             val jitterRating = if(sticksMoving) MetricHealth.jitter(jitter, rate, timing.samples) else MetricHealth.UNKNOWN
-            Text(if(!sticksMoving) "Move the sticks to measure" else String.format(java.util.Locale.US, "Pad samples: %.0f Hz", timing.activeRateHz ?: rate) + " · " + rateRating.label(), color = rateRating.color(), fontSize = textSize)
-            Text(String.format(java.util.Locale.US, "Pad jitter: %.2f ms", jitter) + " · " + jitterRating.label(), color = jitterRating.color(), fontSize = textSize)
+            Text(if(!sticksMoving) "Move the sticks to measure" else String.format(java.util.Locale.US, "Pad samples: %.0f Hz", timing.activeRateHz ?: rate) + " · " + rateRating.label(), color = rateRating.color(), fontSize = textSize, lineHeight = lineHeight)
+            Text(String.format(java.util.Locale.US, "Pad jitter: %.2f ms", jitter) + " · " + jitterRating.label(), color = jitterRating.color(), fontSize = textSize, lineHeight = lineHeight)
             run {
                 val gap = timing.maxIntervalMs
                 if(gap != null) {
                     val health = com.hdrdualcontroller.app.dualsense.ControllerTimingHealth.label(
                         controllerStatus.connected, timing, android.os.SystemClock.uptimeMillis() * 1_000_000L, timing.lastSampleNs)
-                    Text(String.format(java.util.Locale.US, "Pad max gap: %.2f ms · %s", gap, health), color = MetricHealth.gap(gap, rate, timing.samples).color(), fontSize = textSize)
+                    Text(String.format(java.util.Locale.US, "Pad max gap: %.2f ms · %s", gap, health), color = MetricHealth.gap(gap, rate, timing.samples).color(), fontSize = textSize, lineHeight = lineHeight)
                 }
             }
         } else {
-            Text("Pad samples / jitter: Unavailable", color = MetricHealth.UNKNOWN.color(), fontSize = textSize)
+            Text("Pad samples / jitter: Unavailable", color = MetricHealth.UNKNOWN.color(), fontSize = textSize, lineHeight = lineHeight)
         }
-        Text("Pad samples in window: " + timing.samples, color = Color.White, fontSize = textSize)
+        Text("Pad samples in window: " + timing.samples, color = Color.White, fontSize = textSize, lineHeight = lineHeight)
         }
-        if(size == 0) Text(hint, color = Color.LightGray, fontSize = 10.sp)
+        if(wideStatus) {
+            val split = OverlayLayoutPolicy.detailedColumnSplit(lines.size)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(geometry.columnGutterDp.dp)) {
+                Column(Modifier.weight(1f)) { renderLines(lines.take(split)) }
+                Column(Modifier.weight(1f)) { renderLines(lines.drop(split)); controllerMetrics() }
+            }
+        } else {
+            renderLines(lines)
+            if(size != 0) controllerMetrics()
+        }
+        if(size == 0) Text(hint, color = Color.LightGray, fontSize = 10.sp, lineHeight = 12.sp)
 	}
 }
 
-/** PXPlay-style single-row MINI telemetry strip. Never collapses into a vertical box. */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CategorizedMini(status: StreamStatusInfo, modifier: Modifier) {
+    FlowRow(modifier.background(Color(0xB8000000), RoundedCornerShape(12.dp))
+        .combinedClickable(onClick = status.onToggle, onLongClick = status.onMoveCorner)
+        .focusPropertiesOff().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        listOf("Video" to (status.miniLines.take(2) + status.miniLines.drop(7).take(1)),
+            "Network" to (status.miniLines.drop(2).take(2) + status.miniLines.drop(6).take(1)),
+            "Device" to status.miniLines.drop(4).take(2)).forEach { (label, values) ->
+            Column {
+                Text(label, color = Color(0xFF73DFFF), style = MaterialTheme.typography.labelSmall)
+                values.forEach { Text(it, color = Color.White, fontSize = 12.sp) }
+            }
+        }
+    }
+}
+
+/** Classic single-row MINI telemetry strip. Never collapses into a vertical box. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StreamMiniBar(text: String, onTap: () -> Unit, onLongPress: () -> Unit, lowGlare: Boolean = false, modifier: Modifier = Modifier)
@@ -1014,7 +1332,7 @@ private fun StreamMiniBar(text: String, onTap: () -> Unit, onLongPress: () -> Un
 			.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
 				onClick = onTap, onLongClick = onLongPress)
 			.then(Modifier.focusPropertiesOff())
-			.padding(horizontal = 8.dp, vertical = 3.dp)
+			.padding(horizontal = 6.dp, vertical = if(rememberTelevision()) 1.dp else 3.dp)
 			.horizontalScroll(scroll),
 		verticalAlignment = Alignment.CenterVertically
 	) {
@@ -1143,8 +1461,8 @@ private fun MappingSheet(mapping: StreamMappingInfo)
 				.fillMaxWidth(if(isTv || landscape) 0.62f else 1f)
 				.fillMaxHeight(if(isTv || landscape) 1f else 0.78f)
 				.padding(8.dp)
-				.focusGroup()
 				.focusProperties { exit = { FocusRequester.Cancel } }
+				.focusGroup()
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
 			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
@@ -1186,21 +1504,48 @@ private fun LightbarSwatch(rgb: Int, size: androidx.compose.ui.unit.Dp)
  * NIXANI lightbar: shows the current lightbar colour (swatch + hex), the game colour, a "Use game colour" switch, 9 presets and
  * hue / brightness sliders. Applies live. Blocks game input while open, like the mapping sheet (onShown / onHidden).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LightbarPanelBody()
 {
 	val state by com.hdrdualcontroller.app.dualsense.LightbarController.state.collectAsState()
 	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-		Text(stringResource(R.string.stream_lightbar_current, com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(state.shown)))
+		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			LightbarSwatch(state.shown, 28.dp)
+			Text("Current color")
+		}
 		SwitchRow(stringResource(R.string.stream_lightbar_use_game), state.override == null && !state.randomEnabled) { on ->
 			if(on) com.hdrdualcontroller.app.dualsense.LightbarController.useGameColor()
 			else com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(state.shown)
 		}
-		for(rgb in com.hdrdualcontroller.app.dualsense.LightbarLogic.PRESETS) {
-			TextButton(onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(rgb) }, modifier = Modifier.dpadTarget()) {
-				Text(com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(rgb))
-			}
+		SwitchRow(stringResource(R.string.first_sin_rgb_random), state.randomEnabled, enabled = state.sessionActive) {
+			com.hdrdualcontroller.app.dualsense.LightbarController.setRandomEnabled(it)
 		}
+		if(state.randomEnabled) {
+			Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+				for(seconds in com.hdrdualcontroller.app.dualsense.LightbarLogic.RANDOM_INTERVALS) {
+					FilterChip(selected = state.randomInterval == seconds,
+						onClick = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomInterval(seconds) },
+						label = { Text("${seconds}s") }, modifier = Modifier.dpadTarget())
+				}
+			}
+			SwitchRow(stringResource(R.string.first_sin_rgb_smooth), state.randomSmooth) {
+				com.hdrdualcontroller.app.dualsense.LightbarController.setRandomSmooth(it)
+			}
+            Text(stringResource(R.string.stream_lightbar_brightness) + ": " + (state.randomBrightness * 100).toInt() + "%")
+            Slider(value = state.randomBrightness, onValueChange = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness(it) },
+                modifier = Modifier.dpadTarget().tvNudge(
+                    onLeft = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness((state.randomBrightness - 0.05f).coerceIn(0.05f, 1f)) },
+                    onRight = { com.hdrdualcontroller.app.dualsense.LightbarController.setRandomBrightness((state.randomBrightness + 0.05f).coerceIn(0.05f, 1f)) }))
+		}
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for((index, rgb) in com.hdrdualcontroller.app.dualsense.LightbarLogic.PRESETS.withIndex()) {
+                Box(Modifier.size(42.dp).background(Color(0xFF000000.toInt() or rgb), RoundedCornerShape(10.dp))
+                    .semantics { contentDescription = "Color preset ${index + 1}" }
+                    .dpadTarget(RoundedCornerShape(10.dp))
+                    .tvActivate(enabled = !state.randomEnabled) { com.hdrdualcontroller.app.dualsense.LightbarController.setOverride(rgb) })
+            }
+        }
 	}
 }
 
@@ -1240,8 +1585,8 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 				.fillMaxWidth(if(isTv || landscape) 0.40f else 1f)
 				.fillMaxHeight(if(isTv || landscape) 1f else 0.72f)
 				.padding(8.dp)
-				.focusGroup()
 				.focusProperties { exit = { FocusRequester.Cancel } }
+				.focusGroup()
 				.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
 			shape = RoundedCornerShape(24.dp),
 			color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f),
@@ -1276,7 +1621,7 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 					{
 						LightbarSwatch(state.shown, 40.dp)
 						Column {
-							Text(stringResource(R.string.stream_lightbar_current, com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(state.shown)), style = MaterialTheme.typography.bodyLarge)
+							Text("Current color", style = MaterialTheme.typography.bodyLarge)
 							Text(
 								if(state.randomEnabled) stringResource(R.string.first_sin_rgb_random) else if(state.override != null) stringResource(R.string.stream_lightbar_source_override) else stringResource(R.string.stream_lightbar_source_game),
 								style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1286,7 +1631,7 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 						}
 					}
 					Text(
-						stringResource(R.string.stream_lightbar_game_color) + ": " + (state.game?.let { com.hdrdualcontroller.app.dualsense.LightbarLogic.hex(it) } ?: stringResource(R.string.stream_lightbar_game_unknown)),
+						stringResource(R.string.stream_lightbar_game_color) + if(state.game != null) "" else ": " + stringResource(R.string.stream_lightbar_game_unknown),
 						style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
 					Text(
 						stringResource(R.string.stream_lightbar_controller, if(state.controller == "edge") "DualSense Edge" else "DualSense"),
@@ -1374,4 +1719,5 @@ private fun LightbarSheet(info: StreamLightbarInfo)
 		}
 	}
 }
+
 
