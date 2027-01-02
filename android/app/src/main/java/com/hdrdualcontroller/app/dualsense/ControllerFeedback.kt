@@ -635,10 +635,11 @@ class ControllerFeedback(
         if (change.triggers == null && change.rumble == null && change.rumbleLight == null) { traceClassic(raw.classicEvent, "suppressed"); return }
         logRumbleStats()
         if (change.triggers != null) triggerEvents++
-        if (change.rumble != null)
+        val motor = change.rumble
+        if (motor != null)
         {
             rumbleUpdates++
-            if (!firstRumbleLogged && change.rumble > 0) { firstRumbleLogged = true; log("DualSense: first rumble from PS5 haptics, strength " + change.rumble + "/255, route " + route) }
+            if (!firstRumbleLogged && motor > 0) { firstRumbleLogged = true; log("DualSense: first rumble from PS5 haptics, strength " + motor + "/255, route " + route) }
         }
         when (route)
         {
