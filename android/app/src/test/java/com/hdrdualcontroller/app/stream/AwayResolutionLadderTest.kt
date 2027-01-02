@@ -72,6 +72,19 @@ class AwayResolutionLadderTest {
         val retry = l.transportFailure(1080,10000,3400.0,null)!!
         assertEquals(720,retry.height); assertEquals(4080,retry.kbps)
     }
+    @Test fun repeatedBurstWithFlatRttUsesRecentHealthyDelivery() {
+        val l = AwayResolutionLadder(1080, 10000)
+        for(i in 0L..4L) assertNull(l.observe(i*1000,1080,6200.0,0.0,29.0,null,true,10000,0.0))
+        assertNull(l.observe(5000,1080,2200.0,0.0,29.0,null,true,10000,4.0))
+        for(i in 6L..9L) assertNull(l.observe(i*1000,1080,6200.0,0.0,29.0,null,true,10000,0.0))
+        val down = l.observe(10000,1080,2200.0,0.0,29.0,null,true,10000,5.0)!!
+        assertEquals(720,down.height); assertEquals(6000,down.kbps)
+        for(i in 11L..13L) assertNull(l.observe(i*1000,720,3500.0,0.0,29.0,null,true,6000,0.0))
+        assertNull(l.observe(14000,720,3500.0,3.0,29.0,null,true,6000,2.0))
+        assertNull(l.observe(15000,720,3500.0,3.0,29.0,null,true,6000,2.0))
+        val lower = l.observe(16000,720,3500.0,3.0,29.0,null,true,6000,2.0)!!
+        assertEquals(540,lower.height); assertEquals(4000,lower.kbps)
+    }
     @Test fun cleanFiveSecondsRaiseRateAtFixedResolution() {
         val l = AwayResolutionLadder(1080, 10000, 1080)
         for(i in 0L..4L) assertNull(l.observe(i*1000,1080,3900.0,.1,28.0,null,true,4000))

@@ -57,7 +57,9 @@ data class AutoHistory(
     val thermalPeakCode: Int = -1,
     val thermalMonitored: Boolean = false,
     val processingPressure: Boolean = false,
-    val awayVerifiedKbps: Int = 0 // only a sustained, clean, same-path delivered-payload test can set this
+    val awayVerifiedKbps: Int = 0, // only a sustained, clean, same-path delivered-payload test can set this
+    val awayBadVerdict: Boolean = false,
+    val awaySafeKbps: Int = 0
 )
 
 data class AutoDecision(val kbps: Int, val reason: String)
@@ -174,6 +176,8 @@ object BitrateAutoLogic
 
 	fun verdict(h: AutoHistory, away: Boolean): AutoVerdict
 	{
+		if(away && h.durationSec >= 10 && (h.awayBadVerdict || h.avgLossPercent >= 2.0 || h.lostFramesPerMin > 20.0))
+            return AutoVerdict.BAD
 		if(h.durationSec < 45)
 			return AutoVerdict.TOO_SHORT
 		if(h.avgLossPercent > 2.0 || h.lostFramesPerMin > 30.0)
@@ -212,8 +216,19 @@ object BitrateAutoLogic
 	// A bounded next-launch experiment, not measured capacity. Larger step at very low requests.
 	private fun quietProbe(requested: Int) = (requested + if(requested < 4000) 2000 else 1000).coerceIn(AWAY_MIN_KBPS, AWAY_MAX_KBPS)
 
+    fun shouldStoreAwayHistory(previous: AutoHistory?, next: AutoHistory): Boolean {
+        if(next.durationSec < 10) return false
+        val outcome = verdict(next, true)
+        if(outcome == AutoVerdict.BAD) return true
+        if(previous != null && verdict(previous, true) == AutoVerdict.BAD)
+            return outcome == AutoVerdict.GOOD && !next.processingPressure && next.thermalPeakCode < ThermalLevel.MODERATE.code
+        return previous == null || next.durationSec >= 45
+    }
+
     /** Legacy learned estimates, a strong radio and a flat RTT do not prove WAN headroom. */
     fun awayEvidenceCap(i: AutoInputs): Int {
+        val bad = i.history?.takeIf { verdict(it, true) == AutoVerdict.BAD && (it.level > MIN_KBPS || it.awayBadVerdict) }
+        if(bad != null) return (bad.awaySafeKbps.takeIf { it > 0 } ?: (bad.level * (if(bad.lostFramesPerMin > 60 || bad.avgLossPercent >= 10) .6 else .8)).toInt()).coerceIn(AWAY_MIN_KBPS, AWAY_UNPROVEN_CAP_KBPS)
         val verified = i.history?.takeIf {
             it.awayVerifiedKbps in AWAY_UNPROVEN_CAP_KBPS..AWAY_MAX_KBPS &&
                 it.awayVerifiedKbps <= it.level && it.durationSec >= 90 &&

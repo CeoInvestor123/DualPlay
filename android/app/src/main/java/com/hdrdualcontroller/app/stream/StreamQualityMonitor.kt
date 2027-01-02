@@ -288,13 +288,13 @@ class StreamQualityMonitor(
 	/** Learn only identified LTE/NR segments, never unknown NSA or a mixed interval. */
 	private fun saveCellularSegment(family: String) {
 		if(!away || classKey == null || family !in setOf("mobile-lte", "mobile-nsa", "mobile-nr")) return
-        if(thermalSnapshot().peak.code >= ThermalLevel.MODERATE.code || processingPressure.sustained) return
 		val a = segment ?: return
 		val rawHistory = a.toHistory()
 		if(cleanSegmentSamples >= 15) runCatching { BitrateAuto.recordUploadEvidence(context, a.goodP90Kbps) }
 		if(rawHistory.durationSec < 10) return
         val failed = (segmentFecLast - segmentFecStart).coerceAtLeast(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val h = rawHistory.copy(awayVerifiedKbps = BitrateAutoLogic.awayVerifiedRate(rawHistory, a.goodP90Kbps, a.goodPeriods, a.maxLoss, failed))
+        val h = awayOutcome(rawHistory.copy(thermalPeakCode = thermalSnapshot().peak.code, processingPressure = processingPressure.sustained), a.goodP90Kbps, a.goodPeriods, a.maxLoss, failed)
+        if((h.processingPressure || h.thermalPeakCode >= ThermalLevel.MODERATE.code) && !h.awayBadVerdict) return
         runCatching { BitrateAuto.store(context, BitrateAuto.awayHistoryKey(family, consoleScope), h) }
 		val previous = runCatching { BitrateAuto.loadLearned(context, family, consoleScope) }.getOrNull()
 		val next = BitrateAutoLogic.learnCellularSegment(previous, requestedKbps, h, if(a.goodPeriods >= 25) a.goodP90Kbps else 0, failed, a.maxLoss)
@@ -303,6 +303,16 @@ class StreamQualityMonitor(
 			log("Bitrate: separate " + family + " segment learning: " + h.durationSec + " s, " + next + " kbps for next launch")
 		}
 	}
+
+    private fun awayOutcome(h: AutoHistory, p90: Int, goodPeriods: Int, maxLoss: Double, failed: Int): AutoHistory {
+        val bad = h.durationSec >= 10 && (h.avgLossPercent >= 2.0 || h.lostFramesPerMin > 20 || failed >= 5 || maxLoss >= 10)
+        val safe = if(bad) {
+            val factor = if(failed >= 15 || h.lostFramesPerMin > 60 || maxLoss >= 10) .6 else .8
+            (h.level * factor).toInt().coerceAtLeast(BitrateAutoLogic.AWAY_MIN_KBPS)
+        } else 0
+        return h.copy(awayBadVerdict = bad, awaySafeKbps = safe,
+            awayVerifiedKbps = if(bad) 0 else BitrateAutoLogic.awayVerifiedRate(h, p90, goodPeriods, maxLoss, failed))
+    }
 
 	/** Ends the monitoring, logs the per-session summary and stores it. Safe to call more than once. */
 	fun finish()
@@ -317,8 +327,8 @@ class StreamQualityMonitor(
 		val thermal = thermalSnapshot()
         val h = acc.toHistory().let {
             val observed = it.copy(thermalPeakCode = thermal.peak.code, thermalMonitored = thermal.monitored, processingPressure = processingPressure.sustained)
-            if(away) observed.copy(awayVerifiedKbps = if(!networkChanged) BitrateAutoLogic.awayVerifiedRate(
-                observed, acc.goodP90Kbps, acc.goodPeriods, acc.maxLoss, fecFailedLast.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) else 0)
+            if(away && !networkChanged) awayOutcome(observed, acc.goodP90Kbps, acc.goodPeriods, acc.maxLoss, fecFailedLast.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            else if(away) observed
             else observed.copy(localProbeReady = localProbe.ready && !networkChanged &&
                 !processingPressure.sustained && thermal.peak.code < ThermalLevel.MODERATE.code,
                 probeNetworkHandle = launchLink?.networkHandle)
@@ -333,14 +343,14 @@ class StreamQualityMonitor(
 			"%), network/assembly lost frames " + acc.lostFrames + " (" + String.format(java.util.Locale.US, "%.1f", acc.lostPerMin) + "/min), rtt " + (recentReportMedian()?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + " (recent unique ACK median; n=" + reportAckCount + ", sampled peak=" + (reportAckPeak?.let { String.format(java.util.Locale.US, "%.2f ms", it) } ?: "unavailable") + ")," + recentAckDetails() + "," + lastExtra + ", verdict " + verdict.name.lowercase() +
 			(if(classKey == null) " (manual bitrate, not stored)" else if(networkChanged) " (Auto bitrate, mixed-path summary not stored)" else " (stored for the next Auto decision on this network)"))
         if(away) log("Away verdict: ${verdict.name.lowercase()}, launch=$requestedKbps kbps, final advisory=${advisoryKbps ?: "unavailable"} kbps, " +
-            "verified clean requested rate=${h.awayVerifiedKbps} kbps, good payload p90=${acc.goodP90Kbps} kbps, good windows=${acc.goodPeriods}, " +
+            "bad path cap=${h.awaySafeKbps} kbps, verified clean requested rate=${h.awayVerifiedKbps} kbps, good payload p90=${acc.goodP90Kbps} kbps, good windows=${acc.goodPeriods}, " +
             "max loss=${acc.maxLoss}%, FEC failures=$fecFailedLast; reorder skips video=$awayVideoReorder audio=$awayAudioReorder (not wire loss); mixed path=$networkChanged; encoder is console-controlled; flat RTT is not bandwidth proof")
         if(networkChanged) {
 			previousLink?.let { saveCellularSegment(it.family) }
 			log("Bitrate: skipped mixed-path aggregate; only eligible identified radio segments were learned")
 			return
 		}
-		if(away && (thermal.peak.code >= ThermalLevel.MODERATE.code || processingPressure.sustained)) {
+		if(away && verdict != AutoVerdict.BAD && (thermal.peak.code >= ThermalLevel.MODERATE.code || processingPressure.sustained)) {
             log("Bitrate: skipped Away path learning during thermal/processing protection; capacity not established")
             return
         }

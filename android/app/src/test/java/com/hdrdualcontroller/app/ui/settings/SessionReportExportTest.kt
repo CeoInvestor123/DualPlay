@@ -12,7 +12,7 @@ class SessionReportExportTest {
         val log = temp.newFile("redacted_session.log").apply { writeText("redacted session é\n" + "x".repeat(24000)) }
         val csv = temp.newFile("performance.csv").apply { writeText("elapsed_ms,received_kbps\n1000,20000\n") }
         val diagnostics = temp.newFile("controller.txt").apply { writeText("hardware polling unavailable\n") }
-        assertEquals(log.readText() + "\n\n" + csv.readText() + "\n\n" + diagnostics.readText(),
+        assertEquals(listOf(log, csv, diagnostics).joinToString("\n\n") { "== ${it.name} ==\n" + it.readText() },
             SessionReport.combinedText(listOf(log, csv, diagnostics)))
     }
 }

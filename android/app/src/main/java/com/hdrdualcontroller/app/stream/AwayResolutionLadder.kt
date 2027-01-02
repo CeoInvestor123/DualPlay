@@ -18,8 +18,9 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
     private var lastProbeAt: Long? = null
     private var baselineRtt: Double? = null
     private var baselineRate: Double? = null
-    fun clearWindow() { badSince = null; goodSince = null; lastAt = null }
-    private fun budget(height: Int) = minOf(safeKbps, when(height) { 360 -> 2000; 540 -> 4000; 720 -> 7000; else -> 10000 })
+    private val bursts = java.util.ArrayDeque<Long>()
+    fun clearWindow() { badSince = null; goodSince = null; lastAt = null; bursts.clear() }
+    private fun budget(height: Int) = minOf(safeKbps, when(height) { 360 -> 2000; 540 -> 4000; 720 -> 6000; else -> 10000 })
     private fun reducedBudget(height: Int, delivered: Double?, advisory: Int?): Int =
         minOf(budget(height),
             delivered?.takeIf { it.isFinite() && it >= 500 }?.let { (it * 1.2).toInt().coerceAtLeast(2000) } ?: advisory?.takeIf { it > 0 } ?: Int.MAX_VALUE)
@@ -33,12 +34,12 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
         return if(next < height || target < kbps) Request(next, target, "transport recovery") else null
     }
     fun observe(now: Long, requestedHeight: Int, deliveredKbps: Double?, loss: Double?, rtt: Double?,
-        advisoryKbps: Int?, allowed: Boolean, currentRequestedKbps: Int = budget(requestedHeight)): Request? {
+        advisoryKbps: Int?, allowed: Boolean, currentRequestedKbps: Int = budget(requestedHeight), lostFramesPerSecond: Double? = null): Request? {
         val index = heights.indexOf(requestedHeight)
         val validLoss = loss?.takeIf { it.isFinite() && it in 0.0..100.0 }
         val validRtt = rtt?.takeIf { it.isFinite() && it > 0 }
         val validRate = deliveredKbps?.takeIf { it.isFinite() && it >= 0 }
-        if(!allowed || index < 0 || (validLoss == null && validRtt == null) ||
+        if(!allowed || index < 0 || (validLoss == null && validRtt == null && lostFramesPerSecond == null) ||
             lastAt?.let { now <= it || now - it > 2000 } == true) {
             clearWindow(); return null
         }
@@ -48,7 +49,7 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
         // Low-motion/static pictures alone cannot prove congestion.
         val collapse = validRate != null && baselineRate?.let { validRate < it * .45 } == true &&
             ((validLoss ?: 0.0) >= .8 || (validRtt != null && base != null && validRtt > base + 8))
-        val bad = (validLoss != null && validLoss >= 2.0) || spike || collapse
+        val bad = (validLoss != null && validLoss >= 2.0) || spike || collapse || (lostFramesPerSecond ?: 0.0) >= 1.0
         val goodRtt = validRtt != null && validRtt < 85 && (base == null || validRtt <= maxOf(base + 15, base * 1.35))
         if(!bad && validLoss != null && validLoss < 0.8 && goodRtt && validRtt != null)
             baselineRtt = if(base == null) validRtt else minOf(base * .95 + validRtt * .05, validRtt)
@@ -61,13 +62,19 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
         val good = !bad && validLoss != null && validLoss < .8 && goodRtt && canProbe && now >= upAfter
         if(bad) {
             goodSince = null
-            if(badSince == null) badSince = now
+            while(bursts.isNotEmpty() && now - bursts.first > 20000) bursts.removeFirst()
+            if(badSince == null) {
+                badSince = now
+                if(bursts.isEmpty() || now - bursts.last >= 2000) bursts.addLast(now)
+            }
+            val repeated = bursts.size >= 2
             val next = heights[maxOf(0, index-1)]
-            val target = minOf(reducedBudget(next, validRate, advisoryKbps), (currentRequestedKbps * .9).toInt().coerceAtLeast(minOf(2000, safeKbps)))
-            if(now - badSince!! >= 2000 && (index > 0 || target < currentRequestedKbps)) {
-                if(lastProbeAt?.let { now - it < 30000 } == true) upAfter = now + 15000
+            val representative = if(repeated) maxOf(validRate ?: 0.0, (baselineRate ?: 0.0) * .9).takeIf { it >= 500 } else validRate
+            val target = minOf(reducedBudget(next, representative, advisoryKbps), (currentRequestedKbps * .9).toInt().coerceAtLeast(minOf(2000, safeKbps)))
+            if((now - badSince!! >= 2000 || repeated) && (index > 0 || target < currentRequestedKbps)) {
+                if(repeated || lastProbeAt?.let { now - it < 30000 } == true) upAfter = now + 15000
                 clearWindow()
-                return Request(next, minOf(target, currentRequestedKbps), "sustained loss/RTT or corroborated rate collapse")
+                return Request(next, minOf(target, currentRequestedKbps), if(repeated) "repeated loss/assembly bursts" else "sustained loss/RTT or corroborated rate collapse")
             }
         } else {
             badSince = null

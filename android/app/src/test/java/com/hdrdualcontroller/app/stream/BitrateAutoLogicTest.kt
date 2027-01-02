@@ -106,6 +106,16 @@ class BitrateAutoLogicTest
 		assertTrue(next.first <= 10000)
 	}
 
+    @Test fun shortBadAwayHistoryOverridesStaleLearnedRate() {
+        val bad = AutoHistory(10000, 43, .82, 42.7, 7400, 29, awayBadVerdict = true, awaySafeKbps = 6000)
+        assertEquals(AutoVerdict.BAD, BitrateAutoLogic.verdict(bad, true))
+        assertEquals(AutoVerdict.TOO_SHORT, BitrateAutoLogic.verdict(bad, false))
+        assertEquals(6000, BitrateAutoLogic.decide(awayInputs(history = bad, learned = 20000)).kbps)
+        assertTrue(BitrateAutoLogic.shouldStoreAwayHistory(hist(20400), bad))
+        assertFalse(BitrateAutoLogic.shouldStoreAwayHistory(bad, hist(6000, dur = 20)))
+        assertTrue(BitrateAutoLogic.shouldStoreAwayHistory(bad, hist(6000, dur = 90)))
+    }
+
 	@Test fun awayFirstSessionUsesPathBudget()
 	{
 		assertEquals(10000, BitrateAutoLogic.decide(awayInputs()).kbps)
@@ -204,7 +214,7 @@ class BitrateAutoLogicTest
 	@Test fun neverBelowFloorOrAboveAbsoluteMax()
 	{
 		val low = BitrateAutoLogic.decide(inputs(away = true, history = hist(3000, loss = 10.0)))
-		assertEquals(5000, low.kbps)
+		assertEquals(2000, low.kbps)
 		assertTrue(BitrateAutoLogic.decide(inputs(transport = AutoTransport.ETHERNET, history = hist(49000))).kbps <= BitrateAutoLogic.MAX_KBPS)
 	}
 

@@ -75,6 +75,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
         val line = "Away recovery: " + reason + "; " + (request?.let { "${it.height}p / ${it.kbps} kbps" } ?: "retry current profile") + "; retry budget 30 s after teardown"
         backgroundLog(line)
         PsnDiag.log(line)
+        _state.value = StreamStateConnecting
         shutdown(preserveAwayRetry = true)
         if(request != null) {
             val old = connectInfo.videoProfile
@@ -94,7 +95,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
         lastAwaySampleMs = now
         val request = awayLadder.observe(now, connectInfo.videoProfile.height, rates?.bitrateKbps,
             rates?.lossPercent?.takeIf { measuredLoss }, rates?.rttMs, advisoryKbps,
-            allowed && _state.value === StreamStateConnected && session != null, connectInfo.videoProfile.bitrate) ?: return false
+            allowed && _state.value === StreamStateConnected && session != null, connectInfo.videoProfile.bitrate, rates?.lostFps) ?: return false
         val old = connectInfo.videoProfile
         backgroundLog("Away ladder: requested " + old.height + "p -> " + request.height + "p at " + request.kbps +
             " kbps; minimum requested=" + awayLadder.effectiveFloor + "p; " + request.reason + "; delivered=" + rates?.bitrateKbps + " kbps; RTT=" + rates?.rttMs +
@@ -432,7 +433,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 		pictureProgress.reset()
 		idrHandler.removeCallbacksAndMessages(null)
 		if(!streamOwnership.markStopping(this)) {
-			_state.value = StreamStateIdle
+			if(!preserveAwayRetry) _state.value = StreamStateIdle
 			return
 		}
 		runCatching { qualityMonitor?.finish() } // NIXANI: Auto bitrate: summary + stored outcome, before the session goes away
@@ -474,6 +475,11 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 						lifecycleHandler.post {
 							teardownThread = null
 							releaseOwnershipIfStopped()
+                            if(awayRetry.active) {
+                                lifecycleHandler.removeCallbacks(retryAway)
+                                PsnDiag.log("Away recovery: previous session closed; resuming now")
+                                resume()
+                            }
 						}
 					}
 				}, "NixaniSessionTeardown")
@@ -487,7 +493,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 			PsnDiag.log("stream session shut down")
 			PsnDiag.publishAsync(context)
 		}
-		_state.value = StreamStateIdle
+		if(!preserveAwayRetry) _state.value = StreamStateIdle
 		releaseOwnershipIfStopped()
 		//surfaceTexture?.release()
 	}

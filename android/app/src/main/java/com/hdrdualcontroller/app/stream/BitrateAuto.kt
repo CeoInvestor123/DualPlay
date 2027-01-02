@@ -275,7 +275,7 @@ object BitrateAuto
 			return null
 		return runCatching {
 			val history = AutoHistory(p[0].toInt(), p[1].toInt(), p[2].toDouble(), p[3].toDouble(), p[4].toInt(), p[5].toInt(), p.getOrNull(7)?.toIntOrNull() ?: 0, p.getOrNull(8)?.toIntOrNull() ?: 0,
-                p.getOrNull(9) == "probe49.13", p.getOrNull(10)?.toLongOrNull(), p.getOrNull(11)?.toIntOrNull() ?: -1, p.getOrNull(12) == "true", p.getOrNull(13) == "true", p.getOrNull(14)?.toIntOrNull() ?: 0)
+                p.getOrNull(9) == "probe49.13", p.getOrNull(10)?.toLongOrNull(), p.getOrNull(11)?.toIntOrNull() ?: -1, p.getOrNull(12) == "true", p.getOrNull(13) == "true", p.getOrNull(14)?.toIntOrNull() ?: 0, p.getOrNull(15) == "true", p.getOrNull(16)?.toIntOrNull() ?: 0)
 			// Legacy totals mixed missing frames with keyframe skips. Retain valid history,
 			// but do not penalize a clean LAN from an ambiguous legacy counter.
 			if(key.startsWith("local:") && p.getOrNull(6) != "v53" && history.avgLossPercent < 0.5 && history.lostFramesPerMin > 30.0)
@@ -296,9 +296,10 @@ object BitrateAuto
 	/** Stores the outcome of a finished session for the next Auto decision. */
 	fun store(context: Context, key: String, h: AutoHistory)
 	{
+        if(key.startsWith("away:") && !BitrateAutoLogic.shouldStoreAwayHistory(loadHistory(context, key), h)) return
 		context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
 			.putLong(key + "|historyAt", System.currentTimeMillis())
-			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs + "|v53|" + h.loadedAckSamples + "|" + h.loadedHighRttSamples + "|" + (if(h.localProbeReady) "probe49.13" else "hold") + "|" + (h.probeNetworkHandle ?: "") + "|" + h.thermalPeakCode + "|" + h.thermalMonitored + "|" + h.processingPressure + "|" + h.awayVerifiedKbps)
+			.putString(key, h.level.toString() + "|" + h.durationSec + "|" + h.avgLossPercent + "|" + h.lostFramesPerMin + "|" + h.peakMeasuredKbps + "|" + h.rttMs + "|v53|" + h.loadedAckSamples + "|" + h.loadedHighRttSamples + "|" + (if(h.localProbeReady) "probe49.13" else "hold") + "|" + (h.probeNetworkHandle ?: "") + "|" + h.thermalPeakCode + "|" + h.thermalMonitored + "|" + h.processingPressure + "|" + h.awayVerifiedKbps + (if(key.startsWith("away:")) "|" + h.awayBadVerdict + "|" + h.awaySafeKbps else ""))
 			.apply()
 	}
 }

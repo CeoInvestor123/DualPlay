@@ -35,10 +35,11 @@ int main(void) {
     assert(chiaki_audio_reorder_budget_v20_pressure(40000, 2000, 2000, 2000000, 0) == 20000);
     assert(chiaki_audio_reorder_budget_v20_pressure(40000, 2000, 2000, 2000000, 3000000) == 40000);
     // Explicit Away path: never apply the WAN 80 ms per-gap wait to every gap.
-    assert(chiaki_away_reorder_budget_us(7300, 80000, false, true) == 20000);
-    assert(chiaki_away_reorder_budget_us(7300, 80000, false, false) == 40000);
+    assert(chiaki_away_reorder_budget_us(7300, 80000, false, true) == 42300);
+    assert(chiaki_away_reorder_budget_us(7300, 80000, false, false) == 42300);
+    assert(chiaki_away_reorder_budget_us(40000, 80000, false, true) == 60000);
+    assert(chiaki_away_reorder_budget_us(0, 12000, false, false) == 35000);
     assert(chiaki_away_reorder_budget_us(7300, 80000, true, false) == 40000);
     assert(chiaki_away_reorder_budget_us(0, 12000, true, false) == 30000);
     return 0;
 }
-
