@@ -687,7 +687,9 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 			PsnHolepunch.setInputDscp(inputFirst)
 			PsnHolepunch.setLocalFeedbackInterval(Preferences(context).localFeedbackIntervalMs)
 			val useTakionV20 = connectInfo.ps5 && !connectInfo.autoRegist
-            val session = Session(connectInfo.copy(enableTakionV20 = useTakionV20), (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
+            val activeLog = logFile ?: logManager.createNewFile()
+            val traceFile = java.io.File(activeLog.file.parentFile, "hdpcm_" + activeLog.filename)
+            val session = Session(connectInfo.copy(enableTakionV20 = useTakionV20), activeLog.file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
             runCatching {
                 val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -695,13 +697,6 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
                 // A 16-character Git prefix survives the log redactor's long-secret rule.
                 session.log(0, "First Sin build: version=${packageInfo.versionName}, versionCode=${packageInfo.longVersionCode}, commit=${source.take(16)}, revision=$source")
             }.onFailure { session.log(0, "First Sin build: identity unavailable") }
-            val hapticPrefs = Preferences(context)
-            val hdBlock = if(hapticPrefs.hdHapticsSingleBlock) 32 else 64
-            session.log(0, "Controller feedback settings: HD=" + connectInfo.enableHdHaptics +
-                ", HD delay prefill=" + (2 * hdBlock * 1000.0 / 3000) + " ms, small packets=" + hapticPrefs.hdHapticsSingleBlock +
-                ", BT controller buffer=" + hapticPrefs.hdHapticsBuffer + ", HD gain=" + hapticPrefs.hdHapticsGainPercent +
-                "%, enhancement=" + hapticPrefs.dualsenseHapticsBoostPercent + "%, classic rumble=" + hapticPrefs.rumbleEnabled +
-                ", adaptive triggers=" + connectInfo.enableDualSense)
             session.log(0, "Takion compatibility: PS5 v20 offer=${useTakionV20}; legacy PS5 v12 / PS4 v9 retained; actual version negotiated by console")
 			for(line in com.hdrdualcontroller.app.stream.HdrSupport.pendingLog) session.log(0, line)
             com.hdrdualcontroller.app.stream.HdrSupport.pendingLog = emptyList()
@@ -739,7 +734,8 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 					Preferences(context).hdHapticsSingleBlock,
 					Preferences(context).dualsenseFallback, Preferences(context).rumbleEnabled,
 					FeedbackIntensity.fromId(Preferences(context).dualsenseIntensity), Preferences(context).dualsenseHapticsBoostPercent / 100f,
-					{ Preferences(context).let { TriggerSettings(it.triggerStrengthPercent, it.triggerFollowPs5) } }, { session.log(0, it) }, connectInfo.enableDualSense)
+					{ Preferences(context).let { TriggerSettings(it.triggerStrengthPercent, it.triggerFollowPs5) } }, { session.log(0, it) }, connectInfo.enableDualSense,
+                    privateTraceLog = { line -> traceFile.appendText(line + "\n") })
 			}
 			else if(!connectInfo.enableDualSense)
 				session.log(0, "DualSense: adaptive triggers/haptics are off in Settings (PS5 sends classic rumble only)")

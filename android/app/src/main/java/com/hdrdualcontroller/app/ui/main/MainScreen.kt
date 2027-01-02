@@ -656,7 +656,7 @@ fun MainScreen(
                 if (dualSenseCard.connected) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         DrawableIcon(R.drawable.ic_gamepad, "Controller battery")
-                        Text(dualSenseCard.batteryPercent?.let { "$it%" } ?: "—")
+                        Text(dualSenseCard.batteryPercent?.let { "$it%" + if(dualSenseCard.charging) " ⚡" else "" } ?: "—")
                     }
                 }
                     IconToggleButton(
@@ -1127,7 +1127,7 @@ internal fun HomeHeaderBar(
 		Box(Modifier.padding(horizontal = 6.dp).size(width = 1.dp, height = 18.dp).background(MaterialTheme.colorScheme.outlineVariant))
 		Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, end = 4.dp)) {
 			DrawableIcon(R.drawable.ic_gamepad, "Controller battery")
-			Text(if(controller.connected) controller.batteryPercent?.let { "$it%" } ?: "—" else "—",
+			Text(if(controller.connected) controller.batteryPercent?.let { "$it%" + if(controller.charging) " ⚡" else "" } ?: "—" else "—",
 				style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 4.dp))
 		}
         }

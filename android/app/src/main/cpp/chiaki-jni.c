@@ -278,7 +278,7 @@ static void android_chiaki_haptics_frame_cb(uint8_t *buf, size_t buf_size, void 
 	if(session->hd_haptics)
 	{
 		// Háptica HD: el PCM crudo va a Kotlin, que lo convierte y lo manda al control por Bluetooth.
-		jlong received_ns = (jlong)chiaki_time_now_monotonic_us() * 1000;
+		// Timestamp at JNI ingress in Kotlin, using the same clock as BT write completion.
         JNIEnv *env = attach_thread_jni_persistent();
         if(!env) { session->haptic_jni_failed++; return; }
 		jbyteArray pcm = E->NewByteArray(env, (jsize)buf_size);
@@ -287,7 +287,7 @@ static void android_chiaki_haptics_frame_cb(uint8_t *buf, size_t buf_size, void 
 			E->SetByteArrayRegion(env, pcm, 0, (jsize)buf_size, (const jbyte *)buf);
 			jboolean delivered = JNI_FALSE;
             if(!E->ExceptionCheck(env))
-                delivered = E->CallBooleanMethod(env, session->java_session, session->java_session_event_haptic_frame_meth, pcm, received_ns);
+                delivered = E->CallBooleanMethod(env, session->java_session, session->java_session_event_haptic_frame_meth, pcm);
             E->DeleteLocalRef(env, pcm);
             if(E->ExceptionCheck(env)) {
                 E->ExceptionClear(env);
@@ -619,7 +619,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 	session->haptic_sum_light = 0;
 	session->haptic_count = 0;
 	session->haptic_on = false;
-	session->java_session_event_haptic_frame_meth = E->GetMethodID(env, session->java_session_class, "eventHapticFrame", "([BJ)Z"); // DUALPLAY
+	session->java_session_event_haptic_frame_meth = E->GetMethodID(env, session->java_session_class, "eventHapticFrame", "([B)Z"); // DUALPLAY
 	session->hd_haptics = E->GetBooleanField(env, connect_info_obj, E->GetFieldID(env, connect_info_class, "enableHdHaptics", "Z"));
 	// NIXANI v40: automatic registration callback (FindClass only works on this Java thread, not on the session thread)
 	session->java_session_event_regist_meth = E->GetMethodID(env, session->java_session_class, "eventRegist", "(L"BASE_PACKAGE"/RegistHost;)V");

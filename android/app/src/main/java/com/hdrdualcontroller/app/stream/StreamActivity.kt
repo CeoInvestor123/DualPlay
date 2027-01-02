@@ -523,7 +523,6 @@ class StreamActivity : AppCompatActivity()
 	private var mappingOpen by mutableStateOf(false) // NIXANI v29: button mapping sheet over the stream
 	private var lightbarOpen by mutableStateOf(false) // NIXANI lightbar sheet
 	private var reopenPanelAfterSheet = false
-	private var lastBatteryPercent: Int? = null
 	private var lastNetworkLabel: String? = null
 	private var lastResumeAtMs = 0L
 	private var backgroundAudioMuted = false
@@ -1124,7 +1123,6 @@ class StreamActivity : AppCompatActivity()
                 val hold = com.hdrdualcontroller.app.session.ControllerResumePolicy.retainConnectedState(
                     controllerCardState.connected, incoming.connected, android.os.SystemClock.elapsedRealtime() - lastResumeAtMs)
                 if(!hold) {
-                    if(incoming.connected && incoming.batteryPercent != null) lastBatteryPercent = incoming.batteryPercent
                     controllerCardState = incoming
                 }
             } } },
@@ -1918,9 +1916,7 @@ class StreamActivity : AppCompatActivity()
 			viewModel.session.fsrTimingLine.takeIf { it.isNotBlank() && it !in statusLines }?.let {
 				statusLines = statusLines + it
 			}
-		if(controllerCardState.connected && controllerCardState.batteryPercent != null)
-			lastBatteryPercent = controllerCardState.batteryPercent
-		val batteryText = MiniOverlayFormat.batteryValue(controllerCardState.connected, controllerCardState.batteryPercent, lastBatteryPercent)
+		val batteryText = MiniOverlayFormat.batteryValue(controllerCardState.connected, controllerCardState.batteryPercent, controllerCardState.charging)
 		val liveNetwork = if(connected) runCatching { BitrateAuto.readLink(this).label }.getOrNull() else null
 		if(!liveNetwork.isNullOrBlank() && liveNetwork != "Unknown") lastNetworkLabel = liveNetwork
 		val networkText = MiniOverlayFormat.networkValue(liveNetwork, lastNetworkLabel)

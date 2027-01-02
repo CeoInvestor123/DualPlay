@@ -39,7 +39,8 @@ class ControllerFeedback(
     private val triggerSettings: () -> TriggerSettings,
     private val sessionLog: (String) -> Unit,
     /** NIXANI lightbar: false when the DualSense features are off in Settings: only lightbar colours are sent, triggers/rumble/haptics are ignored. */
-    private val effectsEnabled: Boolean = true
+    private val effectsEnabled: Boolean = true,
+    private val privateTraceLog: ((String) -> Unit)? = null
 )
 {
     private enum class Route { NONE, BLUETOOTH, USB, VIBRATOR }
@@ -126,8 +127,11 @@ class ControllerFeedback(
     private fun vibrationFactor(): Float = if (triggerSettings().followPs5) ps5Haptic.factor else 1f
 
     private fun hdVibrationFactor() = if (intensity == FeedbackIntensity.MEDIUM && vibrationFactor() != 0f) 1f else vibrationFactor()
-    private fun applyVibrationScale() { hdStreamer?.gainScale = hdVibrationFactor() }
-    private fun hdBoost() = if(intensity == FeedbackIntensity.MEDIUM) 0f else hapticsBoost
+    private fun applyVibrationScale() {
+        hdStreamer?.gainScale = hdVibrationFactor()
+        log("DualSense: effective HD strength_percent=${hdGain * intensity.hdGain * hdVibrationFactor() * 100}")
+    }
+    private fun hdBoost() = hapticsBoost.coerceIn(0f, 1f)
 
     /** Sends the last effect the game asked for again, with the current settings (a held resistance stays until the game changes it). */
     private fun reapplyTriggers()
@@ -162,8 +166,9 @@ class ControllerFeedback(
         log("DualSense: intensity=" + intensity.label() + " (rumble gain x" + intensity.rumbleGain + ", curve ^" + intensity.exponent + ", floor " + intensity.floor +
             "/255, HD haptics gain x" + intensity.hdGain + " on top of the " + "%.0f".format(hdGain * 100) + "% setting, compatible vibration, " +
             "rumble = 2 bands: heavy left motor / light right motor, changed motor reports, zero stops without motor cadence wait)")
-        log("DualSense: HD haptics processing: gain x" + (hdGain * intensity.hdGain) + ", weak-signal compression ^" + intensity.hdExponent +
-            ", rumble from haptics (transient-emphasis tone, noise-gated) " + (if (hdBoost() > 0f) "%.0f%%".format(hdBoost() * 100) else "off") + "; classic PS5 rumble events are routed to the controller")
+        log("DualSense: effective HD settings: enabled=$hdHaptics strength_percent=${hdGain * intensity.hdGain * 100} enhancement_percent=${hdBoost() * 100} " +
+            "classic_phone_rumble=$allowPhoneVibration adaptive_triggers=$effectsEnabled small_packets=$hdSingleBlock report=0x${if(hdSingleBlock) "32" else "39"} controller_delay=$hdControllerBuffer " +
+            "prefill_ms=${HdPcmBuffer.prefillFrames(if(hdSingleBlock) 32 else 64) / 3.0} queue_limit_ms=${HdPcmBuffer.MAX_QUEUE_FRAMES / 3.0}; no tone, low-pass or compression; classic rumble only outside PCM")
         if (!hdHaptics)
             log("DualSense: HD haptics disabled in session configuration; classic rumble is not proof of HD transport")
         val opened = sender.open()
@@ -187,7 +192,7 @@ class ControllerFeedback(
         if (hdHaptics && hdStreamer == null) {
             emulatedQueueCleared.addAndGet(emulatedMotors.clear().toLong())
             hdStreamer = HdHapticsStreamer(sender, sender::nextSequence, hdGain * intensity.hdGain, hdControllerBuffer, hdSingleBlock,
-                intensity.hdExponent, hdBoost(), hdSessionTotals) { log(it) }.also {
+                hdBoost(), hdSessionTotals) { log(it) }.also {
                 it.gainScale = hdVibrationFactor()
                 it.setMenuMuted(menuHapticsMuted)
                 if(android.os.SystemClock.elapsedRealtime() < hapticsIsolatedUntil) it.discardBufferedFrames()
@@ -459,7 +464,7 @@ class ControllerFeedback(
             streamer.onFrame(pcm, receivedNs)
             return
         }
-        if(hapticsIsolated()) { hapticSuppressed++; return }
+        if(hapticsIsolated() || (hdHaptics && route == Route.BLUETOOTH)) { hapticSuppressed++; return }
         // Not on Bluetooth: turn the frame into a rumble strength like the native code does (mean |sample| * 2, 3 frames).
         hapticFallback++
         var sum = 0L
@@ -731,14 +736,14 @@ class ControllerFeedback(
                 }
                 val now = android.os.SystemClock.elapsedRealtime()
                 val v2 = vibrationV2(device)
-                if((hdStreamer == null || hdStreamer?.motorMode == true || change.stop) && rumbleDedupe.duplicate(change.rumble, change.rumbleLight, now)) {
+                if((hdStreamer == null || (hdStreamer?.motorMode == true && !change.stop)) && rumbleDedupe.duplicate(change.rumble, change.rumbleLight, now)) {
                     rumbleDuplicates++
                     traceClassic(change.classicEvent, "unchanged; no motor report (L=${change.rumble} R=${change.rumbleLight})")
                     if(change.stop) finishClassicStop()
                     if(change.triggers == null) return
                     change = Pending(change.triggers, null, null)
                 }
-                if (hdStreamer?.hasRecentPcm() == true && change.rumble != null) {
+                if (hdStreamer != null && change.rumble != null && (!classic || hdStreamer?.hasRecentPcm() == true)) {
                     if(classic && !change.stop) {
                         val deferred = change
                         deferredClassic.updateAndGet { newer ->
@@ -750,12 +755,12 @@ class ControllerFeedback(
                     change = Pending(change.triggers, null, null)
                 }
                 val lb = lightbar
-                var report = OutputReportBuilder.outputBluetooth(change.triggers?.left, change.triggers?.right, change.rumble, sender.nextSequence(), change.rumbleLight, vibrationV2 = v2, releaseToAudio = false)
+                var report = OutputReportBuilder.outputBluetooth(change.triggers?.left, change.triggers?.right, change.rumble, sender.nextSequence(), change.rumbleLight, vibrationV2 = v2, releaseToAudio = hdHaptics && change.stop)
                 if (lb != null) report = OutputReportBuilder.withLightbarBluetooth(report, lb) // NIXANI lightbar: keep the colour in the same output state
                 val ok = sender.send(device, report)
                 if(change.rumble != null) {
                     if (classic) nextMotorMs = BluetoothMotorCadence.nextDeadline(android.os.SystemClock.elapsedRealtime())
-                    if (ok) hdStreamer?.setClassicRumbleActive(true) // invalidate audio mode after any genuine motor report
+                    if (ok) hdStreamer?.setClassicRumbleActive(!change.stop) // zero motor flags would otherwise keep PCM muted
                     if(ok) rumbleSent++ else rumbleFailed++
                     traceClassic(change.classicEvent, "motor report ${if(ok) "sent" else "failed"} L=${change.rumble} R=${change.rumbleLight} compatible V${if(v2) 2 else 1}")
                     if(ok && change.stop) finishClassicStop()
@@ -884,6 +889,7 @@ class ControllerFeedback(
                 if (hdHaptics && hapticFrames == 0L) log("DualSense: no PS5 HD PCM frames received; Bluetooth delivery cannot be verified")
                 usbOut.close()
                 sender.close()
+                runCatching { hdSessionTotals.trace.flush(privateTraceLog) }.onFailure { log("DualSense: private PCM trace could not be saved") }
             }
         } catch (_: Exception) {}
         executor.shutdown()

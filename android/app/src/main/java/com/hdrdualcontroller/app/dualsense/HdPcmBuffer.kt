@@ -2,9 +2,10 @@
 package com.hdrdualcontroller.app.dualsense
 
 /** Stereo frames, not individual channel values. All operations are under the streamer's lock. */
-internal class HdPcmBuffer(private val capacity: Int = 512) {
+internal class HdPcmBuffer(private val capacity: Int = MAX_QUEUE_FRAMES) {
     private val samples = ByteArray(capacity * 2)
     private val arrival = LongArray(capacity)
+    private val sampleIds = LongArray(capacity)
     private var head = 0
     var size = 0
         private set
@@ -13,7 +14,7 @@ internal class HdPcmBuffer(private val capacity: Int = 512) {
     var overflow = 0L
         private set
 
-    fun add(left: Byte, right: Byte, receivedNs: Long) {
+    fun add(left: Byte, right: Byte, receivedNs: Long, sampleId: Long = -1) {
         if (size == capacity) {
             head = (head + 1) % capacity
             size--
@@ -23,19 +24,20 @@ internal class HdPcmBuffer(private val capacity: Int = 512) {
         samples[tail * 2] = left
         samples[tail * 2 + 1] = right
         arrival[tail] = receivedNs
+        sampleIds[tail] = sampleId
         lastArrivalNs = receivedNs
         size++
     }
 
     fun ready(now: Long, block: Int, starting: Boolean): Boolean {
         if (size == 0) return false
-        // At 3 kHz a 30-frame source packet spans 10 ms. Prefill two
-        // report blocks; only a genuine inter-effect gap permits a partial.
-        return size >= (if (starting) block * 2 else block) ||
+        // Prefill ~20 ms instead of two 0x39 reports (42.7 ms). A short
+        // delivery gap never authorizes padding an active waveform.
+        return size >= (if (starting) prefillFrames(block) else block) ||
             now - lastArrivalNs >= END_GAP_NS
     }
 
-    fun take(out: ByteArray, times: LongArray): Int {
+    fun take(out: ByteArray, times: LongArray, ids: LongArray? = null): Int {
         out.fill(0)
         val n = minOf(size, out.size / 2)
         for (i in 0 until n) {
@@ -43,16 +45,42 @@ internal class HdPcmBuffer(private val capacity: Int = 512) {
             out[i * 2] = samples[index * 2]
             out[i * 2 + 1] = samples[index * 2 + 1]
             times[i] = arrival[index]
+            ids?.set(i, sampleIds[index])
         }
         head = (head + n) % capacity
         size -= n
         return n
     }
 
+    /** Do not replay a stale pulse after a stalled/disconnected HID transport. */
+    fun discardExpired(now: Long, maxAgeNs: Long): Int {
+        var dropped = 0
+        while(size > 0 && now - arrival[head] > maxAgeNs) {
+            head = (head + 1) % capacity
+            size--; dropped++
+        }
+        return dropped
+    }
+
     fun clear(): Int = size.also { size = 0; head = 0 }
 
     companion object {
-        const val END_GAP_NS = 30_000_000L
+        const val END_GAP_NS = 60_000_000L
+        const val MAX_QUEUE_FRAMES = 119 // strictly below 40 ms at 3 kHz
+        fun prefillFrames(block: Int) = maxOf(60, block)
+
+        /** Enhancement is gain only; one stereo scale preserves shape and balance. */
+        fun frameGain(pcm: ByteArray, strength: Float, enhancement: Float): Float {
+            val wanted = strength.coerceAtLeast(0f) * (1f + enhancement.coerceIn(0f, 1f) * 0.5f)
+            if (wanted <= 1f) return wanted
+            var limit = wanted
+            for (i in pcm.indices step 2) {
+                val v = (pcm[i+1].toInt() shl 8) or (pcm[i].toInt() and 255)
+                if (v > 0) limit = minOf(limit, 32767f / v)
+                if (v < 0) limit = minOf(limit, -32768f / v)
+            }
+            return limit
+        }
 
         /** No rounding, compression, boost or asymmetric saturation at unity. */
         fun quantize(sample: Int, gain: Float): Int =

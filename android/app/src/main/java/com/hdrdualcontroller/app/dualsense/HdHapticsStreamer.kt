@@ -7,7 +7,10 @@ import java.util.concurrent.locks.LockSupport
 /** Shared across BT reattach attempts in one feedback session. */
 internal class HdHapticsSessionTotals {
     val latency = HapticLatency()
+    val writeLatency = HapticLatency()
+    val trace = HdPcmTrace()
     var overflow = 0L
+    var stale = 0L
     var frames = 0L
     var received = 0L
     var silentFrames = 0L
@@ -43,8 +46,7 @@ class HdHapticsStreamer internal constructor(
     private val gain: Float = 1f,
     private val controllerBuffer: Int = OutputReportBuilder.HAPTICS_BUFFER_LENGTH,
     private val singleBlock: Boolean = true,
-    private val compandExponent: Float = 1f,
-    private val boostMix: Float = 0f,
+    private val enhancement: Float = 0f,
     private val stats: HdHapticsSessionTotals = HdHapticsSessionTotals(),
     private val log: ((String) -> Unit)? = null
 ) {
@@ -52,7 +54,6 @@ class HdHapticsStreamer internal constructor(
     private val periodNs = blockSamples * 1_000_000_000L / OutputReportBuilder.HAPTICS_SAMPLE_RATE
     private val lock = stats
     private val buffer = HdPcmBuffer()
-    private val boost = HapticBoost(boostMix)
     @Volatile private var running = true
     @Volatile private var menuMuted = false
     @Volatile private var isolatedUntilNs = 0L
@@ -85,6 +86,8 @@ class HdHapticsStreamer internal constructor(
             if (pcm.isEmpty() || pcm.size % 4 != 0) { stats.malformedFrames++; return }
             val n = pcm.size / 4
             stats.received += n
+            val firstId = stats.received - n
+            stats.trace.receive(pcm, firstId, receivedNs)
             if (pcm.all { it == 0.toByte() }) stats.silentFrames++
             val now = System.nanoTime()
             if (!running) { stats.closeDropped += n; return }
@@ -94,10 +97,10 @@ class HdHapticsStreamer internal constructor(
                 return
             }
             lastRealFrameNs = now
-            val scale = gain * gainScale
+            val scale = HdPcmBuffer.frameGain(pcm, gain * gainScale, enhancement)
             val overflowBefore = buffer.overflow
             for (i in pcm.indices step 4) {
-                buffer.add(convert(pcm[i], pcm[i + 1], 0, scale), convert(pcm[i + 2], pcm[i + 3], 1, scale), receivedNs)
+                buffer.add(convert(pcm[i], pcm[i + 1], scale), convert(pcm[i + 2], pcm[i + 3], scale), receivedNs, firstId + i / 4)
             }
             stats.overflow += buffer.overflow - overflowBefore
             stats.peakQueue = maxOf(stats.peakQueue, buffer.size)
@@ -105,20 +108,12 @@ class HdHapticsStreamer internal constructor(
         LockSupport.unpark(thread)
     }
 
-    private fun convert(lo: Byte, hi: Byte, channel: Int, scale: Float): Byte {
+    private fun convert(lo: Byte, hi: Byte, scale: Float): Byte {
         val sample = (hi.toInt() shl 8) or (lo.toInt() and 255)
-        // Existing explicit enhancement slider is opt-in. Do not count the
-        // legal signed endpoints at unity as clipping.
-        if (boostMix == 0f && compandExponent == 1f) {
-            val scaled = sample * scale
-            if (scaled < -32768f || scaled > 32767f) stats.clipped++
-            return HdPcmBuffer.quantize(sample, scale).toByte()
-        }
-        var v = sample * scale / 256f
-        v += boost.process(channel, v)
-        if (v < -128f || v >= 128f) stats.clipped++
-        val soft = FeedbackIntensity.softClip(v)
-        return (if (boost.gateOpen(channel)) FeedbackIntensity.compand(soft, compandExponent) else soft).toByte()
+        val scaled = sample * scale
+        // Floating point roundoff at the signed endpoints is not clipping.
+        if (scaled < -32768.01f || scaled > 32767.01f) stats.clipped++
+        return HdPcmBuffer.quantize(sample, scale).toByte()
     }
 
     fun setMenuMuted(muted: Boolean) {
@@ -149,10 +144,10 @@ class HdHapticsStreamer internal constructor(
         "DualSense: HD haptics $label: frames=${stats.frames} stereo_samples_received=${stats.received} silent_frames=${stats.silentFrames} " +
             "malformed_frames=${stats.malformedFrames} reports_sent=${stats.reports} reports_failed=${stats.failed} mode_reports_failed=${stats.stateFailed} " +
             "stereo_samples_sent=${stats.samplesSent} padded_samples=${stats.padded} partial_blocks=${stats.partial} " +
-            "drops_overflow=${stats.overflow} drops_suppressed=${stats.suppressed} incoming_mute=${stats.suppressedMute} incoming_recovery=${stats.suppressedRecovery} drops_mute=${stats.muteDropped} drops_recovery=${stats.recoveryDropped} " +
+            "drops_latency_oldest=${stats.overflow} drops_stale_age=${stats.stale} drops_suppressed=${stats.suppressed} incoming_mute=${stats.suppressedMute} incoming_recovery=${stats.suppressedRecovery} drops_mute=${stats.muteDropped} drops_recovery=${stats.recoveryDropped} " +
             "drops_close=${stats.closeDropped} drops_transport=${stats.transportDropped} pending=${buffer.size} in_flight=$inFlight " +
             "gate_deferrals=${stats.gateDeferrals} underrun_waits=${stats.underruns} clipped_channel_samples=${stats.clipped} peak_queue_samples=${stats.peakQueue} " +
-            "format=0x${if (singleBlock) "32" else "39"} native-PCM-receive-to-BT-send-complete ${stats.latency.summary()}"
+            "format=0x${if (singleBlock) "32" else "39"} JVM-PCM-receive-to-BT-submit-complete ${stats.latency.summary()} BT_write ${stats.writeLatency.summary()}"
     }
 
     private fun run() {
@@ -169,6 +164,7 @@ class HdHapticsStreamer internal constructor(
         var lastLog = System.nanoTime()
         val block = ByteArray(blockSamples * 2)
         val times = LongArray(blockSamples)
+        val ids = LongArray(blockSamples)
         while (running) {
             val now = System.nanoTime()
             if (now - lastLog >= 5_000_000_000L) {
@@ -177,6 +173,7 @@ class HdHapticsStreamer internal constructor(
             }
             if (blocked(now)) { active = false; LockSupport.parkNanos(2_000_000L); continue }
             val ready = synchronized(lock) {
+                stats.stale += buffer.discardExpired(now, 120_000_000L)
                 if (buffer.size == 0 && now - lastRealFrameNs >= HdPcmBuffer.END_GAP_NS) active = false
                 buffer.ready(now, blockSamples, !active)
             }
@@ -188,6 +185,7 @@ class HdHapticsStreamer internal constructor(
                 continue
             }
             if (!active) { nextAt = now; eligibleAt = now; active = true }
+            else if (now - nextAt > periodNs && synchronized(lock) { buffer.size < blockSamples * 2 }) nextAt = now
             val dueAt = maxOf(nextAt, eligibleAt)
             if (now < dueAt) { LockSupport.parkNanos(dueAt - now); continue }
             if (now - checkedAt >= 500_000_000L || checkedAt == 0L) {
@@ -221,7 +219,7 @@ class HdHapticsStreamer internal constructor(
                 }
                 val taken = synchronized(lock) {
                     if (!running || blocked(System.nanoTime()) || !buffer.ready(System.nanoTime(), blockSamples, false)) 0
-                    else buffer.take(block, times).also { inFlight = it > 0 }
+                    else buffer.take(block, times, ids).also { inFlight = it > 0 }
                 }
                 if (taken == 0) continue
                 if(!running || blocked(System.nanoTime())) {
@@ -233,13 +231,15 @@ class HdHapticsStreamer internal constructor(
                     }
                     continue
                 }
-                val started = System.nanoTime()
                 val report = if (singleBlock) OutputReportBuilder.hapticsBluetoothSingle(block, nextSequence(), counter, controllerBuffer)
                     else OutputReportBuilder.hapticsBluetooth(block, nextSequence(), counter, controllerBuffer)
+                val started = System.nanoTime()
                 val ok = sender.send(device, report)
                 val completed = System.nanoTime()
                 synchronized(lock) {
                     inFlight = false
+                    stats.writeLatency.record(completed - started)
+                    stats.trace.sent(report, ids, taken, completed, ok)
                     if (ok) {
                         stats.reports++; stats.samplesSent += taken
                         stats.padded += blockSamples - taken
@@ -251,6 +251,7 @@ class HdHapticsStreamer internal constructor(
                     }
                 }
                 waitingForFull = false
+                if (taken < blockSamples) active = false
                 // Keep the nominal sample clock independent from an occasional slow
                 // send. Catch up at <= 2x cadence, never on simultaneous writes.
                 nextAt += periodNs

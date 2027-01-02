@@ -44,6 +44,14 @@ static inline bool audio_away_refill_wait(double buffered_ms, double target_ms, 
     return buffered_ms < target_ms && (elapsed_us < 250000u || buffered_ms < callback_ms + 15.0);
 }
 
+// After a real starvation, refill the same fixed Local target before draining.
+ // Bound the planned wait: do not convert a missing packet into indefinite silence.
+static inline bool audio_local_refill_wait(double buffered_ms, double target_ms, double callback_ms, uint64_t elapsed_us)
+{
+    double threshold = target_ms > callback_ms ? target_ms : callback_ms;
+    return elapsed_us < 60000u && buffered_ms < threshold;
+}
+
 // WAN jitter needs more than the LAN target; 24 ms RTT starts at 50 ms.
 static inline double audio_latency_target_for_rtt_ms(double rtt_ms)
 {

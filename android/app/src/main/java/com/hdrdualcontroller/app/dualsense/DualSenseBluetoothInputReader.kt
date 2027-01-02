@@ -42,6 +42,8 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 	private var loggedUnavailable = false
     private data class Passive(val device: BluetoothDevice, val bytes: ByteArray, val atNs: Long)
     private val passive = AtomicReference<Passive?>(null)
+    @Volatile var lastRequestTimedOut = false
+        private set
     private var lastPassiveNs = 0L
     @Volatile var lastRequestDeferred = false
         private set
@@ -72,11 +74,10 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 				intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
 			else intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
 			val rawId = bytes.firstOrNull()?.toInt()?.and(0xFF) ?: -1
-			if (p == null) {
-                if(source != null && rawId == DualSenseStatusParser.REPORT_BT && bytes.size == 78)
-                    passive.set(Passive(source, bytes, System.nanoTime()))
-                return
-            }
+			// Feed passive status even when a feature request is outstanding.
+            if(source != null && rawId == DualSenseStatusParser.REPORT_BT && bytes.size == 78)
+                passive.set(Passive(source, bytes, System.nanoTime()))
+            if (p == null) return
             if(source != null && source != p.device) return
             if(idExtra >= 0 && (idExtra and 0xFF) != p.reportId && rawId != p.reportId)
 				return
@@ -109,6 +110,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 			if(profile == PROFILE_HID_HOST)
 			{
 				proxy = null
+                proxyRequested = false
 				getReportMethod = null
 			}
 		}
@@ -209,6 +211,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 	fun requestInputReport(device: BluetoothDevice, reportId: Int = DualSenseStatusParser.REPORT_BT, timeoutMs: Long = 1500L, statusOnly: Boolean = false, feature: Boolean = false): ByteArray?
 	{
 		lastRequestDeferred = false
+        lastRequestTimedOut = false
         val p = proxy ?: return null
 		val method = getReportMethod ?: return null
 		val pend = Pending(device, reportId, CountDownLatch(1), AtomicReference(null))
@@ -236,10 +239,12 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 			}
 			if(!pend.latch.await(timeoutMs, TimeUnit.MILLISECONDS))
 			{
-				logOnce("timed out waiting for input report 0x" + Integer.toHexString(reportId))
+				lastRequestTimedOut = true
+                logOnce("timed out waiting for input report 0x" + Integer.toHexString(reportId))
 				return null
 			}
-			return pend.result.get()
+			lastPassiveNs = passive.get()?.atNs ?: lastPassiveNs
+            return pend.result.get()
 		}
 		catch(e: Throwable)
 		{

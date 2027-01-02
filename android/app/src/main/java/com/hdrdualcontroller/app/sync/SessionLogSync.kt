@@ -14,7 +14,7 @@ import javax.crypto.spec.SecretKeySpec
 internal object SessionLogSync {
     const val BUNDLE_HEADER = "First Sin Universal Sync diagnostic bundle v1"
     const val MAX_BYTES = 4_000_000
-    const val MAX_BUNDLE_BYTES = 16_000_000
+    const val MAX_BUNDLE_BYTES = 32_000_000
     fun isBundle(text: String): Boolean = text.startsWith(BUNDLE_HEADER + "\n")
 
     /** Build one complete report with named sections. Reject oversized reports instead of truncating. */
@@ -31,7 +31,7 @@ internal object SessionLogSync {
         require(combined.isNotBlank())
         val result = BUNDLE_HEADER + "\n" + combined
         check(result.toByteArray(Charsets.UTF_8).size <= MAX_BUNDLE_BYTES) {
-            "Complete diagnostic bundle exceeds 16 MB; use QR download or Save to Downloads."
+            "Complete diagnostic bundle exceeds 32 MB; use QR download or Save to Downloads."
         }
         return result
     }
@@ -72,7 +72,8 @@ internal object SessionLogSync {
         return null
     }
 
-    const val MAX_WIRE = 5_334_000
+    const val MAX_COMPRESSED_BYTES = 32_100_000
+    const val MAX_WIRE = 42_801_000
     private const val NONCE_BYTES = 12
     private val aad = "FirstSin-session-log-v1".toByteArray(Charsets.UTF_8)
     private fun key(secret: String) = SecretKeySpec(
@@ -81,7 +82,7 @@ internal object SessionLogSync {
     fun seal(secret: String, text: String): String = sealBytes(secret, text.toByteArray(Charsets.UTF_8), false)
 
     private fun sealBytes(secret: String, body: ByteArray, compressed: Boolean): String {
-        require(body.isNotEmpty() && body.size <= MAX_BYTES) { "Encrypted report is too large; use QR download or Save to Downloads." }
+        require(body.isNotEmpty() && body.size <= (if(compressed) MAX_COMPRESSED_BYTES else MAX_BYTES)) { "Encrypted report is too large; use QR download or Save to Downloads." }
         val nonce = ByteArray(NONCE_BYTES).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(secret), GCMParameterSpec(128, nonce))
@@ -92,7 +93,7 @@ internal object SessionLogSync {
     private fun openBytes(secret: String, wire: String, compressed: Boolean): ByteArray {
         require(wire.length <= MAX_WIRE)
         val raw = Base64.getDecoder().decode(wire)
-        require(raw.size in (NONCE_BYTES + 17)..(MAX_BYTES + NONCE_BYTES + 16))
+        require(raw.size in (NONCE_BYTES + 17)..((if(compressed) MAX_COMPRESSED_BYTES else MAX_BYTES) + NONCE_BYTES + 16))
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(secret), GCMParameterSpec(128, raw.copyOfRange(0, NONCE_BYTES)))
         cipher.updateAAD(if(compressed) aad + byteArrayOf(3) else aad)

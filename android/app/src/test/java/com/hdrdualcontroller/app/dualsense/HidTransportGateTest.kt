@@ -51,4 +51,20 @@ class HidTransportGateTest {
         HidTransportGate.end()
         HidTransportGate.finishReportRequest()
     }
+
+    @Test fun inputSubmissionDoesNotWaitBehindOutput() {
+        assertTrue(HidTransportGate.tryFeedbackOutput())
+        try {
+            val attempt = java.util.concurrent.FutureTask<Boolean> {
+                val acquired = HidTransportGate.beginReportRequest(false)
+                if(acquired) { HidTransportGate.end(); HidTransportGate.finishReportRequest() }
+                acquired
+            }
+            Thread(attempt).start()
+            assertFalse(attempt.get(1,java.util.concurrent.TimeUnit.SECONDS))
+        } finally { HidTransportGate.end() }
+        assertTrue(HidTransportGate.beginReportRequest(false))
+        HidTransportGate.end()
+        HidTransportGate.finishReportRequest()
+    }
 }

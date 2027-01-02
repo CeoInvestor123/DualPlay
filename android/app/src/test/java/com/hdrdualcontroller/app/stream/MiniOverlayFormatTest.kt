@@ -20,11 +20,12 @@ class MiniOverlayFormatTest {
 		assertFalse(MiniOverlayFormat.intact("Loss 0"))
 	}
 
-	@Test fun connectedControllerKeepsLastBatteryInsteadOfPlaceholder() {
-		assertEquals("79%", MiniOverlayFormat.batteryValue(true, 79, null))
-		assertEquals("79%", MiniOverlayFormat.batteryValue(true, null, 79))
-		assertEquals("--", MiniOverlayFormat.batteryValue(false, 79, 79))
-		assertEquals("--", MiniOverlayFormat.batteryValue(true, null, null))
+	@Test fun batteryDoesNotInventOrHoldAReading() {
+		assertEquals("79%", MiniOverlayFormat.batteryValue(true, 79, false))
+		assertEquals("79% ⚡", MiniOverlayFormat.batteryValue(true, 79, true))
+        assertEquals("--", MiniOverlayFormat.batteryValue(true, null, true))
+		assertEquals("--", MiniOverlayFormat.batteryValue(false, 79, true))
+		assertEquals("--", MiniOverlayFormat.batteryValue(true, null, false))
 	}
 
 	@Test fun networkKeepsLastLiveLabel() {

@@ -533,10 +533,10 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, h
 		event(RumbleEvent(left.toUByte(), right.toUByte()))
 	}
 
-	private fun eventHapticFrame(pcm: ByteArray, receivedNs: Long): Boolean
+	private fun eventHapticFrame(pcm: ByteArray): Boolean
     {
         val callback = eventCallback ?: return false
-        return try { val frame = HapticFrameEvent(pcm, receivedNs); callback(frame); frame.routed }
+        return try { val frame = HapticFrameEvent(pcm, System.nanoTime()); callback(frame); frame.routed }
         catch(e: Throwable) { android.util.Log.e("DualPlay", "Haptic frame event failed", e); false }
     }
 

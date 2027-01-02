@@ -43,8 +43,9 @@ object DualSenseStatusParser
 			else -> return null
 		}
 		// BT reports are 78 bytes (with CRC); USB full reports are 64 bytes.
-		val minSize = if(id == REPORT_BT) 57 else 55
-		if(report.size < minSize)
+		val minSize = if(id == REPORT_BT) 78 else 64
+        if(id == REPORT_BT && report.size == 78 && (report[1].toInt() and 2) != 0) return null
+		if(report.size != minSize)
 			return null
 		val status0 = report[status0Index].toInt() and 0xFF
 		val status1 = report[status0Index + 1].toInt() and 0xFF
@@ -60,9 +61,8 @@ object DualSenseStatusParser
 		}
 		val percent = when(charge)
 		{
-			Charge.FULL -> 100
-			// Shown as level x 10, like the Senshi card (level 7 -> 70).
-			Charge.DISCHARGING, Charge.CHARGING -> if(level <= 10) (level * 10 + 5).coerceAtMost(100) else null
+			// Charging status never substitutes for the battery level nibble.
+            Charge.FULL, Charge.DISCHARGING, Charge.CHARGING -> if(level <= 10) (level * 10 + 5).coerceAtMost(100) else null
 			else -> null
 		}
 		return Status(
@@ -80,8 +80,9 @@ object DualSenseStatusParser
 	{
 		if(report == null || report.isEmpty())
 			return null
-		if((report[0].toInt() and 0xFF) == expectedId)
-			return parse(report)
-		return parse(byteArrayOf(expectedId.toByte()) + report)
+		val size = if(expectedId == REPORT_BT) 78 else if(expectedId == REPORT_USB) 64 else return null
+        if(report.size == size && (report[0].toInt() and 0xFF) == expectedId) return parse(report)
+        if(report.size == size - 1) return parse(byteArrayOf(expectedId.toByte()) + report)
+        return null
 	}
 }

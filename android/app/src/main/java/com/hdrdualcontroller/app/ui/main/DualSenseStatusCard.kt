@@ -281,6 +281,7 @@ fun DualSenseDiagnosticsContent(state: DualSenseCardMonitor.State, requestInitia
 					modifier = Modifier)
 				val batterySource = when(state.source) {
 					DualSenseCardMonitor.Source.BT_REPORT -> "Bluetooth HID estimate (10% bucket midpoint)"
+                    DualSenseCardMonitor.Source.USB_REPORT -> "USB HID estimate (10% bucket midpoint)"
 					DualSenseCardMonitor.Source.ANDROID_BATTERY -> "Android controller battery estimate"
 					DualSenseCardMonitor.Source.NONE -> "Unavailable"
 				}

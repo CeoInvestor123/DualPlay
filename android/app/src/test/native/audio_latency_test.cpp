@@ -117,6 +117,10 @@ int main()
         assert(audio_latency_trim_water(target, true, 4000000, 2000000) >
             audio_latency_trim_keep_for_path(target, true, UINT64_MAX) + 5);
     }
+    assert(audio_local_refill_wait(5, 20, 5, 10000));
+    assert(!audio_local_refill_wait(20, 20, 5, 10000));
+    assert(!audio_local_refill_wait(5, 20, 5, 60000));
+    assert(audio_local_refill_wait(20, 20, 25, 10000));
     assert(audio_away_refill_wait(20, 80, 5, 100000));
     assert(!audio_away_refill_wait(80, 80, 5, 100000));
     assert(!audio_away_refill_wait(40, 80, 5, 250000));

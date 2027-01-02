@@ -196,7 +196,7 @@ internal class UniversalSyncEngine(private val context: Context)
                 ?: error("Pairing is incomplete. Pair both devices again.")
             updateTransfer("Preparing combined local session diagnostics…")
             val report = com.hdrdualcontroller.app.ui.settings.SessionReport.syncBundle(context)
-            val compressed = report.toByteArray(Charsets.UTF_8).size > SessionLogSync.MAX_BYTES
+            val compressed = true // Always compress combined diagnostic reports.
             val wire = if(compressed) SessionLogSync.sealCompressed(secret, report) else SessionLogSync.seal(secret, report)
             updateTransfer("Sending complete encrypted diagnostics…")
             Socket().use { socket ->
@@ -397,8 +397,13 @@ internal class UniversalSyncEngine(private val context: Context)
                             return
                         }
                         writer.println("OK " + SessionLogSync.receipt(secret, wire))
+                        val download = if(bundleTransfer) runCatching {
+                            com.hdrdualcontroller.app.ui.settings.SessionReport.saveReceivedBundle(context, text)
+                        }.getOrNull() else null
                         _state.update { it.copy(status = honestStatus() + (if(bundleTransfer) " · diagnostics bundle received" else " · session log received"),
-                            logTransferStatus = if(bundleTransfer) "Complete diagnostics received. Open Session Logs to export the received diagnostics bundle." else "Session log received.", lastError = null) }
+                            logTransferStatus = if(download != null) "Complete diagnostics received: Downloads/First Sin/$download"
+                            else if(bundleTransfer) "Complete diagnostics stored. Open Session Logs to export the combined bundle."
+                            else "Session log received.", lastError = null) }
                     } catch(_: Exception) {
                         writer.println("NO")
                         _state.update { it.copy(logTransferStatus = null, lastError = "Session log transfer rejected") }

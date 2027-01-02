@@ -10,7 +10,6 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.os.SystemClock
-import android.os.BatteryManager
 import android.view.InputDevice
 import java.util.concurrent.atomic.AtomicInteger
 import com.hdrdualcontroller.app.lib.ControllerState
@@ -111,6 +110,7 @@ class DualSenseEdgeMonitor(
 		var latencyLogged = false
 		var detected: String? = null
 		var detectedId = -1
+        var lastBatteryDescriptor: String? = null
 		var lastStatus: DualSenseCardMonitor.State? = null
 		var lastStatusAt = 0L
 		fun publishStatus(value: DualSenseCardMonitor.State) {
@@ -143,7 +143,8 @@ class DualSenseEdgeMonitor(
 				if(device == null)
 				{
 					liveHidResponseTiming.reset()
-					publishStatus(DualSenseCardMonitor.State())
+					lastBatteryDescriptor?.let { ControllerBatterySnapshot.invalidate(it) }; lastBatteryDescriptor = null
+                    publishStatus(DualSenseCardMonitor.State())
 					lastStatusAt = 0L
 					if(detected != null)
 					{
@@ -262,36 +263,40 @@ class DualSenseEdgeMonitor(
 				if(requestGeneration != refreshGeneration.get() || !pollingAllowed()) continue // old focus epoch or isolation
 				val forceSnapshot = deliveredGeneration != requestGeneration
 
-				// Reuse the existing HID report rather than starting a second reader.
-				if(onStatus != null && (lastStatusAt == 0L || started - lastStatusAt >= 1000L)) {
-					lastStatusAt = started
-					val parsed = if(transport == "Bluetooth")
-						DualSenseStatusParser.parse(report, DualSenseStatusParser.REPORT_BT) else null
-					val isEdge = DualSenseEdge.isEdge(device.vendorId, device.productId, device.name)
-					if(parsed != null) {
-						publishStatus(DualSenseCardMonitor.State(true, device.name, parsed.batteryPercent,
-							parsed.charging, parsed.headphonesPlugged, DualSenseCardMonitor.Source.BT_REPORT, isEdge))
-					} else {
-						val battery = runCatching { device.batteryState }.getOrNull()
-						val percent = battery?.takeIf { it.isPresent }?.capacity
-							?.takeIf { it.isFinite() && it in 0f..1f }?.let { Math.round(it * 100f) }
-						val charging = battery?.status == BatteryManager.BATTERY_STATUS_CHARGING ||
-							battery?.status == BatteryManager.BATTERY_STATUS_FULL
-						publishStatus(DualSenseCardMonitor.State(true, device.name, percent, charging,
-							null, DualSenseCardMonitor.Source.ANDROID_BATTERY, isEdge))
-					}
-				}
+                // Publish controller-reported charging and level from the same shared source.
+                if(lastBatteryDescriptor != device.descriptor) {
+                    lastBatteryDescriptor?.let { ControllerBatterySnapshot.invalidate(it) }
+                    lastBatteryDescriptor = device.descriptor
+                }
+                val expectedId = if(transport == "USB") DualSenseStatusParser.REPORT_USB else DualSenseStatusParser.REPORT_BT
+                val parsedStatus = DualSenseStatusParser.parse(report, expectedId)
+                if(parsedStatus != null) ControllerBatterySnapshot.record(device.descriptor, transport, parsedStatus)
+                if(onStatus != null && (lastStatusAt == 0L || started - lastStatusAt >= 500L)) {
+                    lastStatusAt = started
+                    val isEdge = DualSenseEdge.isEdge(device.vendorId, device.productId, device.name)
+                    val status = ControllerBatterySnapshot.current(device.descriptor, transport)
+                    publishStatus(DualSenseCardMonitor.State(true, device.name, status?.batteryPercent,
+                        status?.charging == true, status?.headphonesPlugged,
+                        if(status == null) DualSenseCardMonitor.Source.NONE
+                        else if(transport == "USB") DualSenseCardMonitor.Source.USB_REPORT else DualSenseCardMonitor.Source.BT_REPORT,
+                        isEdge, transport))
+                }
 
 				val bits = DualSenseEdge.parse(report, if(transport == "USB") DualSenseEdge.REPORT_USB else DualSenseEdge.REPORT_BT)
 				if(bits == null)
 				{
-					cachedBt = null; btCheckedAt = 0L
 					failures++
-					if(failures == 8 || failures % 24 == 0) {
-						log("DualSense Edge: " + failures + " failed reads (" + transport + "); renewing HID transport")
-						reader?.close(); reader = null; cachedBt = null; btCheckedAt = 0L
-						usbConnection?.close(); usbConnection = null
-					}
+                    // A missing broadcast while output is busy is not a broken HID proxy.
+                    // Only renew a confirmed unavailable service/device (or failed USB transport).
+                    if(failures == 8 || failures % 24 == 0) {
+                        if(transport == "Bluetooth" && reader?.ready == true && reader?.connectedController("Edge") != null) {
+                            log("DualSense Edge: $failures missed HID responses; controller and proxy still connected, retaining transport")
+                        } else {
+                            log("DualSense Edge: $failures failed reads ($transport); renewing unavailable HID transport")
+                            reader?.close(); reader = null; cachedBt = null; btCheckedAt = 0L
+                            usbConnection?.close(); usbConnection = null
+                        }
+                    }
 					if(lastBits != 0) { lastBits = 0; onButtons(0) }
 					clearState()
 					clearTouch()

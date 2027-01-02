@@ -35,6 +35,8 @@ internal object SessionReport
 		logs.forEach { log ->
             val redacted = LogRedactor.redactFile(log.file, File(dir, "redacted_${log.filename}"))
             files += redacted
+            val trace = File(log.file.parentFile, "hdpcm_" + log.filename)
+            if(!log.isSynced && trace.isFile) files += LogRedactor.redactFile(trace, File(dir, "redacted_" + trace.name))
             // Incoming bundles already have separately labelled CSVs and source diagnostics.
             // Never treat the combined text of multiple sessions as a single timeline.
             if(log.isSyncedBundle) return@forEach
@@ -72,17 +74,17 @@ internal object SessionReport
     fun syncBundle(context: Context): String {
         val logs = LogManager(context).files.filterNot { it.isSynced }
         val sources = logs.map { it.file } + additionalLocalLogs(context)
-        check(sources.isNotEmpty()) { "No local diagnostics to send" }
+        check(logs.isNotEmpty()) { "No local session logs to sync. Start and end a stream, or export received reports in Session Logs." }
         check(sources.all { it.length() <= SessionLogSync.MAX_BUNDLE_BYTES } &&
             sources.sumOf { it.length() } <= SessionLogSync.MAX_BUNDLE_BYTES) {
-            "Complete diagnostic bundle exceeds 16 MB; use QR download or Save to Downloads."
+            "Complete diagnostic bundle exceeds 32 MB; use QR download or Save to Downloads."
         }
         val parent = File(context.cacheDir, "export_settings").also { it.mkdirs() }
         val temp = java.nio.file.Files.createTempDirectory(parent.toPath(), "sync-").toFile()
         try {
             val files = build(context, logs, dir = temp)
             check(files.sumOf { it.length() } <= SessionLogSync.MAX_BUNDLE_BYTES) {
-                "Complete diagnostic bundle exceeds 16 MB; use QR download or Save to Downloads."
+                "Complete diagnostic bundle exceeds 32 MB; use QR download or Save to Downloads."
             }
             return SessionLogSync.wrapCombinedText(combinedText(files))
         } finally { temp.deleteRecursively() }
@@ -127,6 +129,29 @@ internal object SessionReport
             if(index > 0) writer.write("\n\n")
             writer.write("== ${file.name} ==\n")
             file.bufferedReader(Charsets.UTF_8).use { it.copyTo(writer) }
+        }
+    }
+
+    /** Only an explicitly enabled, authenticated bundle receive can create this distinct export. */
+    fun saveReceivedBundle(context: Context, text: String): String {
+        require(SessionLogSync.isBundle(text))
+        val name = "First-Sin-Universal-Sync-${System.currentTimeMillis()}.txt"
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/First Sin")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Could not create combined export")
+        try {
+            val stream = resolver.openOutputStream(uri) ?: throw IOException("Could not open combined export")
+            stream.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+            check(resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) == 1)
+            return name
+        } catch(t: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
         }
     }
 

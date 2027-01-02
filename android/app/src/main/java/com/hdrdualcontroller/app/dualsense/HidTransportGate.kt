@@ -28,7 +28,7 @@ internal object HidTransportGate {
     fun finishReportRequest() { reportPending.set(false) }
 
     fun beginRead(): Boolean = try {
-        lock.tryLock(20L, TimeUnit.MILLISECONDS)
+        lock.tryLock(0L, TimeUnit.MILLISECONDS)
     } catch (e: InterruptedException) {
         Thread.currentThread().interrupt()
         false

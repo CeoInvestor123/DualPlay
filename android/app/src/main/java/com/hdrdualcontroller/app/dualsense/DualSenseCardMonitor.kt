@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.input.InputManager
-import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -26,14 +25,14 @@ import java.io.Closeable
  * Sources, in order:
  *  1. Bluetooth input report 0x31 read with BluetoothHidHost.getReport ([DualSenseBluetoothInputReader]): battery and
  *     charging from byte 54, headphone jack from byte 55.
- *  2. Fallback: Android's InputDevice.getBatteryState() (Android 12+) for the DualSense InputDevice. It has no jack
- *     information, so the jack is then shown as unknown.
+ *  2. USB input report 0x01 where permission is available.
+ *     No Android battery fallback: it can report fake full charge or an old estimate.
  * The controller list is checked every [PRESENCE_POLL_MS]; the battery/jack report is read every [STATUS_POLL_MS]
- * (about 30 s) and right away when a controller connects or disconnects.
+ * (one second) and right away when a controller connects or disconnects.
  */
 class DualSenseCardMonitor(context: Context, private val listener: (State) -> Unit): Closeable
 {
-	enum class Source { NONE, BT_REPORT, ANDROID_BATTERY }
+	enum class Source { NONE, BT_REPORT, ANDROID_BATTERY, USB_REPORT }
 
 	data class State(
 		val connected: Boolean = false,
@@ -59,6 +58,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 	private var lastPublished: State? = null
 	private var lastKey: String? = null
 	private var btReportFailures = 0
+    private var lastControllerDescriptor: String? = null
 
 	private val tick = object: Runnable
 	{
@@ -169,13 +169,20 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		val connected = input != null || bt != null
 		if(!connected)
 		{
-			publish(State(), "none")
+			lastControllerDescriptor?.let { ControllerBatterySnapshot.invalidate(it) }
+            lastControllerDescriptor = null
+            publish(State(), "none")
 			lastStatusReadMs = 0L
 			return
 		}
 
 		val now = SystemClock.elapsedRealtime()
 		val previous = lastPublished
+        val descriptor = input?.descriptor
+        if(descriptor != lastControllerDescriptor) {
+            lastControllerDescriptor?.let { ControllerBatterySnapshot.invalidate(it) }
+            lastControllerDescriptor = descriptor
+        }
 		// While only the fallback is available (e.g. the HID Host proxy is still connecting), look again every few seconds.
 		val interval = if(previous?.source != Source.BT_REPORT || previous?.transport?.startsWith("Unknown") == true) FALLBACK_RETRY_MS else STATUS_POLL_MS
 		if(!force && previous != null && previous.connected && lastStatusReadMs != 0L && now - lastStatusReadMs < interval)
@@ -209,16 +216,35 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
                 val firmware = rd.requestInputReport(bt, reportId = 0x20, timeoutMs = 150L, statusOnly = true, feature = true)
                 CompatibleVibration.record(bt.address, firmware)
             }
-            val report = rd.requestInputReport(bt, timeoutMs = 250L, statusOnly = true)
+            val report = rd.takePassiveReport(bt) ?: rd.requestInputReport(bt, timeoutMs = 250L, statusOnly = true)
 			status = DualSenseStatusParser.parse(report, DualSenseStatusParser.REPORT_BT)
 			if(status == null && report != null)
 				log("DualSense card: unparsable Bluetooth report (" + report.size + " bytes, id 0x" + Integer.toHexString(report[0].toInt() and 0xFF) + ")")
 		}
-		if(status != null)
-		{
+        if(bt == null && !verifiedBt && usbPresent) {
+            val manager = appContext.getSystemService(android.hardware.usb.UsbManager::class.java)
+            val usb = usbDevices.firstOrNull { it.vendorId == input?.vendorId && it.productId == input?.productId }
+            if(manager != null && usb != null && manager.hasPermission(usb)) {
+                status = runCatching {
+                    val connection = manager.openDevice(usb)
+                    if(connection != null) try {
+                        val iface = (0 until usb.interfaceCount).map { usb.getInterface(it) }
+                            .firstOrNull { it.interfaceClass == android.hardware.usb.UsbConstants.USB_CLASS_HID }?.id ?: 3
+                        val bytes = ByteArray(64)
+                        val n = connection.controlTransfer(0xA1, 0x01, 0x101, iface, bytes, bytes.size, 100)
+                        if(n > 0) DualSenseStatusParser.parse(bytes.copyOf(n), DualSenseStatusParser.REPORT_USB) else null
+                    } finally { connection.close() } else null
+                }.getOrNull()
+            }
+        }
+        val reportTransport = if(bt != null || verifiedBt) "Bluetooth" else if(usbPresent) "USB" else "Unknown"
+        if(status != null && descriptor != null) ControllerBatterySnapshot.record(descriptor, reportTransport, status)
+        if(status == null && descriptor != null) status = ControllerBatterySnapshot.current(descriptor, reportTransport)
+        if(status != null)
+        {
 			btReportFailures = 0
-			publish(State(true, name, status.batteryPercent, status.charging, status.headphonesPlugged, Source.BT_REPORT, edge, transport),
-				"connected '" + name + "'" + tag + ", source=Bluetooth input report 0x31, battery=" + (status.batteryPercent?.toString() ?: "?") +
+			publish(State(true, name, status.batteryPercent, status.charging, status.headphonesPlugged, if(reportTransport == "USB") Source.USB_REPORT else Source.BT_REPORT, edge, transport),
+				"connected '" + name + "'" + tag + ", source=HID input report, battery=" + (status.batteryPercent?.toString() ?: "?") +
 					"% (" + status.charge + "), headphones=" + (if(status.headphonesPlugged) "plugged" else "unplugged") +
 					(if(status.micPlugged) ", mic plugged" else ""))
 			return
@@ -226,32 +252,10 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		if(bt != null)
 			btReportFailures++
 
-		// Fallback: Android battery state of the controller's InputDevice.
-		var percent: Int? = null
-		var charging = false
-		if(input != null)
-		{
-			try
-			{
-				val bs = input.batteryState
-				if(bs.isPresent)
-				{
-					val cap = bs.capacity
-					if(!cap.isNaN() && cap >= 0f)
-						percent = Math.round(cap * 100f).coerceIn(0, 100)
-					charging = bs.status == BatteryManager.BATTERY_STATUS_CHARGING
-				}
-			}
-			catch(e: Throwable)
-			{
-				log("DualSense card: InputDevice battery state failed: " + e.javaClass.simpleName)
-			}
-		}
-		// Keep the last known jack state if a single Bluetooth read failed.
-		val jack: Boolean? = null // A fallback reading cannot establish the jack state.
-		publish(State(true, name, percent, charging, jack, if(percent != null) Source.ANDROID_BATTERY else Source.NONE, edge, transport),
-			"connected '" + name + "'" + tag + ", source=Android InputDevice battery" + (if(bt != null) " (Bluetooth report not available)" else " (USB or no Bluetooth HID)") +
-				", battery=" + (percent?.toString() ?: "?") + "%" + (if(charging) " charging" else "") + ", jack=" + (jack?.let { if(it) "plugged" else "unplugged" } ?: "unknown"))
+        // A failed poll is unknown, never Android's cached estimate or synthetic full charge.
+        publish(State(true, name, null, false, null, Source.NONE, edge, transport),
+            "connected '" + name + "'" + tag + ", battery unavailable (awaiting HID report)")
+
 	}
 
 	private fun safeBtName(d: BluetoothDevice?): String? = try { d?.name } catch(_: Throwable) { null }
@@ -281,9 +285,9 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 
 	companion object
 	{
-		const val PRESENCE_POLL_MS = 3_000L
-		const val STATUS_POLL_MS = 8_000L
-		const val FALLBACK_RETRY_MS = 3_000L
+		const val PRESENCE_POLL_MS = 1_000L
+		const val STATUS_POLL_MS = 1_000L
+		const val FALLBACK_RETRY_MS = 1_000L
 		const val VENDOR_SONY = 0x054c
 		const val PRODUCT_DUALSENSE = 0x0ce6
 		const val PRODUCT_DUALSENSE_EDGE = 0x0df2

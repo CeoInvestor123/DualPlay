@@ -65,6 +65,23 @@ class DualSenseStatusParserTest
         assertEquals(85, DualSenseStatusParser.parse(bt(0x18, 0))!!.batteryPercent)
     }
 
+    @Test fun chargingFullBitDoesNotFake100AndSharedStatusExpires() {
+        val charging = DualSenseStatusParser.parse(bt(0x17,0))!!
+        val fullFlag = DualSenseStatusParser.parse(bt(0x27,0))!!
+        val unplugged = DualSenseStatusParser.parse(bt(0x07,0))!!
+        assertEquals(75,charging.batteryPercent)
+        assertEquals(75,fullFlag.batteryPercent)
+        assertTrue(fullFlag.charging)
+        assertFalse(unplugged.charging)
+        ControllerBatterySnapshot.record("test-pad", "Bluetooth", charging, 1L)
+        assertEquals(charging, ControllerBatterySnapshot.current("test-pad","Bluetooth",2L))
+        assertNull(ControllerBatterySnapshot.current("test-pad","USB",2L))
+        ControllerBatterySnapshot.record("test-pad","Bluetooth",unplugged,3L)
+        assertEquals(unplugged,ControllerBatterySnapshot.current("test-pad","Bluetooth",4L))
+        assertNull(ControllerBatterySnapshot.current("test-pad","Bluetooth",ControllerBatterySnapshot.TTL_NS+4L))
+        ControllerBatterySnapshot.invalidate("test-pad")
+    }
+
 	@Test fun rejectsShortOrUnknown()
 	{
 		assertNull(DualSenseStatusParser.parse(null))

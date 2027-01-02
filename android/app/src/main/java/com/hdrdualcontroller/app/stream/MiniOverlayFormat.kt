@@ -17,10 +17,9 @@ internal object MiniOverlayFormat {
 	fun battery(value: String) = "Battery $value"
 	fun network(value: String) = "Network $value"
 
-	fun batteryValue(connected: Boolean, percent: Int?, lastKnownPercent: Int?): String {
+	fun batteryValue(connected: Boolean, percent: Int?, charging: Boolean): String {
 		val live = percent?.takeIf { connected && it in 0..100 }
-		val held = lastKnownPercent?.takeIf { connected && it in 0..100 }
-		return (live ?: held)?.let { "$it%" } ?: UNKNOWN
+		return live?.let { "$it%" + if(charging) " ⚡" else "" } ?: UNKNOWN
 	}
 
 	fun networkValue(label: String?, lastKnownLabel: String?): String {
@@ -110,7 +109,7 @@ internal object MiniOverlayFormat {
 		line.startsWith("Received ") && line.endsWith(" Mbps") -> true
 		line.startsWith("RTT ") && line.endsWith(" ms") -> true
 		line.startsWith("Loss ") && line.endsWith("%") -> true
-		line.startsWith("Battery ") -> line.removePrefix("Battery ").let { it == UNKNOWN || it.endsWith("%") }
+		line.startsWith("Battery ") -> line.removePrefix("Battery ").let { it == UNKNOWN || it.removeSuffix(" ⚡").endsWith("%") }
 		line.startsWith("Network ") -> line.length > 8
 		else -> false
 	}

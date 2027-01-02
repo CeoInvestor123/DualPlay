@@ -37,7 +37,10 @@ class SettingsLogsViewModel(val logManager: LogManager): ViewModel()
         viewModelScope.launch {
             operations.withLock {
                 val files = withContext(Dispatchers.IO) {
-                    if(delete != null) delete.file.delete()
+                    if(delete != null) {
+                        delete.file.delete()
+                        java.io.File(delete.file.parentFile, "hdpcm_" + delete.filename).delete()
+                    }
                     logManager.files
                 }
                 _sessionLogs.value = files

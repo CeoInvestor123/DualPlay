@@ -715,6 +715,12 @@ fun SettingsScreen(
 			SwitchItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_single_title, R.string.preferences_hd_haptics_single_summary, hdSingle) {
 				hdSingle = it; prefs.hdHapticsSingleBlock = it
 			}
+            ClickItem(R.drawable.ic_rumble, R.string.hd_haptics_pattern_title, stringResource(R.string.hd_haptics_pattern_summary)) {
+                val actual = Preferences(context)
+                com.hdrdualcontroller.app.dualsense.HdHapticsPattern.run(context, actual.hdHapticsSingleBlock, actual.hdHapticsBuffer) { ok ->
+                    Toast.makeText(context, if(ok) "HD click train submitted" else "HD test incomplete: check Bluetooth and retry", Toast.LENGTH_LONG).show()
+                }
+            }
 			// En release el nivel VERBOSE nativo nunca se activa (NDEBUG), así que el ajuste solo tiene sentido en depuración.
 			if(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
 				SwitchItem(R.drawable.ic_log, R.string.preferences_log_verbose_title, R.string.preferences_log_verbose_summary, logVerbose) {

@@ -85,6 +85,7 @@ class LogManager(context: Context)
 		{
 			currentFiles.subList(keepLogFilesCount, currentFiles.size).forEach {
 				it.file.delete()
+                File(it.file.parentFile, "hdpcm_" + it.filename).delete()
 			}
 		}
 

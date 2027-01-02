@@ -115,6 +115,10 @@ struct AudioOutput
     std::atomic<uint32_t> away_jitter_tenths_ms {0}, away_jitter_samples {0};
     std::atomic<uint64_t> away_refill_frames {0};
     std::atomic<uint32_t> away_refill_callbacks {0};
+    bool local_refilling = true;
+    uint64_t local_refill_since_us = 0;
+    std::atomic<uint32_t> local_refill_callbacks {0};
+    std::atomic<uint64_t> local_refill_frames {0};
     bool away_refilling = true; // callback only
     uint64_t away_refill_since_us = 0; // callback only
 	uint32_t stat_samples = 0;
@@ -490,6 +494,9 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
                 ao->away_jitter_tenths_ms.load(std::memory_order_relaxed) / 10.0,
                 ao->away_jitter_samples.load(std::memory_order_relaxed), ao->target_tenths_ms.load(std::memory_order_relaxed) / 10.0,
                 ao->away_refill_callbacks.load(std::memory_order_relaxed), (unsigned long long)ao->away_refill_frames.load(std::memory_order_relaxed));
+        else
+            CHIAKI_LOGI(ao->log, "Audio Local refill: callbacks=%u missing_frames=%llu (startup/starvation; fixed 20 ms target)",
+                ao->local_refill_callbacks.load(std::memory_order_relaxed), (unsigned long long)ao->local_refill_frames.load(std::memory_order_relaxed));
         ao->stat_max_pcm_gap_us = 0;
         ao->stat_start_us = now_us;
         ao->stat_sum_bytes = 0;
@@ -572,6 +579,7 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
         // If the ring alone is already too deep, trimming only stage would
         // leave another backlog waiting. Drop the oldest staged/ring PCM.
         if(reset || ring_frames > high) {
+            if(reset) { ao->local_refilling = true; ao->local_refill_since_us = 0; }
             size_t discard_bytes = ao->buf.Discard((reset ? ring_frames : ring_frames - keep) * frame_bytes, frame_bytes);
             ao->stage_received_bytes += discard_bytes;
             ao->stale_pcm_frames.fetch_add(stage_frames(ao, channels) + discard_bytes / frame_bytes, std::memory_order_relaxed);
@@ -605,6 +613,13 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
     }
     const double callback_ms = rate > 0 ? num_frames * 1000.0 / rate : 0.0;
     bool refill_wait = false;
+    if(low && !away && ao->local_refilling) {
+        if(!ao->local_refill_since_us) ao->local_refill_since_us = now_us;
+        refill_wait = audio_local_refill_wait(fill_ms, ao->target_ms, callback_ms, now_us - ao->local_refill_since_us);
+        if(!refill_wait) { ao->local_refilling = false; ao->local_refill_since_us = 0; }
+        ao->catching_up = false;
+        ao->high_since_us = 0;
+    }
     if(low && away && ao->away_refilling) {
         if(!ao->away_refill_since_us) ao->away_refill_since_us = now_us;
         refill_wait = audio_away_refill_wait(fill_ms, ao->target_ms, callback_ms, now_us - ao->away_refill_since_us);
@@ -727,13 +742,21 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	{
         ao->missing_pcm_frames.fetch_add((uint64_t)(num_frames - produced), std::memory_order_relaxed);
         if(refill_wait) {
-            ao->away_refill_callbacks.fetch_add(1, std::memory_order_relaxed);
-            ao->away_refill_frames.fetch_add((uint64_t)(num_frames - produced), std::memory_order_relaxed);
+            if(away) {
+                ao->away_refill_callbacks.fetch_add(1, std::memory_order_relaxed);
+                ao->away_refill_frames.fetch_add((uint64_t)(num_frames - produced), std::memory_order_relaxed);
+            } else {
+                ao->local_refill_callbacks.fetch_add(1, std::memory_order_relaxed);
+                ao->local_refill_frames.fetch_add((uint64_t)(num_frames - produced), std::memory_order_relaxed);
+            }
         } else {
             ao->underflows.fetch_add(1, std::memory_order_relaxed);
             if(low && away) {
                 ao->away_refilling = true;
                 ao->away_refill_since_us = now_us;
+            } else if(low) {
+                ao->local_refilling = true;
+                ao->local_refill_since_us = now_us;
             }
         }
 		if(low && !refill_wait)

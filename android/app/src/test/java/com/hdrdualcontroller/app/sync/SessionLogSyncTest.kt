@@ -83,6 +83,14 @@ class SessionLogSyncTest {
         assertTrue(runCatching { SessionLogSync.openCompressed("wrong-key", wire) }.isFailure)
     }
 
+    @Test fun compressedCombinedReportIsNotTheStandalonePsnExcerpt() {
+        val body = "session-performance-data 1000,15000\n".repeat(10000)
+        val report = SessionLogSync.bundleText(listOf("session.log" to body, "performance.csv" to body, "psn.txt" to "PSN end"))
+        assertTrue(report.length > 200000)
+        assertEquals(report,SessionLogSync.openCompressed("test-key",SessionLogSync.sealCompressed("test-key",report)))
+        assertTrue(report.endsWith("PSN end"))
+    }
+
     @Test fun receiverHeaderIsBoundedAndDoesNotConsumeBody() {
         val reader = java.io.StringReader("LOGSYNC2 6\r\nabcdef")
         assertEquals("LOGSYNC2 6", SessionLogSync.readHeader(reader))

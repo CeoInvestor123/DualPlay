@@ -195,4 +195,14 @@ class OutputReportBuilderTest
             assertEquals(0,state[41].toInt() and 4)
         }
     }
+
+    @Test fun hdClassicStopNeverKeepsCompatibleVibrationSelected() {
+        val report = OutputReportBuilder.outputBluetooth(TriggerEffect.CLEAR, TriggerEffect.CLEAR, 0,
+            rumbleRight = 0, releaseToAudio = true)
+        assertEquals(0, report[3].toInt() and 3)
+        assertEquals(0, report[3 + OutputReportBuilder.OFFSET_ENABLE_BITS_3].toInt() and 4)
+        assertEquals(12, report[3].toInt() and 12)
+        val state = OutputReportBuilder.hapticsStateBluetooth(1, restoreAudio = true)
+        assertEquals(0, state[3].toInt() and 3)
+    }
 }
