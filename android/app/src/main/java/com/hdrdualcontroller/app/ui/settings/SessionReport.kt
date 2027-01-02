@@ -74,7 +74,7 @@ internal object SessionReport
     fun syncBundle(context: Context): String {
         val logs = LogManager(context).files.filterNot { it.isSynced }
         val sources = logs.map { it.file } + additionalLocalLogs(context)
-        check(logs.isNotEmpty()) { "No local session logs to sync. Start and end a stream, or export received reports in Session Logs." }
+        check(sources.isNotEmpty()) { "No local diagnostics to send" }
         check(sources.all { it.length() <= SessionLogSync.MAX_BUNDLE_BYTES } &&
             sources.sumOf { it.length() } <= SessionLogSync.MAX_BUNDLE_BYTES) {
             "Complete diagnostic bundle exceeds 32 MB; use QR download or Save to Downloads."
@@ -82,7 +82,14 @@ internal object SessionReport
         val parent = File(context.cacheDir, "export_settings").also { it.mkdirs() }
         val temp = java.nio.file.Files.createTempDirectory(parent.toPath(), "sync-").toFile()
         try {
-            val files = build(context, logs, dir = temp)
+            val files = build(context, logs, dir = temp).toMutableList()
+            if(logs.isEmpty()) {
+                // Preserve the established pre-session diagnostics transfer, but never
+                // imply that it contains a gameplay session when no local log exists.
+                val manifest = File(temp, "sync-manifest.txt")
+                manifest.writeText("Local session logs: 0\nSupplemental diagnostics only. Start and end a stream before syncing gameplay evidence.\n")
+                files += manifest
+            }
             check(files.sumOf { it.length() } <= SessionLogSync.MAX_BUNDLE_BYTES) {
                 "Complete diagnostic bundle exceeds 32 MB; use QR download or Save to Downloads."
             }
