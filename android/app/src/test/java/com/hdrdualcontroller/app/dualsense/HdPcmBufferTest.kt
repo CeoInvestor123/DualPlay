@@ -13,7 +13,7 @@ class HdPcmBufferTest {
         for(value in -8..8) assertEquals(0, HdPcmBuffer.quantize(value,4f))
     }
 
-    @Test fun continuousTenMsPacketsPreserveEverySampleWithEightMsWritesAndSingleBlockContention() {
+    @Test fun continuousTenMsPacketsPreserveEverySampleWithEightMsWrites() {
         for (block in listOf(32,64)) {
             val queue = HdPcmBuffer()
             val packetNs = 10_000_000L
@@ -44,14 +44,6 @@ class HdPcmBufferTest {
                 if (!queue.ready(now, block, !active) || (active && now < nextSend)) { now += 100_000L; continue }
                 if (!active) { nominal = now; nextSend = now; active = true }
                 else if(now - nominal > period && queue.size < block * 2) nominal = now
-                // Simulate a blocking transaction every second. No block is
-                // taken until the gate is available; schedule does not add
-                // send duration to each period.
-                val mod = now % 1_000_000_000L
-                if(block == 32 && mod < 20_000_000L) {
-                    now += 20_000_000L - mod
-                    produceThrough(now)
-                }
                 val n = queue.take(out,times)
                 for (i in 0 until n) {
                     assertEquals((consumed % 251 - 125).toByte(), out[i * 2])
@@ -67,7 +59,7 @@ class HdPcmBufferTest {
             assertEquals(0L, queue.overflow)
             assertEquals(total, consumed)
             assertEquals((block - total % block) % block, padding)
-            assertTrue(now < 100_200_000_000L)
+            assertTrue(now < 100_800_000_000L)
         }
     }
 

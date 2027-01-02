@@ -3,6 +3,7 @@
 package com.hdrdualcontroller.app.dualsense
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,6 +11,22 @@ import org.junit.Test
 
 class OutputReportBuilderTest
 {
+    @Test fun compactDoubleHapticsReportUsesBothFramesAndSeededCrc() {
+        val block = ByteArray(128) { (it - 64).toByte() }
+        val report = OutputReportBuilder.hapticsBluetoothDoubleCompact(block, 15, 254, 16)
+        assertEquals(142, report.size)
+        assertEquals(0x32, report[0].toInt() and 255)
+        assertEquals(0xf0, report[1].toInt() and 255)
+        assertEquals(0x66, report[4].toInt() and 255)
+        assertEquals(254, report[7].toInt() and 255)
+        assertEquals(0xd2, report[8].toInt() and 255)
+        assertEquals(64, report[9].toInt() and 255)
+        assertArrayEquals(block, report.copyOfRange(10,138))
+        val crc = java.util.zip.CRC32().apply { update(0xa2); update(report,0,138) }.value
+        val actual = (0..3).fold(0L) { v,i -> v or ((report[138+i].toLong() and 255) shl (i*8)) }
+        assertEquals(crc, actual)
+    }
+
 	@Test
 	fun reportHasUsbIdAndSize()
 	{

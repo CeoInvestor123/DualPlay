@@ -96,6 +96,13 @@ internal class HapticLatency {
         count++; sum += us; max = maxOf(max, us)
         buckets[((us + 999) / 1000).coerceAtMost(1000).toInt()]++
     }
+    fun p99Us(): String {
+        if(count == 0L) return "n/a"
+        val rank = count - count / 100
+        var seen = 0L
+        val i = buckets.indices.first { seen += buckets[it]; seen >= rank }
+        return if(i == 1000) ">=999000" else (i * 1000).toString()
+    }
     fun summary(): String {
         if (count == 0L) return "samples=0 avg_us=n/a p95_us=n/a max_us=n/a"
         val rank = count - count / 20

@@ -10,7 +10,7 @@ internal object ControllerBatterySnapshot {
         readings["$controller:$transport"] = Snapshot(status, now)
     }
     @Synchronized fun current(controller: String, transport: String, now: Long = System.nanoTime()): DualSenseStatusParser.Status? =
-        readings["$controller:$transport"]?.takeIf { now >= it.at }?.status
+        readings["$controller:$transport"]?.takeIf { now >= it.at && now - it.at <= TTL_NS }?.status
     @Synchronized fun invalidate(controller: String) {
         readings.keys.removeAll { it.startsWith("$controller:") }
     }

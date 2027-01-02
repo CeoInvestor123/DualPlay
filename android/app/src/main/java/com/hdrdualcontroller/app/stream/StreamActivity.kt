@@ -140,6 +140,14 @@ class StreamActivity : AppCompatActivity()
 	private var xrPocketOption by mutableStateOf(false)
 	private var xrPocketVeil by mutableStateOf(false)
 	private var xrPocketWoken by mutableStateOf(false)
+    private var lastWifiScanNoticeMs = 0L
+    private var wifiScanRegistered = false
+    private val wifiScanReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if(intent?.action == android.net.wifi.WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+                lastWifiScanNoticeMs = android.os.SystemClock.elapsedRealtime()
+        }
+    }
 	private var headsetPlugReceiver: BroadcastReceiver? = null
 
 	// NIXANI: status overlay ("Stream status" panel), remembered in preferences.
@@ -201,6 +209,12 @@ class StreamActivity : AppCompatActivity()
 	override fun onCreate(savedInstanceState: Bundle?)
 	{
 		super.onCreate(savedInstanceState)
+        wifiScanRegistered = runCatching {
+            ContextCompat.registerReceiver(this, wifiScanReceiver,
+                IntentFilter(android.net.wifi.WifiManager.SCAN_RESULTS_AVAILABLE_ACTION),
+                ContextCompat.RECEIVER_NOT_EXPORTED)
+            true
+        }.getOrDefault(false)
         applyAutoRotation()
 
 		val connectInfo = IntentCompat.getParcelableExtra(intent, EXTRA_CONNECT_INFO, ConnectInfo::class.java)
@@ -1137,7 +1151,7 @@ class StreamActivity : AppCompatActivity()
             } } },
 		{ viewModel.input.windowInputActive }, { viewModel.input.recoveryConservative || viewModel.input.inputRoute() == "bridge" },
 		{ !viewModel.input.isolatingController() },
-        { state, startedAt, deviceId -> viewModel.input.onHidState(state, startedAt, deviceId) }) }
+        null, gameplaySession = true) }
 
 	/** NIXANI v26: nothing may stay pressed when the stream pauses or the window loses focus (the UP goes to someone else). */
 	/**
@@ -1585,6 +1599,8 @@ class StreamActivity : AppCompatActivity()
 		if(!isChangingConfigurations && ::viewModel.isInitialized) LiveStream.release()
 		StreamBackground.pipHomeInput.update(pipHomeToken, false)
 		reminderHandler.removeCallbacks(reminderTick)
+        if(wifiScanRegistered) runCatching { unregisterReceiver(wifiScanReceiver) }
+        wifiScanRegistered = false
         super.onDestroy()
 		// NIXANI: no runnable may fire on a destroyed window; and viewModel is a lateinit that does not exist when onCreate
 		// finished the activity because the intent had no connect info (this used to throw UninitializedPropertyAccessException).
@@ -1766,6 +1782,14 @@ class StreamActivity : AppCompatActivity()
 			if(statusPrevSample == null || statusBitrateOrigin?.let { now.videoBytes < it.videoBytes } != false) statusBitrateOrigin = now
             statusBitrateAverage = StreamStatsMath.rates(statusBitrateOrigin, now).bitrateKbps
             val rates = StreamStatsMath.rates(statusPrevSample, now)
+            if(!away && (rates.rttMs ?: 0.0) >= 50.0 && sampleTime - lastRttSpikeLog >= 1000L) {
+                lastRttSpikeLog = sampleTime
+                val wifi = runCatching { applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)?.connectionInfo }.getOrNull()
+                logStatus("RTT_SPIKE ms=" + rates.rttMs + " wifi_rssi=" + wifi?.rssi + " wifi_frequency_mhz=" + wifi?.frequency +
+                    " wifi_link_mbps=" + wifi?.linkSpeed + " scan_notice_age_ms=" +
+                    (if(lastWifiScanNoticeMs == 0L) "unobserved" else (android.os.SystemClock.elapsedRealtime() - lastWifiScanNoticeMs).toString()) + " " + com.hdrdualcontroller.app.dualsense.BtInputHealth.diagnostics() +
+                    " cause=unconfirmed; scan/coexistence requires system-level evidence")
+            }
             if(sampleTime - lastBitrateComparisonMs >= 5000 && rates.bitrateKbps != null) {
                 lastBitrateComparisonMs = sampleTime
                 logStatus("Bitrate overlay: live_mbps=" + (rates.bitrateKbps / 1000.0) + " session_avg_kbps=" + statusBitrateAverage +
@@ -2968,6 +2992,7 @@ class StreamActivity : AppCompatActivity()
 	}
 	private val controllerTiming = com.hdrdualcontroller.app.dualsense.liveControllerTiming
 	private var timingDeviceId: Int? = null
+    private var lastRttSpikeLog = 0L
 
 	// Observe Android joystick samples only; these are not raw HID reports.
 	override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {

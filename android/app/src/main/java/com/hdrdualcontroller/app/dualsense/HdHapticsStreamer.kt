@@ -14,6 +14,7 @@ internal class HdHapticsSessionTotals {
     var frames = 0L
     var received = 0L
     var silentFrames = 0L
+    var idleSilenceSkipped = 0L
     var malformedFrames = 0L
     var suppressed = 0L
     var suppressedMute = 0L
@@ -54,9 +55,6 @@ class HdHapticsStreamer internal constructor(
     private val periodNs = blockSamples * 1_000_000_000L / OutputReportBuilder.HAPTICS_SAMPLE_RATE
     private val lock = stats
     private val buffer = HdPcmBuffer()
-    private val previousInput = FloatArray(2)
-    private val previousOutput = FloatArray(2)
-    private fun resetDc() { previousInput.fill(0f); previousOutput.fill(0f) }
     @Volatile private var running = true
     @Volatile private var menuMuted = false
     @Volatile private var isolatedUntilNs = 0L
@@ -64,7 +62,10 @@ class HdHapticsStreamer internal constructor(
     @Volatile var motorMode = false
         private set
     @Volatile private var lastRealFrameNs = 0L
+    @Volatile private var lastNonzeroNs = 0L
     @Volatile private var inFlight = false
+    @Volatile private var inputPaused = false
+    private val inputWatchdog = BtHapticWatchdog()
     @Volatile var gainScale = 1f
     private val thread = Thread(::run, "DualSenseHaptics").also { it.isDaemon = true; it.start() }
 
@@ -91,20 +92,19 @@ class HdHapticsStreamer internal constructor(
             stats.received += n
             val firstId = stats.received - n
             stats.trace.receive(pcm, firstId, receivedNs)
-            if (pcm.all { it == 0.toByte() }) stats.silentFrames++
+            if (pcm.all { it == 0.toByte() }) stats.silentFrames++ else lastNonzeroNs = receivedNs
             val now = System.nanoTime()
             if (!running) { stats.closeDropped += n; return }
-            if (blocked(now)) {
+            if (blocked(now) || inputPaused) {
                 stats.suppressed += n
                 if(menuMuted) stats.suppressedMute += n else stats.suppressedRecovery += n
                 return
             }
-            if (lastRealFrameNs == 0L || now - lastRealFrameNs >= HdPcmBuffer.END_GAP_NS) resetDc()
             lastRealFrameNs = now
             val scale = HdPcmBuffer.frameGain(pcm, gain * gainScale, enhancement)
             val overflowBefore = buffer.overflow
             for (i in pcm.indices step 4) {
-                buffer.add(convert(pcm[i], pcm[i + 1], scale, 0), convert(pcm[i + 2], pcm[i + 3], scale, 1), receivedNs, firstId + i / 4)
+                buffer.add(convert(pcm[i], pcm[i + 1], scale), convert(pcm[i + 2], pcm[i + 3], scale), receivedNs, firstId + i / 4)
             }
             stats.overflow += buffer.overflow - overflowBefore
             stats.peakQueue = maxOf(stats.peakQueue, buffer.size)
@@ -112,14 +112,11 @@ class HdHapticsStreamer internal constructor(
         LockSupport.unpark(thread)
     }
 
-    private fun convert(lo: Byte, hi: Byte, scale: Float, channel: Int): Byte {
+    private fun convert(lo: Byte, hi: Byte, scale: Float): Byte {
         val sample = (hi.toInt() shl 8) or (lo.toInt() and 255)
-        val filtered = sample - previousInput[channel] + 0.995f * previousOutput[channel]
-        previousInput[channel] = sample.toFloat()
-        previousOutput[channel] = filtered
-        // Exact digital silence cannot carry the filter's residual tail.
-        if(sample == 0) { previousInput[channel] = 0f; previousOutput[channel] = 0f }
-        val clean = if(sample == 0) 0 else filtered.toInt()
+        // Natural mode is a direct signed PCM16 -> PCM8 conversion, with no DC
+        // filter, synthetic waveforms, channel swap or resampling.
+        val clean = sample
         val scaled = clean * scale
         // Floating point roundoff at the signed endpoints is not clipping.
         if (scale <= 1f && (scaled < -32768.01f || scaled > 32767.01f)) stats.clipped++
@@ -155,11 +152,11 @@ class HdHapticsStreamer internal constructor(
     private fun summary(label: String): String = synchronized(lock) {
         "DualSense: HD haptics $label: frames=${stats.frames} stereo_samples_received=${stats.received} silent_frames=${stats.silentFrames} " +
             "malformed_frames=${stats.malformedFrames} reports_sent=${stats.reports} reports_failed=${stats.failed} mode_reports_failed=${stats.stateFailed} " +
-            "stereo_samples_sent=${stats.samplesSent} padded_samples=${stats.padded} partial_blocks=${stats.partial} " +
+            "stereo_samples_sent=${stats.samplesSent} idle_silence_skipped=${stats.idleSilenceSkipped} padded_samples=${stats.padded} partial_blocks=${stats.partial} " +
             "drops_latency_oldest=${stats.overflow} drops_stale_age=${stats.stale} drops_suppressed=${stats.suppressed} incoming_mute=${stats.suppressedMute} incoming_recovery=${stats.suppressedRecovery} drops_mute=${stats.muteDropped} drops_recovery=${stats.recoveryDropped} " +
             "drops_close=${stats.closeDropped} drops_transport=${stats.transportDropped} pending=${buffer.size} in_flight=$inFlight " +
             "gate_deferrals=${stats.gateDeferrals} underrun_waits=${stats.underruns} clipped_channel_samples=${stats.clipped} peak_queue_samples=${stats.peakQueue} " +
-            "format=0x${if (singleBlock) "32" else "39"} JVM-PCM-receive-to-BT-submit-complete ${stats.latency.summary()} BT_write ${stats.writeLatency.summary()}"
+            "format=0x32 blocks=${if(singleBlock) 1 else 2} JVM-PCM-receive-to-BT-submit-complete ${stats.latency.summary()} BT_write ${stats.writeLatency.summary()} p99_us=${stats.writeLatency.p99Us()}"
     }
 
     private fun run() {
@@ -174,6 +171,7 @@ class HdHapticsStreamer internal constructor(
         var active = false
         var waitingForFull = false
         var needsSilence = false
+        var sentDigitalZero = false
         var lastLog = System.nanoTime()
         val block = ByteArray(blockSamples * 2)
         val times = LongArray(blockSamples)
@@ -185,7 +183,19 @@ class HdHapticsStreamer internal constructor(
                 lastLog = now
                 if (synchronized(lock) { stats.frames > 0 }) log?.invoke(summary("cumulative"))
             }
-            if (blocked(now)) { active = false; LockSupport.parkNanos(2_000_000L); continue }
+            val transition = inputWatchdog.update(now, BtInputHealth.snapshot(), stats.reports > 0L && (inFlight || now - lastRealFrameNs < HdPcmBuffer.END_GAP_NS))
+            if (transition != 0) {
+                synchronized(lock) {
+                    inputPaused = transition < 0
+                    if(inputPaused) { stats.recoveryDropped += buffer.clear(); lastRealFrameNs = 0L }
+                }
+                active = false
+                initialized = null
+                needsSilence = false
+                sentDigitalZero = false
+                log?.invoke("HD_INPUT_WATCHDOG " + (if(inputPaused) "paused: input heartbeat >500ms while HD output active" else "resumed: new input heartbeat") )
+            }
+            if (inputPaused || blocked(now)) { active = false; LockSupport.parkNanos(2_000_000L); continue }
             val ready = synchronized(lock) {
                 stats.stale += buffer.discardExpired(now, 60_000_000L)
                 if (buffer.size == 0 && now - lastRealFrameNs >= HdPcmBuffer.END_GAP_NS) active = false
@@ -200,7 +210,7 @@ class HdHapticsStreamer internal constructor(
                 LockSupport.parkNanos(if (synchronized(lock) { buffer.size == 0 }) 10_000_000L else 1_000_000L)
                 continue
             }
-            if (!active) { nextAt = now; eligibleAt = now; active = true }
+            if (!active) { nextAt = maxOf(now, eligibleAt); active = true }
             else if (now - nextAt > periodNs && synchronized(lock) { buffer.size < blockSamples * 2 }) nextAt = now
             val dueAt = maxOf(nextAt, eligibleAt)
             if (now < dueAt) { LockSupport.parkNanos(dueAt - now); continue }
@@ -221,7 +231,7 @@ class HdHapticsStreamer internal constructor(
                 continue
             }
             try {
-                if (!running || blocked(System.nanoTime())) continue
+                if (!running || inputPaused || blocked(System.nanoTime())) continue
                 val generation = modeGeneration
                 if (initialized != device || initializedGeneration != generation) {
                     val stateReport = OutputReportBuilder.hapticsStateBluetooth(nextSequence(), restoreAudio = true)
@@ -236,7 +246,8 @@ class HdHapticsStreamer internal constructor(
                     motorMode = false
                 }
                 val taken = synchronized(lock) {
-                    if (!running || blocked(System.nanoTime()) || !buffer.ready(System.nanoTime(), blockSamples, false)) 0
+                    stats.stale += buffer.discardExpired(System.nanoTime(), 60_000_000L)
+                    if (!running || inputPaused || blocked(System.nanoTime()) || !buffer.ready(System.nanoTime(), blockSamples, false)) 0
                     else buffer.take(block, times, ids).also { inFlight = it > 0 }
                 }
                 if (taken == 0 && !silenceDue) continue
@@ -253,16 +264,27 @@ class HdHapticsStreamer internal constructor(
                     }
                     continue
                 }
+                // A prolonged digital-zero stream need not occupy the radio. First
+                // submit a zero block, then discard only whole zero blocks; track
+                // these separately from failed, stale or active-waveform samples.
+                if(taken > 0 && sentDigitalZero && !needsSilence &&
+                    block.all { it == 0.toByte() } && (lastNonzeroNs == 0L || now - lastNonzeroNs >= 300_000_000L)) {
+                    synchronized(lock) { inFlight = false; stats.idleSilenceSkipped += taken }
+                    nextAt += periodNs
+                    eligibleAt = maxOf(nextAt, now + periodNs)
+                    continue
+                }
                 val report = if (singleBlock) OutputReportBuilder.hapticsBluetoothSingle(block, nextSequence(), counter, controllerBuffer)
-                    else OutputReportBuilder.hapticsBluetooth(block, nextSequence(), counter, controllerBuffer)
+                    else OutputReportBuilder.hapticsBluetoothDoubleCompact(block, nextSequence(), counter, controllerBuffer)
                 val started = System.nanoTime()
                 val ok = sender.send(device, report)
                 val completed = System.nanoTime()
+                BtInputHealth.noteWrite(completed, completed - started)
                 synchronized(lock) {
                     inFlight = false
                     stats.writeLatency.record(completed - started)
                     stats.trace.sent(report, ids, taken, completed, ok, taken == 0)
-                    if(ok) needsSilence = block.any { it != 0.toByte() }
+                    if(ok) { needsSilence = block.any { it != 0.toByte() }; sentDigitalZero = !needsSilence }
                     if (ok) {
                         stats.reports++; stats.samplesSent += taken
                         stats.padded += blockSamples - taken
@@ -276,7 +298,7 @@ class HdHapticsStreamer internal constructor(
                 waitingForFull = false
                 if (taken < blockSamples) active = false
                 // Keep the nominal sample clock independent from an occasional slow
-                // send. Catch up at <= 2x cadence, never on simultaneous writes.
+                // send. At most 0.2ms timing tolerance; never run catch-up bursts.
                 nextAt += periodNs
                 eligibleAt = HapticSendCadence.nextAt(nextAt, started, completed, periodNs)
             } finally { HidTransportGate.end() }

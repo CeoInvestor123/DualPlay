@@ -394,7 +394,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 
 	private fun applyHidFeed()
 	{
-		val feed = if(pipRouting.allowsGameplay && (pipRouting.feedHid || synchronized(watchdog) { watchdog.feeding })) hidLatest else null
+		val feed: ControllerState? = null // never submit gameplay from a polled snapshot
 		if(feed == null && hidState == null)
 			return
 		hidState = feed
@@ -439,7 +439,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		watchdogReset()
 		if(wanted) {
 			pipRouting.setWindowActive(true)
-			if(isolatingController()) pipRouting.preferAndroid()
+			pipRouting.preferAndroid()
 			reloadProfile(log = false)
 			connectedGamepad()?.let { noteController(it, it.sources) }
 			controllerStateUpdated()
@@ -447,7 +447,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			// releaseAll is gated; send one explicit neutral state under the same lock.
 			controllerStateChangedCallback?.invoke(ControllerState())
 		}
-		touchLog("Controller ownership: " + (if(wanted) "gameplay window active; HID startup/return bridge armed" else "Android owns focus; neutral sent and gameplay inputs blocked") + " (" + reason + ")")
+		touchLog("Controller ownership: " + (if(wanted) "gameplay window active; Android events own input" else "Android owns focus; neutral sent and gameplay inputs blocked") + " (" + reason + ")")
 	}
 
 	fun inputRoute(): String = when {
@@ -474,12 +474,11 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	}
 
 	/** Arm HID while the newly connected game waits for its first usable Android event. */
-	fun armControllerStartup(reason: String) {
-		if(!isolatingController() && pipRouting.beginStartup()) {
-			watchdogReset()
-			touchLog("Controller input: startup bridge armed (" + reason + "); Android events take over when received")
-		}
-	}
+    fun armControllerStartup(reason: String) {
+        pipRouting.preferAndroid()
+        watchdogReset()
+        touchLog("Controller input: Android events own gameplay (" + reason + ")")
+    }
 
 	/** Re-send a current, mapped state after native feedback becomes ready. */
 	fun refreshConnectedInput() {
@@ -862,6 +861,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
                 }
 				Sensor.TYPE_GYROSCOPE -> {
 					controllerGyroTiming.record(event.timestamp)
+                    com.hdrdualcontroller.app.dualsense.BtInputHealth.noteSensor()
                     com.hdrdualcontroller.app.dualsense.AndroidInputRateDiagnostics.sensors.record(true, event.timestamp)
 					// El giroscopio marca el ritmo: cada muestra de giro actualiza el filtro con el último acelerómetro.
 					orientationTracker.update(
@@ -1181,6 +1181,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		if(controller)
 		{
 			noteController(event.device, event.source)
+            if(event.device?.vendorId == VENDOR_SONY) com.hdrdualcontroller.app.dualsense.BtInputHealth.noteKey()
 			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
 				onControllerButton?.invoke()
 		}
@@ -1445,6 +1446,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		// Neutral noise must not clear the HID watchdog. A real axis movement or
 		// transition back to neutral is evidence; a D-pad hat is not analog proof.
 		val moving = hasMeaningfulAxes()
+        if(history < 0 && event.device?.vendorId == VENDOR_SONY) com.hdrdualcontroller.app.dualsense.BtInputHealth.noteMotion(moving)
 		if(!gameInputSuppressed && !autoPaused) {
 			if(moving || wasMoving || hatBefore != dpadButtons) noteRealEvent()
 			if(moving) confirmPipAndroidEvent(PipInputRouting.Event.MOTION, event.device)

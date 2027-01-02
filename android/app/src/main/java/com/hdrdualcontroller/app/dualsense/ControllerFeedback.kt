@@ -168,7 +168,7 @@ class ControllerFeedback(
             "/255, HD haptics gain x" + intensity.hdGain + " on top of the " + "%.0f".format(hdGain * 100) + "% setting, compatible vibration, " +
             "rumble = 2 bands: heavy left motor / light right motor, changed motor reports, zero stops without motor cadence wait)")
         log("DualSense: effective HD settings: enabled=$hdHaptics strength_percent=${hdGain * intensity.hdGain * 100} enhancement_percent=${hdBoost() * 100} " +
-            "classic_phone_rumble=$allowPhoneVibration adaptive_triggers=$effectsEnabled small_packets=$hdSingleBlock report=0x${if(hdSingleBlock) "32" else "39"} controller_delay=$hdControllerBuffer " +
+            "classic_phone_rumble=$allowPhoneVibration adaptive_triggers=$effectsEnabled small_packets=$hdSingleBlock report=0x32 blocks=${if(hdSingleBlock) 1 else 2} controller_delay=$hdControllerBuffer " +
             "prefill_ms=${HdPcmBuffer.prefillFrames(if(hdSingleBlock) 32 else 64) / 3.0} queue_limit_ms=${HdPcmBuffer.MAX_QUEUE_FRAMES / 3.0}; no tone, low-pass or compression; classic rumble only outside PCM")
         if (!hdHaptics)
             log("DualSense: HD haptics disabled in session configuration; classic rumble is not proof of HD transport")

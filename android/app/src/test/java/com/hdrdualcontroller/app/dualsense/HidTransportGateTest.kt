@@ -9,8 +9,7 @@ class HidTransportGateTest {
         HidTransportGate.streamStarted()
         try {
             assertFalse(HidTransportGate.beginStatusRead())
-            assertTrue(HidTransportGate.beginRead())
-            HidTransportGate.end()
+            assertFalse(HidTransportGate.beginReportRequest(false))
         } finally { HidTransportGate.streamStopped() }
         try {
             assertFalse(HidTransportGate.beginStatusRead())

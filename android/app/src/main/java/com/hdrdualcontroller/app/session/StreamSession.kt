@@ -472,6 +472,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 		val feedback = triggerFeedback
 		LightbarController.detach()
 		triggerFeedback = null
+        if(feedback != null) com.hdrdualcontroller.app.dualsense.HidTransportGate.streamStopped()
 		val old = session
 		synchronized(inputSubmitLock) {
 			session = null // events and UI calls from now on see no session
@@ -746,7 +747,8 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 			session.eventCallback = { if(this.session === session) eventCallback(session, it) }
 			if(triggerFeedback == null) // NIXANI lightbar: also created (lightbar only) when the DualSense features are off
 			{
-				triggerFeedback = ControllerFeedback(
+				com.hdrdualcontroller.app.dualsense.BtInputHealth.reset()
+                triggerFeedback = ControllerFeedback(
 					context, connectInfo.enableHdHaptics,
 					Preferences(context).hdHapticsGainPercent / 100f, Preferences(context).hdHapticsBuffer,
 					Preferences(context).hdHapticsSingleBlock,
@@ -754,6 +756,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 					FeedbackIntensity.fromId(Preferences(context).dualsenseIntensity), Preferences(context).dualsenseHapticsBoostPercent / 100f,
 					{ Preferences(context).let { TriggerSettings(it.triggerStrengthPercent, it.triggerFollowPs5) } }, { session.log(0, it) }, connectInfo.enableDualSense,
                     privateTraceLog = { line -> traceFile.appendText(line + "\n") })
+                com.hdrdualcontroller.app.dualsense.HidTransportGate.streamStarted()
 			}
 			else if(!connectInfo.enableDualSense)
 				session.log(0, "DualSense: adaptive triggers/haptics are off in Settings (PS5 sends classic rumble only)")

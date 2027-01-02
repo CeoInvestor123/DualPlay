@@ -9,6 +9,7 @@ internal object HidTransportGate {
     private val reportPending = java.util.concurrent.atomic.AtomicBoolean()
     private val streamReaders = java.util.concurrent.atomic.AtomicInteger()
     fun streamStarted() { streamReaders.incrementAndGet() }
+    val gameplayActive get() = streamReaders.get() > 0
     fun streamStopped() { streamReaders.decrementAndGet() }
     fun beginStatusRead(): Boolean {
         if (streamReaders.get() > 0 || !tryOutput()) return false
@@ -21,7 +22,7 @@ internal object HidTransportGate {
     // prevents overlapping GET_REPORTs across monitor instances.
     fun beginReportRequest(statusOnly: Boolean): Boolean {
         if (!reportPending.compareAndSet(false, true)) return false
-        val acquired = if (statusOnly) beginStatusRead() else beginRead()
+        val acquired = beginStatusRead() // every GET_REPORT yields during gameplay
         if (!acquired) reportPending.set(false)
         return acquired
     }

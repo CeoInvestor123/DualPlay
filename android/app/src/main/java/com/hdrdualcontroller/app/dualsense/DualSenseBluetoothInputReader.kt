@@ -59,7 +59,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 
 	private class Pending(val device: BluetoothDevice, val reportId: Int, val latch: CountDownLatch, val result: AtomicReference<ByteArray?>)
 
-	val ready: Boolean get() = proxy != null && getReportMethod != null
+	val ready: Boolean get() = proxy != null
 
 	private val receiver = object: BroadcastReceiver()
 	{
@@ -79,7 +79,11 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
             if(source != null) {
                 val full = if(rawId == DualSenseStatusParser.REPORT_BT && bytes.size == 78) bytes
                     else if(idExtra == DualSenseStatusParser.REPORT_BT && bytes.size == 77) byteArrayOf(0x31) + bytes else null
-                if(full != null) passive.set(Passive(source, full, System.nanoTime()))
+                if(full != null && p == null && DualSenseStatusParser.parse(full) != null) {
+                    val stamp = System.nanoTime()
+                    passive.set(Passive(source, full, stamp))
+                    if(HidTransportGate.gameplayActive) BtInputHealth.noteRaw(stamp)
+                }
             }
             if (p == null) return
             if(source != null && source != p.device) return

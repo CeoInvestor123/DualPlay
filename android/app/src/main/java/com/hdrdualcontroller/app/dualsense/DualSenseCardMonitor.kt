@@ -224,7 +224,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
                 log("DualSense status " + name + ": " + DualSenseStatusParser.invalidDetail(report, DualSenseStatusParser.REPORT_BT))
             }
 		}
-        if(bt == null && !verifiedBt && usbPresent) {
+        if(bt == null && !verifiedBt && usbPresent && !HidTransportGate.gameplayActive) {
             val manager = appContext.getSystemService(android.hardware.usb.UsbManager::class.java)
             val usb = usbDevices.firstOrNull { it.vendorId == input?.vendorId && it.productId == input?.productId }
             if(manager != null && usb != null && manager.hasPermission(usb)) {
@@ -243,6 +243,12 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
         val reportTransport = if(bt != null || verifiedBt) "Bluetooth" else if(usbPresent) "USB" else "Unknown"
         if(status != null && descriptor != null) ControllerBatterySnapshot.record(descriptor, reportTransport, status)
         if(status == null && descriptor != null) status = ControllerBatterySnapshot.current(descriptor, reportTransport)
+        val battery = AndroidControllerBattery.from(input)
+        if(battery != null) {
+            publish(State(true, name, battery.percent, battery.charging, status?.headphonesPlugged, Source.ANDROID_BATTERY, edge, transport),
+                "connected '" + name + "' source=Android battery level=" + battery.percent + " charging=" + battery.charging + " headset=" + status?.headphonesPlugged)
+            return
+        }
         if(status != null)
         {
 			btReportFailures = 0

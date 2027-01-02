@@ -39,14 +39,21 @@ class MainActivity: ComponentActivity()
 		else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
 	}
 
-	override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+	private inline fun dispatchComposeKeySafely(block: () -> Boolean): Boolean =
+        try { block() } catch (e: IllegalStateException) {
+            if (!isDetachedFocusRequester(e)) throw e
+            android.util.Log.w("FirstSin", "Ignored key routed to a detached Compose focus node")
+            true
+        }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
 		if(SystemInput.isVolumeKey(event.keyCode) ||
 			(isTvDevice && SystemInput.isTvRemoteNavigation(event.keyCode, event.source, event.device?.sources ?: 0)))
-			return super.dispatchKeyEvent(event)
+			return dispatchComposeKeySafely { super.dispatchKeyEvent(event) }
 		// PiP has neutral gameplay input. Do not let the gamepad also activate console cards.
 		if(StreamBackground.pipHomeInput.active && (SystemInput.gameController(event.source) ||
 			SystemInput.gameController(event.device?.sources ?: 0) || KeyEvent.isGamepadButton(event.keyCode))) return true
-		return LivePhysicalInput.onKey(event) || super.dispatchKeyEvent(event)
+		return LivePhysicalInput.onKey(event) || dispatchComposeKeySafely { super.dispatchKeyEvent(event) }
 	}
 
 	override fun onNewIntent(intent: android.content.Intent) {
@@ -110,3 +117,6 @@ class MainActivity: ComponentActivity()
 	}
 }
 
+
+internal fun isDetachedFocusRequester(error: IllegalStateException): Boolean =
+    error.message?.contains("FocusRequester is not initialized", ignoreCase = true) == true

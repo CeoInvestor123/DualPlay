@@ -193,6 +193,32 @@ object OutputReportBuilder
 		return report
 	}
 
+    /** Compact two-frame haptics-only 0x32 transport, as documented by the
+     * DS5Dongle MIT implementation (src/audio.cpp audio_send_haptics_only).
+     * 128 contiguous PCM bytes fit precisely before the A2 CRC. No Opus
+     * speaker payload; no mic transport or adaptive-trigger state changes. */
+    fun hapticsBluetoothDoubleCompact(block: ByteArray, sequence: Int, packetCounter: Int,
+                                      bufferLength: Int = HAPTICS_BUFFER_LENGTH): ByteArray {
+        require(block.size == HAPTICS_BLOCK_BYTES)
+        val report = ByteArray(HAPTICS_SINGLE_REPORT_SIZE)
+        report[0] = REPORT_ID_HAPTICS_SINGLE.toByte()
+        report[1] = ((sequence and 15) shl 4).toByte()
+        report[2] = 0x91.toByte()
+        report[3] = 4
+        report[4] = 0x66
+        report[5] = bufferLength.toByte()
+        report[6] = bufferLength.toByte()
+        report[7] = packetCounter.toByte()
+        report[8] = 0xD2.toByte()
+        report[9] = 64
+        block.copyInto(report, 10)
+        val crc = java.util.zip.CRC32()
+        crc.update(BT_CRC_SEED)
+        crc.update(report, 0, report.size - 4)
+        for(i in 0..3) report[report.size - 4 + i] = (crc.value shr (i * 8)).toByte()
+        return report
+    }
+
 	/**
 	 * Reporte de estado para el modo háptica HD (0x31): desactiva el filtro paso-bajo de la háptica y la reducción de
 	 * potencia de motores, como el estado inicial de DS5Dongle (github.com/awalol/DS5Dongle, src/state_mgr.cpp: activa

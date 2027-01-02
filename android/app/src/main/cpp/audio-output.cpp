@@ -700,9 +700,9 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
 	const double step = audio_latency_playback_step(ao->catching_up, fill_ms_of(ao, channels, rate), ao->target_ms, callback_ms);
 	size_t avail_frames = stage_frames(ao, channels);
 	int32_t produced = 0;
-    // For this Local regression test, restore the 49.10 per-frame output
-    // path rather than the 49.16 direct-copy shortcut; Away keeps the shortcut.
-    size_t direct = away && !refill_wait ? audio_latency_direct_copy_frames(ao->stage_pos, step, avail_frames,
+    // At unity rate copy exactly the same PCM without per-sample interpolation.
+    // No target/buffer increase and no change to Away.
+    size_t direct = !refill_wait ? audio_latency_direct_copy_frames(ao->stage_pos, step, avail_frames,
         num_frames > 0 ? (size_t)num_frames : 0) : 0;
     if(direct) {
         memcpy(out, ao->stage + (size_t)ao->stage_pos * (size_t)channels,
