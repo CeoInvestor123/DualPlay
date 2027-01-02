@@ -77,7 +77,8 @@ data class ConnectInfo(
 	// NIXANI: away-from-home play. Hex device uid from the PSN console list; null = LAN (registKey/morning are used).
 	val psnDuid: String? = null,
 	// NIXANI v40: automatic (PIN-less) registration over PSN: the session registers, reports AutoRegistEvent and quits.
-	val autoRegist: Boolean = false
+	val autoRegist: Boolean = false,
+    val enableTakionV20: Boolean = false
 ): Parcelable
 
 private class ChiakiNative
@@ -103,11 +104,13 @@ private class ChiakiNative
 		@JvmStatic external fun holepunchLastStage(): String
 		@JvmStatic external fun holepunchCancel()
 		@JvmStatic external fun setFastConnect(enabled: Boolean)
+		@JvmStatic external fun setLocalFeedbackInterval(ms: Int)
 		@JvmStatic external fun setInputDscp(enabled: Boolean)
 		@JvmStatic external fun setBeta49Recovery(enabled: Boolean)
 		@JvmStatic external fun setPsnSessionMarker(path: String)
 		@JvmStatic external fun closeSavedPsnSession(token: String, sessionId: String): Int
 		@JvmStatic external fun setLowLatency(enabled: Boolean)
+		@JvmStatic external fun setAudioBufferMs(ms: Int)
 		@JvmStatic external fun setSwapStereo(enabled: Boolean)
 		@JvmStatic external fun setAudioMuted(muted: Boolean)
 		@JvmStatic external fun setAudioVolume(percent: Int)
@@ -127,10 +130,12 @@ private class ChiakiNative
 		@JvmStatic external fun sessionSetSurface(ptr: Long, surface: Surface?)
 		@JvmStatic external fun sessionHasVideoDecoder(ptr: Long): Boolean
 		@JvmStatic external fun sessionRequestIdr(ptr: Long) // NIXANI v34
-		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState)
+		@JvmStatic external fun sessionSetControllerState(ptr: Long, controllerState: ControllerState, sourceAgeUs: Long)
 		@JvmStatic external fun sessionSetLoginPin(ptr: Long, pin: String)
+		@JvmStatic external fun sessionRequestConsoleSleep(ptr: Long): Boolean
 		@JvmStatic external fun sessionLog(ptr: Long, level: Int, text: String) // NIXANI
 		@JvmStatic external fun sessionGetStreamStats(ptr: Long): LongArray? // NIXANI: status overlay
+        @JvmStatic external fun sessionUpdateRttWifiSnapshot(ptr: Long, rssi: Int, linkMbps: Int, freqMhz: Int)
 		@JvmStatic external fun sessionMicConnect(ptr: Long) // DUALPLAY
 		@JvmStatic external fun sessionMicToggle(ptr: Long, muted: Boolean) // DUALPLAY
 		@JvmStatic external fun sessionMicFrame(ptr: Long, pcm: ShortArray) // DUALPLAY
@@ -361,7 +366,9 @@ data class RumbleEvent(val left: UByte, val right: UByte): Event()
 // DUALPLAY: tipo + 10 bytes por gatillo, tal cual los manda la PS5.
 // DUALPLAY: fuerza de rumble (0..65535) derivada de la háptica de la PS5 en modo DualSense.
 // DUALPLAY: PCM crudo de háptica de la PS5 (estéreo int16 little-endian a 3000 Hz).
-class HapticFrameEvent(val pcm: ByteArray): Event()
+class HapticFrameEvent(val pcm: ByteArray, val receivedNs: Long = System.nanoTime()): Event() {
+    internal var routed = false
+}
 // NIXANI: left = heavy motor, right = light motor (0..65535), derived from the PS5 haptics bands.
 class HapticRumbleEvent(val left: Int, val right: Int): Event()
 {
@@ -409,12 +416,14 @@ object PsnHolepunch
 	fun cancel() = ChiakiNative.holepunchCancel()
 	/** NIXANI: Settings > Fast connect (native side). */
 	fun setFastConnect(enabled: Boolean) = ChiakiNative.setFastConnect(enabled)
+	fun setLocalFeedbackInterval(ms: Int) = ChiakiNative.setLocalFeedbackInterval(ms)
 	fun setInputDscp(enabled: Boolean) = ChiakiNative.setInputDscp(enabled)
 	fun setBeta49Recovery(enabled: Boolean) = ChiakiNative.setBeta49Recovery(enabled)
 	fun setPsnSessionMarker(path: String) = ChiakiNative.setPsnSessionMarker(path)
 	fun closeSavedPsnSession(token: String, sessionId: String): Int = ChiakiNative.closeSavedPsnSession(token, sessionId)
 	/** NIXANI: Settings > Low latency mode (native decoder/audio side). */
 	fun setLowLatency(enabled: Boolean) = ChiakiNative.setLowLatency(enabled)
+	fun setAudioBufferMs(ms: Int) = ChiakiNative.setAudioBufferMs(ms.coerceIn(10, 80))
 	fun setSwapStereo(enabled: Boolean) = ChiakiNative.setSwapStereo(enabled)
 	/** NIXANI v37: auto-pause mutes / unmutes the stream audio. */
 	fun setAudioMuted(muted: Boolean) = ChiakiNative.setAudioMuted(muted)
@@ -524,10 +533,12 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, h
 		event(RumbleEvent(left.toUByte(), right.toUByte()))
 	}
 
-	private fun eventHapticFrame(pcm: ByteArray)
-	{
-		event(HapticFrameEvent(pcm))
-	}
+	private fun eventHapticFrame(pcm: ByteArray): Boolean
+    {
+        val callback = eventCallback ?: return false
+        return try { val frame = HapticFrameEvent(pcm, System.nanoTime()); callback(frame); frame.routed }
+        catch(e: Throwable) { android.util.Log.e("DualPlay", "Haptic frame event failed", e); false }
+    }
 
 	private fun eventHapticRumble(left: Int, right: Int)
 	{
@@ -574,15 +585,21 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean, h
 		handle.use(Unit) { ChiakiNative.syncAudioAfterResume(it, why) }
 	}
 
-	fun requestIdr()
+	fun updateRttWifiSnapshot(rssi: Int?, linkMbps: Int?, freqMhz: Int?) {
+        handle.use(Unit) { ChiakiNative.sessionUpdateRttWifiSnapshot(it, rssi ?: -32768, linkMbps ?: -1, freqMhz ?: -1) }
+    }
+
+    fun requestIdr()
 	{
 		handle.use(Unit) { ChiakiNative.sessionRequestIdr(it) }
 	}
 
-	fun setControllerState(controllerState: ControllerState)
+	fun setControllerState(controllerState: ControllerState, sourceAgeUs: Long = -1)
 	{
-		handle.use(Unit) { ChiakiNative.sessionSetControllerState(it, controllerState) }
+		handle.use(Unit) { ChiakiNative.sessionSetControllerState(it, controllerState, sourceAgeUs) }
 	}
+
+	fun requestConsoleSleep(): Boolean = handle.use(false) { ChiakiNative.sessionRequestConsoleSleep(it) }
 
 	fun setLoginPin(pin: String)
 	{

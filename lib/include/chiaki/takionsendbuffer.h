@@ -51,10 +51,15 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push(ChiakiTakionSendBuf
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push_timed(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, uint8_t *buf, size_t buf_size, uint64_t sent_us);
 
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push_diagnostic(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, uint8_t *buf, size_t buf_size, uint64_t sent_us, uint64_t mac_lock_wait_us);
+
 /**
  * @param acked_seq_nums optional array of size of at least send_buffer->packets_size where acked seq nums will be stored
  */
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, ChiakiSeqNum32 *acked_seq_nums, size_t *acked_seq_nums_count);
+
+/** ACK observed immediately after socket receive, before parsing/locks. Zero skips RTT sampling. */
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack_timed(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, ChiakiSeqNum32 *acked_seq_nums, size_t *acked_seq_nums_count, uint64_t received_us);
 
 #ifdef __cplusplus
 }

@@ -12,8 +12,8 @@ internal object ControllerMotionTiming
 	fun record(window: ControllerTimingWindow, event: MotionEvent)
 	{
 		for(i in 0 until event.historySize)
-			window.record(event.getHistoricalEventTime(i) * 1_000_000L)
-		window.record(event.eventTime * 1_000_000L)
+            window.record(if(android.os.Build.VERSION.SDK_INT >= 34) event.getHistoricalEventTimeNanos(i) else event.getHistoricalEventTime(i) * 1_000_000L)
+        window.record(if(android.os.Build.VERSION.SDK_INT >= 34) event.eventTimeNanos else event.eventTime * 1_000_000L)
 		ControllerStickMotion.note(event)
 	}
 

@@ -19,7 +19,7 @@ import java.util.Locale
  * NIXANI: diagnostic log for away-from-home play.
  * Lines are appended to an app-private file (filesDir/nixani-psn-log.txt) by Kotlin and by the native code, and copied
  * (overwritten) to Download/nixani-psn-log.txt through MediaStore, which needs no permission. A copy also goes to the
- * app's external files dir. Tokens are redacted; console ids, the account ID and IP addresses are kept on purpose.
+ * app's external files dir. Sensitive values and structured payloads are redacted before logging.
  */
 object PsnDiag
 {
@@ -57,13 +57,13 @@ object PsnDiag
 	}
 	catch(_: Exception) { "?" }
 
-	fun redact(text: String): String = text
+	fun redact(text: String): String = com.hdrdualcontroller.app.common.LogRedactor.redactSession(text
 		.replace(Regex("(?i)(authorization:\\s*)\\S+(\\s+\\S+)?"), "$1<redacted>")
 		.replace(Regex("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]+"), "$1<redacted>")
 		.replace(Regex("(?i)(token\"?\\s*[:=]\\s*\"?)[^\",&\\s}]+"), "$1<redacted>")
 		.replace(Regex("(/oauth/token/)[^/?\\s\"]+"), "$1<redacted>")
 		.replace(Regex("(?i)(npsso\"?\\s*[:=]\\s*\"?)[^\",&\\s}]+"), "$1<redacted>")
-		.replace(Regex("eyJ[A-Za-z0-9._-]{10,}"), "<redacted>")
+		.replace(Regex("eyJ[A-Za-z0-9._-]{10,}"), "<redacted>"))
 
 	private fun append(level: String, text: String)
 	{
@@ -99,8 +99,7 @@ object PsnDiag
 		val bytes = synchronized(lock) {
 			runCatching {
 				val raw = file.readText()
-				val bounded = if(raw.length <= 200_000) raw else raw.takeLast(200_000)
-				redact(bounded).toByteArray(Charsets.UTF_8)
+				com.hdrdualcontroller.app.common.LogRedactor.redactSession(redact(raw)).toByteArray(Charsets.UTF_8)
 			}.getOrNull()
 		} ?: return
 		runCatching { context.getExternalFilesDir(null)?.let { File(it, FILE_NAME).writeBytes(bytes) } }

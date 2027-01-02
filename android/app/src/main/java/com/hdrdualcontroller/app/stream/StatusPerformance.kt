@@ -63,7 +63,7 @@ object StatusPerformance
 		val h = s.streamHeight ?: s.decodedHeight ?: s.reqHeight
 		val fps = s.decodedFps?.roundToInt() ?: s.reqFps
 		val mbps = s.bitrateKbps?.let { String.format(Locale.US, "%.1f", it / 1000.0) } ?: unknown
-		val rtt = s.rttMs?.let { if(it < 10) String.format(Locale.US, "%.1f", it) else n0(it) } ?: unknown
+		val rtt = s.rttMs?.let { String.format(Locale.US, "%.1f", it) } ?: unknown
 		val loss = n1(s.lossPercent) ?: unknown
 		val dec = n1(s.decodeAvgMs) ?: unknown
 		return h.toString() + "p" + fps + " · " + mbps + " Mbps · " + rtt + " ms · " + loss + "% · " + dec + " ms"
@@ -77,7 +77,7 @@ object StatusPerformance
 			String.format(Locale.US, l.resolution, res(s.reqWidth, s.reqHeight, u), res(s.streamWidth, s.streamHeight, u), res(s.decodedWidth, s.decodedHeight, u)),
 			String.format(Locale.US, l.fps, s.reqFps.toString(), n1(s.decodedFps) ?: u, n1(s.receivedFps) ?: u),
 			String.format(Locale.US, l.bitrate, s.bitrateKbps?.let { String.format(Locale.US, "%.2f", it / 1000.0) } ?: u, s.requestedKbps.toString(), if(s.bitrateAuto) " (" + l.auto + ")" else ""),
-			String.format(Locale.US, l.rtt, s.rttMs?.let { if(it < 10) String.format(Locale.US, "%.1f", it) else n0(it) } ?: u),
+			String.format(Locale.US, l.rtt, s.rttMs?.let { String.format(Locale.US, "%.1f", it) } ?: u),
 			String.format(Locale.US, l.loss, n1(s.lossPercent) ?: u, s.fecRecovered?.toString() ?: u, s.fecFailed?.toString() ?: u, s.framesLost?.toString() ?: u),
 			String.format(Locale.US, l.decode, n1(s.decodeAvgMs) ?: u, n1(s.decodeP95Ms) ?: u),
 		)

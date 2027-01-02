@@ -20,9 +20,34 @@
 
 #include <stdio.h>
 
+#ifdef CHIAKI_LIB_ENABLE_MBEDTLS
+typedef mbedtls_ecp_group_id ChiakiECDHCurve;
+#define CHIAKI_ECDH_CURVE_SECP256K1 MBEDTLS_ECP_DP_SECP256K1
+#define CHIAKI_ECDH_CURVE_SECP521R1 MBEDTLS_ECP_DP_SECP521R1
+#else
+typedef int ChiakiECDHCurve;
+#define CHIAKI_ECDH_CURVE_SECP256K1 NID_secp256k1
+#define CHIAKI_ECDH_CURVE_SECP521R1 NID_secp521r1
+#endif
+
+static ChiakiErrorCode ecdh_init_curve(ChiakiECDH *ecdh, ChiakiECDHCurve curve, size_t secret_size);
+
 CHIAKI_EXPORT ChiakiErrorCode chiaki_ecdh_init(ChiakiECDH *ecdh)
 {
+	return ecdh_init_curve(ecdh, CHIAKI_ECDH_CURVE_SECP256K1, CHIAKI_ECDH_SECRET_SIZE);
+}
+
+// iPlay5: Takion 13 and later (v20 included) exchange keys on secp521r1,
+// with the x coordinate (66 bytes) as the shared secret.
+CHIAKI_EXPORT ChiakiErrorCode chiaki_ecdh_init_p521(ChiakiECDH *ecdh)
+{
+	return ecdh_init_curve(ecdh, CHIAKI_ECDH_CURVE_SECP521R1, CHIAKI_ECDH_SECRET_SIZE_P521);
+}
+
+static ChiakiErrorCode ecdh_init_curve(ChiakiECDH *ecdh, ChiakiECDHCurve curve, size_t secret_size)
+{
 	memset(ecdh, 0, sizeof(ChiakiECDH));
+	ecdh->secret_size = secret_size;
 #ifdef CHIAKI_LIB_ENABLE_MBEDTLS
 #define CHECK(err) if((err) != 0) { \
 	chiaki_ecdh_fini(ecdh); \
@@ -44,8 +69,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ecdh_init(ChiakiECDH *ecdh)
 	CHECK(mbedtls_ctr_drbg_seed(&ecdh->drbg, mbedtls_entropy_func, &entropy,
 		(const unsigned char *) pers, sizeof pers));
 
-	// build MBEDTLS_ECP_DP_SECP256K1 group
-	CHECK(mbedtls_ecp_group_load(&ecdh->ctx.grp, MBEDTLS_ECP_DP_SECP256K1));
+	// build the curve's group (secp256k1, or secp521r1 for Takion 13+)
+	CHECK(mbedtls_ecp_group_load(&ecdh->ctx.grp, curve));
 	// build key
 	CHECK(mbedtls_ecdh_gen_public(&ecdh->ctx.grp, &ecdh->ctx.d,
 		&ecdh->ctx.Q, mbedtls_ctr_drbg_random, &ecdh->drbg));
@@ -56,7 +81,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ecdh_init(ChiakiECDH *ecdh)
 
 #else
 #define CHECK(a) if(!(a)) { chiaki_ecdh_fini(ecdh); return CHIAKI_ERR_UNKNOWN; }
-	CHECK(ecdh->group = EC_GROUP_new_by_curve_name(NID_secp256k1));
+	CHECK(ecdh->group = EC_GROUP_new_by_curve_name(curve));
 
 	CHECK(ecdh->key_local = EC_KEY_new());
 	CHECK(EC_KEY_set_group(ecdh->key_local, ecdh->group));
@@ -211,7 +236,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ecdh_derive_secret(ChiakiECDH *ecdh, uint8_
 
 	// export shared secret to data buffer
 	GOTO_ERROR(mbedtls_mpi_write_binary(&ecdh->ctx.z,
-		secret_out, CHIAKI_ECDH_SECRET_SIZE));
+		secret_out, ecdh->secret_size));
 
 	return CHIAKI_ERR_SUCCESS;
 error:
@@ -228,11 +253,11 @@ error:
 		return CHIAKI_ERR_UNKNOWN;
 	}
 
-	int r = ECDH_compute_key(secret_out, CHIAKI_ECDH_SECRET_SIZE, remote_public_key, ecdh->key_local, NULL);
+	int r = ECDH_compute_key(secret_out, ecdh->secret_size, remote_public_key, ecdh->key_local, NULL);
 
 	EC_POINT_free(remote_public_key);
 
-	if(r != CHIAKI_ECDH_SECRET_SIZE)
+	if(r != (int)ecdh->secret_size)
 		return CHIAKI_ERR_UNKNOWN;
 
 	return CHIAKI_ERR_SUCCESS;

@@ -32,13 +32,13 @@
     <string name="preferences_dualsense_fallback_summary">If triggers cannot be sent over Bluetooth, try a USB cable, then the controller’s vibration motors for haptics. Needs adaptive triggers enabled.</string>
     <string name="preferences_dualsense_intensity_key" translatable="false">dualsense_intensity</string>
     <string name="preferences_dualsense_intensity_title">Rumble and haptics intensity</string>
-    <string name="preferences_dualsense_intensity_low">Low</string>
-    <string name="preferences_dualsense_intensity_medium">Medium</string>
-    <string name="preferences_dualsense_intensity_high">High (default)</string>
+    <string name="preferences_dualsense_intensity_low">Light</string>
+    <string name="preferences_dualsense_intensity_medium">Natural (default)</string>
+    <string name="preferences_dualsense_intensity_high">Strong</string>
     <string name="preferences_dualsense_intensity_max">Max</string>
     <string name="preferences_dualsense_haptics_boost_key" translatable="false">dualsense_haptics_boost</string>
-    <string name="preferences_dualsense_haptics_boost_title">Rumble from haptics</string>
-    <string name="preferences_dualsense_haptics_boost_summary">With HD haptics, adds a short low-frequency thump on hits, shots and impacts only; quiet haptics add nothing. 0 means off.</string>
+    <string name="preferences_dualsense_haptics_boost_title">HD haptics enhancement</string>
+    <string name="preferences_dualsense_haptics_boost_summary">Optional peak-limited gain, without synthetic rumble. 0% preserves the original PCM at Natural strength.</string>
     <string name="stream_lightbar_toggle">Lightbar</string>
     <string name="stream_lightbar_title">Controller lightbar</string>
     <string name="stream_lightbar_current">Current colour: %1$s</string>
@@ -51,4 +51,6 @@
     <string name="stream_lightbar_presets">Presets</string>
     <string name="stream_lightbar_hue">Hue</string>
     <string name="stream_lightbar_brightness">Brightness</string>
+    <string name="hd_haptics_pattern_title">HD haptics test pattern</string>
+    <string name="hd_haptics_pattern_summary">Play 20 sharp, alternating left/right clicks at 10 Hz through the selected Bluetooth HD report format.</string>
 </resources>

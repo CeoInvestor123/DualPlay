@@ -48,6 +48,20 @@ class CrashLoggerTest
 		assertEquals(text, CrashLogger.trimHistory(text, 10_000))
 	}
 
+    @Test fun trimHistoryDeduplicatesRepeatedCrashBodyAndEndsCleanly() {
+        val text = "==== first\nstack\n==== second\nstack\n==== third\nother\n"
+        val trimmed = CrashLogger.trimHistory(text, 1000)
+        assertEquals("==== second\nstack\n==== third\nother\n", trimmed)
+    }
+
+    @Test fun trimHistoryKeepsOneExitAndDropsPartialLastLine() {
+        val text = "==== a\nPrevious process ended: ANR, status 0, 2027-01-02 05:30, importance 100\ntrace A\n" +
+            "==== b\nPrevious process ended: ANR, status 0, 2027-01-02 05:30, importance 200\ntrace B\npartial"
+        val clean = CrashLogger.trimHistory(text, 1000)
+        assertFalse(clean.contains("trace A"))
+        assertTrue(clean.endsWith("trace B\n"))
+    }
+
 	@Test
 	fun printableStringsSkipsBinary()
 	{

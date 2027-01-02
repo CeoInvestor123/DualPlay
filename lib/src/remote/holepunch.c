@@ -1536,16 +1536,20 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_session_start(
     }
     chiaki_mutex_unlock(&session->stop_mutex);
 
-    // FIXME: We're currently not using a shared timeout for both  notifications, i.e. if the first one
-    //        takes 29 secs arrive, and the second one takes 15 secs, we're not going to time out despite
-    //        exceeding SESSION_START_TIMEOUT_SEC.
+    // Fast PSN connection/recovery must not spend 30 seconds on one unreachable console join.
+    // Standard PSN connect retains the longer budget for slow wakeups.
+    const uint64_t join_deadline_ms = chiaki_time_now_monotonic_ms() +
+        (chiaki_get_fast_connect() ? 10000u : SESSION_START_TIMEOUT_SEC * 1000u);
     bool finished = false;
     Notification *notif = NULL;
     int notif_query = NOTIFICATION_TYPE_MEMBER_CREATED
                     | NOTIFICATION_TYPE_CUSTOM_DATA1_UPDATED;
     while (!finished)
     {
-        err = wait_for_notification(session, &notif, notif_query, SESSION_START_TIMEOUT_SEC * 1000);
+        uint64_t join_now_ms = chiaki_time_now_monotonic_ms();
+        if(join_now_ms >= join_deadline_ms)
+            return CHIAKI_ERR_HOST_DOWN;
+        err = wait_for_notification(session, &notif, notif_query, join_deadline_ms - join_now_ms);
         if (err == CHIAKI_ERR_TIMEOUT)
         {
             CHIAKI_LOGE(session->log, "chiaki_holepunch_session_start: Timed out waiting for holepunch session start notifications.");
@@ -5765,11 +5769,14 @@ static ChiakiErrorCode wait_for_notification(
     while (true) {
         while (session->ws_notification_queue->rear == last_known || session->ws_notification_queue->rear == NULL)
         {
-            err = chiaki_cond_timedwait(&session->notif_cond, &session->notif_mutex, timeout_ms);
+            now = chiaki_time_now_monotonic_us();
+            uint64_t elapsed_ms = (now - waiting_since) / MILLISECONDS_US;
+            if(elapsed_ms >= timeout_ms) { err = CHIAKI_ERR_TIMEOUT; goto cleanup; }
+            err = chiaki_cond_timedwait(&session->notif_cond, &session->notif_mutex, timeout_ms - elapsed_ms);
             if (err == CHIAKI_ERR_TIMEOUT)
             {
                 now = chiaki_time_now_monotonic_us();
-                if ((now - waiting_since) > (timeout_ms * MILLISECONDS_US))
+                if ((now - waiting_since) >= (timeout_ms * MILLISECONDS_US))
                 {
                     CHIAKI_LOGE(session->log, "wait_for_notification: Timed out waiting for holepunch session messages");
                     err = CHIAKI_ERR_TIMEOUT;

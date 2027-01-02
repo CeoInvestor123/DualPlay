@@ -8,6 +8,39 @@ internal object OverlayLayoutPolicy {
 	const val TOP_END = 1
 	const val BOTTOM_END = 2
 	const val BOTTOM_START = 3
+	const val DEFAULT_STATUS_CORNER = TOP_END
+
+	/** Dimensions in dp; preserve every line and scroll long content rather than clipping it. */
+	data class StatusGeometry(
+		val widthDp: Int, val verticalPaddingDp: Int, val horizontalPaddingDp: Int,
+		val outerPaddingDp: Int, val columnGutterDp: Int, val twoColumns: Boolean
+	)
+
+	fun statusGeometry(size: Int, television: Boolean, availableWidthDp: Int): StatusGeometry {
+		val level = size.coerceIn(0, 2)
+		val available = availableWidthDp.coerceAtLeast(1)
+		val outer = if(television) 4 else 8
+		val usable = (available - 2 * outer).coerceAtLeast(1)
+		val wide = television && level != 0 && available >= 720
+		val width = if(wide) {
+			if(level == 2) (available * 0.66f).toInt().coerceAtMost(680)
+			else (available * 0.60f).toInt().coerceAtMost(560)
+		} else when(level) { 0 -> 208; 2 -> 440; else -> 320 }
+		return StatusGeometry(
+			widthDp = width.coerceIn(1, usable),
+			verticalPaddingDp = when(level) { 0 -> 4; 2 -> 8; else -> 6 },
+			horizontalPaddingDp = when(level) { 0 -> 6; 2 -> 10; else -> 8 },
+			outerPaddingDp = outer,
+			columnGutterDp = 8,
+			twoColumns = wide && width >= 400
+		)
+	}
+
+	/** Controller metrics follow the right column; balance room for their variable number of rows. */
+	fun detailedColumnSplit(lineCount: Int): Int {
+		val count = lineCount.coerceAtLeast(0)
+		return ((count + 6) / 2).coerceAtMost(count)
+	}
 
 	fun displayCorner(preferred: Int, panelOpen: Boolean = false): Int {
 		// Stream options must not move the overlay off the user's corner.

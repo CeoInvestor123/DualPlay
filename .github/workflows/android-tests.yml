@@ -25,6 +25,29 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1"
+      - name: Cache pinned Robolectric Android SDKs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/first-sin-robolectric-4.14.1
+          key: first-sin-robolectric-4.14.1-api34-api35-i7-v1
+      - name: Prefetch and verify Robolectric SDKs
+        run: |
+          bash android/ci/prefetch-robolectric-sdk.sh "$HOME/.cache/first-sin-robolectric-4.14.1"
+          echo "FIRST_SIN_ROBOLECTRIC_SDK_DIR=$HOME/.cache/first-sin-robolectric-4.14.1" >> "$GITHUB_ENV"
       - name: Run unit tests
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: |
+          set -eo pipefail
+          chmod +x gradlew
+          # Retry dependency-rate-limiting only; never retry or suppress assertion failures.
+          log=$(mktemp)
+          if ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          if grep -q 'Received status code 429' "$log" && grep -q 'Could not resolve all files for configuration' "$log" && ! grep -Eq 'tests completed, [1-9][0-9]* failed|^[[:alnum:]_.$]+ > .* FAILED$' "$log"; then
+            echo "::warning::Maven Central rate limited dependency resolution; retrying against the approved mirror"
+            sleep 10
+            FIRST_SIN_MAVEN_CENTRAL=https://maven-central.storage-download.googleapis.com/maven2 ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+          else
+            exit 1
+          fi

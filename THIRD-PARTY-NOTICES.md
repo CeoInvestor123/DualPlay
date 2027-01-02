@@ -52,3 +52,7 @@ Each project's own license text applies and is available at the linked source.
 "PlayStation", "PS5", "PS4", "DualSense" and related names and logos are trademarks of Sony Interactive Entertainment LLC.
 DualPlay is not affiliated with, endorsed by or sponsored by Sony Interactive Entertainment. The names are used only to
 describe compatibility.
+
+## Experimental Takion V20 interoperability (Beta 49.7)
+
+Adapted from iPlay5 (AGPL-3.0-only), ChiakiKit/patches/0001-takion-v20.patch, blob 79eb610df1643c0bf86be4efcc4d6b67191f8f90: https://github.com/reefbarman/iPlay5/blob/main/ChiakiKit/patches/0001-takion-v20.patch . iPlay5 credits P5M (AGPL-3.0), https://github.com/beecrepaldi-afk/P5M-mac . First Sin modifications retain its existing notice and source distribution under the applicable AGPL terms.

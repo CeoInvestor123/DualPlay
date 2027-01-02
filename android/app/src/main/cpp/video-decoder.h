@@ -7,6 +7,7 @@
 
 #include <chiaki/thread.h>
 #include <chiaki/log.h>
+#include "video-pacing-policy.h"
 
 typedef struct AMediaCodec AMediaCodec;
 typedef struct ANativeWindow ANativeWindow;
@@ -14,6 +15,7 @@ typedef struct ANativeWindow ANativeWindow;
 typedef struct android_chiaki_video_decoder_t
 {
 	ChiakiLog *log;
+	ChiakiMutex pending_mutex; // RX queue/cache only; never held across MediaCodec calls
 	ChiakiMutex codec_mutex; // guards codec, window, shutdown_output; held only for short calls, never while joining the output thread
 	ChiakiMutex lifecycle_mutex; // NIXANI v42: serializes set_surface / fini (a detach spans an unlocked join; nothing else may build or delete a codec meanwhile)
 	AMediaCodec *codec; // the codec the input path may use; set to NULL (under codec_mutex) BEFORE the codec is stopped and deleted
@@ -33,6 +35,9 @@ typedef struct android_chiaki_video_decoder_t
 	uint64_t last_present_us;
 	uint32_t release_gaps_us[1024];
 	uint32_t gap_count;
+	uint64_t session_first_release_us;
+	VideoGapHistogram startup_gaps;
+	VideoGapHistogram session_gaps; // retained across surface detach; no cross-detach gap
 	uint64_t release_stutters; // gaps exceeding three requested frame periods
 	uint32_t release_gap_max_us;
 	uint32_t release_low1_millifps;
@@ -52,9 +57,16 @@ typedef struct android_chiaki_video_decoder_t
 	uint32_t lat_dropped;
 	uint32_t lat_dropped_total;
 	uint32_t lat_total_frames;
+    uint64_t startup_first_release_us;
+    uint32_t startup_decode_count, startup_decode_max_us;
 	// NIXANI v36: status overlay: the last reported decode latency (avg / p95, microseconds) and the decoded picture size (atomic)
 	uint32_t nixani_lat_avg_us;
 	uint32_t nixani_lat_p95_us;
+	// Recent matched output dequeues, separate from 5-second/report windows.
+	uint32_t recent_decode_us[60], recent_decode_count, recent_decode_cursor;
+	uint64_t recent_decode_sum_us, recent_decode_at_us;
+	uint32_t recent_decode_avg_us, recent_decode_published_count;
+	uint32_t hdr_output_state; // 0 unknown, 1 non-PQ/BT2020 or unconfirmed, 2 BT2020/PQ reported
 	int32_t nixani_out_width;
 	int32_t nixani_out_height;
 	// DUALPLAY: latest HEVC VPS/SPS/PPS or H.264 SPS/PPS. Survives surface detach so a
@@ -66,12 +78,16 @@ typedef struct android_chiaki_video_decoder_t
 	bool codec_config_pending;
 	// Frames accepted from the Takion thread while MediaCodec had no input buffer.
 	// Drained on the decoder output thread so recv/ACK processing is never stalled.
-	uint8_t *pending_input[8];
-	size_t pending_input_size[8];
-	uint64_t pending_input_arrival_us[8];
-	uint32_t pending_input_flags[8];
+	uint8_t *pending_input[16];
+	size_t pending_input_size[16];
+	uint64_t pending_input_arrival_us[16];
+	uint32_t pending_input_flags[16];
 	bool pending_input_failed;
+	bool accepting_input;
+	size_t pending_input_bytes;
+	size_t pending_head_offset;
 	unsigned pending_input_count;
+	uint64_t first_input_us; // first input after codec creation, guarded by pending_mutex
 } AndroidChiakiVideoDecoder;
 
 /** NIXANI: "Low latency mode" (Settings): vendor decoder keys, late-frame dropping, audio buffer trimming. Default on. */

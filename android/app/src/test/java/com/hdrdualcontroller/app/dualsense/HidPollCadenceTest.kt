@@ -13,6 +13,8 @@ class HidPollCadenceTest {
     @Test fun readTimeCountsTowardForegroundInterval() {
         assertEquals(12L, HidPollCadence.delayMs(20, true, false, true))
         assertEquals(12L, HidPollCadence.delayMs(60, true, false, true))
+        assertEquals(20L, HidPollCadence.delayMs(100, true, false, true))
+        assertEquals(8L, HidPollCadence.delayMs(100, true, true, true))
         assertEquals(20L, HidPollCadence.delayMs(60, true, false, false))
         assertEquals(8L, HidPollCadence.delayMs(60, true, true, true))
         assertEquals(16L, HidPollCadence.delayMs(0, true, true, true))

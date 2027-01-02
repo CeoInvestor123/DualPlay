@@ -17,10 +17,9 @@ internal object MiniOverlayFormat {
 	fun battery(value: String) = "Battery $value"
 	fun network(value: String) = "Network $value"
 
-	fun batteryValue(connected: Boolean, percent: Int?, lastKnownPercent: Int?): String {
+	fun batteryValue(connected: Boolean, percent: Int?, charging: Boolean): String {
 		val live = percent?.takeIf { connected && it in 0..100 }
-		val held = lastKnownPercent?.takeIf { connected && it in 0..100 }
-		return (live ?: held)?.let { "$it%" } ?: UNKNOWN
+		return live?.let { "$it%" + if(charging) " ⚡" else "" } ?: UNKNOWN
 	}
 
 	fun networkValue(label: String?, lastKnownLabel: String?): String {
@@ -38,7 +37,16 @@ internal object MiniOverlayFormat {
 		return if(h == 1080 || h == 720 || h == 2160) "${h}p" else "${w}x$h"
 	}
 
-	fun pipelineLabel(resolution: String?, codec: String?, fsr: Boolean, gles: Boolean): String? {
+	fun hdrCodecLabel(output: Long?): String = when(output) {
+        2L -> "HEVC+HDR"
+        1L -> "HEVC HDR unconfirmed"
+        else -> "HEVC HDR requested"
+    }
+
+    fun liveDecodeMs(avgUs: Long?, samples: Long?, fps: Double?): Double? =
+        avgUs?.takeIf { it > 0 && (samples ?: 0L) >= 5L && (fps ?: 0.0) > 0.0 }?.div(1000.0)
+
+    fun pipelineLabel(resolution: String?, codec: String?, fsr: Boolean, gles: Boolean): String? {
 		val res = measured(resolution)
 		val tags = buildList {
 			if(gles) add("GLES")
@@ -60,13 +68,15 @@ internal object MiniOverlayFormat {
 		lossPercent: String?,
 		fps: String?,
 		battery: String?,
-		network: String?
+		network: String?,
+		decodeMs: String? = null
 	): String {
 		val parts = buildList {
 			measured(pipeline)?.let { add(it) }
 			measured(rttMs)?.let { add("RTT $it ms") }
 			measured(bitrateMbps)?.let { add("BT $it Mbps") }
 			measured(lossPercent)?.let { add("Loss $it%") }
+			measured(decodeMs)?.let { add("DT $it ms") }
 			measured(fps)?.let { add("$it FPS") }
 			measured(battery)?.takeIf { it != UNKNOWN }?.let { add("Battery $it") }
 			measured(network)?.takeIf { it != UNKNOWN }?.let { add(it) }
@@ -99,7 +109,7 @@ internal object MiniOverlayFormat {
 		line.startsWith("Received ") && line.endsWith(" Mbps") -> true
 		line.startsWith("RTT ") && line.endsWith(" ms") -> true
 		line.startsWith("Loss ") && line.endsWith("%") -> true
-		line.startsWith("Battery ") -> line.removePrefix("Battery ").let { it == UNKNOWN || it.endsWith("%") }
+		line.startsWith("Battery ") -> line.removePrefix("Battery ").let { it == UNKNOWN || it.removeSuffix(" ⚡").endsWith("%") }
 		line.startsWith("Network ") -> line.length > 8
 		else -> false
 	}
