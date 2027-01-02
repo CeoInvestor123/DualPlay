@@ -213,7 +213,11 @@ class DualSenseEdgeMonitor(
                     // Otherwise only the asynchronous request submission occupies the HID gate.
                     report = reader.takePassiveReport(bt)
                     passiveReport = report != null
-                    if(report == null) report = reader.requestInputReport(bt, DualSenseEdge.REPORT_BT, 250L)
+                    if(report == null) {
+                        // No independent battery GET_REPORT. Preserve Edge extras on OEMs
+                        // which deliver full reports only in response to an input request.
+                        report = reader.requestInputReport(bt, DualSenseEdge.REPORT_BT, 250L)
+                    }
                     if(report == null && reader.lastRequestDeferred) {
                         // Another request or writer owns the submission gate; this is not a broken connection.
                         sleep(8)

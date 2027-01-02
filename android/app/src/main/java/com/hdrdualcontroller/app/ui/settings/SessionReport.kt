@@ -119,7 +119,7 @@ internal object SessionReport
 	}
 
 	/** Same complete redacted bundle for QR download and a local text export. */
-	fun combinedText(files: List<File>): String = files.joinToString("\n\n") { "== ${it.name} ==\n" + it.readText().let { body -> if(body.endsWith("\n")) body else body + "\n" } }
+	fun combinedText(files: List<File>): String = SessionLogSync.withContents(SessionLogSync.BUNDLE_HEADER + "\n" + files.joinToString("\n\n") { "== ${it.name} ==\n" + it.readText().let { body -> if(body.endsWith("\n")) body else body + "\n" } }).substringAfter("\n")
 
     /** One shareable text attachment, with explicit source sections. */
     fun singleReportFile(context: Context, files: List<File>): File {

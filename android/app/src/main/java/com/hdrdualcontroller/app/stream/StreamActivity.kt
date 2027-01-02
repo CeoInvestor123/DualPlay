@@ -126,6 +126,7 @@ class StreamActivity : AppCompatActivity()
 	private var controllerCardState by mutableStateOf(DualSenseCardMonitor.State())
 	private var controllerRouteState by mutableStateOf("android")
 	private var physicalMicPressed = false
+    private var lastHardwareMicToggleMs = -1000L
 	private var micEnabled by mutableStateOf(false)
 	private var displayMode by mutableStateOf(TransformMode.FIT)
 	private var controlsOpacity by mutableIntStateOf(100)
@@ -155,6 +156,7 @@ class StreamActivity : AppCompatActivity()
 	private var statusPrevSample: StreamStatsSample? = null
     private var statusBitrateOrigin: StreamStatsSample? = null
     private var statusBitrateAverage: Double? = null
+    private var lastBitrateComparisonMs = 0L
 	private var statusRates: StreamRates? = null
 	private var autoTuneStatus by mutableStateOf("")
 	private var autoTuneSuggested by mutableStateOf<Int?>(null)
@@ -1115,7 +1117,7 @@ class StreamActivity : AppCompatActivity()
 		runOnUiThread {
 			val pressed = bits and com.hdrdualcontroller.app.input.MapSource.MUTE.polledBit != 0
 			if(pressed && !physicalMicPressed && viewModel.input.windowInputActive && resumedNow && !mappingOpen && !lightbarOpen && !isFinishing)
-				setMicrophone(!micEnabled)
+				toggleHardwareMic()
 			physicalMicPressed = pressed
 		}
 	}, { viewModel.input.edgeLog(it) }, { true }, null, { pipHid || pipFocusRecoveryPending || resumedNow || callHold }, { viewModel.input.onHidTouchpad(it) },
@@ -1334,6 +1336,13 @@ class StreamActivity : AppCompatActivity()
 			Toast.makeText(this, R.string.stream_microphone_denied, Toast.LENGTH_LONG).show()
 		}
 	}
+
+    private fun toggleHardwareMic() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if(now - lastHardwareMicToggleMs < 250) return
+        lastHardwareMicToggleMs = now
+        setMicrophone(!micEnabled)
+    }
 
 	private fun setMicrophone(enabled: Boolean)
 	{
@@ -1753,6 +1762,11 @@ class StreamActivity : AppCompatActivity()
 			if(statusPrevSample == null || statusBitrateOrigin?.let { now.videoBytes < it.videoBytes } != false) statusBitrateOrigin = now
             statusBitrateAverage = StreamStatsMath.rates(statusBitrateOrigin, now).bitrateKbps
             val rates = StreamStatsMath.rates(statusPrevSample, now)
+            if(sampleTime - lastBitrateComparisonMs >= 5000 && rates.bitrateKbps != null) {
+                lastBitrateComparisonMs = sampleTime
+                logStatus("Bitrate overlay: live_mbps=" + (rates.bitrateKbps / 1000.0) + " session_avg_kbps=" + statusBitrateAverage +
+                    " requested_kbps=" + connectInfo.videoProfile.bitrate + " (received video payload, not link capacity)")
+            }
             val prior = statusPrevSample
             val receivedDelta = now.packetsReceivedTotal?.let { current -> prior?.packetsReceivedTotal?.let { current - it } }
             val lostDelta = now.packetsLostTotal?.let { current -> prior?.packetsLostTotal?.let { current - it } }
@@ -2688,7 +2702,12 @@ class StreamActivity : AppCompatActivity()
 	 */
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean
 	{
-		// Never forward physical volume keys to the console; Android handles repeats and mute.
+		if(::viewModel.isInitialized && event.keyCode == KeyEvent.KEYCODE_MUTE &&
+            (event.device?.vendorId == 0x054c) && viewModel.session.state.value === StreamStateConnected) {
+            if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) toggleHardwareMic()
+            return true
+        }
+        // Never forward physical volume keys to the console; Android handles repeats and mute.
 		if(SystemInput.isVolumeKey(event.keyCode) || !::viewModel.isInitialized)
 			return super.dispatchKeyEvent(event)
 		if(isTvRemoteNavigation(event))

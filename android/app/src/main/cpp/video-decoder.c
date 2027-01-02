@@ -179,8 +179,8 @@ static void lat_report(AndroidChiakiVideoDecoder *decoder, uint64_t now_us, bool
 
 #define INPUT_BUFFER_TIMEOUT_US 0
 #define INPUT_RETRY_SLEEP_US 0
-#define PENDING_INPUT_MAX 16
-_Static_assert(PENDING_INPUT_MAX <= 16, "pending input arrays in video-decoder.h are smaller than PENDING_INPUT_MAX");
+#define PENDING_INPUT_MAX 24
+_Static_assert(PENDING_INPUT_MAX <= 24, "pending input arrays in video-decoder.h are smaller than PENDING_INPUT_MAX");
 #define OUTPUT_POLL_SLEEP_US 1000 // Poll without blocking input or surface changes under codec_mutex.
 
 #ifndef AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG
@@ -674,7 +674,7 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
             reject = true;
         } else {
             if(!d->first_input_us) d->first_input_us = arrival;
-            unsigned limit = video_pending_limit(false, arrival - d->first_input_us);
+            unsigned limit = video_pending_limit(__atomic_load_n(&d->frames_surface_released, __ATOMIC_RELAXED) != 0, arrival - d->first_input_us);
             size_t config_size = 0;
             if(d->codec_config_pending && d->codec_config_size && !sample_has_ps)
                 config_size = d->codec_config_size;

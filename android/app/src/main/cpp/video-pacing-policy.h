@@ -26,7 +26,7 @@ static inline uint64_t video_present_us(uint64_t now, uint64_t previous, uint64_
 // three units. Byte admission independently limits allocation to 8 MiB.
 static inline unsigned video_pending_limit(bool picture_released, uint64_t first_input_age_us)
 {
-    (void)picture_released;
+    if(!picture_released && first_input_age_us < 1500000u) return 24u;
     return first_input_age_us < 1000000u ? 16u : 3u;
 }
 

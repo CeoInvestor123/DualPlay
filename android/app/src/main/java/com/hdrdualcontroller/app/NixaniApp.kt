@@ -14,11 +14,11 @@ class NixaniApp : Application()
 		super.onCreate()
 		CrashLogger.install(this)
 		CrashLogger.startupTasks(this)
-		runCatching { com.hdrdualcontroller.app.psn.PsnCrashCleanup.install(this) }
+		runCatching { com.hdrdualcontroller.app.psn.PsnCrashCleanup.install(this) }.onFailure { CrashLogger.backgroundFailure(this, "PSN cleanup install", it) }
 		Thread({
-			runCatching { com.hdrdualcontroller.app.psn.PsnCrashCleanup.closeLeftover(this) }
+			runCatching { com.hdrdualcontroller.app.psn.PsnCrashCleanup.closeLeftover(this) }.onFailure { CrashLogger.backgroundFailure(this, "PSN cleanup worker", it) }
 		}, "PsnCrashCleanup").start()
-		runCatching { BitrateAuto.beginRadioObservation(this) }
+		runCatching { BitrateAuto.beginRadioObservation(this) }.onFailure { CrashLogger.backgroundFailure(this, "Radio observation", it) }
 		com.hdrdualcontroller.app.common.MainThreadWatchdog.start()
 	}
 }

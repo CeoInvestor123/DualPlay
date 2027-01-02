@@ -117,12 +117,14 @@ class HdHapticsStreamer internal constructor(
         val filtered = sample - previousInput[channel] + 0.995f * previousOutput[channel]
         previousInput[channel] = sample.toFloat()
         previousOutput[channel] = filtered
-        val clean = if (kotlin.math.abs(sample) <= 8) 0 else filtered.toInt()
+        // Exact digital silence cannot carry the filter's residual tail.
+        if(sample == 0) { previousInput[channel] = 0f; previousOutput[channel] = 0f }
+        val clean = if(sample == 0) 0 else filtered.toInt()
         val scaled = clean * scale
         // Floating point roundoff at the signed endpoints is not clipping.
         if (scale <= 1f && (scaled < -32768.01f || scaled > 32767.01f)) stats.clipped++
         val output = HdPcmBuffer.quantize(clean, scale)
-        stats.trace.converted(sample, output, scale, scale > 1f && kotlin.math.abs(clean) * scale / 256f > 96f, kotlin.math.abs(sample) <= 8)
+        stats.trace.converted(sample, output, scale, scale > 1f && kotlin.math.abs(clean) * scale / 256f > 96f, sample == 0)
         return output.toByte()
     }
 
@@ -171,6 +173,7 @@ class HdHapticsStreamer internal constructor(
         var eligibleAt = 0L // actual pacing floor after each send
         var active = false
         var waitingForFull = false
+        var needsSilence = false
         var lastLog = System.nanoTime()
         val block = ByteArray(blockSamples * 2)
         val times = LongArray(blockSamples)
@@ -184,11 +187,13 @@ class HdHapticsStreamer internal constructor(
             }
             if (blocked(now)) { active = false; LockSupport.parkNanos(2_000_000L); continue }
             val ready = synchronized(lock) {
-                stats.stale += buffer.discardExpired(now, 100_000_000L)
+                stats.stale += buffer.discardExpired(now, 60_000_000L)
                 if (buffer.size == 0 && now - lastRealFrameNs >= HdPcmBuffer.END_GAP_NS) active = false
                 buffer.ready(now, blockSamples, !active)
             }
-            if (!ready) {
+            val silenceDue = !ready && needsSilence && now >= maxOf(nextAt, eligibleAt) &&
+                synchronized(lock) { buffer.size == 0 }
+            if (!ready && !silenceDue) {
                 if (active && !waitingForFull && synchronized(lock) { buffer.size > 0 } && now >= nextAt) {
                     synchronized(lock) { stats.underruns++ }; waitingForFull = true
                 }
@@ -234,7 +239,11 @@ class HdHapticsStreamer internal constructor(
                     if (!running || blocked(System.nanoTime()) || !buffer.ready(System.nanoTime(), blockSamples, false)) 0
                     else buffer.take(block, times, ids).also { inFlight = it > 0 }
                 }
-                if (taken == 0) continue
+                if (taken == 0 && !silenceDue) continue
+                if(taken == 0) {
+                    if(synchronized(lock) { buffer.size != 0 }) continue
+                    block.fill(0); ids.fill(-1L)
+                }
                 if(!running || blocked(System.nanoTime())) {
                     synchronized(lock) {
                         inFlight = false
@@ -252,11 +261,12 @@ class HdHapticsStreamer internal constructor(
                 synchronized(lock) {
                     inFlight = false
                     stats.writeLatency.record(completed - started)
-                    stats.trace.sent(report, ids, taken, completed, ok)
+                    stats.trace.sent(report, ids, taken, completed, ok, taken == 0)
+                    if(ok) needsSilence = block.any { it != 0.toByte() }
                     if (ok) {
                         stats.reports++; stats.samplesSent += taken
                         stats.padded += blockSamples - taken
-                        if (taken < blockSamples) stats.partial++
+                        if (taken in 1 until blockSamples) stats.partial++
                         for (i in 0 until taken) stats.latency.record(completed - times[i])
                         counter = (counter + if (singleBlock) 1 else 2) and 255
                     } else {

@@ -50,7 +50,10 @@ class SessionLogSyncTest {
         val bundle = SessionLogSync.bundleText(sections)
         assertTrue(SessionLogSync.isBundle(bundle))
         val qrText = sections.joinToString("\n\n") { (name, body) -> "== $name ==\n$body" }
-        assertEquals(qrText, bundle.substringAfter("\n"))
+        assertEquals(qrText, bundle.substringAfter("END TABLE OF CONTENTS\n\n"))
+        val phone = SessionLogSync.withContents(bundle + "\n\n===== RECEIVER PHONE: redacted nixani-psn-log =====\nabc\n")
+        assertTrue(phone.contains("RECEIVER PHONE PSN log: 4 bytes"))
+        assertEquals(phone, SessionLogSync.withContents(phone))
         assertEquals(bundle, SessionLogSync.wrapCombinedText(qrText))
         assertFalse(SessionLogSync.isBundle("legacy session log"))
         sections.forEach { (name, body) -> assertTrue(bundle.contains("== ${name} ==\n" + body)) }

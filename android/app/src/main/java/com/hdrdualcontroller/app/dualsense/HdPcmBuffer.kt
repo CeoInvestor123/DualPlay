@@ -66,7 +66,7 @@ internal class HdPcmBuffer(private val capacity: Int = MAX_QUEUE_FRAMES) {
 
     companion object {
         const val END_GAP_NS = 60_000_000L
-        const val MAX_QUEUE_FRAMES = 144 // 48 ms hard cap
+        const val MAX_QUEUE_FRAMES = 120 // 40 ms hard cap
         fun prefillFrames(block: Int) = maxOf(60, block)
 
         /** Enhancement is gain only; one stereo scale preserves shape and balance. */
@@ -76,7 +76,7 @@ internal class HdPcmBuffer(private val capacity: Int = MAX_QUEUE_FRAMES) {
 
         /** Symmetric nearest-integer rounding and clipping. */
         fun quantize(sample: Int, gain: Float): Int {
-            if (kotlin.math.abs(sample) <= 8) return 0
+            if (sample == 0) return 0
             val raw = kotlin.math.abs(sample) * gain / 256f
             val limited = if(gain > 1f && raw > 96f) 96f + 31f * (raw - 96f) / (31f + raw - 96f) else raw
             val magnitude = (limited + 0.5f).toInt().coerceIn(0, 127)

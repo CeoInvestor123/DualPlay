@@ -10,15 +10,14 @@ static inline double audio_latency_target_after_underflow(double target)
 // LAN underflows must not ratchet the queue into the WAN latency range.
 static inline double audio_latency_local_target(double target)
 {
-    (void)target;
-    return 20.0; // fixed Local target, never ratcheted upward by underflows
+    return target < 20.0 ? 20.0 : target > 28.0 ? 28.0 : target;
 }
 // Preserve WAN recovery; allow only small LAN increases within the target range.
 static inline double audio_latency_target_after_path_underflow(double target, bool away, uint64_t since_underflow_us)
 {
     if(away) return target; // Away target is driven by observed PCM delivery jitter, not callback count.
     (void)since_underflow_us;
-    return audio_latency_local_target(target);
+    return audio_latency_local_target(target + 4.0);
 }
 // Producer-owned estimate of the excess PCM arrival gap above the packet's
 // actual audio duration. Decay gradually so recurrent jitter bursts retain headroom.
@@ -92,7 +91,7 @@ static inline double audio_latency_recovery_high_water(double target, bool away,
     if(away) return audio_latency_high_water_for_path(target, true);
     // This is the emergency watermark, not the target. Preserve short burst
     // headroom so a single delayed packet does not cause repeated discards.
-    return since_resume_us < 3000000u ? 40.0 : 35.0;
+    return (since_resume_us < 3000000u ? 40.0 : 35.0) + (audio_latency_local_target(target) - 20.0);
 }
 
 // Apply startup seed only once per changed path, on the audio callback thread.
@@ -101,7 +100,7 @@ static inline double audio_latency_apply_seed(double current, double seed, bool 
     (void)initial;
     (void)starved;
     double target = current > seed ? current : seed;
-    return away ? target : audio_latency_local_target(target);
+    return away ? target : (initial || !starved ? 20.0 : audio_latency_local_target(current));
 }
 
 static inline double audio_latency_keep_after_trim(double target)

@@ -18,7 +18,13 @@ import java.io.File
 /** One paired-device listener, with a user-visible opt-in and Stop action. */
 class SyncReceiveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        com.hdrdualcontroller.app.common.CrashLogger.guardBackground("Sync foreground receiver", { task, error ->
+            com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(this, task, error)
+            stopSelf()
+        }) { startReceiver(intent) } ?: START_NOT_STICKY
+
+    private fun startReceiver(intent: Intent?): Int {
         if(intent?.action == STOP || !enabled(this)) {
             setEnabled(this, false)
             stopSelf()
@@ -35,11 +41,11 @@ class SyncReceiveService : Service() {
             .addAction(Notification.Action.Builder(null, "Stop", stop).build()).build()
         if(Build.VERSION.SDK_INT >= 29) startForeground(1240, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         else startForeground(1240, notification)
-        Thread({ if(enabled(this)) UniversalSyncEngine.get(this).setBackgroundReceive(true) }, "FirstSinSyncReceiver").start()
+        Thread({ com.hdrdualcontroller.app.common.CrashLogger.guardBackground("Sync receiver worker", { task, error -> com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(this, task, error); stopSelf() }) { if(enabled(this)) UniversalSyncEngine.get(this).setBackgroundReceive(true) } }, "FirstSinSyncReceiver").start()
         return START_STICKY
     }
     override fun onDestroy() {
-        UniversalSyncEngine.get(this).setBackgroundReceive(false)
+        runCatching { UniversalSyncEngine.get(this).setBackgroundReceive(false) }.onFailure { com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(this, "Sync stop", it) }
         super.onDestroy()
     }
     companion object {
@@ -58,7 +64,7 @@ class SyncReceiveService : Service() {
         }
         fun startIfEnabled(context: Context) {
             UniversalSyncEngine.get(context).resumeOutbox()
-            if(enabled(context)) runCatching { context.startForegroundService(Intent(context, SyncReceiveService::class.java)) }
+            if(enabled(context)) runCatching { context.startForegroundService(Intent(context, SyncReceiveService::class.java)) }.onFailure { com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(context, "Sync start", it) }
         }
         fun notifyReceived(context: Context, peer: String?, file: File) {
             runCatching {
@@ -79,6 +85,6 @@ class SyncReceiveService : Service() {
 
 class SyncReceiveBoot : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if(intent.action == Intent.ACTION_BOOT_COMPLETED) SyncReceiveService.startIfEnabled(context)
+        if(intent.action == Intent.ACTION_BOOT_COMPLETED) runCatching { SyncReceiveService.startIfEnabled(context) }.onFailure { com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(context, "Sync boot", it) }
     }
 }

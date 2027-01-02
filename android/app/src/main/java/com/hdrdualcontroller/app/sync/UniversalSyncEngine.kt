@@ -429,7 +429,7 @@ internal class UniversalSyncEngine(private val context: Context)
                             val phoneLog = java.io.File(context.filesDir, com.hdrdualcontroller.app.psn.PsnDiag.FILE_NAME)
                             val local = runCatching { if(phoneLog.isFile && phoneLog.length() <= SessionLogSync.MAX_BYTES)
                                 com.hdrdualcontroller.app.common.LogRedactor.redactSession(phoneLog.readText()).trimEnd() else "" }.getOrDefault("")
-                            val appended = text.trimEnd() + "\n\n===== RECEIVER PHONE: redacted nixani-psn-log =====\n" + local + "\n"
+                            val appended = SessionLogSync.withContents(text.trimEnd() + "\n\n===== RECEIVER PHONE: redacted nixani-psn-log =====\n" + local + "\n")
                             if(local.isNotEmpty() && appended.toByteArray(Charsets.UTF_8).size <= SessionLogSync.MAX_BUNDLE_BYTES) appended else text
                         } else text
                         val stored = SessionLogSync.storeReceived(

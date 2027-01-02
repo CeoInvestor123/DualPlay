@@ -2,12 +2,8 @@
 
 package com.hdrdualcontroller.app.psn
 
-import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Context
-import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
 import android.util.Log
 import com.hdrdualcontroller.app.lib.PsnHolepunch
 import java.io.File
@@ -68,8 +64,7 @@ object PsnDiag
 	private fun append(level: String, text: String)
 	{
 		val file = privateFile ?: return
-		val line = fmt.format(Date()) + " [" + level + "] " + redact(text) + "\n"
-		synchronized(lock) { runCatching { file.appendText(line) } }
+		synchronized(lock) { runCatching { val line = fmt.format(Date()) + " [" + level + "] " + redact(text) + "\n"; file.appendText(line) } }
 	}
 
 	fun log(text: String)
@@ -103,48 +98,19 @@ object PsnDiag
 			}.getOrNull()
 		} ?: return
 		runCatching { context.getExternalFilesDir(null)?.let { File(it, FILE_NAME).writeBytes(bytes) } }
-		try
-		{
-			val resolver = context.contentResolver
-			val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-			var uri: Uri? = null
-			resolver.query(
-				collection, arrayOf(MediaStore.MediaColumns._ID),
-				MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
-				arrayOf(FILE_NAME, "Download/%"), null)?.use {
-				if(it.moveToFirst())
-					uri = ContentUris.withAppendedId(collection, it.getLong(0))
-			}
-			if(uri == null)
-			{
-				val values = ContentValues().apply {
-					put(MediaStore.MediaColumns.DISPLAY_NAME, FILE_NAME)
-					put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-					put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/")
-				}
-				uri = resolver.insert(collection, values)
-			}
-			val target = uri ?: throw IllegalStateException("MediaStore insert returned null")
-			resolver.openOutputStream(target, "wt")?.use { it.write(bytes) }
-		}
-		catch(e: Exception)
-		{
-			Log.e(TAG, "Publishing the diagnostic log to Download failed", e)
-		}
+		// Keep the private/external-app copies; bundle export is the sole automatic public download.
 	}
 
 	fun publishAsync(context: Context)
 	{
 		val app = context.applicationContext
-		Thread({ publish(app) }, "NixaniPSNPublish").start()
+		Thread({ runCatching { publish(app) }.onFailure { com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(app, "PSN diagnostic publish", it) } }, "NixaniPSNPublish").start()
 	}
 
 	/** Runs the native network self test once per process (curl/TLS to Sony and GitHub, interfaces, UDP/STUN). Blocking. */
 	fun selfTest(context: Context)
 	{
-		if(selfTestDone)
-			return
-		selfTestDone = true
+		synchronized(lock) { if(selfTestDone) return; selfTestDone = true }
 		init(context)
 		try
 		{

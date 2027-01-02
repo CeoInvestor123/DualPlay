@@ -29,11 +29,23 @@ internal object SessionLogSync {
     /** The QR collector's exact combined payload plus the existing wire marker. */
     fun wrapCombinedText(combined: String): String {
         require(combined.isNotBlank())
-        val result = BUNDLE_HEADER + "\n" + combined
+        val result = withContents(BUNDLE_HEADER + "\n" + combined)
         check(result.toByteArray(Charsets.UTF_8).size <= MAX_BUNDLE_BYTES) {
             "Complete diagnostic bundle exceeds 32 MB; use QR download or Save to Downloads."
         }
         return result
+    }
+    fun withContents(bundle: String): String {
+        val body = bundle.substringAfter('\n').let {
+            if(it.startsWith("TABLE OF CONTENTS\n")) it.substringAfter("END TABLE OF CONTENTS\n\n") else it
+        }
+        val headings = Regex("(?m)^(?:== ([^\\r\\n]+) ==|===== RECEIVER PHONE: redacted nixani-psn-log =====)\\r?$").findAll(body).toList()
+        val contents = headings.mapIndexed { i, h ->
+            val name = h.groupValues[1].ifEmpty { "RECEIVER PHONE PSN log" }
+            val section = body.substring(h.range.last + 1, headings.getOrNull(i+1)?.range?.first ?: body.length).trimStart('\r','\n')
+            "$name: ${section.toByteArray(Charsets.UTF_8).size} bytes"
+        }
+        return BUNDLE_HEADER + "\nTABLE OF CONTENTS\n" + contents.joinToString("\n") + "\nEND TABLE OF CONTENTS\n\n" + body
     }
     // Independently cap imported reports; never displace retained local sessions.
     // Duplicate imports succeed without consuming additional storage.

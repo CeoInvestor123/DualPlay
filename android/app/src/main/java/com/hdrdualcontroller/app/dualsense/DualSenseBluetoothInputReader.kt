@@ -75,8 +75,11 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 			else intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
 			val rawId = bytes.firstOrNull()?.toInt()?.and(0xFF) ?: -1
 			// Feed passive status even when a feature request is outstanding.
-            if(source != null && rawId == DualSenseStatusParser.REPORT_BT && bytes.size == 78)
-                passive.set(Passive(source, bytes, System.nanoTime()))
+            if(source != null) {
+                val full = if(rawId == DualSenseStatusParser.REPORT_BT && bytes.size == 78) bytes
+                    else if(idExtra == DualSenseStatusParser.REPORT_BT && bytes.size == 77) byteArrayOf(0x31) + bytes else null
+                if(full != null) passive.set(Passive(source, full, System.nanoTime()))
+            }
             if (p == null) return
             if(source != null && source != p.device) return
             if(idExtra >= 0 && (idExtra and 0xFF) != p.reportId && rawId != p.reportId)

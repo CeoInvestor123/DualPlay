@@ -72,6 +72,7 @@ class ControllerFeedback(
     private var lastBluetoothOpenAttempt = 0L
     private val lightbarRetryPending = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var lastMuteLed: Boolean? = null
+    private val muteLedExecutor = java.util.concurrent.ScheduledThreadPoolExecutor(1) { task -> Thread(task, "DualSenseMuteLed").apply { isDaemon = true } }
     private var vibrator: ControllerVibrator? = null
     private var usbFailures = 0
 
@@ -235,7 +236,7 @@ class ControllerFeedback(
         if (effectsEnabled) {
             reapplyTriggers()
             if(!hapticsIsolated()) lastClassic.get()?.let {
-                if(hdStreamer != null) deferredClassic.set(it) else enqueueRumble(it.rumble ?: 0, it.rumbleLight ?: 0, it.classicEvent)
+                if(hdStreamer == null) enqueueRumble(it.rumble ?: 0, it.rumbleLight ?: 0, it.classicEvent)
                 submit()
             }
         }
@@ -398,6 +399,13 @@ class ControllerFeedback(
             traceClassic(event, "suppressed by mute/input recovery")
             return
         }
+        if(route == Route.BLUETOOTH && hdStreamer != null) {
+            // A continuous classic rumble can switch the actuator from PCM to motor
+            // mode between reports. Keep HD exclusive; non-HD routes retain classic.
+            deferredClassic.set(null); lastClassic.set(null); classicOwnsOutput = false
+            traceClassic(event, "suppressed: exclusive HD Bluetooth PCM")
+            return
+        }
         classicOwnsOutput = true
         lastClassic.set(if(left == 0 && right == 0) null else Pending(null, left, right, event))
         emulatedQueueCleared.addAndGet(emulatedMotors.clear().toLong())
@@ -500,21 +508,15 @@ class ControllerFeedback(
     }
 
     /** Send only the microphone indicator using the existing Bluetooth output queue. */
-    fun setMuteLed(muted: Boolean)
-    {
+    fun setMuteLed(muted: Boolean) {
         lastMuteLed = muted
-        if (closed) return
-        try {
-            executor.execute {
-                if (!closed && route == Route.BLUETOOTH) {
-                    val device = sender.connectedController()
-                    if (device != null && !sendAux(device) { seq -> OutputReportBuilder.muteLedBluetooth(muted, seq) }) {
-                        if(lastMuteLed == muted && !closed)
-                            executor.schedule({ if(lastMuteLed == muted && !closed) setMuteLed(muted) }, 30L, TimeUnit.MILLISECONDS)
-                    }
-                }
-            }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {}
+        fun attempt(remaining: Int) {
+            if(closed || lastMuteLed != muted || route != Route.BLUETOOTH) return
+            val device = sender.connectedController()
+            if(device != null && sendAux(device) { seq -> OutputReportBuilder.muteLedBluetooth(muted, seq) }) return
+            if(remaining > 0 && !closed) runCatching { muteLedExecutor.schedule({ attempt(remaining - 1) }, 10, TimeUnit.MILLISECONDS) }
+        }
+        if(!closed) runCatching { muteLedExecutor.execute { attempt(20) } }
     }
 
     // Deadline belongs to the single output executor. Never sleep under the HID gate.
@@ -892,6 +894,7 @@ class ControllerFeedback(
                 runCatching { hdSessionTotals.trace.flush(privateTraceLog) }.onFailure { log("DualSense: private PCM trace could not be saved") }
             }
         } catch (_: Exception) {}
+        muteLedExecutor.shutdownNow()
         executor.shutdown()
         try { executor.awaitTermination(1, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
     }

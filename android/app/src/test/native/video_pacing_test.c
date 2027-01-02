@@ -45,12 +45,13 @@ int main(void)
             last = now;
         }
     }
-    assert(video_pending_limit(false, 0) == 16);
-    assert(video_pending_limit(false, 249999) == 16);
-    assert(video_pending_limit(false, 250000) == 16);
-    assert(video_pending_limit(false, 749999) == 16);
-    assert(video_pending_limit(false, 750000) == 16);
-    assert(video_pending_limit(false, 1000000) == 3);
+    assert(video_pending_limit(false, 0) == 24);
+    assert(video_pending_limit(false, 249999) == 24);
+    assert(video_pending_limit(false, 250000) == 24);
+    assert(video_pending_limit(false, 749999) == 24);
+    assert(video_pending_limit(false, 750000) == 24);
+    assert(video_pending_limit(false, 1499999) == 24);
+    assert(video_pending_limit(false, 1500000) == 3);
     assert(video_pending_drain_limit(false, 749999) == 8);
     assert(video_pending_drain_limit(false, 1000000) == 8);
     assert(video_pending_drain_limit(true, 415000) == 4);

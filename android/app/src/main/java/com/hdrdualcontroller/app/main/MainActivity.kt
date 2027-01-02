@@ -57,7 +57,7 @@ class MainActivity: ComponentActivity()
 
 	override fun onResume() {
 		super.onResume()
-        window.decorView.post { Thread({ com.hdrdualcontroller.app.sync.SyncReceiveService.startIfEnabled(applicationContext) }, "SyncStartup").start() }
+        window.decorView.post { Thread({ com.hdrdualcontroller.app.common.CrashLogger.guardBackground("SyncStartup", { task, error -> com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(applicationContext, task, error) }) { com.hdrdualcontroller.app.sync.SyncReceiveService.startIfEnabled(applicationContext) } }, "SyncStartup").start() }
 		volumeControlStream = AudioManager.STREAM_MUSIC
 		applyAutoRotation()
 		if(inputDeliveryPreferences.controllerUnbufferedDispatch) UnbufferedJoystickDispatch.request(window.decorView) else UnbufferedJoystickDispatch.clear(window.decorView)

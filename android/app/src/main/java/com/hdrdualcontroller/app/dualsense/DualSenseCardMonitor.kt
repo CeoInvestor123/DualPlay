@@ -216,7 +216,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
                 val firmware = rd.requestInputReport(bt, reportId = 0x20, timeoutMs = 150L, statusOnly = true, feature = true)
                 CompatibleVibration.record(bt.address, firmware)
             }
-            val report = rd.takePassiveReport(bt) ?: rd.requestInputReport(bt, timeoutMs = 250L, statusOnly = true)
+            val report = rd.takePassiveReport(bt)
 			status = DualSenseStatusParser.parse(report, DualSenseStatusParser.REPORT_BT)
             if(status == null && report != null && now - lastInvalidStatusLog >= 5000L) {
                 lastInvalidStatusLog = now

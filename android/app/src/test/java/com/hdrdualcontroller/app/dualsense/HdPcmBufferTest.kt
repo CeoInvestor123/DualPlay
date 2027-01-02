@@ -98,11 +98,11 @@ class HdPcmBufferTest {
         q.clear()
         repeat(220) { q.add(1,-1,100_000_000L,it.toLong()) }
         assertEquals(HdPcmBuffer.MAX_QUEUE_FRAMES,q.size)
-        assertEquals(76L,q.overflow)
+        assertEquals(100L,q.overflow)
         q.take(data,LongArray(64),ids)
-        assertEquals(76L,ids[0])
-        assertEquals(139L,ids[63])
-        assertEquals(80,q.discardExpired(250_000_000L,120_000_000L))
+        assertEquals(100L,ids[0])
+        assertEquals(163L,ids[63])
+        assertEquals(56,q.discardExpired(250_000_000L,120_000_000L))
         assertEquals(0,q.size)
     }
 

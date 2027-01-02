@@ -179,7 +179,7 @@ static bool audio_output_try_open_stream(AudioOutput *ao, oboe::SharingMode shar
 			ao->stream->getSharingMode() == oboe::SharingMode::Exclusive ? "exclusive" : "shared",
 			(int)ao->stream->getFramesPerBurst(), (int)ao->stream->getBufferSizeInFrames(), (int)ao->stream->getBufferCapacityInFrames(),
 			(double)PCM_RING_CAPACITY / ao->bytes_per_ms, (double)(AudioOutput::STAGE_CAP * sizeof(int16_t)) / ao->bytes_per_ms);
-		CHIAKI_LOGI(ao->log, "Audio policy: Local fixed 20 ms target with bounded burst recovery; Away measured PCM jitter target with bounded refill and trim hysteresis; PCM ring publishes partial chunks immediately");
+		CHIAKI_LOGI(ao->log, "Audio policy: Local 20–28 ms adaptive target with bounded burst recovery; Away measured PCM jitter target with bounded refill and trim hysteresis; PCM ring publishes partial chunks immediately");
 	}
 	else
 	{
@@ -495,7 +495,7 @@ extern "C" void android_chiaki_audio_output_frame(int16_t *buf, size_t samples_c
                 ao->away_jitter_samples.load(std::memory_order_relaxed), ao->target_tenths_ms.load(std::memory_order_relaxed) / 10.0,
                 ao->away_refill_callbacks.load(std::memory_order_relaxed), (unsigned long long)ao->away_refill_frames.load(std::memory_order_relaxed));
         else
-            CHIAKI_LOGI(ao->log, "Audio Local refill: callbacks=%u missing_frames=%llu (startup/starvation; fixed 20 ms target)",
+            CHIAKI_LOGI(ao->log, "Audio Local refill: callbacks=%u missing_frames=%llu (startup/starvation; 20–28 ms adaptive target)",
                 ao->local_refill_callbacks.load(std::memory_order_relaxed), (unsigned long long)ao->local_refill_frames.load(std::memory_order_relaxed));
         ao->stat_max_pcm_gap_us = 0;
         ao->stat_start_us = now_us;
@@ -599,8 +599,14 @@ oboe::DataCallbackResult AudioOutputCallback::onAudioReady(oboe::AudioStream *st
         ao->applied_seed_away = away;
     }
 	// Clamp even without a seed update, e.g. when returning from Away.
-	if(low && !away)
-		ao->target_ms = audio_latency_local_target(ao->target_ms);
+	if(low && !away) {
+        ao->target_ms = audio_latency_local_target(ao->target_ms);
+        if(ao->last_underflow_us && now_us - ao->last_underflow_us >= 10000000u &&
+            now_us - ao->last_target_decay_us >= 5000000u) {
+            ao->target_ms = audio_latency_local_target(ao->target_ms - 2.0);
+            ao->last_target_decay_us = now_us;
+        }
+    }
     if(low && away) {
         if(ao->away_jitter_samples.load(std::memory_order_acquire) >= 4) {
             const double measured = audio_away_target_for_jitter(ao->away_jitter_tenths_ms.load(std::memory_order_relaxed) / 10.0);

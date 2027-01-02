@@ -62,6 +62,24 @@ class CrashLoggerTest
         assertTrue(clean.endsWith("trace B\n"))
     }
 
+    @Test fun failedBackgroundRefreshIsContainedAndReported() {
+        val failure = LinkageError("PSN history unavailable")
+        var captured: Throwable? = null
+        val result = CrashLogger.guardBackground("PSN history", { task, error ->
+            assertEquals("PSN history", task)
+            captured = error
+        }) { throw failure }
+        assertNull(result)
+        assertSame(failure, captured)
+        assertEquals("ok", CrashLogger.guardBackground("retry", { _, _ -> }) { "ok" })
+        try {
+            CrashLogger.guardBackground("cancel", { _, _ -> fail("cancel is not a crash") }) {
+                throw java.util.concurrent.CancellationException()
+            }
+            fail("cancellation must propagate")
+        } catch (_: java.util.concurrent.CancellationException) {}
+    }
+
 	@Test
 	fun printableStringsSkipsBinary()
 	{

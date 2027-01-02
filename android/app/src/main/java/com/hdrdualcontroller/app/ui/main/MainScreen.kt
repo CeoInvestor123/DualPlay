@@ -242,7 +242,7 @@ fun MainScreen(
 				withContext(Dispatchers.IO) {
 					runCatching { PsnDiag.init(context); PsnDiag.publish(context) }
 				}
-				scope.launch(Dispatchers.IO) { runCatching { PsnDiag.selfTest(context) } }
+				scope.launch(Dispatchers.IO) { runCatching { PsnDiag.selfTest(context) }.onFailure { com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(context, "PSN self test", it) } }
 				val snapshot = withContext(Dispatchers.IO) {
 					runCatching {
 						val store = com.hdrdualcontroller.app.psn.PsnAccountStore(context)
@@ -267,7 +267,8 @@ fun MainScreen(
 				}
 			} catch(cancel: kotlinx.coroutines.CancellationException) {
 				throw cancel
-			} catch(error: Exception) {
+			} catch(error: Throwable) {
+                com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(context, "PSN console refresh", error)
 				psnError = HomeLaunchPolicy.refreshFailureMessage(error)
 			} finally {
 				psnLoading = false
@@ -475,7 +476,7 @@ fun MainScreen(
                 recent = withContext(Dispatchers.IO) { runCatching { cachedRecent(context, historyAccount) }.getOrDefault(emptyList()) }
                 val result = withContext(Dispatchers.IO) {
                     runCatching { loadRecent(context, historyAccount) }
-                        .getOrElse { HistoryResult(recent, "PSN history unavailable (" + HomeLaunchPolicy.refreshFailureMessage(it) + ")") }
+                        .getOrElse { if(it is kotlinx.coroutines.CancellationException) throw it; com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(context, "PSN history load", it); HistoryResult(recent, "PSN history unavailable (" + HomeLaunchPolicy.refreshFailureMessage(it) + ")") }
                 }
                 recent = result.games
                 historyMessage = result.message
@@ -484,7 +485,8 @@ fun MainScreen(
                 }
             } catch(cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
-            } catch(error: Exception) {
+            } catch(error: Throwable) {
+                com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(context, "PSN history refresh", error)
                 historyMessage = "PSN history unavailable (" + HomeLaunchPolicy.refreshFailureMessage(error) + ")"
             } finally { historyLoading = false }
         }
@@ -498,7 +500,7 @@ fun MainScreen(
     }.distinctBy { it.key }
     var localHistory by remember { mutableStateOf<List<RecentGame>>(emptyList()) }
     LaunchedEffect(observedGames) {
-        localHistory = withContext(Dispatchers.IO) { rememberLocalGames(context, observedGames) }
+        localHistory = withContext(Dispatchers.IO) { com.hdrdualcontroller.app.common.CrashLogger.guardBackground("Local game history", { task, error -> com.hdrdualcontroller.app.common.CrashLogger.backgroundFailure(context, task, error) }) { rememberLocalGames(context, observedGames) } ?: emptyList() }
     }
     val games = RecentHistoryPolicy.displayGames(RecentHistoryPolicy.merge(recent, localHistory))
     var appearanceRevision by remember { mutableStateOf(0) }

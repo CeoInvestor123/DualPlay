@@ -74,6 +74,17 @@ object CrashLogger
 		}
 	}
 
+    fun backgroundFailure(context: Context, task: String, error: Throwable) {
+        runCatching {
+            val trace = com.hdrdualcontroller.app.common.LogRedactor.redactSession(formatJavaCrash(task, error, System.currentTimeMillis(), versionInfo(context)))
+            record(context, "Background failure: " + task, trace)
+        }
+    }
+
+    fun <T> guardBackground(task: String, onFailure: (String, Throwable) -> Unit, work: () -> T): T? =
+        try { work() } catch(cancel: java.util.concurrent.CancellationException) { throw cancel }
+        catch(error: Throwable) { runCatching { onFailure(task, error) }; null }
+
 	/** Background work for the start of the app: native crash handler, the note of a previous native crash, the system's exit reasons. */
 	fun startupTasks(app: Context)
 	{
