@@ -285,7 +285,13 @@ class BitrateAutoLogicTest
 		assertEquals(6500, BitrateAutoLogic.decide(nr.copy(learnedKbps = 12000, qualityPriority = true)).kbps)
 		assertEquals(5000, BitrateAutoLogic.decide(nr.copy(learnedKbps = 12000, radioFamily = "mobile-lte")).kbps)
 		assertEquals(4000, BitrateAutoLogic.decide(nr.copy(homeUploadMbps = 5.0)).kbps)
-		assertEquals(5000, BitrateAutoLogic.decide(nr.copy(history = hist(6000, loss = 3.0))).kbps)
+        // A 3% loss verdict at 6000 kbps caps the next launch at 4800 (80%).
+        // The pre-673 5000 floor would violate that measured-congestion cap.
+        val lossy = nr.copy(history = hist(6000, loss = 3.0))
+        assertEquals(AutoVerdict.BAD, BitrateAutoLogic.verdict(lossy.history!!, true))
+        assertEquals(4800, BitrateAutoLogic.awayEvidenceCap(lossy))
+        assertEquals(2500, BitrateAutoLogic.decide(lossy).kbps) // retain lower learned estimate until clean evidence
+        assertEquals(4800, BitrateAutoLogic.decide(lossy.copy(learnedKbps = 12000)).kbps) // stale high estimate cannot override loss
 		assertEquals(3500, BitrateAutoLogic.decide(nr.copy(history = null)).kbps)
 		assertEquals(4000, BitrateAutoLogic.learnCellularSegment(2000, 2000, nr.history!!, 804, 0))
 		assertEquals(2000, BitrateAutoLogic.learnCellularSegment(2000, 2000, nr.history!!, 804, 0, 5.0))
