@@ -72,16 +72,16 @@ internal object SessionReport
         val logs = LogManager(context).files.filterNot { it.isSynced }
         val sources = logs.map { it.file } + additionalLocalLogs(context)
         check(sources.isNotEmpty()) { "No local diagnostics to send" }
-        check(sources.all { it.length() <= SessionLogSync.MAX_BYTES } &&
-            sources.sumOf { it.length() } <= SessionLogSync.MAX_BYTES) {
-            "Complete diagnostic bundle exceeds 4 MB; select all local logs and use QR download or Save to Downloads."
+        check(sources.all { it.length() <= SessionLogSync.MAX_BUNDLE_BYTES } &&
+            sources.sumOf { it.length() } <= SessionLogSync.MAX_BUNDLE_BYTES) {
+            "Complete diagnostic bundle exceeds 16 MB; use QR download or Save to Downloads."
         }
         val parent = File(context.cacheDir, "export_settings").also { it.mkdirs() }
         val temp = java.nio.file.Files.createTempDirectory(parent.toPath(), "sync-").toFile()
         try {
             val files = build(context, logs, dir = temp)
-            check(files.sumOf { it.length() } <= SessionLogSync.MAX_BYTES) {
-                "Complete diagnostic bundle exceeds 4 MB; select all local logs and use QR download or Save to Downloads."
+            check(files.sumOf { it.length() } <= SessionLogSync.MAX_BUNDLE_BYTES) {
+                "Complete diagnostic bundle exceeds 16 MB; use QR download or Save to Downloads."
             }
             return SessionLogSync.bundleText(files.map { it.name to it.readText() })
         } finally { temp.deleteRecursively() }
@@ -108,7 +108,26 @@ internal object SessionReport
 	}
 
 	/** Same complete redacted bundle for QR download and a local text export. */
-	fun combinedText(files: List<File>): String = files.joinToString("\n\n") { it.readText() }
+	fun combinedText(files: List<File>): String = files.joinToString("\n\n") { "== ${it.name} ==\n" + it.readText() }
+
+    /** One shareable text attachment, with explicit source sections. */
+    fun singleReportFile(context: Context, files: List<File>): File {
+        require(files.isNotEmpty())
+        val destination = File.createTempFile("First-Sin-All-Logs-", ".txt",
+            File(context.cacheDir, "export_settings").also { it.mkdirs() })
+        destination.bufferedWriter(Charsets.UTF_8).use { writer ->
+            writeSections(writer, files)
+        }
+        return destination
+    }
+
+    private fun writeSections(writer: java.io.Writer, files: List<File>) {
+        files.forEachIndexed { index, file ->
+            if(index > 0) writer.write("\n\n")
+            writer.write("== ${file.name} ==\n")
+            file.bufferedReader(Charsets.UTF_8).use { it.copyTo(writer) }
+        }
+    }
 
 	fun saveToDownloads(context: Context, files: List<File>): String
 	{
@@ -126,10 +145,7 @@ internal object SessionReport
 		try {
 			val output = resolver.openOutputStream(uri) ?: throw IOException("Could not open Downloads file")
 			output.bufferedWriter(Charsets.UTF_8).use { writer ->
-                files.forEachIndexed { index, file ->
-                    if(index > 0) writer.write("\n\n")
-                    file.bufferedReader(Charsets.UTF_8).use { reader -> reader.copyTo(writer) }
-                }
+                writeSections(writer, files)
             }
 			val published = resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
 			if(published != 1) throw IOException("Could not publish Downloads file")

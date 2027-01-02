@@ -51,10 +51,18 @@ static inline uint32_t chiaki_away_reorder_budget_us(uint64_t jitter_us, uint32_
 {
     uint32_t wait = chiaki_video_reorder_away_wait_us(jitter_us);
     uint32_t observed = recovered_deadline_us / 2;
-    if(waiting_for_idr && !audio) return wait;
+    if(!audio) {
+        // The prior 20 ms floor skipped recoverable gaps on a ~29 ms WAN path.
+        // Hold up to 60 ms under jitter or observed reordered arrivals, even during IDR wait.
+        uint64_t video_wait = 35000u + jitter_us;
+        if(video_wait > 60000u) video_wait = 60000u;
+        if(observed > video_wait) video_wait = observed;
+        if(waiting_for_idr && video_wait < 35000u) video_wait = 35000u;
+        return (uint32_t)(video_wait > 60000u ? 60000u : video_wait);
+    }
     if(observed > wait) wait = observed;
-    if(audio && wait < 30000u) wait = 30000u;
-    uint32_t max_wait = audio ? 45000u : 40000u;
+    if(wait < 30000u) wait = 30000u;
+    uint32_t max_wait = 45000u;
     return wait > max_wait ? max_wait : wait;
 }
 

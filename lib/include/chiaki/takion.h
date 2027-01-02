@@ -183,7 +183,9 @@ typedef struct chiaki_takion_t
 	uint64_t av_reorder_path_log_prev[2];
 	uint64_t audio_reorder_pressure_until_us; // receive-thread-owned, temporary V20 audio wait recovery
 	ChiakiTakionSendBuffer send_buffer;
-	uint64_t control_rtt_us;
+	uint64_t control_pending_since_us; // oldest outstanding reliable control message, not stick ACK
+    uint64_t control_packets_acked; // actual cumulative reliable acknowledgements
+    uint64_t control_rtt_us;
 	uint64_t control_rtt_at_us;
 	uint64_t control_rtt_samples;
 	uint64_t control_rtt_max_us;

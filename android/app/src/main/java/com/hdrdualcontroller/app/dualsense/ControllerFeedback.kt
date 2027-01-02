@@ -69,6 +69,7 @@ class ControllerFeedback(
     private var triggerDropped = 0
     private var rumbleUpdates = 0
     private var hapticFrames = 0L
+    private val emulatedHapticEvents = java.util.concurrent.atomic.AtomicLong()
     private var firstTriggerLogged = false
     private var firstRumbleLogged = false
     private var firstFrameLogged = false
@@ -306,6 +307,11 @@ class ControllerFeedback(
     }
 
     /** heavy (left) and light (right) motor strength 0..255, before the intensity shaping. */
+    fun onEmulatedHapticRumble(heavy: Int, light: Int) {
+        emulatedHapticEvents.incrementAndGet()
+        onRumble(heavy, light)
+    }
+
     fun onRumble(heavy: Int, light: Int = heavy)
     {
         if(hapticsIsolated()) return
@@ -473,6 +479,8 @@ class ControllerFeedback(
     private var rumbleDuplicates = 0
     private var rumbleSent = 0
     private var rumbleFailed = 0
+    private var feedbackGateDeferrals = 0
+    private val feedbackStartMs = android.os.SystemClock.elapsedRealtime()
     private val rumbleCandidates = java.util.concurrent.atomic.AtomicLong()
     private val rumbleCoalesced = java.util.concurrent.atomic.AtomicLong()
     private var nextMotorMs = 0L
@@ -492,7 +500,8 @@ class ControllerFeedback(
                     return@schedule
                 }
                 val gated = route == Route.BLUETOOTH && effectsEnabled
-                val acquired = !gated || HidTransportGate.tryOutput()
+                val acquired = !gated || HidTransportGate.tryFeedbackOutput()
+                if(!acquired) feedbackGateDeferrals++
                 try { if (!closed && acquired) drain() }
                 finally {
                     if (gated && acquired) HidTransportGate.end()
@@ -746,6 +755,11 @@ class ControllerFeedback(
                 vibrator?.stop()
                 log("DualSense: session summary: route=" + route + ", trigger events=" + triggerEvents + " (sent " + triggerSent + ", failed " + triggerFailed +
                     ", dropped " + triggerDropped + "), rumble updates=" + rumbleUpdates + ", duplicate Bluetooth rumble reports suppressed=" + rumbleDuplicates + ", motor cap=" + MOTOR_INTERVAL_MS + " ms, motor candidates=" + rumbleCandidates.get() + ", latest-state replacements=" + rumbleCoalesced.get() + ", Bluetooth motor reports sent=" + rumbleSent + ", failed=" + rumbleFailed + ", classic rumble events=" + classicRumbleEvents + ", haptics frames=" + hapticFrames + ", HD requested=" + hdHaptics)
+                val duration = ((android.os.SystemClock.elapsedRealtime() - feedbackStartMs).coerceAtLeast(1L)) / 1000.0
+                log("DualSense: feedback rates (session elapsed seconds=" + duration + "): motor candidates/s=" + rumbleCandidates.get() / duration +
+                    ", successful BT motor reports/s=" + rumbleSent / duration + ", classic events/s=" + classicRumbleEvents / duration +
+                    ", emulated haptic callback/s=" + emulatedHapticEvents.get() / duration + ", HD PCM frames/s=" + hapticFrames / duration + ", HID gate deferrals=" + feedbackGateDeferrals +
+                    "; motor reports are coalesced states, not PCM frames")
                 if (hdHaptics && hapticFrames == 0L) log("DualSense: no PS5 HD PCM frames received; Bluetooth delivery cannot be verified")
                 usbOut.close()
                 sender.close()

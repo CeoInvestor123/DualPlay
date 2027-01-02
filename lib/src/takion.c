@@ -266,7 +266,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	if(ret != CHIAKI_ERR_SUCCESS)
 		goto error_gkcrypt_local_mutex;
 	takion->tag_remote = 0;
-	__atomic_store_n(&takion->control_rtt_us, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&takion->control_pending_since_us, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&takion->control_packets_acked, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&takion->control_rtt_us, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&takion->control_rtt_at_us, 0, __ATOMIC_RELEASE);
 	__atomic_store_n(&takion->control_rtt_samples, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&takion->control_rtt_max_us, 0, __ATOMIC_RELAXED);

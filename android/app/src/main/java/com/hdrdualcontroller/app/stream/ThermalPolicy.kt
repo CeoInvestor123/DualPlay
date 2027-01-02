@@ -46,10 +46,12 @@ class StreamProcessingPressure {
     private var consecutive = 0
     var sustained = false
         private set
-    fun sample(active: Boolean, rttMs: Double?, decodeMs: Double?): Boolean {
+    fun sample(active: Boolean, rttMs: Double?, decodeMs: Double?, away: Boolean = false): Boolean {
         if(sustained) return false
-        consecutive = if(active && rttMs != null && rttMs.isFinite() && rttMs >= 12.0 &&
-            decodeMs != null && decodeMs.isFinite() && decodeMs >= 4.5) consecutive + 1 else 0
+        val pressure = if(away) decodeMs != null && decodeMs.isFinite() && decodeMs >= 16.0
+            else rttMs != null && rttMs.isFinite() && rttMs >= 12.0 &&
+                decodeMs != null && decodeMs.isFinite() && decodeMs >= 4.5
+        consecutive = if(active && pressure) consecutive + 1 else 0
         if(consecutive < 5) return false
         sustained = true
         return true

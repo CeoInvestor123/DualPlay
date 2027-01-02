@@ -196,7 +196,8 @@ internal class UniversalSyncEngine(private val context: Context)
                 ?: error("Pairing is incomplete. Pair both devices again.")
             updateTransfer("Preparing all retained local diagnostics…")
             val report = com.hdrdualcontroller.app.ui.settings.SessionReport.syncBundle(context)
-            val wire = SessionLogSync.seal(secret, report)
+            val compressed = report.toByteArray(Charsets.UTF_8).size > SessionLogSync.MAX_BYTES
+            val wire = if(compressed) SessionLogSync.sealCompressed(secret, report) else SessionLogSync.seal(secret, report)
             updateTransfer("Sending complete encrypted diagnostics…")
             Socket().use { socket ->
                 // Read and write are bounded: SO_TIMEOUT only covers reads.
@@ -206,7 +207,7 @@ internal class UniversalSyncEngine(private val context: Context)
                     socket.soTimeout = 30_000
                     val writer = PrintWriter(socket.getOutputStream(), true)
                     val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-                    writer.println("LOGSYNC2 ${wire.length}")
+                    writer.println((if(compressed) "LOGSYNC3 " else "LOGSYNC2 ") + wire.length)
                     writer.print(wire)
                     writer.flush()
                     check(!writer.checkError()) { "Could not send complete diagnostics" }
@@ -216,7 +217,7 @@ internal class UniversalSyncEngine(private val context: Context)
                         "The receiver has too many saved reports. Remove an old received report and retry."
                     }
                     check(receipt == "OK " + SessionLogSync.receipt(secret, wire)) {
-                        "Peer did not accept the bundle. Update both devices to Rev 10 or newer, open Universal Sync on the receiver and enable Receive session logs."
+                        "Peer did not accept the bundle. Update both devices to the same current build, open Universal Sync on the receiver and enable Receive session logs."
                     }
                 } finally { deadline.cancel(false) }
             }
@@ -362,8 +363,9 @@ internal class UniversalSyncEngine(private val context: Context)
 					writer.println("OK $secret")
 				}
 
-                line.startsWith("LOGSYNC1 ") || line.startsWith("LOGSYNC2 ") -> {
-                    val bundleTransfer = line.startsWith("LOGSYNC2 ")
+                line.startsWith("LOGSYNC1 ") || line.startsWith("LOGSYNC2 ") || line.startsWith("LOGSYNC3 ") -> {
+                    val compressed = line.startsWith("LOGSYNC3 ")
+                    val bundleTransfer = compressed || line.startsWith("LOGSYNC2 ")
                     val secret = prefs.getString("paired_secret", null)
                     val pairedHost = prefs.getString("paired_host", null)
                     val size = line.substringAfter(' ').toIntOrNull()
@@ -382,7 +384,7 @@ internal class UniversalSyncEngine(private val context: Context)
                             count += n
                         }
                         val wire = String(chars)
-                        val text = com.hdrdualcontroller.app.common.LogRedactor.redactSession(SessionLogSync.open(secret, wire))
+                        val text = com.hdrdualcontroller.app.common.LogRedactor.redactSession(if(compressed) SessionLogSync.openCompressed(secret, wire) else SessionLogSync.open(secret, wire))
                         check(bundleTransfer == SessionLogSync.isBundle(text))
                         check(receiveSessionLogs && _state.value.running && prefs.getString("paired_secret", null) == secret)
                         val manager = com.hdrdualcontroller.app.common.LogManager(context)

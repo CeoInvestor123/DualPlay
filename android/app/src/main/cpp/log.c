@@ -46,6 +46,7 @@ static void log_cb_android_file(ChiakiLogLevel level, const char *msg, void *use
 	FILE *f = user;
 	if(!f)
 		return;
+	flockfile(f);
 	switch(level)
 	{
 		case CHIAKI_LOG_DEBUG:
@@ -69,6 +70,7 @@ static void log_cb_android_file(ChiakiLogLevel level, const char *msg, void *use
 	}
 	fwrite(msg, strlen(msg), 1, f);
 	fwrite("\n", 1, 1, f);
+	funlockfile(f);
 }
 
 ChiakiErrorCode android_chiaki_file_log_init(ChiakiLog *log, uint32_t level, const char *file)

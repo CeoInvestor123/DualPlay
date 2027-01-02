@@ -459,18 +459,31 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_run(ChiakiStreamConnectio
 	err = chiaki_mutex_lock(&stream_connection->state_mutex);
 	assert(err == CHIAKI_ERR_SUCCESS);
 
-	while(true)
-	{
-		err = chiaki_cond_timedwait_pred(&stream_connection->state_cond, &stream_connection->state_mutex, HEARTBEAT_INTERVAL_MS, state_finished_cond_check, stream_connection);
-		if(err != CHIAKI_ERR_TIMEOUT)
-			break;
-
-		err = stream_connection_send_heartbeat(stream_connection);
-		if(err != CHIAKI_ERR_SUCCESS)
-			CHIAKI_LOGE(stream_connection->log, "StreamConnection failed to send heartbeat");
-		else
-			CHIAKI_LOGV(stream_connection->log, "StreamConnection sent heartbeat");
-	}
+    bool away_control_timeout = false;
+    uint64_t heartbeat_at = chiaki_time_now_monotonic_ms();
+    while(true)
+    {
+        err = chiaki_cond_timedwait_pred(&stream_connection->state_cond, &stream_connection->state_mutex,
+            stream_connection->takion.away_path ? 250 : HEARTBEAT_INTERVAL_MS, state_finished_cond_check, stream_connection);
+        if(err != CHIAKI_ERR_TIMEOUT) break;
+        if(stream_connection->takion.away_path) {
+            uint64_t now_us = chiaki_time_now_monotonic_us();
+            uint64_t pending = __atomic_load_n(&stream_connection->takion.control_pending_since_us, __ATOMIC_ACQUIRE);
+            if(pending && now_us >= pending && now_us - pending >= 1750000u) {
+                CHIAKI_LOGW(stream_connection->log, "Away reliable control unacknowledged for %llu ms; request bounded reconnect",
+                    (unsigned long long)((now_us - pending) / 1000));
+                away_control_timeout = true;
+                break;
+            }
+            if(chiaki_time_now_monotonic_ms() - heartbeat_at < HEARTBEAT_INTERVAL_MS) continue;
+            heartbeat_at = chiaki_time_now_monotonic_ms();
+        }
+        err = stream_connection_send_heartbeat(stream_connection);
+        if(err != CHIAKI_ERR_SUCCESS)
+            CHIAKI_LOGE(stream_connection->log, "StreamConnection failed to send heartbeat");
+        else
+            CHIAKI_LOGV(stream_connection->log, "StreamConnection sent heartbeat");
+    }
 
 	err = chiaki_mutex_lock(&stream_connection->feedback_sender_mutex);
 	assert(err == CHIAKI_ERR_SUCCESS);
@@ -478,7 +491,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_run(ChiakiStreamConnectio
 	chiaki_feedback_sender_fini(&stream_connection->feedback_sender);
 	chiaki_mutex_unlock(&stream_connection->feedback_sender_mutex);
 
-	err = CHIAKI_ERR_SUCCESS;
+	err = away_control_timeout ? CHIAKI_ERR_TIMEOUT : CHIAKI_ERR_SUCCESS;
 
 disconnect:
 	CHIAKI_LOGI(session->log, "StreamConnection is disconnecting");

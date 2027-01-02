@@ -21,8 +21,8 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
     fun clearWindow() { badSince = null; goodSince = null; lastAt = null }
     private fun budget(height: Int) = minOf(safeKbps, when(height) { 360 -> 2000; 540 -> 4000; 720 -> 7000; else -> 10000 })
     private fun reducedBudget(height: Int, delivered: Double?, advisory: Int?): Int =
-        minOf(budget(height), advisory?.takeIf { it > 0 } ?: Int.MAX_VALUE,
-            delivered?.takeIf { it.isFinite() && it >= 500 }?.let { (it * .85).toInt().coerceAtLeast(2000) } ?: Int.MAX_VALUE)
+        minOf(budget(height),
+            delivered?.takeIf { it.isFinite() && it >= 500 }?.let { (it * 1.2).toInt().coerceAtLeast(2000) } ?: advisory?.takeIf { it > 0 } ?: Int.MAX_VALUE)
             .coerceAtLeast(minOf(2000, safeKbps))
     fun transportFailure(height: Int, kbps: Int, delivered: Double?, advisory: Int?): Request? {
         val index = heights.indexOf(height)
@@ -54,16 +54,17 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
             baselineRtt = if(base == null) validRtt else minOf(base * .95 + validRtt * .05, validRtt)
         if(!bad && goodRtt && validLoss != null && validLoss < .8 && validRate != null && validRate >= 500)
             baselineRate = maxOf(validRate, (baselineRate ?: validRate) * .95)
-        val canProbe = index < heights.lastIndex && validRate != null &&
+        val nextHeight = heights[minOf(index + 1, heights.lastIndex)]
+        val canProbe = (index < heights.lastIndex || currentRequestedKbps < budget(requestedHeight)) && validRate != null &&
             (validRate >= currentRequestedKbps * .65 ||
-                (validRate >= 500 && (advisoryKbps ?: 0) >= budget(heights[index+1])))
+                (validRate >= 500 && (advisoryKbps ?: 0) >= budget(nextHeight)))
         val good = !bad && validLoss != null && validLoss < .8 && goodRtt && canProbe && now >= upAfter
         if(bad) {
             goodSince = null
             if(badSince == null) badSince = now
             val next = heights[maxOf(0, index-1)]
-            val target = reducedBudget(next, validRate, advisoryKbps)
-            if(now - badSince!! >= 2000 && (index > 0 || target <= currentRequestedKbps * .8)) {
+            val target = minOf(reducedBudget(next, validRate, advisoryKbps), (currentRequestedKbps * .9).toInt().coerceAtLeast(minOf(2000, safeKbps)))
+            if(now - badSince!! >= 2000 && (index > 0 || target < currentRequestedKbps)) {
                 if(lastProbeAt?.let { now - it < 30000 } == true) upAfter = now + 15000
                 clearWindow()
                 return Request(next, minOf(target, currentRequestedKbps), "sustained loss/RTT or corroborated rate collapse")
@@ -73,10 +74,11 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
             if(good) {
                 if(goodSince == null) goodSince = now
                 if(now - goodSince!! >= 5000) {
-                    val next = heights[index+1]
+                    val next = nextHeight
+                    val target = minOf(budget(next), maxOf(currentRequestedKbps + 500, (currentRequestedKbps * 1.2).toInt()))
                     lastProbeAt = now
                     clearWindow()
-                    return Request(next, budget(next), "stable delivered rate, loss and ACK RTT; upward trial")
+                    return Request(next, target, "stable delivered rate, loss and ACK RTT; upward trial")
                 }
             } else goodSince = null
         }
@@ -87,10 +89,12 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
 /** Main-thread, bounded recovery episode. A started attempt can finish after the window. */
 internal class AwayRetryWindow {
     private var started: Long? = null
+    private var firstAttempt = false
     val active: Boolean get() = started != null
     fun begin(now: Long) { if(started == null) started = now }
-    fun canRetry(now: Long): Boolean = started?.let { now - it in 0L until 15000L } == true
-    fun clear() { started = null }
+    fun canRetry(now: Long): Boolean = started?.let { !firstAttempt || now - it in 0L until 30000L } == true
+    fun markAttemptStarted(now: Long) { if(started != null && !firstAttempt) { started = now; firstAttempt = true } }
+    fun clear() { started = null; firstAttempt = false }
     companion object {
         // Mirrors the existing native QuitReason enum. Explicit stop/shutdown, version and registration errors never retry.
         fun transientQuit(reason: Int, recovering: Boolean): Boolean =

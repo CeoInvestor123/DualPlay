@@ -11,12 +11,12 @@ class ThermalPolicyTest {
         qualityPriority = true, deviceClass = StreamDeviceClass.TV,
         thermalLevel = ThermalLevel.NORMAL)
 
-    @Test fun coolLoadedEvidenceGrowsGraduallyWithinDeviceCeiling() {
+    @Test fun coolLoadedEvidenceNeverExceedsThirtyMbps() {
         assertEquals(30000, BitrateAutoLogic.decide(local()).kbps)
-        assertEquals(35000, BitrateAutoLogic.decide(local(loaded())).kbps)
-        assertEquals(40000, BitrateAutoLogic.decide(local(loaded(35000))).kbps)
-        assertEquals(40000, BitrateAutoLogic.decide(local(loaded(40000))).kbps)
-        assertEquals(50000, BitrateAutoLogic.decide(local(loaded(45000)).copy(deviceClass = StreamDeviceClass.HANDHELD)).kbps)
+        assertEquals(30000, BitrateAutoLogic.decide(local(loaded())).kbps)
+        assertEquals(30000, BitrateAutoLogic.decide(local(loaded(35000))).kbps)
+        assertEquals(30000, BitrateAutoLogic.decide(local(loaded(40000))).kbps)
+        assertEquals(30000, BitrateAutoLogic.decide(local(loaded(45000)).copy(deviceClass = StreamDeviceClass.HANDHELD)).kbps)
         assertEquals(20000, BitrateAutoLogic.decide(local(loaded()).copy(qualityPriority = false)).kbps)
         assertEquals(25000, BitrateAutoLogic.decide(local(loaded()).copy(userCapKbps = 25000)).kbps)
     }
@@ -31,7 +31,7 @@ class ThermalPolicyTest {
         assertTrue(BitrateAutoLogic.decide(local(h).copy(linkMbps = 150, rssi = -72)).kbps <= 15000)
         assertTrue(BitrateAutoLogic.decide(local(h).copy(height = 720, width = 1280)).kbps <= 15000)
         // Low scene demand holds an earned cap but is not a reason to grow it.
-        assertEquals(35000, BitrateAutoLogic.decide(local(loaded(35000).copy(peakMeasuredKbps = 1000))).kbps)
+        assertEquals(30000, BitrateAutoLogic.decide(local(loaded(35000).copy(peakMeasuredKbps = 1000))).kbps)
     }
 
     private fun BitRateNetworkMismatch(h: AutoHistory) =
@@ -65,6 +65,10 @@ class ThermalPolicyTest {
         assertTrue(ThermalPolicy.bypassFsr(ThermalLevel.MODERATE))
         assertFalse(ThermalPolicy.stopStream(ThermalLevel.SEVERE))
         assertTrue(ThermalPolicy.stopStream(ThermalLevel.CRITICAL))
+        val awayPressure = StreamProcessingPressure()
+        repeat(10) { assertFalse(awayPressure.sample(true, 28.0, 5.0, away = true)) }
+        repeat(4) { assertFalse(awayPressure.sample(true, 28.0, 16.5, away = true)) }
+        assertTrue(awayPressure.sample(true, 28.0, 16.5, away = true))
         val pressure = StreamProcessingPressure()
         repeat(4) { assertFalse(pressure.sample(true, 18.0, 4.9)) }
         assertFalse(pressure.sample(true, 2.0, 4.9))

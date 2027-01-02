@@ -46,9 +46,6 @@ class StreamStateLoginPinRequest(val pinIncorrect: Boolean): StreamState()
 /** NIXANI: the PSN (away-from-home) connection steps failed before the stream session started. */
 data class StreamStatePsnError(val message: String): StreamState()
 
-// NIXANI: highest packet loss reported to the console with Fast connect (see Connect: stream tuning log line)
-private const val PSN_REPORTED_LOSS_MAX = 0.10
-private const val LOCAL_REPORTED_LOSS_MAX = 0.05
 private const val TEARDOWN_RETRY_MS = 250L
 private val streamOwnership = StreamOwnership()
 
@@ -75,7 +72,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
         val now = android.os.SystemClock.elapsedRealtime()
         if(begin) awayRetry.begin(now)
         if(!awayRetry.canRetry(now)) { awayRetry.clear(); return false }
-        val line = "Away recovery: " + reason + "; " + (request?.let { "${it.height}p / ${it.kbps} kbps" } ?: "retry current profile") + "; retry window 15 s"
+        val line = "Away recovery: " + reason + "; " + (request?.let { "${it.height}p / ${it.kbps} kbps" } ?: "retry current profile") + "; retry budget 30 s after teardown"
         backgroundLog(line)
         PsnDiag.log(line)
         shutdown(preserveAwayRetry = true)
@@ -88,7 +85,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
         lastAwaySampleMs = 0L
         connectNote = "Recovering Away connection…"
         _state.value = StreamStateConnecting
-        lifecycleHandler.postDelayed(retryAway, 1000)
+        lifecycleHandler.postDelayed(retryAway, 250)
         return true
     }
     fun considerAwayResolution(now: Long, rates: com.hdrdualcontroller.app.stream.StreamRates?, measuredLoss: Boolean, allowed: Boolean): Boolean {
@@ -526,7 +523,8 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 			}
 			StreamOwnership.Result.ACQUIRED -> Unit
 		}
-		val thermal = thermalGuard.start()
+		if(adaptiveAwayEnabled() && awayRetry.active) awayRetry.markAttemptStarted(android.os.SystemClock.elapsedRealtime())
+        val thermal = thermalGuard.start()
         if(!ManualBitratePolicy.mayStart(connectInfo.videoProfile.bitrate, thermal)) {
             backgroundLog("Thermal: blocked launch; requested=${connectInfo.videoProfile.bitrate} kbps, status=${thermal.label}")
             shutdown()
@@ -669,9 +667,9 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 		try
 		{
 			// Auto bitrate needs genuine congestion feedback even with Fast Connect off.
-			// Manual bitrate keeps the previous feedback policy and the Wi-Fi lock stays separate.
+			// All bitrate modes report receiver counts, independent of Wi-Fi tuning.
 			val tuning = Preferences(context).fastConnect
-			val lossMax = if(Preferences(context).bitrate == null || Preferences(context).bitrateAdaptive) 1.0 else if(!tuning) 0.0 else if(connectInfo.psnDuid != null) PSN_REPORTED_LOSS_MAX else LOCAL_REPORTED_LOSS_MAX
+			val lossMax = 1.0
 			PsnHolepunch.setPacketLossMax(lossMax)
 			val keyframeOnLoss = Preferences(context).keyframeOnLoss
 			PsnHolepunch.setBeta49Recovery(Preferences(context).beta49Recovery)
@@ -843,7 +841,7 @@ class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManag
 					hapticLogged = true
 					Log.i("DualPlay", "Háptica de la PS5 recibida (primer rumble emulado, pesado ${event.left}/65535, ligero ${event.right}/65535)")
 				}
-				triggerFeedback?.onRumble(event.left shr 8, event.right shr 8)
+				triggerFeedback?.onEmulatedHapticRumble(event.left shr 8, event.right shr 8)
 			}
 			is DualSenseIntensityEvent -> triggerFeedback?.onPs5Intensity(event.trigger, event.level)
 			is LedColorEvent -> LightbarController.onGameColor((event.red shl 16) or (event.green shl 8) or event.blue)

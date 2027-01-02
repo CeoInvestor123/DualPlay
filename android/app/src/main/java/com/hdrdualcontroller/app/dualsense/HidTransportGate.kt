@@ -27,5 +27,13 @@ internal object HidTransportGate {
         Thread.currentThread().interrupt()
         false
     }
+    // Output worker only: queue fairly for a short interval instead of perpetually losing
+    // to consecutive GET_REPORT calls. No gameplay input thread waits on this method.
+    fun tryFeedbackOutput(): Boolean = try {
+        lock.tryLock(8L, TimeUnit.MILLISECONDS)
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        false
+    }
     fun end() = lock.unlock()
 }

@@ -2938,7 +2938,7 @@ class StreamActivity : AppCompatActivity()
 		}
 		unbufferedJoystick = want
 		viewModel.input.edgeLog("Controller: unbuffered Android joystick dispatch requested=" + want +
-			" processingCeilingHz=" + requested + "; not hardware polling")
+			" processingCeilingHz=" + requested + "; default ON, grant not exposed by Android; not hardware polling")
 	}
 	private val controllerTiming = com.hdrdualcontroller.app.dualsense.liveControllerTiming
 	private var timingDeviceId: Int? = null

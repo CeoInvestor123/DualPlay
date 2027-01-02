@@ -28,7 +28,7 @@ class ControllerProcessingPolicyTest {
         assertTrue(ControllerProcessingPolicy.unbufferedAllowed(0, false))
         assertTrue(ControllerProcessingPolicy.unbufferedAllowed(2, false))
         assertFalse(ControllerProcessingPolicy.unbufferedAllowed(3, false))
-        assertFalse(ControllerProcessingPolicy.unbufferedAllowed(0, true))
+        assertTrue(ControllerProcessingPolicy.unbufferedAllowed(0, true))
     }
     @Test fun intentionalWaitDoesNotCauseBackoff() {
         assertFalse(ControllerProcessingPolicy.workerLate(9_000_000L, 8L))

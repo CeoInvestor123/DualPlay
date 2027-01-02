@@ -472,7 +472,7 @@ object BitrateAutoLogic
         } else if(i.qualityPriority && canProbeLocal(h))
             min(30000, max(STANDARD_LOCAL_KBPS, h!!.level + LOCAL_PROBE_STEP_KBPS))
         else STANDARD_LOCAL_KBPS
-        return minOf(max(path, cleanLocalWifiFloor(i)), budget, i.userCapKbps.takeIf { it > 0 } ?: MAX_KBPS, autoThermalCap(i)).coerceAtLeast(MIN_KBPS)
+        return minOf(30000, max(path, cleanLocalWifiFloor(i)), budget, i.userCapKbps.takeIf { it > 0 } ?: MAX_KBPS, autoThermalCap(i)).coerceAtLeast(MIN_KBPS)
     }
 
     /** Ceiling-first bounded startup: VBR payload cannot establish a capacity ceiling.
@@ -676,10 +676,13 @@ class SessionQualityAccumulator(val requestedKbps: Int, startMs: Long)
 }
 
 /** Diagnostic path estimate; only genuine congestion is sent to the console. */
-class LivePathEstimate(private val launchKbps: Int) {
+class LivePathEstimate(private val launchKbps: Int, private val away: Boolean = false) {
 	var estimateKbps = launchKbps.coerceAtLeast(BitrateAutoLogic.MIN_KBPS)
 		private set
-	private var clean = 0
+	private var awayBadSince: Long? = null
+    private var awayGoodSince: Long? = null
+    private var awayLastAt: Long? = null
+    private var clean = 0
 	private var quietClean = 0
 	private var lossyStreak = 0
 	private var baselineRttMs: Double? = null
@@ -690,6 +693,7 @@ class LivePathEstimate(private val launchKbps: Int) {
 	private val floorKbps get() = min(pathLimit, BitrateAutoLogic.MIN_KBPS)
 	fun reset(learnedKbps: Int? = null) {
 		estimateKbps = (learnedKbps ?: launchKbps).coerceIn(floorKbps, pathLimit)
+        awayBadSince = null; awayGoodSince = null; awayLastAt = null
 		clean = 0
 		quietClean = 0
 		lossyStreak = 0
@@ -705,8 +709,43 @@ class LivePathEstimate(private val launchKbps: Int) {
 		reset(learnedKbps ?: if(identifiedPath) launchKbps else estimateKbps)
 	}
 	private var lastCutAtMs = Long.MIN_VALUE / 4
+    private fun updateAway(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, rtt: Double?, now: Long?): Int {
+        if(now == null) return estimateKbps
+        if(awayLastAt?.let { now <= it || now - it > 2500 } == true) {
+            awayBadSince = null; awayGoodSince = null
+        }
+        awayLastAt = now
+        val validRtt = rtt?.takeIf { it.isFinite() && it > 0 }
+        val baseRtt = baselineRttMs
+        val highRtt = validRtt != null && (validRtt >= 100 || (baseRtt != null && validRtt > max(baseRtt + 25, baseRtt * 1.7)))
+        if(validRtt != null && !highRtt) baselineRttMs = min(baseRtt ?: validRtt, validRtt)
+        val rate = receivedKbps?.takeIf { it.isFinite() && it >= 500 }
+        val bad = loss >= 1.0 || lostFps >= 1.0 || fecFailed || highRtt
+        val good = loss < .5 && lostFps < .5 && !fecFailed && validRtt != null && !highRtt &&
+            rate != null && rate >= estimateKbps * .65
+        if(bad) {
+            awayGoodSince = null
+            if(awayBadSince == null) awayBadSince = now
+            if(now - awayBadSince!! >= 2000) {
+                val measured = rate?.let { (it * 1.2).toInt() } ?: (estimateKbps * .8).toInt()
+                estimateKbps = minOf(measured, (estimateKbps * .9).toInt()).coerceIn(floorKbps, pathLimit)
+                awayBadSince = now
+            }
+        } else {
+            awayBadSince = null
+            if(good) {
+                if(awayGoodSince == null) awayGoodSince = now
+                if(now - awayGoodSince!! >= 5000) {
+                    estimateKbps = max(estimateKbps + 500, (estimateKbps * 1.2).toInt()).coerceAtMost(pathLimit)
+                    awayGoodSince = now
+                }
+            } else awayGoodSince = null
+        }
+        return estimateKbps
+    }
 	fun update(loss: Double, lostFps: Double, fecFailed: Boolean, receivedKbps: Double?, liveRttMs: Double? = null, consoleTargetKbps: Long? = null, nowMs: Long? = null): Int {
-		// Compare fresh ACK samples with the path's observed minimum. RTT alone
+		if(away) return updateAway(loss, lostFps, fecFailed, receivedKbps, liveRttMs, nowMs)
+        // Compare fresh ACK samples with the path's observed minimum. RTT alone
 		// can reflect console scheduling, so it only gates upward probing.
 		if(liveRttMs != null && liveRttMs.isFinite() && liveRttMs > 0) {
 			val base = min(baselineRttMs ?: liveRttMs, liveRttMs)

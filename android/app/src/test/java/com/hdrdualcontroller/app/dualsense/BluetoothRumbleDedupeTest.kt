@@ -9,6 +9,7 @@ class BluetoothRumbleDedupeTest {
         assertTrue(d.duplicate(30, 50, 20))
         assertFalse(d.duplicate(31, 50, 20))
         assertFalse(d.duplicate(0, 0, 20))
+        assertFalse(d.duplicate(30, 50, 42))
         assertFalse(d.duplicate(30, 50, 110))
         assertFalse(d.duplicate(null, null, 20))
         d.reset()

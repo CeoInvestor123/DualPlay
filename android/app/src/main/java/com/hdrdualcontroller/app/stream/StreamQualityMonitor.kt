@@ -41,7 +41,7 @@ class StreamQualityMonitor(
 	private var networkChanged = false
 	private var handoverSamples = 0
 	private val handover = HandoverWindow()
-	private val livePath = LivePathEstimate(requestedKbps)
+	private val livePath = LivePathEstimate(requestedKbps, away)
 	private var previousFec: Long? = null
 	private var lastFecPenaltyMs = -10000L
 	private var recoverySkipped = 0L
@@ -196,8 +196,8 @@ class StreamQualityMonitor(
 		else livePath.estimateKbps
 		val thermal = thermalSnapshot()
         val decodeMs = raw.getOrNull(13)?.takeIf { it > 0 }?.div(1000.0)
-        if(processingPressure.sample(!background && !settling && newAck, rates.rttMs, decodeMs)) {
-            log("Processing protection: five consecutive fresh samples with RTT >=12 ms and decode >=4.5 ms; cause unconfirmed; reduce optional processing and hold higher Auto probes")
+        if(processingPressure.sample(!background && !settling && (away || newAck), rates.rttMs, decodeMs, away)) {
+            log(if(away) "Processing protection: five Away samples with decoder delay >=16 ms; WAN RTT is not a processing signal" else "Processing protection: five consecutive fresh samples with RTT >=12 ms and decode >=4.5 ms; cause unconfirmed; reduce optional processing and hold higher Auto probes")
             reduceOptionalProcessing()
         }
         val thermalLimit = minOf(ThermalPolicy.capKbps(thermal.peak, deviceClass), ThermalPolicy.capKbps(thermal.current, deviceClass))

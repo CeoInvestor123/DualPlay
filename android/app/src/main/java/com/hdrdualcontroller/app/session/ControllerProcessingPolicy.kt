@@ -19,8 +19,9 @@ internal object ControllerProcessingPolicy {
         local && requested == 0 && thermal == 0 && costMs < 0.65 && !backoff && !recovering
 
     // Android event batching is independent of the app submission ceiling. Even a 125 Hz
-    // ceiling should receive fresh events immediately; severe thermal/recovery can opt out.
-    fun unbufferedAllowed(thermal: Int, recovering: Boolean): Boolean = thermal < 3 && !recovering
+    // ceiling should receive fresh events immediately. Recovery limits submission, not Android delivery.
+    @Suppress("UNUSED_PARAMETER")
+    fun unbufferedAllowed(thermal: Int, recovering: Boolean): Boolean = thermal < 3
 
     // Handler delays include the deliberate rate limit. Only excess wait is worker lag.
     fun workerLate(waitNs: Long, scheduledMs: Long): Boolean =

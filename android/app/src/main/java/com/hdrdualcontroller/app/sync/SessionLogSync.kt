@@ -14,6 +14,7 @@ import javax.crypto.spec.SecretKeySpec
 internal object SessionLogSync {
     const val BUNDLE_HEADER = "First Sin Universal Sync diagnostic bundle v1"
     const val MAX_BYTES = 4_000_000
+    const val MAX_BUNDLE_BYTES = 16_000_000
     fun isBundle(text: String): Boolean = text.startsWith(BUNDLE_HEADER + "\n")
 
     /** Build one complete report with named sections. Reject oversized reports instead of truncating. */
@@ -28,8 +29,8 @@ internal object SessionLogSync {
                 appendLine(contents)
             }
         }
-        check(result.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) {
-            "Complete diagnostic bundle exceeds 4 MB; select all local logs and use QR download or Save to Downloads."
+        check(result.toByteArray(Charsets.UTF_8).size <= MAX_BUNDLE_BYTES) {
+            "Complete diagnostic bundle exceeds 16 MB; use QR download or Save to Downloads."
         }
         return result
     }
@@ -39,7 +40,7 @@ internal object SessionLogSync {
 
     @Synchronized
     fun storeReceived(directory: File, text: String, stillAllowed: () -> Boolean): Boolean {
-        require(text.toByteArray(Charsets.UTF_8).size in 1..MAX_BYTES)
+        require(text.toByteArray(Charsets.UTF_8).size in 1..(if(isBundle(text)) MAX_BUNDLE_BYTES else MAX_BYTES))
         check(stillAllowed())
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
@@ -76,24 +77,50 @@ internal object SessionLogSync {
     private fun key(secret: String) = SecretKeySpec(
         MessageDigest.getInstance("SHA-256").digest(("firstsin-log-v1:" + secret).toByteArray(Charsets.UTF_8)), "AES")
 
-    fun seal(secret: String, text: String): String {
-        val body = text.toByteArray(Charsets.UTF_8)
-        require(body.isNotEmpty() && body.size <= MAX_BYTES)
+    fun seal(secret: String, text: String): String = sealBytes(secret, text.toByteArray(Charsets.UTF_8), false)
+
+    private fun sealBytes(secret: String, body: ByteArray, compressed: Boolean): String {
+        require(body.isNotEmpty() && body.size <= MAX_BYTES) { "Encrypted report is too large; use QR download or Save to Downloads." }
         val nonce = ByteArray(NONCE_BYTES).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(secret), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(aad)
+        cipher.updateAAD(if(compressed) aad + byteArrayOf(3) else aad)
         return Base64.getEncoder().encodeToString(nonce + cipher.doFinal(body))
     }
 
-    fun open(secret: String, wire: String): String {
+    private fun openBytes(secret: String, wire: String, compressed: Boolean): ByteArray {
         require(wire.length <= MAX_WIRE)
         val raw = Base64.getDecoder().decode(wire)
         require(raw.size in (NONCE_BYTES + 17)..(MAX_BYTES + NONCE_BYTES + 16))
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(secret), GCMParameterSpec(128, raw.copyOfRange(0, NONCE_BYTES)))
-        cipher.updateAAD(aad)
-        return cipher.doFinal(raw.copyOfRange(NONCE_BYTES, raw.size)).toString(Charsets.UTF_8)
+        cipher.updateAAD(if(compressed) aad + byteArrayOf(3) else aad)
+        return cipher.doFinal(raw.copyOfRange(NONCE_BYTES, raw.size))
+    }
+
+    fun open(secret: String, wire: String): String = openBytes(secret, wire, false).toString(Charsets.UTF_8)
+
+    fun sealCompressed(secret: String, text: String): String {
+        require(isBundle(text))
+        val body = text.toByteArray(Charsets.UTF_8)
+        require(body.size <= MAX_BUNDLE_BYTES)
+        val bytes = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(bytes).use { it.write(body) }
+        return sealBytes(secret, bytes.toByteArray(), true)
+    }
+
+    fun openCompressed(secret: String, wire: String): String {
+        val bytes = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPInputStream(openBytes(secret, wire, true).inputStream()).use { input ->
+            val buffer = ByteArray(8192)
+            while(true) {
+                val n = input.read(buffer)
+                if(n < 0) break
+                require(bytes.size() + n <= MAX_BUNDLE_BYTES) { "Diagnostic expansion limit exceeded" }
+                bytes.write(buffer, 0, n)
+            }
+        }
+        return bytes.toString("UTF-8").also { require(isBundle(it)) }
     }
 
     fun receipt(secret: String, wire: String): String = UniversalSyncProtocol.hmac(secret, "LOGSYNC-OK:" + wire)

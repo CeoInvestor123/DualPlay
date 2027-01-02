@@ -65,6 +65,7 @@ class HdHapticsStreamer(
 	private var statFailed = 0
 	private var statLate = 0
 	private var statInputPriorityDrops = 0
+    private var statSuccessfulReports = 0
 	private var statSynthFrames = 0
 	private var totalFrames = 0L
 	private var totalSent = 0L
@@ -292,7 +293,7 @@ class HdHapticsStreamer(
 			val target = device
 			if(target != null && sender.available && !blocked(System.nanoTime()))
 			{
-				if (HidTransportGate.tryOutput()) {
+				if (HidTransportGate.tryFeedbackOutput()) {
 				try {
 				if(initializedDevice != target) {
 					if(sendState(target)) initializedDevice = target
@@ -306,13 +307,13 @@ class HdHapticsStreamer(
 				// Recovery can start while the state report is in flight. Do not send stale PCM.
 				if(blocked(System.nanoTime())) continue
 				val t0 = System.nanoTime()
-				if(sender.send(target, report)) { sent++; totalSent++ } else { statFailed++; totalFailed++; initializedDevice = null }
+				if(sender.send(target, report)) { sent++; totalSent++; statSuccessfulReports++ } else { statFailed++; totalFailed++; initializedDevice = null }
 				val dt = System.nanoTime() - t0
 				statSendNs += dt
 				if(dt > statSendMaxNs) statSendMaxNs = dt
 				statSends++
 				} finally { HidTransportGate.end() }
-				} else statInputPriorityDrops++ // Optional PCM yields to input; never catch up.
+				} else statInputPriorityDrops++ // Bounded fair wait missed; never send stale catch-up bursts.
 			} else initializedDevice = null
 			nextAt += periodNs
 			// Never compress two reports into a catch-up burst after a slow Binder send.
@@ -343,6 +344,8 @@ class HdHapticsStreamer(
 		val sendAvgUs = if(statSends > 0) statSendNs / statSends / 1000 else 0
 		val sendMaxUs = statSendMaxNs / 1000
 		val sends = statSends
+        val successfulReports = statSuccessfulReports
+        statSuccessfulReports = 0
 		val failed = statFailed
 		val late = statLate
 		val inputPriorityDrops = statInputPriorityDrops
@@ -365,7 +368,7 @@ class HdHapticsStreamer(
 			return
 		val line = "DualSense: HD haptics [1 s #" + activeWindows + "]: in frames=" + frames + " (" + frames * 30 + " samples, 100/s expected) " +
 			"peak=%.1f%% rms=%.1f%% of int16 full scale | out(int8) peak=%d/127 rms=%.1f gain=x%.2f compand=^%.2f boost=x%.2f clipped samples=%d | ".format(peak * 100.0 / 32768, rms * 100.0 / 32768, outPeak, outRms, gain, compandExponent, boostMix, clipped) +
-			"reports sent=" + sends + " failed=" + failed + " (0x" + (if(singleBlock) "32" else "39") + ", ~" + (if(singleBlock) 94 else 47) + "/s expected) " +
+			"reports sent=" + successfulReports + " attempts=" + sends + " failed=" + failed + " (0x" + (if(singleBlock) "32" else "39") + ", ~" + (if(singleBlock) 94 else 47) + "/s expected) " +
 			"input-priority dropped blocks=" + inputPriorityDrops + " dropped samples=" + trimmed + " partial blocks=" + partial + " late resets=" + late + " queueMax=" + maxQueued * 1000 / OutputReportBuilder.HAPTICS_SAMPLE_RATE + "ms " +
 			"send avg=" + sendAvgUs + "us max=" + sendMaxUs + "us" + (if(synth > 0) " synth frames=" + synth else "")
 		Log.i(TAG, line)

@@ -66,19 +66,27 @@ class AwayResolutionLadderTest {
         assertNull(l.observe(1000,1080,3400.0,1.0,176.0,null,true,10000))
         assertNull(l.observe(2000,1080,3400.0,1.0,176.0,null,true,10000))
         val down = l.observe(3000,1080,3400.0,1.0,176.0,null,true,10000)!!
-        assertEquals(720,down.height); assertEquals(2890,down.kbps)
-        for(i in 4L..8L) assertNull(l.observe(i*1000,720,2600.0,.1,28.0,null,true,2890))
-        assertEquals(1080,l.observe(9000,720,2600.0,.1,28.0,null,true,2890)!!.height)
+        assertEquals(720,down.height); assertEquals(4080,down.kbps)
+        for(i in 4L..8L) assertNull(l.observe(i*1000,720,3400.0,.1,28.0,null,true,4080))
+        assertEquals(1080,l.observe(9000,720,3400.0,.1,28.0,null,true,4080)!!.height)
         val retry = l.transportFailure(1080,10000,3400.0,null)!!
-        assertEquals(720,retry.height); assertEquals(2890,retry.kbps)
+        assertEquals(720,retry.height); assertEquals(4080,retry.kbps)
+    }
+    @Test fun cleanFiveSecondsRaiseRateAtFixedResolution() {
+        val l = AwayResolutionLadder(1080, 10000, 1080)
+        for(i in 0L..4L) assertNull(l.observe(i*1000,1080,3900.0,.1,28.0,null,true,4000))
+        val up = l.observe(5000,1080,3900.0,.1,28.0,null,true,4000)!!
+        assertEquals(1080,up.height); assertEquals(4800,up.kbps)
     }
     @Test fun retryWindowAndExplicitStops() {
         val retry = AwayRetryWindow()
         assertFalse(retry.canRetry(0))
         retry.begin(1000)
         assertTrue(retry.canRetry(11000))
-        retry.begin(12000)
-        assertFalse(retry.canRetry(16000))
+        retry.markAttemptStarted(12000)
+        retry.begin(13000)
+        assertTrue(retry.canRetry(16000))
+        assertFalse(retry.canRetry(42000))
         assertTrue(AwayRetryWindow.transientQuit(10,false))
         assertTrue(AwayRetryWindow.transientQuit(4,true))
         assertFalse(AwayRetryWindow.transientQuit(4,false))

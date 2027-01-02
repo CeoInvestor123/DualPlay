@@ -40,6 +40,7 @@ typedef struct chiaki_feedback_sender_t
 	// NIXANI: Latency: statistics for the "Latency: input" log line (guarded by state_mutex)
 	uint64_t lat_pending_since_us; // 0 = nothing pending; else when the oldest unsent change arrived
 	uint64_t lat_last_change_us;
+    uint64_t source_state_submitted_us; // native setter arrival for the same timestamped state
     uint64_t source_state_us; // latest changed analog state; zero if no measured Android event
     uint64_t source_delay_sum_us, source_delay_max_us;
     uint32_t source_sends;

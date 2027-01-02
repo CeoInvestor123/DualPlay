@@ -142,7 +142,7 @@ fun LogsScreen(onBack: () -> Unit)
                 finally { sharing = false }
             }
         }
-		fun chosenLogs() = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else listOfNotNull(logs.firstOrNull())
+		fun chosenLogs() = if(selecting && selected.isNotEmpty()) logs.filter { it.filename in selected } else logs
 		fun reportText(chosen: List<LogFile>): String = SessionReport.combinedText(SessionReport.build(context, chosen))
 		fun exportReport(save: Boolean) {
 			if(sharing) return
@@ -155,7 +155,8 @@ fun LogsScreen(onBack: () -> Unit)
 						val name = withContext(Dispatchers.IO) { SessionReport.saveToDownloads(context, files) }
 						Toast.makeText(context, "Saved to Downloads/First Sin/$name", Toast.LENGTH_LONG).show()
 					} else {
-						SessionReport.share(context, files, "Send Report")
+						val single = withContext(Dispatchers.IO) { SessionReport.singleReportFile(context, files) }
+                        SessionReport.share(context, listOf(single), "Send Report")
 					}
 				} catch(cancelled: CancellationException) {
 					throw cancelled
@@ -206,7 +207,7 @@ fun LogsScreen(onBack: () -> Unit)
 		// Supplemental diagnostics can be synced/exported even without a gameplay session.
         run {
 			Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-				Text("Send Report bundles the selected session log(s), performance CSV, and available controller, PSN and crash diagnostics. Private values are redacted. QR links expire after five minutes.",
+				Text("One report includes all retained local and received session logs, performance CSV, and available controller, PSN and crash diagnostics. Select individual logs to narrow it. Private values are redacted. QR links expire after five minutes.",
 					style = MaterialTheme.typography.bodySmall)
 				val sendReport = { exportReport(false) }
 				val copyReport: () -> Unit = {

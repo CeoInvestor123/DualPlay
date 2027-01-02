@@ -6,6 +6,15 @@ import org.junit.Test
 
 class BitrateAutoLogicTest
 {
+    @Test fun awayFlatRttLossUsesDeliveredHeadroomAndCleanFiveSeconds() {
+        val live = LivePathEstimate(10000, away = true)
+        assertEquals(10000, live.update(3.0, 0.0, false, 3400.0, 28.0, null, 0))
+        assertEquals(10000, live.update(3.0, 0.0, false, 3400.0, 28.0, null, 1000))
+        assertEquals(4080, live.update(3.0, 0.0, false, 3400.0, 28.0, null, 2000))
+        for(i in 3L..7L) assertEquals(4080, live.update(0.0, 0.0, false, 4000.0, 28.0, null, i*1000))
+        assertEquals(4896, live.update(0.0, 0.0, false, 4000.0, 28.0, null, 8000))
+    }
+
 	private fun inputs(
 		away: Boolean = false, transport: AutoTransport = AutoTransport.WIFI, link: Int? = 866, rssi: Int? = -50, freq: Int? = 5180,
 		h: Int = 1080, fps: Int = 60, history: AutoHistory? = null

@@ -41,7 +41,7 @@ class SessionLogSyncTest {
         assertFalse(SessionLogSync.isBundle("legacy session log"))
         sections.forEach { (name, body) -> assertTrue(bundle.contains("== ${name} ==\n" + body)) }
         assertEquals(bundle, SessionLogSync.open("test-key", SessionLogSync.seal("test-key", bundle)))
-        assertTrue(runCatching { SessionLogSync.bundleText(listOf("large.log" to "é".repeat(SessionLogSync.MAX_BYTES / 2))) }.isFailure)
+        assertTrue(runCatching { SessionLogSync.bundleText(listOf("large.log" to "é".repeat(SessionLogSync.MAX_BUNDLE_BYTES / 2))) }.isFailure)
     }
     @Test fun storeCompleteBundleAtomicallyAndDeduplicateWithoutEvictingLocalLogs() {
         val directory = java.nio.file.Files.createTempDirectory("firstsin-received-test").toFile()
@@ -68,6 +68,16 @@ class SessionLogSyncTest {
             }.isFailure)
             assertEquals(2, directory.listFiles()!!.size)
         } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun largeCompleteBundleUsesAuthenticatedCompressedTransport() {
+        val body = "sample diagnostic line\n".repeat(200000)
+        val bundle = SessionLogSync.bundleText(listOf("session-one.log" to body, "session-two.log" to body))
+        assertTrue(bundle.toByteArray().size > SessionLogSync.MAX_BYTES)
+        val wire = SessionLogSync.sealCompressed("paired-key", bundle)
+        assertEquals(bundle, SessionLogSync.openCompressed("paired-key", wire))
+        assertTrue(runCatching { SessionLogSync.open("paired-key", wire) }.isFailure)
+        assertTrue(runCatching { SessionLogSync.openCompressed("wrong-key", wire) }.isFailure)
     }
 
     @Test fun receiverHeaderIsBoundedAndDoesNotConsumeBody() {
