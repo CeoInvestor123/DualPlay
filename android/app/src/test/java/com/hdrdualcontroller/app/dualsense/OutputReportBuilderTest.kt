@@ -3,6 +3,8 @@
 package com.hdrdualcontroller.app.dualsense
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -101,17 +103,41 @@ class OutputReportBuilderTest
 	}
 
 	@Test
-	fun rumbleCanDriveBothMotorsSeparatelyAndRemovesPowerReduction()
+	fun rumbleCanDriveBothMotorsSeparatelyWithoutPowerOverride()
 	{
 		val report = OutputReportBuilder.outputBluetooth(null, null, rumble = 220, sequence = 0, rumbleRight = 60)
 		assertEquals(220, report[3 + 3].toInt() and 0xff) // heavy (left) motor
 		assertEquals(60, report[3 + 2].toInt() and 0xff) // light (right) motor
-		assertEquals(0x40, report[3 + 1].toInt() and 0x40) // power-level enable bit
+		assertEquals(0, report[3 + 1].toInt() and 0x40) // keep firmware power policy
 		assertEquals(0, report[3 + 36].toInt()) // level 0 = no power reduction
 		val crc = java.util.zip.CRC32().also { it.update(0xA2); it.update(report, 0, 74) }.value
 		val stored = (0 until 4).sumOf { (report[74 + it].toLong() and 0xff) shl (8 * it) }
 		assertEquals(crc, stored)
 	}
+
+    @Test fun naturalRumbleBytesAndFlagsOnBothFirmwareModes() {
+        for(v2 in listOf(false, true)) for(i in 0..255) {
+            val r = OutputReportBuilder.outputBluetooth(null, null, FeedbackIntensity.DEFAULT.shape(i), rumbleRight = 255-i, vibrationV2 = v2)
+            assertEquals(i, r[6].toInt() and 255)
+            assertEquals(255-i, r[5].toInt() and 255)
+            assertEquals(if(v2) 2 else 3, r[3].toInt() and 255)
+            assertEquals(if(v2) 4 else 0, r[41].toInt() and 255)
+        }
+        for(v2 in listOf(false,true)) {
+            val stop = OutputReportBuilder.outputBluetooth(null,null,0,rumbleRight=0,vibrationV2=v2)
+            assertEquals(0, stop[5].toInt()); assertEquals(0, stop[6].toInt())
+        }
+        assertTrue(CompatibleVibration.supportsV2(true,null))
+        assertFalse(CompatibleVibration.supportsV2(false,null))
+        assertFalse(CompatibleVibration.supportsV2(false,0x0214))
+        assertTrue(CompatibleVibration.supportsV2(false,0x0215))
+        val fw = ByteArray(64).apply { this[0]=0x20; this[44]=0x15; this[45]=2 }
+        val crc = java.util.zip.CRC32().also { it.update(0xA3); it.update(fw,0,60) }.value
+        for(i in 0..3) fw[60+i]=(crc shr (8*i)).toByte()
+        assertEquals(0x0215, CompatibleVibration.featureVersion(fw))
+        fw[44]=0
+        assertNull(CompatibleVibration.featureVersion(fw))
+    }
 
 	@Test
 	fun noRumbleLeavesMotorsUntouched()

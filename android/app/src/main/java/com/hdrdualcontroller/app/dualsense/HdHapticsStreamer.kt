@@ -44,7 +44,18 @@ class HdHapticsStreamer(
 	private var packetCounter = 0
 	@Volatile private var isolatedUntilNs = 0L
     @Volatile private var menuMuted = false
-    private fun blocked(now: Long) = menuMuted || now < isolatedUntilNs
+    @Volatile private var classicRumbleActive = false
+    private val classicGeneration = java.util.concurrent.atomic.AtomicInteger()
+    private fun blocked(now: Long) = menuMuted || classicRumbleActive || now < isolatedUntilNs
+
+    /** Classic motor compatibility and PCM are mutually exclusive. Never replay queued PCM after a stop. */
+    fun setClassicRumbleActive(active: Boolean) {
+        if(classicRumbleActive == active) return
+        classicRumbleActive = active
+        classicGeneration.incrementAndGet()
+        synchronized(lock) { statTrimmed += count; totalTrimmed += count; head = 0; count = 0 }
+        LockSupport.unpark(thread)
+    }
 
 	// Estadísticas para afinar (se vuelcan al log cada STATS_PERIOD_NS).
 	private var statFrames = 0
@@ -200,6 +211,8 @@ class HdHapticsStreamer(
 		var device: BluetoothDevice? = null
 		var deviceCheckedAt = 0L
 		var initializedDevice: BluetoothDevice? = null
+        var seenClassicGeneration = 0
+        var restoreAudio = false
 		var nextAt = 0L
 		var active = false
 		var idleTicks = 0
@@ -210,6 +223,10 @@ class HdHapticsStreamer(
 		while(running)
 		{
 			val now = System.nanoTime()
+            val generation = classicGeneration.get()
+            if(generation != seenClassicGeneration) {
+                seenClassicGeneration = generation; initializedDevice = null; active = false; restoreAudio = true
+            }
 			if(blocked(now)) {
 				synchronized(lock) { head = 0; count = 0 }
 				active = false; initializedDevice = null
@@ -296,7 +313,7 @@ class HdHapticsStreamer(
 				if (HidTransportGate.tryFeedbackOutput()) {
 				try {
 				if(initializedDevice != target) {
-					if(sendState(target)) initializedDevice = target
+					if(sendState(target, restoreAudio)) { initializedDevice = target; restoreAudio = false }
 					else { statFailed++; totalFailed++ } // Still attempt PCM; state report failure is not proof of transport failure.
 				}
 				val report = if(singleBlock)
@@ -326,8 +343,8 @@ class HdHapticsStreamer(
 	}
 
 	/** Estado del control para háptica HD (sin filtro paso-bajo ni reducción de potencia); una vez por vibración. */
-	private fun sendState(device: BluetoothDevice): Boolean =
-		sender.available && sender.send(device, OutputReportBuilder.hapticsStateBluetooth(nextSequence()))
+	private fun sendState(device: BluetoothDevice, restoreAudio: Boolean): Boolean =
+		sender.available && sender.send(device, OutputReportBuilder.hapticsStateBluetooth(nextSequence(), restoreAudio))
 
 	private fun logStats(sent: Long)
 	{

@@ -74,6 +74,7 @@ object OutputReportBuilder
 	const val ENABLE_RIGHT_TRIGGER = 0x04
 	const val ENABLE_LEFT_TRIGGER = 0x08
 	const val ENABLE_HAPTICS_SELECT = 0x02
+    const val ENABLE_COMPATIBLE_VIBRATION = 0x01
 	// NIXANI lightbar: offsets in the common block (hid-playstation dualsense_output_report_common, SDL DS5EffectsState_t):
 	// enable bits 2 (ucEnableBits2) bit 0x04 = lightbar control enable, RGB at 44..46.
 	const val ENABLE_LIGHTBAR = 0x04
@@ -106,14 +107,8 @@ object OutputReportBuilder
 	fun triggerEffectsBluetooth(left: TriggerEffect?, right: TriggerEffect?, sequence: Int = 0): ByteArray =
 		outputBluetooth(left, right, rumble = null, sequence = sequence)
 
-	/**
-	 * Reporte Bluetooth con gatillos y/o rumble. `rumble` (0..255) activa el rumble emulado "compatible" de los DualSense
-	 * con firmware >= 0x0224 (todos los actuales): SDL/chiaki-ng `SetDualSenseRumble` pone `ucEnableBits1 |= 0x02`
-	 * (HAPTICS_SELECT, rumble en vez de háptica de audio) y `ucEnableBits3 |= 0x04` (COMPATIBLE_VIBRATION2), con los
-	 * motores en los offsets 2 (derecho) y 3 (izquierdo); hid-playstation hace lo mismo con `use_vibration_v2`.
-	 * Los DualSense con firmware anterior usarían `ucEnableBits1 |= 0x01` y la mitad de fuerza; no se soportan.
-	 */
-	fun outputBluetooth(left: TriggerEffect?, right: TriggerEffect?, rumble: Int?, sequence: Int = 0, rumbleRight: Int? = null): ByteArray
+    /** Compatible vibration per hid-playstation: select emulation, then exactly one version flag. */
+    fun outputBluetooth(left: TriggerEffect?, right: TriggerEffect?, rumble: Int?, sequence: Int = 0, rumbleRight: Int? = null, vibrationV2: Boolean = true): ByteArray
 	{
 		val report = ByteArray(BT_REPORT_SIZE)
 		report[0] = REPORT_ID_BT.toByte()
@@ -123,13 +118,10 @@ object OutputReportBuilder
 		if(rumble != null)
 		{
 			// NIXANI: left = heavy (low-frequency) motor, right = light (high-frequency) motor; null right = same as left.
-			report[3 + OFFSET_ENABLE_BITS_1] = (report[3 + OFFSET_ENABLE_BITS_1].toInt() or ENABLE_HAPTICS_SELECT).toByte()
+			report[3 + OFFSET_ENABLE_BITS_1] = (report[3 + OFFSET_ENABLE_BITS_1].toInt() or ENABLE_HAPTICS_SELECT or (if(vibrationV2) 0 else ENABLE_COMPATIBLE_VIBRATION)).toByte()
 			report[3 + OFFSET_MOTOR_RIGHT] = (rumbleRight ?: rumble).coerceIn(0, 255).toByte()
 			report[3 + OFFSET_MOTOR_LEFT] = rumble.coerceIn(0, 255).toByte()
-			report[3 + OFFSET_ENABLE_BITS_3] = ENABLE_COMPATIBLE_VIBRATION_2.toByte()
-			// NIXANI: "power level" enable bit with the level byte left at 0 = no motor power reduction (the controller
-			// otherwise keeps its default, which trims the motors when triggers are active). Same bit as hapticsStateBluetooth.
-			report[3 + OFFSET_ENABLE_BITS_2] = (report[3 + OFFSET_ENABLE_BITS_2].toInt() or ENABLE_MOTOR_POWER).toByte()
+			if(vibrationV2) report[3 + OFFSET_ENABLE_BITS_3] = ENABLE_COMPATIBLE_VIBRATION_2.toByte()
 		}
 		val crc = java.util.zip.CRC32()
 		crc.update(BT_CRC_SEED)
@@ -208,13 +200,14 @@ object OutputReportBuilder
 	 * enable bits 2 = 1 (SDL ucEnableBits2: 0x20 filtro háptico, 0x40 nivel de potencia), reduce_motor_power = 36
 	 * (hid-playstation), filtro = bit 0 del byte 39 (DS5Dongle utils.h). Los bits de gatillo quedan a 0: no los toca.
 	 */
-	fun hapticsStateBluetooth(sequence: Int): ByteArray
+	fun hapticsStateBluetooth(sequence: Int, restoreAudio: Boolean = false): ByteArray
 	{
 		val report = ByteArray(BT_REPORT_SIZE)
 		report[0] = REPORT_ID_BT.toByte()
 		report[1] = ((sequence and 0x0f) shl 4).toByte()
 		report[2] = BT_TAG.toByte()
-		report[3 + OFFSET_ENABLE_BITS_2] = (ENABLE_HAPTIC_LOW_PASS or ENABLE_MOTOR_POWER).toByte()
+		if(restoreAudio) report[3 + OFFSET_ENABLE_BITS_1] = ENABLE_HAPTICS_SELECT.toByte()
+        report[3 + OFFSET_ENABLE_BITS_2] = (ENABLE_HAPTIC_LOW_PASS or ENABLE_MOTOR_POWER).toByte()
 		return withCrc(report)
 	}
 
@@ -300,4 +293,27 @@ object OutputReportBuilder
 		report[start] = effect.mode.toByte()
 		effect.params.copyInto(report, start + 1)
 	}
+}
+
+/** Firmware feature report 0x20 (Linux hid-playstation: u16 little endian at offset 44). */
+internal object CompatibleVibration {
+    private val versions = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val attemptedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    fun featureVersion(report: ByteArray?): Int? {
+        if(report == null || report.size != 64 || (report[0].toInt() and 255) != 0x20) return null
+        val crc = java.util.zip.CRC32().also { it.update(0xA3); it.update(report, 0, 60) }.value
+        val stored = (0 until 4).sumOf { (report[60+it].toLong() and 255) shl (8*it) }
+        if(crc != stored) return null
+        return (report[44].toInt() and 255) or ((report[45].toInt() and 255) shl 8)
+    }
+    fun supportsV2(edge: Boolean, version: Int?) = edge || (version != null && version >= 0x0215)
+    fun version(address: String): Int? = versions[address]
+    fun record(address: String, report: ByteArray?) { featureVersion(report)?.let { versions[address] = it } }
+    fun shouldProbe(address: String, now: Long): Boolean {
+        if(versions.containsKey(address)) return false
+        val previous = attemptedAt[address]
+        if(previous != null && now - previous < 30000) return false
+        attemptedAt[address] = now
+        return true
+    }
 }

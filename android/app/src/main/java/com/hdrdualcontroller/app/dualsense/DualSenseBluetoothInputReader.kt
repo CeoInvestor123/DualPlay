@@ -188,7 +188,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 	}
 
 	/** Requests one input report (default Bluetooth 0x31). Returns the report including its id, or null. */
-	fun requestInputReport(device: BluetoothDevice, reportId: Int = DualSenseStatusParser.REPORT_BT, timeoutMs: Long = 1500L, statusOnly: Boolean = false): ByteArray?
+	fun requestInputReport(device: BluetoothDevice, reportId: Int = DualSenseStatusParser.REPORT_BT, timeoutMs: Long = 1500L, statusOnly: Boolean = false, feature: Boolean = false): ByteArray?
 	{
 		val p = proxy ?: return null
 		val method = getReportMethod ?: return null
@@ -203,7 +203,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 			val types = method.parameterTypes
 			fun arg(index: Int, value: Int): Any = if(types[index] == Byte::class.javaPrimitiveType) value.toByte() else value
 			val bufferSize = if(reportId == DualSenseStatusParser.REPORT_BT) 78 else 64
-			val accepted = method.invoke(p, device, arg(1, REPORT_TYPE_INPUT), arg(2, reportId), bufferSize) as? Boolean ?: false
+			val accepted = method.invoke(p, device, arg(1, if(feature) 3 else REPORT_TYPE_INPUT), arg(2, reportId), bufferSize) as? Boolean ?: false
 			if(!accepted)
 			{
 				logOnce("getReport(0x" + Integer.toHexString(reportId) + ") returned false")

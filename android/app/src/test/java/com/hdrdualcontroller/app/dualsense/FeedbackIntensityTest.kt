@@ -17,15 +17,12 @@ class FeedbackIntensityTest
 		}
 	}
 
-	@Test
-	fun weakSignalsAreLiftedAndOrderedByLevel()
-	{
-		val weak = 20
-		val outs = FeedbackIntensity.entries.map { it.shape(weak) }
-		assertTrue(outs.zipWithNext().all { (a, b) -> a <= b })
-		assertTrue(FeedbackIntensity.HIGH.shape(weak) > weak * 1.8)
-		assertTrue(FeedbackIntensity.MAX.shape(1) >= 24) // floor: any non-zero input moves the motor
-	}
+    @Test fun naturalIsExactForAllMotorValues() {
+        for(i in 0..255) assertEquals(i, FeedbackIntensity.DEFAULT.shape(i))
+        assertEquals("Natural", FeedbackIntensity.DEFAULT.label())
+        assertTrue(FeedbackIntensity.HIGH.shape(20) > 20)
+        assertTrue(FeedbackIntensity.LOW.shape(20) < 20)
+    }
 
 	@Test
 	fun shapeIsMonotonic()
@@ -51,12 +48,11 @@ class FeedbackIntensityTest
 		assertTrue(FeedbackIntensity.softClip(200f) < FeedbackIntensity.softClip(400f) + 1)
 	}
 
-	@Test
-	fun defaultIsStrongerThanMedium()
-	{
-		assertEquals(FeedbackIntensity.HIGH, FeedbackIntensity.fromId(99))
-		assertTrue(FeedbackIntensity.DEFAULT.shape(40) > FeedbackIntensity.MEDIUM.shape(40))
-	}
+    @Test fun defaultIsNaturalAndStrongIsOptional() {
+        assertEquals(FeedbackIntensity.MEDIUM, FeedbackIntensity.fromId(99))
+        assertEquals(40, FeedbackIntensity.DEFAULT.shape(40))
+        assertEquals(FeedbackIntensity.HIGH, FeedbackIntensity.fromId(3))
+    }
 
 	@Test
 	fun compandLiftsWeakSamplesAndKeepsPeaks()
@@ -76,11 +72,8 @@ class FeedbackIntensityTest
 		}
 	}
 
-	@Test
-	fun maxLiftsHdWeakSignalsMoreThanHigh()
-	{
-		val v = 8
-		assertTrue(FeedbackIntensity.compand(v, FeedbackIntensity.MAX.hdExponent) > FeedbackIntensity.compand(v, FeedbackIntensity.HIGH.hdExponent))
-		assertTrue(FeedbackIntensity.MAX.hdGain > FeedbackIntensity.HIGH.hdGain)
-	}
+    @Test fun hdGainAtNaturalIsUnity() {
+        assertEquals(1f, FeedbackIntensity.DEFAULT.hdGain, 0f)
+        assertEquals(1f, FeedbackIntensity.DEFAULT.hdExponent, 0f)
+    }
 }

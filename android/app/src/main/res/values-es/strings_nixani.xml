@@ -27,9 +27,9 @@
     <string name="preferences_dualsense_fallback_title">Alternativa del DualSense (USB / vibración)</string>
     <string name="preferences_dualsense_fallback_summary">Si los gatillos no se pueden enviar por Bluetooth, prueba el cable USB y luego los motores de vibración del mando para la háptica. Necesita los gatillos adaptativos activados.</string>
     <string name="preferences_dualsense_intensity_title">Intensidad de vibración y háptica</string>
-    <string name="preferences_dualsense_intensity_low">Baja</string>
-    <string name="preferences_dualsense_intensity_medium">Media</string>
-    <string name="preferences_dualsense_intensity_high">Alta (predeterminada)</string>
+    <string name="preferences_dualsense_intensity_low">Suave</string>
+    <string name="preferences_dualsense_intensity_medium">Natural (predeterminada)</string>
+    <string name="preferences_dualsense_intensity_high">Fuerte</string>
     <string name="preferences_dualsense_intensity_max">Máxima</string>
     <string name="preferences_dualsense_haptics_boost_title">Vibración a partir de la háptica</string>
     <string name="preferences_dualsense_haptics_boost_summary">Con la háptica HD, añade un golpe grave y corto solo en impactos y disparos; la háptica suave no añade nada. 0 significa desactivado.</string>

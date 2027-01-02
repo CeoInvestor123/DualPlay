@@ -204,7 +204,12 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		var status: DualSenseStatusParser.Status? = null
 		if(bt != null && rd != null && rd.ready)
 		{
-			val report = rd.requestInputReport(bt, timeoutMs = 250L, statusOnly = true)
+			// Probe only from idle status polling. Never request firmware in the gameplay input path.
+            if(!edge && CompatibleVibration.shouldProbe(bt.address, now)) {
+                val firmware = rd.requestInputReport(bt, reportId = 0x20, timeoutMs = 150L, statusOnly = true, feature = true)
+                CompatibleVibration.record(bt.address, firmware)
+            }
+            val report = rd.requestInputReport(bt, timeoutMs = 250L, statusOnly = true)
 			status = DualSenseStatusParser.parse(report, DualSenseStatusParser.REPORT_BT)
 			if(status == null && report != null)
 				log("DualSense card: unparsable Bluetooth report (" + report.size + " bytes, id 0x" + Integer.toHexString(report[0].toInt() and 0xFF) + ")")

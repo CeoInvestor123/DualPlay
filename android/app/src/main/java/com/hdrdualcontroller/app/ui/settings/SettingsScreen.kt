@@ -831,7 +831,7 @@ fun SettingsScreen(
 			{ stringResource(it.title) }, { showCodec = false }) { codec = it; prefs.codec = it }
 	if(showDsIntensity)
 		ChoiceDialog(
-			R.string.preferences_dualsense_intensity_title, listOf(0, 1, 2, 3), dsIntensity,
+			R.string.preferences_dualsense_intensity_title, listOf(1, 2, 0), dsIntensity,
 			{ stringResource(intensityLabel(it)) }, { showDsIntensity = false }) { dsIntensity = it; prefs.dualsenseIntensity = it }
 	if(showDsBoost)
 		ChoiceDialog(

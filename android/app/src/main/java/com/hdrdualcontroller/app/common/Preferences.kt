@@ -276,11 +276,11 @@ class Preferences(context: Context)
 	var lowLatency
 		get() = sharedPreferences.getBoolean(lowLatencyKey, true)
 		set(value) { sharedPreferences.edit().putBoolean(lowLatencyKey, value).apply() }
-	// NIXANI: rumble / haptics intensity (FeedbackIntensity id: 0 low, 1 medium, 2 high, 3 max).
+	// Natural is the new default. Legacy High/Max cannot be distinguished from the old default; opt in again.
 	val dualsenseIntensityKey get() = resources.getString(R.string.preferences_dualsense_intensity_key)
 	var dualsenseIntensity
-		get() = sharedPreferences.getInt(dualsenseIntensityKey, 2).coerceIn(0, 3)
-		set(value) { sharedPreferences.edit().putInt(dualsenseIntensityKey, value.coerceIn(0, 3)).apply() }
+		get() = if(sharedPreferences.getBoolean("dualsense_natural_intensity_selected", false)) sharedPreferences.getInt(dualsenseIntensityKey, 1).coerceIn(0, 2) else if(sharedPreferences.getInt(dualsenseIntensityKey, 1) == 0) 0 else 1
+		set(value) { sharedPreferences.edit().putInt(dualsenseIntensityKey, value.coerceIn(0, 2)).putBoolean("dualsense_natural_intensity_selected", true).apply() }
 
 	val hdHapticsKey get() = resources.getString(R.string.preferences_hd_haptics_key)
 	var hdHaptics
