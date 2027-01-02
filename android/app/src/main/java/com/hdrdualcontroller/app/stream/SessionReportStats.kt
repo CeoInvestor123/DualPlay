@@ -157,7 +157,7 @@ data class SessionReportStats(
             val startupLow = startupCadence?.groupValues?.get(2)?.toLongOrNull()?.takeIf { it > 0 }?.div(1000.0)
             val cadenceCount = cadence?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
             fun releaseLow(index: Int, minimum: Long, legacy: Double): Double? =
-                if(cadenceCount == null) percentileLow(legacy)
+                if(cadenceCount == null) { if(logText.contains("Pacing: steady release cadence unavailable")) null else percentileLow(legacy) }
                 else if(cadenceCount < minimum) null
                 else cadence?.groupValues?.get(index)?.toLongOrNull()?.takeIf { it > 0 }?.div(1000.0)
             val rtt = nums(3).filter { it.isFinite() && it > 0.0 }

@@ -424,8 +424,16 @@ internal class UniversalSyncEngine(private val context: Context)
                         check(bundleTransfer == SessionLogSync.isBundle(text))
                         check(receiveSessionLogs && _state.value.running && prefs.getString("paired_secret", null) == secret)
                         val manager = com.hdrdualcontroller.app.common.LogManager(context)
+                        val phone = context.getSystemService(android.app.UiModeManager::class.java)?.currentModeType != android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+                        val mergedText = if(bundleTransfer && phone) {
+                            val phoneLog = java.io.File(context.filesDir, com.hdrdualcontroller.app.psn.PsnDiag.FILE_NAME)
+                            val local = runCatching { if(phoneLog.isFile && phoneLog.length() <= SessionLogSync.MAX_BYTES)
+                                com.hdrdualcontroller.app.common.LogRedactor.redactSession(phoneLog.readText()).trimEnd() else "" }.getOrDefault("")
+                            val appended = text.trimEnd() + "\n\n===== RECEIVER PHONE: redacted nixani-psn-log =====\n" + local + "\n"
+                            if(local.isNotEmpty() && appended.toByteArray(Charsets.UTF_8).size <= SessionLogSync.MAX_BUNDLE_BYTES) appended else text
+                        } else text
                         val stored = SessionLogSync.storeReceived(
-                            manager.baseDir, text,
+                            manager.baseDir, mergedText, identity = text,
                             stillAllowed = { receiveSessionLogs && _state.value.running && prefs.getString("paired_secret", null) == secret })
                         if(!stored) {
                             writer.println("NO STORAGE")
@@ -435,7 +443,7 @@ internal class UniversalSyncEngine(private val context: Context)
                         writer.println("OK " + SessionLogSync.receipt(secret, wire))
                         SyncReceiveService.notifyReceived(context, prefs.getString("paired_name", null), SessionLogSync.receivedFile(manager.baseDir, text))
                         val download = if(bundleTransfer) runCatching {
-                            com.hdrdualcontroller.app.ui.settings.SessionReport.saveReceivedBundle(context, text)
+                            com.hdrdualcontroller.app.ui.settings.SessionReport.saveReceivedBundle(context, SessionLogSync.receivedFile(manager.baseDir, text).readText())
                         }.getOrNull() else null
                         _state.update { it.copy(status = honestStatus() + (if(bundleTransfer) " · diagnostics bundle received" else " · session log received"),
                             logTransferStatus = if(download != null) "Complete diagnostics received: Downloads/First Sin/$download"

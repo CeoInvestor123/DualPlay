@@ -153,6 +153,8 @@ class StreamActivity : AppCompatActivity()
 	private var statusSize by mutableIntStateOf(1)
 	private var statusCorner by mutableIntStateOf(OverlayLayoutPolicy.DEFAULT_STATUS_CORNER)
 	private var statusPrevSample: StreamStatsSample? = null
+    private var statusBitrateOrigin: StreamStatsSample? = null
+    private var statusBitrateAverage: Double? = null
 	private var statusRates: StreamRates? = null
 	private var autoTuneStatus by mutableStateOf("")
 	private var autoTuneSuggested by mutableStateOf<Int?>(null)
@@ -1748,7 +1750,9 @@ class StreamActivity : AppCompatActivity()
 				framesSubmitted = raw[4], framesDecoded = raw[5], lossHundredths = raw[6],
 				packetsReceivedTotal = raw.getOrNull(18), packetsLostTotal = raw.getOrNull(19),
 				decoderRejectsTotal = raw.getOrNull(21), lateRenderDropsTotal = raw.getOrNull(22), releaseFailuresTotal = raw.getOrNull(32))
-			val rates = StreamStatsMath.rates(statusPrevSample, now)
+			if(statusPrevSample == null || statusBitrateOrigin?.let { now.videoBytes < it.videoBytes } != false) statusBitrateOrigin = now
+            statusBitrateAverage = StreamStatsMath.rates(statusBitrateOrigin, now).bitrateKbps
+            val rates = StreamStatsMath.rates(statusPrevSample, now)
             val prior = statusPrevSample
             val receivedDelta = now.packetsReceivedTotal?.let { current -> prior?.packetsReceivedTotal?.let { current - it } }
             val lostDelta = now.packetsLostTotal?.let { current -> prior?.packetsLostTotal?.let { current - it } }
@@ -1821,7 +1825,7 @@ class StreamActivity : AppCompatActivity()
 			getString(R.string.stream_status_line_target, if(connectInfo.ps5) "PS5" else "PS4"),
 			if(away) "Requested video: " + profile.width + "x" + profile.height + "@" + profile.maxFPS else getString(R.string.stream_status_line_video, profile.width, profile.height, profile.maxFPS),
 			getString(R.string.stream_status_line_codec, when(profile.codec) { Codec.CODEC_H264 -> "H264"; Codec.CODEC_H265 -> "H265"; else -> "H265 HDR" }),
-			getString(R.string.stream_status_line_bitrate, f2(rates?.bitrateKbps?.let { it / 1000.0 })),
+			getString(R.string.stream_status_line_bitrate, f2(rates?.bitrateKbps?.let { it / 1000.0 })) + " · avg " + f2(statusBitrateAverage?.let { it / 1000.0 }) + " Mbps",
 			getString(R.string.stream_status_line_latency, rates?.rttMs?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: unknown),
 			getString(R.string.stream_status_line_loss, f1(if(connected && statusLossMeasured) rates?.lossPercent else null)),
 			getString(R.string.stream_status_line_fps, f1(rates?.decodedFps), f1(dropped)),

@@ -117,6 +117,7 @@ int main(void)
     assert(video_gap_histogram_low(&h, 100) > 8000 &&
            video_gap_histogram_low(&h, 100) < 8200);
     video_gap_histogram_record(&h, 0);
+    video_gap_histogram_record(&h, UINT32_MAX);
     assert(h.count == 1000);
 }
 

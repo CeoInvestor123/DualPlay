@@ -40,11 +40,11 @@ internal object SessionLogSync {
     private const val MAX_RECEIVED_REPORTS = 16
 
     @Synchronized
-    fun storeReceived(directory: File, text: String, stillAllowed: () -> Boolean): Boolean {
+    fun storeReceived(directory: File, text: String, identity: String = text, stillAllowed: () -> Boolean): Boolean {
         require(text.toByteArray(Charsets.UTF_8).size in 1..(if(isBundle(text)) MAX_BUNDLE_BYTES else MAX_BYTES))
         check(stillAllowed())
         directory.mkdirs()
-        val file = receivedFile(directory, text)
+        val file = receivedFile(directory, identity)
         if(file.exists()) return true
         if(directory.listFiles().orEmpty().count { it.name.startsWith("chiaki_session_synced_") && it.extension == "log" } >= MAX_RECEIVED_REPORTS)
             return false

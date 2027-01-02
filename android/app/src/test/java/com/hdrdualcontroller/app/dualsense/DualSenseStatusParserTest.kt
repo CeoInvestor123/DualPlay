@@ -80,8 +80,27 @@ class DualSenseStatusParserTest
         assertNull(ControllerBatterySnapshot.current("test-pad","USB",2L))
         ControllerBatterySnapshot.record("test-pad","Bluetooth",unplugged,3L)
         assertEquals(unplugged,ControllerBatterySnapshot.current("test-pad","Bluetooth",4L))
-        assertNull(ControllerBatterySnapshot.current("test-pad","Bluetooth",ControllerBatterySnapshot.TTL_NS+4L))
+        assertEquals(unplugged, ControllerBatterySnapshot.current("test-pad","Bluetooth",ControllerBatterySnapshot.TTL_NS+4L))
         ControllerBatterySnapshot.invalidate("test-pad")
+    }
+
+    @Test fun syntheticEdgeFullReportInputAndStatusAreIndependent() {
+        val report = bt(0x15, 3)
+        report[2] = 128.toByte(); report[3] = 0; report[4] = 255.toByte(); report[5] = 128.toByte()
+        report[6] = 64; report[7] = 127; report[9] = 0x28
+        val crc = java.util.zip.CRC32().apply { update(0xA1); update(report,0,74) }.value
+        for(i in 0..3) report[74+i] = (crc shr (i*8)).toByte()
+        val input = DualSenseEdge.parseState(report, 0x31)!!
+        assertEquals(0, input.leftX.toInt()); assertEquals(-32767, input.leftY.toInt())
+        assertEquals(32639, input.rightX.toInt()); assertEquals(0, input.rightY.toInt())
+        assertEquals(com.hdrdualcontroller.app.lib.ControllerState.BUTTON_CROSS, input.buttons);
+        assertEquals(64, input.l2State.toInt()); assertEquals(127, input.r2State.toInt())
+        val status = DualSenseStatusParser.parse(report)!!
+        assertEquals(55, status.batteryPercent); assertTrue(status.charging)
+        assertTrue(status.headphonesPlugged); assertTrue(status.micPlugged)
+        report[74] = (report[74].toInt() xor 1).toByte()
+        assertNull(DualSenseStatusParser.parse(report))
+        assertEquals(input.leftX, DualSenseEdge.parseState(report, 0x31)!!.leftX)
     }
 
 	@Test fun rejectsCorruptFullReport() {

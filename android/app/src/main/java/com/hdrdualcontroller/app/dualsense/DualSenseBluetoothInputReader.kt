@@ -44,7 +44,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
     private val passive = AtomicReference<Passive?>(null)
     @Volatile var lastRequestTimedOut = false
         private set
-    @Volatile private var lastPassiveNs = 0L
+    private var lastPassiveNs = 0L
     @Volatile var lastRequestDeferred = false
         private set
     /** Some Android HID hosts broadcast unsolicited input. Prefer fresh events if present. */
@@ -75,22 +75,15 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 			else intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
 			val rawId = bytes.firstOrNull()?.toInt()?.and(0xFF) ?: -1
 			// Feed passive status even when a feature request is outstanding.
-            val normalizedBt = when {
-                bytes.size == 78 && rawId == DualSenseStatusParser.REPORT_BT -> bytes
-                bytes.size == 77 && (idExtra == DualSenseStatusParser.REPORT_BT || (idExtra < 0 && p?.reportId == DualSenseStatusParser.REPORT_BT && source == p?.device)) -> byteArrayOf(0x31) + bytes
-                else -> null
-            }
-            if(source != null && normalizedBt != null)
-                passive.set(Passive(source, normalizedBt, System.nanoTime()))
+            if(source != null && rawId == DualSenseStatusParser.REPORT_BT && bytes.size == 78)
+                passive.set(Passive(source, bytes, System.nanoTime()))
             if (p == null) return
             if(source != null && source != p.device) return
             if(idExtra >= 0 && (idExtra and 0xFF) != p.reportId && rawId != p.reportId)
 				return
 			if(idExtra < 0 && rawId != p.reportId && bytes.size >= 78)
 				return
-			val normalized = if(p.reportId == DualSenseStatusParser.REPORT_BT) {
-                normalizedBt ?: return
-            } else if(rawId == p.reportId) bytes else byteArrayOf(p.reportId.toByte()) + bytes
+			val normalized = if(rawId == p.reportId) bytes else byteArrayOf(p.reportId.toByte()) + bytes
 			if(pending.get() === p && p.result.compareAndSet(null, normalized)) p.latch.countDown()
 		}
 	}

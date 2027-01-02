@@ -86,6 +86,17 @@ object DualSenseStatusParser
 		)
 	}
 
+    // Status diagnostics only; input parsing never depends on this CRC.
+    fun invalidDetail(report: ByteArray, expectedId: Int): String {
+        val full = if(report.size == 77 && expectedId == REPORT_BT) byteArrayOf(expectedId.toByte()) + report else report
+        val detail = if(full.size == 78 && (full[0].toInt() and 255) == REPORT_BT) {
+            val crc = java.util.zip.CRC32().apply { update(0xA1); update(full, 0, 74) }.value
+            val actual = (0..3).fold(0L) { a, i -> a or ((full[74+i].toLong() and 255L) shl (8*i)) }
+            "CRC expected=" + crc.toString(16) + " received=" + actual.toString(16)
+        } else "unexpected framing"
+        return detail + " bytes=" + full.joinToString(" ") { "%02x".format(it.toInt() and 255) }
+    }
+
 	/** Same as [parse], but accepts a report that arrived without its report id byte. */
 	fun parse(report: ByteArray?, expectedId: Int): Status?
 	{

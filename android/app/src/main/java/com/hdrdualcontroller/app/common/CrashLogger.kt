@@ -92,21 +92,21 @@ object CrashLogger
 	// ---- recording ----
 
 	/** Writes [text] as the last crash and appends it to the history, the PSN diagnostic log and the newest session log. Never throws. */
-	fun record(context: Context, title: String, text: String, timeMs: Long = System.currentTimeMillis())
+	@Synchronized fun record(context: Context, title: String, text: String, timeMs: Long = System.currentTimeMillis())
 	{
 		val dir = runCatching { dir(context) }.getOrNull()
 		if(dir != null)
 		{
-			runCatching { File(dir, LAST).writeText(timeMs.toString() + "\n" + title.replace('\n', ' ') + "\n" + text) }
+			runCatching { File(dir, LAST).writeText(timeMs.toString() + "\n" + title.replace('\n', ' ') + "\n" + text.trimEnd() + "\n") }
 			runCatching {
 				val history = File(dir, HISTORY)
 				val old = if(history.exists()) history.readText() else ""
 				history.writeText(trimHistory(old + "==== " + formatTime(timeMs) + " " + title + "\n" + text + "\n", HISTORY_MAX_BYTES))
 			}
 		}
-		runCatching { PsnDiag.init(context); PsnDiag.log("CRASH: " + title + "\n" + text) }
+		runCatching { PsnDiag.init(context); PsnDiag.log("CRASH: " + title + " (full trace in crash-history.txt)") }
 		runCatching {
-			LogManager(context).files.firstOrNull { !it.isSynced }?.file?.appendText("[E] " + java.time.Instant.now() + " CRASH: " + title + "\n" + text.lines().joinToString("\n") { "[E] " + java.time.Instant.now() + " " + it } + "\n")
+			LogManager(context).files.firstOrNull { !it.isSynced }?.file?.appendText("[E] " + java.time.Instant.now() + " CRASH: " + title + " (full trace in crash-history.txt)\n")
 		}
 	}
 
@@ -168,16 +168,29 @@ object CrashLogger
 	/** Keeps the newest [maxBytes] characters, cut at a record boundary ("==== ") when there is one. */
 	fun trimHistory(text: String, maxBytes: Int): String
 	{
-        val complete = text.trimEnd()
+        val complete = if(text.endsWith("\n")) text.trimEnd() else text.substringBeforeLast('\n', "").trimEnd()
         if(complete.isEmpty() || maxBytes <= 0) return ""
         val records = complete.split(Regex("(?m)(?=^==== )")).filter { it.isNotBlank() }
-        val unique = records.asReversed().distinctBy { it.trim().substringAfter('\n', it.trim()) }.asReversed()
+        val unique = records.asReversed().distinctBy { record -> record.lineSequence().firstOrNull { it.startsWith("Previous process ended:") }?.substringBefore(", importance") ?: record.trim().substringAfter('\n', record.trim()) }.asReversed()
         val out = ArrayDeque<String>()
         var bytes = 0
         for(record in unique.asReversed()) {
             val line = record.trimEnd() + "\n"
             val size = line.toByteArray(Charsets.UTF_8).size
-            if(bytes + size > maxBytes) break
+            if(bytes + size > maxBytes) {
+                if(out.isEmpty()) {
+                    val trimmed = StringBuilder()
+                    var used = 0
+                    for(part in line.lineSequence()) {
+                        val chunk = part + "\n"
+                        val len = chunk.toByteArray(Charsets.UTF_8).size
+                        if(used + len > maxBytes) break
+                        trimmed.append(chunk); used += len
+                    }
+                    return trimmed.toString()
+                }
+                break
+            }
             out.addFirst(line); bytes += size
         }
         return out.joinToString("")

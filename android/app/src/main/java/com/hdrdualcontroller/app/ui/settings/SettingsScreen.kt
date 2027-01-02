@@ -849,7 +849,7 @@ fun SettingsScreen(
 			{ stringResource(R.string.preferences_trigger_strength_value, it) }, { showTrigStrength = false }) { trigStrength = it; prefs.triggerStrengthPercent = it }
 	if(showHdGain)
 		ChoiceDialog(
-			R.string.preferences_hd_haptics_gain_title, listOf(50, 100, 150, 200, 300, 400), hdGain,
+			R.string.preferences_hd_haptics_gain_title, listOf(100, 200, 400), hdGain,
 			{ stringResource(R.string.preferences_hd_haptics_gain_value, it) }, { showHdGain = false }) { hdGain = it; prefs.hdHapticsGainPercent = it }
 	if(showHdBuffer)
 		ChoiceDialog(

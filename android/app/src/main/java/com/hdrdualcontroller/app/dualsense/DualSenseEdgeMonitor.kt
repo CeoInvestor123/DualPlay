@@ -113,6 +113,7 @@ class DualSenseEdgeMonitor(
         var lastBatteryDescriptor: String? = null
 		var lastStatus: DualSenseCardMonitor.State? = null
 		var lastStatusAt = 0L
+        var lastInvalidStatusLog = -5000L
 		fun publishStatus(value: DualSenseCardMonitor.State) {
 			if(current(id) && value != lastStatus) {
 				lastStatus = value
@@ -212,13 +213,7 @@ class DualSenseEdgeMonitor(
                     // Otherwise only the asynchronous request submission occupies the HID gate.
                     report = reader.takePassiveReport(bt)
                     passiveReport = report != null
-                    if(report == null) {
-                        report = reader.requestInputReport(bt, DualSenseEdge.REPORT_BT, 250L)
-                        if(report == null) {
-                            report = reader.takePassiveReport(bt)
-                            passiveReport = report != null
-                        }
-                    }
+                    if(report == null) report = reader.requestInputReport(bt, DualSenseEdge.REPORT_BT, 250L)
                     if(report == null && reader.lastRequestDeferred) {
                         // Another request or writer owns the submission gate; this is not a broken connection.
                         sleep(8)
@@ -282,6 +277,10 @@ class DualSenseEdgeMonitor(
                     if(previousStatus != parsedStatus) log("DualSense status controller=" + device.name + " transport=" + transport +
                         " status0/1/2=" + listOf(parsedStatus.rawStatus0, parsedStatus.rawStatus1, parsedStatus.rawStatus2).joinToString("/") { it.toString(16) } +
                         " battery=" + parsedStatus.batteryPercent + " charge=" + parsedStatus.charge + " headphones=" + parsedStatus.headphonesPlugged + " mic=" + parsedStatus.micPlugged)
+                }
+                else if(report != null && started - lastInvalidStatusLog >= 5000L) {
+                    lastInvalidStatusLog = started
+                    log("DualSense status " + device.name + ": " + DualSenseStatusParser.invalidDetail(report, expectedId))
                 }
                 if(onStatus != null && (lastStatusAt == 0L || (parsedStatus != null && parsedStatus != previousStatus) || started - lastStatusAt >= 500L)) {
                     lastStatusAt = started

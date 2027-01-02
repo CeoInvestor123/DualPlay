@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AwayResolutionLadderTest {
-    @Test fun downAfterTwoSecondsFloorAndRecoverAfterFive() {
+    @Test fun downAfterTwoSecondsFloorAndRecoverAfterFifteen() {
         val l = AwayResolutionLadder(1080, 10000)
         fun sample(t: Long, h: Int, b: Double?, loss: Double?, rtt: Double?) = l.observe(t, h, b, loss, rtt, 10000, true)
         assertNull(sample(0,1080,9000.0,0.1,28.0))
@@ -16,10 +16,10 @@ class AwayResolutionLadderTest {
         assertNull(sample(5000,720,null,null,280.0))
         assertEquals(540,sample(6000,720,null,null,280.0)!!.height)
         for(i in 7L..9L) assertNull(l.observe(i*1000,540,1300.0,3.0,280.0,10000,true,2000))
-        for(i in 10L..14L) assertNull(sample(i*1000,540,1300.0,0.1,28.0))
-        assertEquals(720,sample(15000,540,1300.0,0.1,28.0)!!.height)
-        for(i in 16L..20L) assertNull(sample(i*1000,720,6500.0,0.1,28.0))
-        assertEquals(1080,sample(21000,720,6500.0,0.1,28.0)!!.height)
+        for(i in 10L..24L) assertNull(sample(i*1000,540,1300.0,0.1,28.0))
+        assertEquals(720,sample(25000,540,1300.0,0.1,28.0)!!.height)
+        for(i in 26L..40L) assertNull(sample(i*1000,720,6500.0,0.1,28.0))
+        assertEquals(1080,sample(41000,720,6500.0,0.1,28.0)!!.height)
     }
     @Test fun noAdaptationForDisabledOrMissingEvidenceAndNoBlindStaticDownshift() {
         val l = AwayResolutionLadder(1080, 10000)
@@ -52,8 +52,8 @@ class AwayResolutionLadderTest {
             assertEquals(floor,l.effectiveFloor)
             if(floor == 360) {
                 timestamp += 5000
-                for(i in 0L..4L) assertNull(l.observe(timestamp+i*1000,360,1300.0,0.1,25.0,10000,true))
-                assertEquals(540,l.observe(timestamp+5000,360,1300.0,0.1,25.0,10000,true)!!.height)
+                for(i in 0L..14L) assertNull(l.observe(timestamp+i*1000,360,1300.0,0.1,25.0,10000,true))
+                assertEquals(540,l.observe(timestamp+15000,360,1300.0,0.1,25.0,10000,true)!!.height)
             }
         }
         assertEquals(540,AwayResolutionLadder(1080,10000).effectiveFloor)
@@ -85,10 +85,10 @@ class AwayResolutionLadderTest {
         val lower = l.observe(16000,720,3500.0,3.0,29.0,null,true,6000,2.0)!!
         assertEquals(540,lower.height); assertEquals(4000,lower.kbps)
     }
-    @Test fun cleanFiveSecondsRaiseRateAtFixedResolution() {
+    @Test fun cleanFifteenSecondsRaiseRateAtFixedResolution() {
         val l = AwayResolutionLadder(1080, 10000, 1080)
-        for(i in 0L..4L) assertNull(l.observe(i*1000,1080,3900.0,.1,28.0,null,true,4000))
-        val up = l.observe(5000,1080,3900.0,.1,28.0,null,true,4000)!!
+        for(i in 0L..14L) assertNull(l.observe(i*1000,1080,3900.0,.1,28.0,null,true,4000))
+        val up = l.observe(15000,1080,3900.0,.1,28.0,null,true,4000)!!
         assertEquals(1080,up.height); assertEquals(4800,up.kbps)
     }
     @Test fun retryWindowAndExplicitStops() {

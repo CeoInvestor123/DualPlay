@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.hdrdualcontroller.app.ui.dpadTarget
@@ -191,13 +192,13 @@ fun DualSenseStatusCard(state: DualSenseCardMonitor.State, modifier: Modifier = 
 				contentScale = ContentScale.Fit,
 				modifier = Modifier.width(if(tv || liveArtwork) (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * .10f).coerceIn(52f, 96f).dp else 68.dp).fillMaxHeight(0.74f).alpha(if(state.connected) 1f else 0.62f))
 			// Keep long status text (e.g. "Headphones connected", Spanish strings) from running into the headphone circle.
-			Column(Modifier.weight(if(controls != null) 1.35f else 1f).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
+			Column((if(controls != null) Modifier.widthIn(max = 156.dp) else Modifier.weight(1f)).padding(end = 6.dp), verticalArrangement = Arrangement.Center) {
 				Text(stringResource(if(state.connected && state.edge) R.string.dualsense_edge_card_title else R.string.dualsense_card_title), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
 				Text(if(state.connected) "${state.transport} · $subtitle" else subtitle, color = Color(0xDFFFFFFF), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
 			}
 			if(controls != null) {
                 controls()
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     HeadphoneCircle(if(state.connected) state.headphonesPlugged else null, state.connected, headsetModifier)
                     BatteryRing(if(state.connected) state.batteryPercent else null, state.connected && state.charging, state.connected)
                 }
@@ -223,7 +224,8 @@ fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () 
     val openLive: () -> Unit = { if(tv || singleRow) onOpenMapping() else expanded = !expanded }
     val openDiagnostics: () -> Unit = { diagnostics = true }
     val actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        OutlinedButton(onClick = openLive, modifier = Modifier.weight(1f).height(48.dp)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+        OutlinedButton(onClick = openLive, modifier = Modifier.fillMaxWidth().height(48.dp)
             .then(if(liveFocus != null) Modifier.focusRequester(liveFocus).focusProperties {
                 left = logFocus ?: FocusRequester.Default
                 right = diagnosticFocus ?: FocusRequester.Default
@@ -232,7 +234,9 @@ fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () 
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) {
             Text(if(expanded && !tv) "Hide live controls" else "Live controls", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        OutlinedButton(onClick = openDiagnostics, modifier = Modifier.weight(1f).height(48.dp)
+        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+        OutlinedButton(onClick = openDiagnostics, modifier = Modifier.fillMaxWidth().height(48.dp)
             .then(if(diagnosticFocus != null) Modifier.focusRequester(diagnosticFocus).focusProperties {
                 left = liveFocus ?: FocusRequester.Default
                 right = headsetFocus
@@ -240,6 +244,7 @@ fun HomeLiveControllerCard(state: DualSenseCardMonitor.State, onOpenMapping: () 
             } else Modifier).tvConfirm(onClick = openDiagnostics).dpadTarget(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) {
             Text("Diagnostics", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {

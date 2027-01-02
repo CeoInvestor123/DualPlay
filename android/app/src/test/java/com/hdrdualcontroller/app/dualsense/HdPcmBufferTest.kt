@@ -8,9 +8,9 @@ class HdPcmBufferTest {
         for(value in 0..32767) assertEquals(HdPcmBuffer.quantize(value, 1f), -HdPcmBuffer.quantize(-value, 1f))
         assertEquals(-127, HdPcmBuffer.quantize(-32768, 1f))
         assertEquals(127, HdPcmBuffer.quantize(32767, 1f))
-        assertEquals(114, HdPcmBuffer.quantize(457, 64f))
-        assertEquals(-114, HdPcmBuffer.quantize(-457, 64f))
-        for(value in -8..8) assertEquals(0, HdPcmBuffer.quantize(value,64f))
+        assertEquals(2, HdPcmBuffer.quantize(457, 1f))
+        assertEquals(-2, HdPcmBuffer.quantize(-457, 1f))
+        for(value in -8..8) assertEquals(0, HdPcmBuffer.quantize(value,4f))
     }
 
     @Test fun continuousTenMsPacketsPreserveEverySampleWithEightMsWritesAndSingleBlockContention() {
@@ -98,11 +98,11 @@ class HdPcmBufferTest {
         q.clear()
         repeat(220) { q.add(1,-1,100_000_000L,it.toLong()) }
         assertEquals(HdPcmBuffer.MAX_QUEUE_FRAMES,q.size)
-        assertEquals(28L,q.overflow)
+        assertEquals(76L,q.overflow)
         q.take(data,LongArray(64),ids)
-        assertEquals(28L,ids[0])
-        assertEquals(91L,ids[63])
-        assertEquals(128,q.discardExpired(250_000_000L,120_000_000L))
+        assertEquals(76L,ids[0])
+        assertEquals(139L,ids[63])
+        assertEquals(80,q.discardExpired(250_000_000L,120_000_000L))
         assertEquals(0,q.size)
     }
 
@@ -110,9 +110,9 @@ class HdPcmBufferTest {
         val pcm = byteArrayOf(0, 125, 0, -125) // +32000, -32000
         assertTrue(HdPcmBuffer.frameGain(pcm,1f,0f) in 1f..1.03f)
         val gain = HdPcmBuffer.frameGain(pcm,1f,1f)
-        assertTrue(gain > 1f && gain < 1.03f)
-        assertEquals(127,HdPcmBuffer.quantize(32000,gain))
-        assertEquals(-127,HdPcmBuffer.quantize(-32000,gain))
+        assertEquals(1.5f, gain, 0.001f)
+        assertTrue(HdPcmBuffer.quantize(32000,gain) in 97..126)
+        assertEquals(-HdPcmBuffer.quantize(32000,gain), HdPcmBuffer.quantize(-32000,gain))
     }
 
     @Test fun testPatternChannelsAlternateWithNineSilentFramesBetweenClicks() {

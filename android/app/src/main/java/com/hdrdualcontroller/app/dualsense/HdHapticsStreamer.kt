@@ -120,9 +120,9 @@ class HdHapticsStreamer internal constructor(
         val clean = if (kotlin.math.abs(sample) <= 8) 0 else filtered.toInt()
         val scaled = clean * scale
         // Floating point roundoff at the signed endpoints is not clipping.
-        if (scaled < -32768.01f || scaled > 32767.01f) stats.clipped++
+        if (scale <= 1f && (scaled < -32768.01f || scaled > 32767.01f)) stats.clipped++
         val output = HdPcmBuffer.quantize(clean, scale)
-        stats.trace.converted(sample, output)
+        stats.trace.converted(sample, output, scale, scale > 1f && kotlin.math.abs(clean) * scale / 256f > 96f, kotlin.math.abs(sample) <= 8)
         return output.toByte()
     }
 

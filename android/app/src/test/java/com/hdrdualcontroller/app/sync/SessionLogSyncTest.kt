@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionLogSyncTest {
+    @Test fun receiverAppendUsesStableAuthenticatedOriginalIdentity() {
+        val directory = java.nio.file.Files.createTempDirectory("sync-identity").toFile()
+        try {
+            val original = SessionLogSync.wrapCombinedText("TV diagnostics")
+            val augmented = original + "\nPhone diagnostics first receipt\n"
+            assertTrue(SessionLogSync.storeReceived(directory, augmented, identity = original) { true })
+            assertTrue(SessionLogSync.storeReceived(directory, augmented + "retry", identity = original) { true })
+            assertEquals(augmented, SessionLogSync.receivedFile(directory, original).readText())
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun pairingQrOnlyAllowsLocalAddressesAndSixDigits() {
         val qr = SyncPairQr.encode("192.168.1.20", "012345")!!
         assertEquals("192.168.1.20" to "012345", SyncPairQr.decode(qr))

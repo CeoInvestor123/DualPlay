@@ -218,8 +218,10 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
             }
             val report = rd.takePassiveReport(bt) ?: rd.requestInputReport(bt, timeoutMs = 250L, statusOnly = true)
 			status = DualSenseStatusParser.parse(report, DualSenseStatusParser.REPORT_BT)
-			if(status == null && report != null)
-				log("DualSense card: unparsable Bluetooth report (" + report.size + " bytes, id 0x" + Integer.toHexString(report[0].toInt() and 0xFF) + ")")
+            if(status == null && report != null && now - lastInvalidStatusLog >= 5000L) {
+                lastInvalidStatusLog = now
+                log("DualSense status " + name + ": " + DualSenseStatusParser.invalidDetail(report, DualSenseStatusParser.REPORT_BT))
+            }
 		}
         if(bt == null && !verifiedBt && usbPresent) {
             val manager = appContext.getSystemService(android.hardware.usb.UsbManager::class.java)
@@ -283,6 +285,7 @@ class DualSenseCardMonitor(context: Context, private val listener: (State) -> Un
 		runCatching { LogManager(appContext).files.firstOrNull()?.file?.appendText("[I] " + line + "\n") }
 	}
 
+    private var lastInvalidStatusLog = -5000L
 	companion object
 	{
 		const val PRESENCE_POLL_MS = 1_000L

@@ -62,11 +62,12 @@ internal object SessionReport
 		return files
 	}
 
-    private fun additionalLocalLogs(context: Context): List<File> = listOf(
-        File(context.applicationContext.filesDir, PsnDiag.FILE_NAME),
-        File(CrashLogger.dir(context), "last-crash.txt"),
-        File(CrashLogger.dir(context), "crash-history.txt")
-    ).filter { it.isFile && it.length() > 0 }
+    private fun additionalLocalLogs(context: Context): List<File> {
+        val history = File(CrashLogger.dir(context), "crash-history.txt")
+        val last = File(CrashLogger.dir(context), "last-crash.txt")
+        return listOf(File(context.applicationContext.filesDir, PsnDiag.FILE_NAME),
+            if(history.isFile && history.length() > 0) history else last).filter { it.isFile && it.length() > 0 }
+    }
 
     /** Explicit paired transfer uses the same combined collector and text as QR Download
      * for every retained local session. Never echo a previously received peer report.

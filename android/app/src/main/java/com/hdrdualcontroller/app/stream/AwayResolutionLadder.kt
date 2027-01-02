@@ -80,7 +80,7 @@ internal class AwayResolutionLadder(private val ceilingHeight: Int, private val 
             badSince = null
             if(good) {
                 if(goodSince == null) goodSince = now
-                if(now - goodSince!! >= 5000) {
+                if(now - goodSince!! >= 15000) {
                     val next = nextHeight
                     val target = minOf(budget(next), maxOf(currentRequestedKbps + 500, (currentRequestedKbps * 1.2).toInt()))
                     lastProbeAt = now

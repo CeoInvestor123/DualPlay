@@ -184,9 +184,20 @@ object BitrateAuto
 		val queuedTune = prefs.autoTuneNextKbps.takeIf { it >= 2000 }
 		val tuned = BitrateAutoLogic.pendingAutoTune(manual, queuedTune)
 		if(queuedTune != null) prefs.autoTuneNextKbps = 0
-		val pathCap = if(away) prefs.bitrateAwayCapKbps else prefs.bitrateHomeCapKbps
+		val awayHistory = if(away) {
+            val link = currentLaunchLink ?: readLink(context)
+            val network = runCatching { NetworkProfile.current(context) }.getOrNull()
+            val scope = consoleDuid?.takeIf { it.isNotBlank() }?.let { consoleScope(it) }
+            loadHistory(context, awayHistoryKey(if(link.transport == AutoTransport.CELLULAR) link.family else (network?.key ?: link.transport.name), scope))
+        } else null
+        val verified = awayHistory?.takeUnless { it.awayBadVerdict }?.awayVerifiedKbps ?: 0
+        val awaySafetyCap = if(verified >= 10000) (verified * .8).toInt().coerceAtLeast(4500) else 4500
+        val pathCap = if(away) minOf(prefs.bitrateAwayCapKbps, awaySafetyCap) else prefs.bitrateHomeCapKbps
+        val launchHeight = if(away && verified < 12500) minOf(profile.height, 720) else profile.height
+        fun safeProfile(rate: Int): ConnectVideoProfile = if(launchHeight < profile.height)
+            profile.copy(width = 1280, height = launchHeight, bitrate = rate) else profile.copy(bitrate = rate)
 		val expertCap = if(prefs.expertBitrateControls) pathCap else BitrateAutoLogic.MAX_KBPS
-		val cap = if(away) minOf(expertCap, BitrateAutoLogic.AWAY_MAX_KBPS) else expertCap
+		val cap = if(away) minOf(expertCap, pathCap, BitrateAutoLogic.AWAY_MAX_KBPS) else expertCap
 		if(manual != null)
 		{
 			val limit = ManualBitratePolicy.launchLimit(manual, pathCap, thermal, device)
@@ -207,7 +218,7 @@ object BitrateAuto
 				"; ceiling " + adaptiveCap + " kbps; manual preference=" + (manual ?: "Auto") +
                 (if(manual != null && queuedTune != null) "; ignored stale Auto-tune " + queuedTune + " kbps" else ""), "Thermal: launch status=${thermal.name.lowercase()}, device=$device; " +
                     (if(ManualBitratePolicy.requiresWarning(manual)) "experimental high manual preference=$manual kbps, protected launch limit=$limit kbps; severe/missing-monitor stop for live requests above 50 Mbps" else "normal manual request unchanged by thermal cap; critical protection remains active"))
-			return profile.copy(bitrate = requested)
+			return safeProfile(if(away) minOf(requested, pathCap) else requested)
 		}
 		val link = currentLaunchLink ?: readLink(context)
 		val net = runCatching { NetworkProfile.current(context) }.getOrNull()
@@ -257,8 +268,9 @@ object BitrateAuto
 				"; console target_bitrate from the previous session: " + (if(consoleTarget > 0) "" + consoleTarget + " kbps" else "unknown") +
 				"; learned away estimate (" + awayTypeNow + "): " + (learned?.let { "" + it + " kbps" } ?: "none; see startup decision")
 		if(away) lines += "Bitrate: observed home upload lower bound (video payload only, not a capacity cap): " + (uploadEvidence(context)?.let { "$it kbps" } ?: "unknown")
-		pendingLog = lines
-		return profile.copy(bitrate = decision.kbps)
+		if(away) lines += "Away safety: requested height=" + launchHeight + "p ceiling=" + pathCap + " kbps; verified same-path payload=" + verified + " kbps"
+        pendingLog = lines
+		return safeProfile(decision.kbps)
 	}
 
 	private fun loadHistory(context: Context, key: String): AutoHistory?

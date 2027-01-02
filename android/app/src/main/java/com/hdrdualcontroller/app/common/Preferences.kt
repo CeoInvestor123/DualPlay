@@ -290,8 +290,8 @@ class Preferences(context: Context)
 	// DUALPLAY: fuerza de la háptica HD en % (100 = señal tal cual de la PS5).
 	val hdHapticsGainKey get() = resources.getString(R.string.preferences_hd_haptics_gain_key)
 	var hdHapticsGainPercent
-		get() = sharedPreferences.getInt(hdHapticsGainKey, 100).coerceIn(50, 400)
-		set(value) { sharedPreferences.edit().putInt(hdHapticsGainKey, value.coerceIn(50, 400)).apply() }
+		get() = sharedPreferences.getInt(hdHapticsGainKey, 100).takeIf { it in listOf(100, 200, 400) } ?: 100
+		set(value) { sharedPreferences.edit().putInt(hdHapticsGainKey, (value.takeIf { it in listOf(100, 200, 400) } ?: 100)).apply() }
 
 	// DUALPLAY: búfer interno de háptica del control (16..127). Menos = menos retraso, más riesgo de cortes.
 	val hdHapticsBufferKey get() = resources.getString(R.string.preferences_hd_haptics_buffer_key)

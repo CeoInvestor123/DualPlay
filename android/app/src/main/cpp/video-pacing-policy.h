@@ -118,7 +118,7 @@ typedef struct {
 
 static inline void video_gap_histogram_record(VideoGapHistogram *h, uint32_t gap_us)
 {
-    if(!gap_us) return;
+    if(!gap_us || gap_us == UINT32_MAX) return;
     unsigned bin = gap_us < 128000u ? gap_us / 1000u : 128u + (gap_us - 128000u) / 16000u;
     if(bin > 255u) bin = 255u;
     ++h->count;
