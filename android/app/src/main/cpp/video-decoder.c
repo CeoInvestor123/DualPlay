@@ -234,6 +234,7 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	decoder->codec_generation = 0;
 	decoder->frames_decoded = 0;
 	decoder->frames_surface_released = 0;
+	__atomic_store_n(&decoder->codec_picture_released, false, __ATOMIC_RELAXED);
 	decoder->release_failures = 0;
 	decoder->target_fps = fps >= 1 && fps <= 240 ? fps : 60;
 	decoder->last_present_us = 0;
@@ -582,6 +583,7 @@ create_codec:
 	CHIAKI_LOGI(decoder->log, "Decoder selected: %s (attempt %u; low latency requested %s)",
 		codec_name_buf[0] ? codec_name_buf : "platform default", attempt, low_latency && attempt < 3 ? "yes" : "no");
 	decoder->output_codec = decoder->codec;
+	__atomic_store_n(&decoder->codec_picture_released, false, __ATOMIC_RELEASE);
 	decoder->last_present_us = 0;
 	decoder->last_release_us = 0;
 	ChiakiErrorCode err = chiaki_thread_create(&decoder->output_thread, android_chiaki_video_decoder_output_thread_func, decoder);
@@ -674,7 +676,7 @@ bool android_chiaki_video_decoder_video_sample(uint8_t *buf, size_t buf_size, in
             reject = true;
         } else {
             if(!d->first_input_us) d->first_input_us = arrival;
-            unsigned limit = video_pending_limit(__atomic_load_n(&d->frames_surface_released, __ATOMIC_RELAXED) != 0, arrival - d->first_input_us);
+            unsigned limit = video_pending_limit(__atomic_load_n(&d->codec_picture_released, __ATOMIC_ACQUIRE), arrival - d->first_input_us);
             size_t config_size = 0;
             if(d->codec_config_pending && d->codec_config_size && !sample_has_ps)
                 config_size = d->codec_config_size;
@@ -751,6 +753,7 @@ static void release_picture(AndroidChiakiVideoDecoder *decoder, AMediaCodec *cod
 	if(!request_render) return;
 	now = chiaki_time_now_monotonic_us();
 	__atomic_add_fetch(&decoder->frames_surface_released, 1, __ATOMIC_RELAXED);
+	__atomic_store_n(&decoder->codec_picture_released, true, __ATOMIC_RELEASE);
 	if(decoder->last_release_us && now >= decoder->last_release_us)
 	{
 		uint64_t gap = now - decoder->last_release_us;

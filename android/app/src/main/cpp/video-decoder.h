@@ -29,6 +29,7 @@ typedef struct android_chiaki_video_decoder_t
 	uint64_t input_rejected; // atomic, real codec submission failures
 	uint64_t frames_decoded; // codec pictures, including intentionally discarded pictures
 	uint64_t frames_surface_released; // successful render=true submissions (not display presentation)
+	bool codec_picture_released; // atomic, reset for each new codec; distinct from cumulative session count
 	uint64_t release_failures;
 	uint32_t target_fps;
 	uint64_t last_release_us;

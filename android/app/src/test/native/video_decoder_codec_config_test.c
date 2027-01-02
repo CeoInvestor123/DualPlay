@@ -231,6 +231,8 @@ int main(void)
     // Model a codec that has already released a picture (the host stub has no real output).
 	chiaki_mutex_lock(&dec.codec_mutex);
 	dec.last_release_us = chiaki_time_now_monotonic_us();
+	__atomic_store_n(&dec.frames_surface_released, 1, __ATOMIC_RELAXED);
+	__atomic_store_n(&dec.codec_picture_released, true, __ATOMIC_RELEASE);
     chiaki_mutex_lock(&dec.pending_mutex);
     dec.first_input_us = dec.last_release_us - 415000u;
     chiaki_mutex_unlock(&dec.pending_mutex);
@@ -284,11 +286,18 @@ int main(void)
 	if(!android_chiaki_video_decoder_has_codec(&dec))
 		FAIL("decoder missing after relaunch attach");
 	__atomic_store_n(&g_block_input, 1, __ATOMIC_RELAXED);
-	for(int n = 0; n < 12; n++)
-		android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec);
+	// The prior codec rendered a picture; its session counter is intentionally retained.
+	if(__atomic_load_n(&dec.frames_surface_released, __ATOMIC_RELAXED) != 1 ||
+		__atomic_load_n(&dec.codec_picture_released, __ATOMIC_ACQUIRE))
+		FAIL("relaunch did not reset per-codec picture state independently of session stats");
+	for(int n = 0; n < 23; n++)
+		if(!android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec))
+			FAIL("cold relaunch rejected input %d before 24-slot bound (including cached config)", n);
+	if(android_chiaki_video_decoder_video_sample((uint8_t *)newer, sizeof(newer), 0, false, &dec))
+		FAIL("cold relaunch exceeded 24 slots");
 	chiaki_mutex_lock(&dec.pending_mutex);
-	if(dec.pending_input_count > 16 || dec.pending_input_count < 3)
-		FAIL("relaunch pending queue outside bounded startup allowance (%u)", dec.pending_input_count);
+	if(dec.pending_input_count != 24)
+		FAIL("cold relaunch queue count %u, expected 24", dec.pending_input_count);
 	chiaki_mutex_unlock(&dec.pending_mutex);
 	__atomic_store_n(&g_block_input, 0, __ATOMIC_RELAXED);
 
