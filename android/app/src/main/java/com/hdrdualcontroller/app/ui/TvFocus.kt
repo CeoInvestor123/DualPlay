@@ -6,6 +6,10 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.border
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -77,15 +81,24 @@ fun Modifier.dpadTarget(
 	val bring = remember { BringIntoViewRequester() }
 	var focused by remember { mutableStateOf(false) }
 	LaunchedEffect(focused) { if(focused) runCatching { bring.bringIntoView() } }
-	val ring = Color(0xFFE8C547)
-	val glow = Color(0x66E8C547)
-	val fill = Color(0x33E8C547)
+	val ring = TvFocusRing
+	val glow = Color(0x665CFFFF)
+	val fill = Color(0x265CFFFF)
 	return this
 		.bringIntoViewRequester(bring)
-		.onFocusChanged { focused = it.hasFocus || it.isFocused || includeChildren && it.hasFocus }
+		.onFocusChanged { focused = it.isFocused || (includeChildren && it.hasFocus) }
 		.zIndex(if(focused) 1f else 0f)
-		.scale(if(focused) 1.03f else 1f)
 		.background(if(focused) fill else Color.Transparent, shape)
 		.border(if(focused) 5.dp else 0.dp, if(focused) glow else Color.Transparent, shape)
 		.border(if(focused) 2.dp else 0.dp, if(focused) ring else Color.Transparent, shape)
 }
+
+/** Horizontal groups keep directional focus within the row; Up/Down can leave it. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun Modifier.horizontalRowFocus(): Modifier =
+    if(!rememberTelevision()) this else this.focusProperties {
+        exit = { direction ->
+            if(direction == FocusDirection.Left || direction == FocusDirection.Right) FocusRequester.Cancel else FocusRequester.Default
+        }
+    }.focusGroup()

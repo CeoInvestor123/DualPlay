@@ -19,7 +19,12 @@ class StatusPerformanceTest
 
 	@Test fun compactLineIsOneLine()
 	{
-		assertEquals("1080p60 · 18.4 Mbps · 32 ms · 0.1% · 7.2 ms", StatusPerformance.compactLine(stats(), "?"))
+		assertEquals("1080p60 · 18.4 Mbps · 32.4 ms · 0.1% · 7.2 ms", StatusPerformance.compactLine(stats(), "?"))
+	}
+
+	@Test fun compactLineKeepsDecimalPrecisionForLocalRtt()
+	{
+		assertEquals("1080p60 · 18.4 Mbps · 2.8 ms · 0.1% · 7.2 ms", StatusPerformance.compactLine(stats().copy(rttMs = 2.84), "?"))
 	}
 
 	@Test fun compactLineFallsBackToRequestedResolutionAndUnknowns()
@@ -34,6 +39,7 @@ class StatusPerformanceTest
 		assertEquals(6, lines.size)
 		assertEquals("Resolution: 1920x1080 requested, 1920x1080 received, 1920x1080 decoded", lines[0])
 		assertEquals("Bitrate: 18.40 Mbps received, 15000 kbps requested (Auto)", lines[2])
+		assertEquals("RTT: 32.4 ms (senkusha)", lines[3])
 		assertEquals("Packet loss: 0.1%, FEC recovered 3, FEC failed 1, lost frames 2", lines[4])
 		assertTrue(StatusPerformance.mediumLines(stats(auto = false), labels)[2].endsWith("requested"))
 	}

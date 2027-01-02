@@ -2,6 +2,8 @@
 
 package com.hdrdualcontroller.app.ui.stream
 
+internal enum class StreamOptionsSection { QUICK, PICTURE, AUDIO, COLOR, TIMING, SLEEP, DISCONNECT, MORE }
+
 /** Lets TV Back leave Picture size / diagnostics without closing the whole stream page. */
 internal object StreamOptionsNav
 {

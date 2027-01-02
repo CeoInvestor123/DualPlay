@@ -26,6 +26,7 @@ struct chiaki_takion_send_buffer_packet_t
 	uint64_t tries;
 	uint64_t last_send_ms; // chiaki_time_now_monotonic_ms()
 	uint64_t first_send_us;
+	uint64_t mac_lock_wait_us;
 	uint8_t *buf;
 	size_t buf_size;
 }; // ChiakiTakionSendBufferPacket
@@ -94,6 +95,22 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push(ChiakiTakionSendBuf
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push_timed(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, uint8_t *buf, size_t buf_size, uint64_t sent_us)
 {
+	return chiaki_takion_send_buffer_push_diagnostic(send_buffer, seq_num, buf, buf_size, sent_us, 0);
+}
+
+static void publish_control_pending(ChiakiTakionSendBuffer *buffer)
+{
+    if(!buffer->takion || !buffer->takion->away_path) return;
+    uint64_t oldest = 0;
+    for(size_t i = 0; i < buffer->packets_count; i++) {
+        uint64_t sent = buffer->packets[i].first_send_us;
+        if(sent && (!oldest || sent < oldest)) oldest = sent;
+    }
+    __atomic_store_n(&buffer->takion->control_pending_since_us, oldest, __ATOMIC_RELEASE);
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push_diagnostic(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, uint8_t *buf, size_t buf_size, uint64_t sent_us, uint64_t mac_lock_wait_us)
+{
 	ChiakiErrorCode err = chiaki_mutex_lock(&send_buffer->mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
@@ -119,9 +136,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push_timed(ChiakiTakionS
 	packet->seq_num = seq_num;
 	packet->tries = 0;
 	packet->first_send_us = sent_us;
+	packet->mac_lock_wait_us = mac_lock_wait_us;
 	packet->last_send_ms = chiaki_time_now_monotonic_ms();
 	packet->buf = buf;
 	packet->buf_size = buf_size;
+    publish_control_pending(send_buffer);
 
 	CHIAKI_LOGV(send_buffer->log, "Pushed seq num %#llx into Takion Send Buffer", (unsigned long long)seq_num);
 
@@ -140,7 +159,13 @@ beach:
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, ChiakiSeqNum32 *acked_seq_nums, size_t *acked_seq_nums_count)
 {
-	uint64_t ack_observed_us = chiaki_time_now_monotonic_us();
+    return chiaki_takion_send_buffer_ack_timed(send_buffer, seq_num, acked_seq_nums, acked_seq_nums_count, chiaki_time_now_monotonic_us());
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack_timed(ChiakiTakionSendBuffer *send_buffer, ChiakiSeqNum32 seq_num, ChiakiSeqNum32 *acked_seq_nums, size_t *acked_seq_nums_count, uint64_t ack_observed_us)
+{
+    // Socket dequeue time in the same monotonic clock as transmit. Does not
+    // subtract an estimated delay or claim kernel/NIC arrival time.
 	ChiakiErrorCode err = chiaki_mutex_lock(&send_buffer->mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
@@ -171,6 +196,20 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack(ChiakiTakionSendBuff
 					if(sample > __atomic_load_n(&send_buffer->takion->control_rtt_max_us, __ATOMIC_RELAXED))
 						__atomic_store_n(&send_buffer->takion->control_rtt_max_us, sample, __ATOMIC_RELAXED);
 					__atomic_add_fetch(&send_buffer->takion->control_rtt_samples, 1, __ATOMIC_RELEASE);
+                if(sample > 10000u) {
+                    uint64_t dispatched_us = chiaki_time_now_monotonic_us();
+                    uint64_t slow_at = send_buffer->takion->last_slow_rx_at_us;
+                    bool recent = slow_at && now_us >= slow_at && now_us - slow_at <= 100000u;
+                    uint64_t wifi_at = __atomic_load_n(&send_buffer->takion->wifi_snapshot_at_us, __ATOMIC_ACQUIRE);
+                    uint64_t wifi = __atomic_load_n(&send_buffer->takion->wifi_snapshot_packed, __ATOMIC_RELAXED);
+                    bool wifi_known = wifi_at && now_us >= wifi_at;
+                    CHIAKI_LOGI(send_buffer->log, "RTT spike: ACK monotonic_us=%llu rtt_us=%llu pre-send MAC lock wait_us=%llu ACK dequeue-to-handler_us=%llu recent_preceding_RX_slow_us=%llu Wi-Fi cached RSSI=%d dBm link=%d Mbps freq=%d MHz age_us=%lld (RSSI=-32768 or link/freq=-1 means unavailable; RX slow=0 means none >=4ms in preceding 100ms; not kernel arrival or causal attribution)",
+                        (unsigned long long)now_us, (unsigned long long)sample, (unsigned long long)packet->mac_lock_wait_us,
+                        (unsigned long long)(dispatched_us >= now_us ? dispatched_us - now_us : 0),
+                        (unsigned long long)(recent ? send_buffer->takion->last_slow_rx_duration_us : 0),
+                        wifi_known ? (int)(int16_t)wifi : -32768, wifi_known ? (int)(int16_t)(wifi >> 16) : -1,
+                        wifi_known ? (int)(int16_t)(wifi >> 32) : -1, wifi_known ? (long long)(now_us - wifi_at) : -1LL);
+                }
 				}
 			}
 			free(send_buffer->packets[i].buf);
@@ -208,6 +247,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_ack(ChiakiTakionSendBuff
 					(send_buffer->packets_count - (shift_start + shift)) * sizeof(ChiakiTakionSendBufferPacket));
 		}
 		send_buffer->packets_count -= shift;
+        if(send_buffer->takion && send_buffer->takion->away_path)
+            __atomic_add_fetch(&send_buffer->takion->control_packets_acked, shift, __ATOMIC_RELAXED);
+        publish_control_pending(send_buffer);
 	}
 
 	CHIAKI_LOGV(send_buffer->log, "Acked seq num %#llx from Takion Send Buffer", (unsigned long long)seq_num);
@@ -282,6 +324,7 @@ static void takion_send_buffer_resend(ChiakiTakionSendBuffer *send_buffer)
 				free(packet->buf);
 				memmove(packet, packet + 1, (send_buffer->packets_count - i - 1) * sizeof(*packet));
 				send_buffer->packets_count--;
+                publish_control_pending(send_buffer);
 				i--; // unsigned wrap at zero deliberately revisits index zero
 				continue;
 			}

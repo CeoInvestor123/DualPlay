@@ -15,6 +15,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusDirection
+import com.hdrdualcontroller.app.ui.horizontalRowFocus
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
@@ -81,6 +84,10 @@ import com.hdrdualcontroller.app.ui.main.HomeMusicSettings
 import com.hdrdualcontroller.app.ui.DrawableIcon
 import com.hdrdualcontroller.app.stream.StreamOverlayMode
 import com.hdrdualcontroller.app.ui.dpadTarget
+import com.hdrdualcontroller.app.ui.tvConfirm
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.hdrdualcontroller.app.ui.rememberTelevision
 import com.hdrdualcontroller.app.stream.BreakReminderPolicy
 
@@ -115,6 +122,7 @@ fun SettingsShortcutTile(@DrawableRes icon: Int, @StringRes label: Int, onClick:
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(
 	onBack: () -> Unit,
@@ -150,6 +158,8 @@ fun SettingsScreen(
 
     var inputRate by remember { mutableStateOf(prefs.controllerProcessingHz) }
     var showInputRate by remember { mutableStateOf(false) }
+    var showMeasuredInputRate by remember { mutableStateOf(false) }
+    if(showMeasuredInputRate) com.hdrdualcontroller.app.ui.main.InputRateTestDialog("Bluetooth (confirm controller is wireless)") { showMeasuredInputRate = false }
     var swapCrossMoon by remember { mutableStateOf(prefs.swapCrossMoon) }
 	var rumble by remember { mutableStateOf(prefs.rumbleEnabled) }
 	var motion by remember { mutableStateOf(prefs.motionEnabled) }
@@ -193,6 +203,7 @@ fun SettingsScreen(
 	var resolution by remember { mutableStateOf(prefs.resolution) }
 	var fps by remember { mutableStateOf(prefs.fps) }
 	var codec by remember { mutableStateOf(prefs.codec) }
+    var forceHdr by remember { mutableStateOf(prefs.forceHdr) }
 	var bitrate by remember { mutableStateOf(prefs.bitrate) }
 	var qualityPriority by remember { mutableStateOf(prefs.bitrateQualityPriority) }
 	var showPerformancePreset by remember { mutableStateOf(false) }
@@ -282,6 +293,7 @@ fun SettingsScreen(
                 val fsr = remember { context.getSharedPreferences("fsr1", 0) }
                 var enabled by remember { mutableStateOf(fsr.getBoolean("enabled", false)) }
                 var sharp by remember { mutableStateOf(fsr.getInt("sharp", 40)) }
+                var outputMode by remember { mutableStateOf(com.hdrdualcontroller.app.session.UpscaleOutputMode.fromValue(fsr.getString("outputMode", null))) }
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("AMD FSR 1.0 (experimental)", Modifier.weight(1f))
                 }
@@ -295,6 +307,20 @@ fun SettingsScreen(
                     }, modifier = Modifier.dpadTarget(androidx.compose.foundation.shape.CircleShape))
                 }
                 if (enabled) {
+                    Text("Upscaled output · next SDR session", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalRowFocus(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.hdrdualcontroller.app.session.UpscaleOutputMode.entries.forEach { mode ->
+                        FilterChip(selected = outputMode == mode, onClick = {
+                            outputMode = mode
+                            fsr.edit().putString("outputMode", mode.value).apply()
+                        }, label = { Text(when(mode) {
+                            com.hdrdualcontroller.app.session.UpscaleOutputMode.DISPLAY -> "Display Max"
+                            com.hdrdualcontroller.app.session.UpscaleOutputMode.QHD -> "2K"
+                            com.hdrdualcontroller.app.session.UpscaleOutputMode.UHD -> "4K"
+                        }) }, modifier = Modifier.weight(1f).dpadTarget())
+                    } }
+                    Text("Client-side rendering only. The console stream stays at its selected resolution. Requires a compatible active display; HDR, unsupported sizes, or slow rendering use the existing safe output path.",
+                        Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
                     Text("Sharpening $sharp% · Next SDR session · Requires at least stream resolution",
                         Modifier.padding(horizontal = 16.dp))
                     androidx.compose.material3.Slider(value = sharp.toFloat(), onValueChange = {
@@ -308,16 +334,7 @@ fun SettingsScreen(
 			}
 			ClickItem(R.drawable.ic_resolution, R.string.preferences_resolution_title, stringResource(resolution.title) + " · Restarts on the next stream") { showResolution = true }
 			ClickItem(R.drawable.ic_fps, R.string.preferences_fps_title, stringResource(fps.title) + " · Restarts on the next stream") { showFps = true }
-			SwitchItem(R.drawable.ic_bitrate, R.string.preferences_bitrate_quality_title, R.string.preferences_bitrate_quality_summary, qualityPriority) {
-				qualityPriority = it; prefs.bitrateQualityPriority = it
-			}
 			ClickItem(R.drawable.ic_codec, R.string.preferences_codec_title, stringResource(codec.title) + " · Restarts on the next stream") { showCodec = true }
-			ClickItem(
-				R.drawable.ic_bitrate, R.string.preferences_home_upload_title,
-				homeUpload.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0.0 }?.let {
-					stringResource(R.string.preferences_home_upload_value, homeUpload, String.format(java.util.Locale.US, "%.1f", it * 0.7))
-				} ?: "Auto (learned streaming bandwidth)"
-			) { showHomeUpload = true }
 			SwitchItem(R.drawable.ic_resolution, R.string.preferences_xr_glasses_title, R.string.preferences_xr_glasses_summary, xrGlasses) {
 				xrGlasses = it
 				prefs.xrGlassesMode = it
@@ -396,11 +413,25 @@ fun SettingsScreen(
 
             }
             if(shownCategory == SettingsCategory.CONTROLLER) {
+                TextButton(onClick = { showMeasuredInputRate = true }, modifier = Modifier.padding(horizontal = 8.dp).dpadTarget()) {
+                    Text("Input rate test · 10 s")
+                }
+                Text("Android-delivered samples, not controller hardware polling.", modifier = Modifier.padding(horizontal = 16.dp))
                 Text("Controller input processing", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 TextButton(onClick = { showInputRate = true }, modifier = Modifier.padding(horizontal = 8.dp).dpadTarget()) {
                     Text(if(inputRate == 0) "Automatic" else "$inputRate Hz" + if(inputRate == 1000) " (experimental)" else "")
                 }
-                Text("Analog processing ceiling, not hardware polling. All modes request unbuffered joystick delivery when stable. Thermal and recovery safeguards apply. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
+                Text("Analog processing ceiling, not hardware polling. Unbuffered delivery follows the input rate test A/B setting when stable. Thermal and recovery safeguards apply. Button transitions remain immediate.", modifier = Modifier.padding(horizontal = 16.dp))
+                var localInterval by remember { mutableStateOf(prefs.localFeedbackIntervalMs) }
+                Text("Local controller feedback A/B test", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1, 4).forEach { ms ->
+                        androidx.compose.material3.FilterChip(selected = localInterval == ms,
+                            onClick = { localInterval = ms; prefs.localFeedbackIntervalMs = ms },
+                            label = { Text("$ms ms") }, modifier = Modifier.dpadTarget())
+                    }
+                }
+                Text("Applies on the next eligible Local session. Away retains 4 ms. This is packet pacing, not controller polling.", modifier = Modifier.padding(horizontal = 16.dp))
                 var inputFirst by remember { mutableStateOf(prefs.controllerInputFirst) }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -421,13 +452,18 @@ fun SettingsScreen(
 			val edgeProfiles = remember { com.hdrdualcontroller.app.dualsense.EdgeProfileStore(context) }
 			var edgeSlot by remember { mutableStateOf(edgeProfiles.activeSlot()) }
 			Text("Edge mapping profile $edgeSlot", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-			listOf(1, 2, 3).forEach { slot ->
-				Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-					androidx.compose.material3.FilterChip(selected = edgeSlot == slot, onClick = { edgeSlot = slot; edgeProfiles.setSlot(slot) },
-						label = { Text("Profile $slot") }, modifier = Modifier.dpadTarget())
-					TextButton(onClick = { edgeProfiles.resetMapping(slot) }, modifier = Modifier.dpadTarget()) { Text("Reset profile $slot") }
-				}
-			}
+            val profileFocus = remember { List(6) { FocusRequester() } }
+            listOf(1, 2, 3).forEach { slot ->
+                fun target(index: Int): Modifier = Modifier.focusRequester(profileFocus[index]).focusProperties {
+                    left = profileFocus.getOrNull(index - 1) ?: FocusRequester.Cancel
+                    right = profileFocus.getOrNull(index + 1) ?: FocusRequester.Cancel
+                }
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.FilterChip(selected = edgeSlot == slot, onClick = { edgeSlot = slot; edgeProfiles.setSlot(slot) },
+                        label = { Text("Profile $slot") }, modifier = target((slot - 1) * 2).dpadTarget())
+                    TextButton(onClick = { edgeProfiles.resetMapping(slot) }, modifier = target((slot - 1) * 2 + 1).dpadTarget()) { Text("Reset profile $slot") }
+                }
+            }
 			Text(edgeProfiles.hardwareProfileLabel(null), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
 			Text("Fn shortcuts work only while Fn is held. Without Fn, Options, Share, and the D-pad still go to the game.",
 				style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -513,7 +549,16 @@ fun SettingsScreen(
             if(shownCategory == SettingsCategory.AUDIO) {
                 var audioBufferMs by remember { mutableStateOf(context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).getInt("buffer_ms", 20)) }
                 var swapStereo by remember { mutableStateOf(context.getSharedPreferences("first_sin_audio", android.content.Context.MODE_PRIVATE).getBoolean("swap_stereo", false)) }
-                Text("Audio buffer $audioBufferMs ms", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Text(if(audioBufferMs <= 20) "Audio output buffer · Device minimum" else "Audio output buffer · $audioBufferMs ms requested", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    listOf(20 to "Minimum delay", 40 to "Balanced", 60 to "Stability").forEach { (ms, label) ->
+                        FilterChip(selected = if(ms == 20) audioBufferMs <= 20 else audioBufferMs == ms, onClick = {
+                            audioBufferMs = ms
+                            context.getSharedPreferences("first_sin_audio", 0).edit().putInt("buffer_ms", ms).apply()
+                        }, label = { Text(label) }, modifier = Modifier.dpadTarget())
+                    }
+                    Text("Applies next stream. The audio driver may limit the requested buffer.", style = MaterialTheme.typography.bodySmall)
+                }
                 androidx.compose.material3.Slider(
                     value = audioBufferMs.toFloat(),
                     onValueChange = {
@@ -575,18 +620,17 @@ fun SettingsScreen(
 			Text("Decoder low latency applies when the next stream starts.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
 			if (lowLatency) {
                 val timing = remember { context.getSharedPreferences("streamTools", 0) }
-                var chosen by remember { mutableStateOf(timing.getInt("pacing", 0).coerceIn(0, 2)) }
+                var chosen by remember { mutableStateOf(com.hdrdualcontroller.app.stream.LatencyProfile.fromId(timing.getInt("pacing", 0)).id) }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     Text("Frame pacing · Next session", style = MaterialTheme.typography.titleMedium)
-                    listOf("Balanced", "Ultra Low", "Competition").forEachIndexed { index, label ->
-                        FilterChip(selected = chosen == index, onClick = {
-                            chosen = index
-                            timing.edit().putInt("pacing", index).apply()
-                        }, label = { Text(label) }, modifier = Modifier.dpadTarget())
-                    }
-                    Text(listOf("Smooth bursts with up to 6 ms of scheduling.",
-                        "Limit burst smoothing to 2 ms.",
-                        "Release frames immediately. Motion may look less even.")[chosen])
+                    Row(Modifier.fillMaxWidth().horizontalRowFocus(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    com.hdrdualcontroller.app.stream.LatencyProfile.entries.forEach { profile ->
+                        FilterChip(selected = chosen == profile.id, onClick = {
+                            chosen = profile.id
+                            timing.edit().putInt("pacing", profile.id).apply()
+                        }, label = { Text(profile.title) }, modifier = Modifier.weight(1f).dpadTarget())
+                    } }
+                    Text(com.hdrdualcontroller.app.stream.LatencyProfile.fromId(chosen).detail)
                 }
             }
             SwitchItem(R.drawable.ic_discover_on, R.string.preferences_keep_background_title, R.string.preferences_keep_background_summary, keepBackground) {
@@ -612,7 +656,12 @@ fun SettingsScreen(
 				prefs.statusOverlayEnabled = overlayOn
 				prefs.statusOverlayMini = mini
 			}
-			StreamToolOrderSettings()
+            var overlayStyle by remember { mutableStateOf(prefs.statusOverlayCategorized) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalRowFocus(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !overlayStyle, onClick = { overlayStyle = false; prefs.statusOverlayCategorized = false }, label = { Text(stringResource(R.string.stream_mini_top_bar)) }, modifier = Modifier.dpadTarget())
+                FilterChip(selected = overlayStyle, onClick = { overlayStyle = true; prefs.statusOverlayCategorized = true }, label = { Text(stringResource(R.string.stream_mini_categorized)) }, modifier = Modifier.dpadTarget())
+            }
+            StreamToolOrderSettings()
 			SwitchItem(R.drawable.ic_discover_on, R.string.preferences_status_perf_title, R.string.preferences_status_perf_summary, statusPerf) {
 				statusPerf = it; prefs.statusPerformanceEnabled = it
 			}
@@ -660,11 +709,18 @@ fun SettingsScreen(
 
             }
             if(shownCategory == SettingsCategory.DEVELOPER) {
+			ExpertBitrateSettings()
 			ClickItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_gain_title, stringResource(R.string.preferences_hd_haptics_gain_value, hdGain)) { showHdGain = true }
 			ClickItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_buffer_title, stringResource(R.string.preferences_hd_haptics_buffer_value, hdBuffer)) { showHdBuffer = true }
 			SwitchItem(R.drawable.ic_rumble, R.string.preferences_hd_haptics_single_title, R.string.preferences_hd_haptics_single_summary, hdSingle) {
 				hdSingle = it; prefs.hdHapticsSingleBlock = it
 			}
+            ClickItem(R.drawable.ic_rumble, R.string.hd_haptics_pattern_title, stringResource(R.string.hd_haptics_pattern_summary)) {
+                val actual = Preferences(context)
+                com.hdrdualcontroller.app.dualsense.HdHapticsPattern.run(context, actual.hdHapticsSingleBlock, actual.hdHapticsBuffer) { ok ->
+                    Toast.makeText(context, if(ok) "HD click train submitted" else "HD test incomplete: check Bluetooth and retry", Toast.LENGTH_LONG).show()
+                }
+            }
 			// En release el nivel VERBOSE nativo nunca se activa (NDEBUG), así que el ajuste solo tiene sentido en depuración.
 			if(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
 				SwitchItem(R.drawable.ic_log, R.string.preferences_log_verbose_title, R.string.preferences_log_verbose_summary, logVerbose) {
@@ -684,9 +740,15 @@ fun SettingsScreen(
 				showStickTest = true
 			}
 			ClickItem(R.drawable.ic_discover_on, R.string.preferences_export_settings_title, networkTest) {
-				val log = com.hdrdualcontroller.app.common.LogManager(context).files.firstOrNull()?.file
-				val line = log?.takeIf { it.isFile }?.readLines()?.lastOrNull { it.contains("measured MTU") || it.contains("Senkusha determined") }
-				networkTest = line ?: "Network test: no Senkusha measurement in the latest session log yet."
+				scope.launch {
+                    val line = withContext(Dispatchers.IO) {
+                        val log = com.hdrdualcontroller.app.common.LogManager(context).files.firstOrNull { !it.isSynced }?.file
+                        log?.takeIf { it.isFile }?.useLines { lines ->
+                            lines.lastOrNull { it.contains("measured MTU") || it.contains("Senkusha determined") }
+                        }
+                    }
+                    networkTest = line ?: "Network test: no Senkusha measurement in the latest session log yet."
+                }
 			}
 			ClickItem(R.drawable.ic_export, R.string.preferences_export_settings_title, stringResource(R.string.preferences_export_settings_summary)) {
 				context.findActivity()?.let { exportAndShareAllSettings(it, scope) }
@@ -707,11 +769,11 @@ fun SettingsScreen(
         if(tv) {
             val railFocus = remember { FocusRequester() }
             Row(Modifier.padding(padding).fillMaxSize()) {
-                Column(Modifier.width(280.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp),
+                Column(Modifier.width((LocalConfiguration.current.screenWidthDp * 0.26f).coerceIn(132f, 240f).dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Settings", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(8.dp))
                     FilterChip(selected = false, onClick = onOpenLogs, label = { Text(stringResource(R.string.preferences_logs_title)) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).dpadTarget())
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tvConfirm(onClick = onOpenLogs).dpadTarget())
                     categories.forEach { item ->
                         FilterChip(
                             selected = shownCategory == item,
@@ -724,18 +786,16 @@ fun SettingsScreen(
                             },
                             modifier = Modifier
                                 .then(if(shownCategory == item) Modifier.focusRequester(railFocus) else Modifier)
-                                .fillMaxWidth().heightIn(min = 52.dp).dpadTarget()
+                                .fillMaxWidth().heightIn(min = 52.dp).tvConfirm { categoryName = item.name }.dpadTarget()
                         )
                     }
                 }
                 Column(
                     Modifier.weight(1f).fillMaxHeight()
-                        .onPreviewKeyEvent { event ->
-                            if(event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
-                                runCatching { railFocus.requestFocus() }
-                                true
-                            } else false
-                        }
+                        .focusProperties { exit = { direction ->
+                            if(direction == FocusDirection.Left) railFocus else FocusRequester.Default
+                        } }
+                        .focusGroup()
                 ) { settingsBody() }
             }
         } else settingsBody()
@@ -777,7 +837,7 @@ fun SettingsScreen(
 			{ stringResource(it.title) }, { showCodec = false }) { codec = it; prefs.codec = it }
 	if(showDsIntensity)
 		ChoiceDialog(
-			R.string.preferences_dualsense_intensity_title, listOf(0, 1, 2, 3), dsIntensity,
+			R.string.preferences_dualsense_intensity_title, listOf(1, 2, 0), dsIntensity,
 			{ stringResource(intensityLabel(it)) }, { showDsIntensity = false }) { dsIntensity = it; prefs.dualsenseIntensity = it }
 	if(showDsBoost)
 		ChoiceDialog(
@@ -822,11 +882,13 @@ private fun StreamToolOrderSettings()
 			prefs.getString("order", null)?.split(",")?.filter { it.isNotBlank() }))
 	}
 	Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-		Text("Overlay button order", style = MaterialTheme.typography.titleMedium)
-		Text("Move Stream options buttons with the TV remote.", style = MaterialTheme.typography.bodySmall,
-			color = MaterialTheme.colorScheme.onSurfaceVariant)
-		order.forEach { id ->
-			Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        var customize by remember { mutableStateOf(prefs.getBoolean("customizeOrder", false)) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Customize overlay button order", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Switch(checked = customize, onCheckedChange = { customize = it; prefs.edit().putBoolean("customizeOrder", it).apply() }, modifier = Modifier.dpadTarget())
+        }
+        if(customize) order.forEach { id ->
+			Row(Modifier.fillMaxWidth().padding(top = 4.dp).horizontalRowFocus(), verticalAlignment = Alignment.CenterVertically) {
 				Text(id.uppercase(), modifier = Modifier.weight(1f))
 				TextButton(onClick = {
 					order = com.hdrdualcontroller.app.stream.StreamToolReorder.move(order, id, -1)
@@ -856,7 +918,7 @@ private fun PerformanceOverlaySelector(mode: StreamOverlayMode, onSelect: (Strea
 		Text(stringResource(R.string.preferences_overlay_mode_title), style = MaterialTheme.typography.titleMedium)
 		Text(stringResource(R.string.preferences_overlay_mode_summary), style = MaterialTheme.typography.bodyMedium,
 			color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+		Row(Modifier.fillMaxWidth().horizontalRowFocus(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 			listOf(
 				StreamOverlayMode.OFF to R.string.preferences_overlay_mode_off,
 				StreamOverlayMode.MINI to R.string.preferences_overlay_mode_mini,
@@ -931,32 +993,90 @@ private fun <T> ChoiceDialog(
 internal fun BitrateDialog(current: Int?, auto: Int, onDismiss: () -> Unit, onSave: (Int?) -> Unit)
 {
 	var text by remember { mutableStateOf(current?.toString() ?: "") }
-	// NIXANI: presets (kbps); empty = Auto, anything else is a manual bitrate between 2000 and 50000 kbps
-	val presets = listOf(5000, 10000, 15000, 20000, 30000, 40000)
-	AlertDialog(
+    val context = LocalContext.current
+    val prefs = remember(context) { Preferences(context) }
+    var adaptive by remember { mutableStateOf(prefs.bitrateAdaptive) }
+    val startHeight = prefs.resolution.value.removeSuffix("p").toIntOrNull() ?: 1080
+    var adaptiveFloor by remember { mutableStateOf(prefs.adaptiveAwayResolutionFloor) }
+    val floorOptions = com.hdrdualcontroller.app.stream.AwayResolutionLadder.supportedHeights
+    val effectiveFloor = com.hdrdualcontroller.app.stream.AwayResolutionLadder.effectiveFloor(startHeight, adaptiveFloor)
+    val ladderDescription = floorOptions.filter { it in effectiveFloor..startHeight }.reversed().joinToString(" → ") { it.toString() + "p" }
+    var pendingHigh by remember { mutableStateOf<Int?>(null) }
+    val high = pendingHigh
+    if(high != null) {
+        val cancelFocus = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = { pendingHigh = null },
+            title = { Text("High bitrate confirmation") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(com.hdrdualcontroller.app.stream.ManualBitratePolicy.warning(high, prefs.bitrateHomeCapKbps)) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    prefs.bitrateHomeCapKbps = com.hdrdualcontroller.app.stream.ManualBitratePolicy.confirmedHomeMaximum(prefs.bitrateHomeCapKbps, high)
+                    if(adaptive) prefs.adaptiveAwayResolutionFloor = adaptiveFloor
+                    prefs.bitrateAdaptive = adaptive
+                    onSave(high); onDismiss()
+                }, modifier = Modifier.dpadTarget()) { Text("Use ${high / 1000} Mbps") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingHigh = null }, modifier = Modifier.focusRequester(cancelFocus).dpadTarget()) { Text(stringResource(R.string.action_cancel)) }
+            })
+        LaunchedEffect(high) { runCatching { cancelFocus.requestFocus() } }
+        return
+    }
+    // Preserve all existing manual presets; add the requested quality rates to the same picker.
+    val presets = (listOf(5000, 10000, 15000, 20000, 30000, 40000) +
+        com.hdrdualcontroller.app.stream.ManualBitratePolicy.qualityPresetsKbps).distinct().sorted()
+    AlertDialog(
 		onDismissRequest = onDismiss,
 		title = { Text(stringResource(R.string.preferences_bitrate_title)) },
 		text = {
-			Column {
+			Column(Modifier.verticalScroll(rememberScrollState())) {
 				androidx.compose.foundation.layout.FlowRow(
 					horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-					FilterChip(selected = text.isEmpty(), onClick = { text = "" }, label = { Text(stringResource(R.string.preferences_bitrate_chip_auto)) }, modifier = Modifier.dpadTarget())
+					FilterChip(selected = !adaptive && text.isEmpty(), onClick = { adaptive = false; text = "" }, label = { Text(stringResource(R.string.preferences_bitrate_chip_auto)) }, modifier = Modifier.dpadTarget())
+                    FilterChip(selected = adaptive, onClick = { adaptive = true; if(text.isEmpty()) text = (prefs.bitrateAutoLast.takeIf { it >= 2000 } ?: 20000).toString() }, label = { Text("Adaptive") }, modifier = Modifier.dpadTarget())
+                    if(adaptive) FilterChip(selected = false, onClick = { adaptive = false }, label = { Text("Manual") }, modifier = Modifier.dpadTarget())
+                }
+                if(adaptive) {
+                    Text("Away adaptive resolution", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                    Text(ladderDescription + " · automatically recovers upward", style = MaterialTheme.typography.bodySmall)
+                    Text("Minimum requested resolution", style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        floorOptions.forEach { floor ->
+                            FilterChip(selected = adaptiveFloor == floor, enabled = floor <= startHeight,
+                                onClick = { adaptiveFloor = floor }, label = { Text(floor.toString() + "p") }, modifier = Modifier.dpadTarget())
+                        }
+                    }
+                    Text("540p is the default; 360p is optional. Applies to the next PS5 Away stream. Video resolution is the upper limit; actual console output may differ.", style = MaterialTheme.typography.bodySmall)
+                    if(adaptiveFloor > startHeight) Text("Selected floor exceeds Video resolution; the current ceiling will be used.", style = MaterialTheme.typography.bodySmall)
+                    Text("Starting bitrate", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                }
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 					for(p in presets)
 						FilterChip(selected = text == p.toString(), onClick = { text = p.toString() }, label = { Text(stringResource(R.string.preferences_bitrate_chip_mbps, p / 1000)) }, modifier = Modifier.dpadTarget())
 				}
 				OutlinedTextField(
 					value = text,
-					onValueChange = { new -> text = new.filter { it.isDigit() }.take(5) },
+					onValueChange = { new -> text = new.filter { it.isDigit() }.take(6) },
 					singleLine = true,
 					modifier = Modifier.padding(top = 12.dp),
 					label = { Text(stringResource(R.string.preferences_bitrate_custom)) },
 					placeholder = { Text(stringResource(R.string.preferences_bitrate_auto, auto)) },
-					supportingText = { Text(stringResource(R.string.preferences_bitrate_dialog_hint)) },
+					supportingText = { Text(if(adaptive) "Starting bitrate; enables measured congestion feedback. Console controls live bitrate." else "2,000–100,000 kbps; empty = Auto. Above 50,000 requires confirmation.") },
 					keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
 			}
 		},
 		confirmButton = {
-			TextButton(onClick = { onSave(text.toIntOrNull()); onDismiss() }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_ok)) }
+			TextButton(onClick = {
+                    val value = text.toIntOrNull()?.let(prefs::validateBitrate)
+                    if(com.hdrdualcontroller.app.stream.ManualBitratePolicy.requiresWarning(value))
+                        pendingHigh = value
+                    else {
+                        if(adaptive && value != null) prefs.adaptiveAwayResolutionFloor = adaptiveFloor
+                        prefs.bitrateAdaptive = adaptive && value != null
+                        onSave(value); onDismiss()
+                    }
+                }, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_ok)) }
 		},
 		dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.action_cancel)) } })
 }
@@ -983,3 +1103,5 @@ private fun HomeUploadDialog(current: String, onDismiss: () -> Unit, onSave: (St
 		confirmButton = { TextButton(enabled = valid, onClick = { onSave(text.trim()) }, modifier = Modifier.dpadTarget()) { Text(if(text.isBlank()) "Use Auto" else stringResource(R.string.preferences_home_upload_save)) } },
 		dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.dpadTarget()) { Text(stringResource(R.string.preferences_home_upload_cancel)) } })
 }
+
+

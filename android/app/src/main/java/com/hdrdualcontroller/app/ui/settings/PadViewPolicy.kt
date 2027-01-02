@@ -11,6 +11,19 @@ internal object PadViewPolicy
 {
 	const val IDLE_RETURN_MS = 1500L
 
+	/** Pick a new physical press, never let an older held button steal selection. */
+	fun newPress(previous: Set<MapSource>, current: Set<MapSource>, edge: Boolean): MapSource? =
+		MapSource.entries.firstOrNull { it in current && it !in previous && (edge || !it.name.startsWith("EDGE_")) }
+
+    /** Directional keys and confirm/back belong to the UI unless explicitly selecting a row. */
+    fun directRemapPress(previous: Set<MapSource>, current: Set<MapSource>, menuOpen: Boolean): MapSource? {
+        if(menuOpen) return null
+        return MapSource.entries.firstOrNull {
+            it in current && it !in previous && !it.name.startsWith("DPAD_") &&
+                it != MapSource.CROSS && it != MapSource.MOON
+        }
+    }
+
 	fun viewFor(source: MapSource?): PadView = when(source)
 	{
 		MapSource.L1, MapSource.R1, MapSource.L2, MapSource.R2 -> PadView.SHOULDERS

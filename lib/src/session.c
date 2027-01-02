@@ -278,6 +278,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_session_init(ChiakiSession *session, Chiaki
 	session->connect_info.enable_keyboard = connect_info->enable_keyboard;
 	session->connect_info.enable_dualsense = connect_info->enable_dualsense;
 	session->connect_info.enable_idr_on_fec_failure = connect_info->enable_idr_on_fec_failure;
+	session->connect_info.enable_takion_v20 = connect_info->enable_takion_v20;
 
 	return CHIAKI_ERR_SUCCESS;
 
@@ -352,12 +353,16 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_session_request_idr(ChiakiSession *session)
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_session_set_controller_state(ChiakiSession *session, ChiakiControllerState *state)
 {
+    return chiaki_session_set_controller_state_timed(session, state, 0);
+}
+CHIAKI_EXPORT ChiakiErrorCode chiaki_session_set_controller_state_timed(ChiakiSession *session, ChiakiControllerState *state, uint64_t source_us)
+{
 	ChiakiErrorCode err = chiaki_mutex_lock(&session->stream_connection.feedback_sender_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
 	session->controller_state = *state;
 	if(session->stream_connection.feedback_sender_active)
-		chiaki_feedback_sender_set_controller_state(&session->stream_connection.feedback_sender, &session->controller_state);
+		chiaki_feedback_sender_set_controller_state_timed(&session->stream_connection.feedback_sender, &session->controller_state, source_us);
 	chiaki_mutex_unlock(&session->stream_connection.feedback_sender_mutex);
 	return CHIAKI_ERR_SUCCESS;
 }

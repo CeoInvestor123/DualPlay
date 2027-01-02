@@ -27,7 +27,8 @@ import com.hdrdualcontroller.app.ui.theme.DualPlayTheme
 class MainActivity: ComponentActivity()
 {
 	// NIXANI v29: while the Button mapping screen is visible it receives the controller's key and joystick events (live highlight).
-	private val isTvDevice by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+	private val inputDeliveryPreferences by lazy { com.hdrdualcontroller.app.common.Preferences(this) }
+    private val isTvDevice by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
 		(resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION }
 
 	private fun applyAutoRotation()
@@ -56,9 +57,10 @@ class MainActivity: ComponentActivity()
 
 	override fun onResume() {
 		super.onResume()
+        com.hdrdualcontroller.app.sync.SyncReceiveService.startIfEnabled(this)
 		volumeControlStream = AudioManager.STREAM_MUSIC
 		applyAutoRotation()
-		UnbufferedJoystickDispatch.request(window.decorView)
+		if(inputDeliveryPreferences.controllerUnbufferedDispatch) UnbufferedJoystickDispatch.request(window.decorView) else UnbufferedJoystickDispatch.clear(window.decorView)
 		// The TV launcher brings this root activity forward. A stream that survived Home
 		// lives in StreamActivity and has to be moved back on top.
 		if(LiveStream.shouldReturnToStream()) LiveStream.bringToFront(this)
@@ -66,7 +68,7 @@ class MainActivity: ComponentActivity()
 
 	override fun onWindowFocusChanged(hasFocus: Boolean) {
 		super.onWindowFocusChanged(hasFocus)
-		if(hasFocus) UnbufferedJoystickDispatch.request(window.decorView)
+		if(hasFocus && inputDeliveryPreferences.controllerUnbufferedDispatch) UnbufferedJoystickDispatch.request(window.decorView) else UnbufferedJoystickDispatch.clear(window.decorView)
 	}
 
 	private var timingDeviceId: Int? = null

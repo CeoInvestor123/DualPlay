@@ -19,6 +19,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_reorder_queue_init(ChiakiReorderQueue *queu
 	queue->size_exp = size_exp;
 	queue->begin = seq_num_start;
 	queue->count = 0;
+	queue->drop_duplicate = queue->drop_late = queue->drop_capacity = queue->drop_ambiguous = queue->drop_cleanup = queue->drop_explicit = 0;
 	queue->seq_num_gt = seq_num_gt;
 	queue->seq_num_lt = seq_num_lt;
 	queue->seq_num_add = seq_num_add;
@@ -53,8 +54,10 @@ CHIAKI_EXPORT void chiaki_reorder_queue_fini(ChiakiReorderQueue *queue)
 		{
 			uint64_t seq_num = add(queue->begin, i);
 			ChiakiReorderQueueEntry *entry = &queue->queue[idx(seq_num)];
-			if(entry->set)
+			if(entry->set) {
+				++queue->drop_cleanup;
 				queue->drop_cb(seq_num, entry->user, queue->drop_cb_user);
+			}
 		}
 	}
 	free(queue->queue);
@@ -68,15 +71,19 @@ CHIAKI_EXPORT void chiaki_reorder_queue_push(ChiakiReorderQueue *queue, uint64_t
 	if(ge(seq_num, queue->begin) && lt(seq_num, end))
 	{
 		ChiakiReorderQueueEntry *entry = &queue->queue[idx(seq_num)];
-		if(entry->set) // received twice
+		if(entry->set) { // received twice
+			++queue->drop_duplicate;
 			goto drop_it;
+		}
 		entry->user = user;
 		entry->set = true;
 		return;
 	}
 
-	if(lt(seq_num, queue->begin))
+	if(lt(seq_num, queue->begin)) {
+		++queue->drop_late;
 		goto drop_it;
+	}
 
 	// => ge(seq_num, queue->end) == 1
 	if(!ge(seq_num, end))
@@ -89,8 +96,10 @@ CHIAKI_EXPORT void chiaki_reorder_queue_push(ChiakiReorderQueue *queue, uint64_t
 			queue->begin = seq_num;
 			end = seq_num;
 		}
-		else
+		else {
+			++queue->drop_ambiguous;
 			goto drop_it;
+		}
 	}
 
 	uint64_t free_elems = QUEUE_SIZE - queue->count;
@@ -98,15 +107,19 @@ CHIAKI_EXPORT void chiaki_reorder_queue_push(ChiakiReorderQueue *queue, uint64_t
 	uint64_t new_end = add(seq_num, 1);
 	if(lt(total_end, new_end))
 	{
-		if(queue->drop_strategy == CHIAKI_REORDER_QUEUE_DROP_STRATEGY_END)
+		if(queue->drop_strategy == CHIAKI_REORDER_QUEUE_DROP_STRATEGY_END) {
+			++queue->drop_capacity;
 			goto drop_it;
+		}
 
 		// drop first until empty or enough space
 		while(queue->count > 0 && lt(total_end, new_end))
 		{
 			ChiakiReorderQueueEntry *entry = &queue->queue[idx(queue->begin)];
-			if(entry->set && queue->drop_cb)
+			if(entry->set && queue->drop_cb) {
+				++queue->drop_capacity;
 				queue->drop_cb(queue->begin, entry->user, queue->drop_cb_user);
+			}
 			queue->begin = add(queue->begin, 1);
 			queue->count--;
 			free_elems = QUEUE_SIZE - queue->count;
@@ -182,8 +195,10 @@ CHIAKI_EXPORT void chiaki_reorder_queue_drop(ChiakiReorderQueue *queue, uint64_t
 	if(!entry->set)
 		return;
 
-	if(queue->drop_cb)
+	if(queue->drop_cb) {
+		++queue->drop_explicit;
 		queue->drop_cb(seq_num, entry->user, queue->drop_cb_user);
+	}
 
 	// reduce count if necessary
 	if(index == queue->count - 1)

@@ -79,7 +79,8 @@ object CrashLogger
 	{
 		val context = app.applicationContext
 		Thread({
-			runCatching { importNativeNote(context) }.onFailure { Log.w(TAG, "native crash note import failed", it) }
+			runCatching { val history = File(dir(context), HISTORY); if(history.isFile) history.writeText(trimHistory(history.readText(), HISTORY_MAX_BYTES)) }
+        runCatching { importNativeNote(context) }.onFailure { Log.w(TAG, "native crash note import failed", it) }
 			runCatching { recordExitReasons(context) }.onFailure { Log.w(TAG, "exit reason import failed", it) }
 			runCatching { PsnHolepunch.setCrashNotePath(File(dir(context), NATIVE).absolutePath) }.onFailure { Log.w(TAG, "native crash handler not installed", it) }
 		}, "NixaniCrashStartup").apply {
@@ -105,7 +106,7 @@ object CrashLogger
 		}
 		runCatching { PsnDiag.init(context); PsnDiag.log("CRASH: " + title + "\n" + text) }
 		runCatching {
-			LogManager(context).files.firstOrNull()?.file?.appendText("[E] CRASH: " + title + "\n" + text.lines().joinToString("\n") { "[E] " + it } + "\n")
+			LogManager(context).files.firstOrNull { !it.isSynced }?.file?.appendText("[E] " + java.time.Instant.now() + " CRASH: " + title + "\n" + text.lines().joinToString("\n") { "[E] " + java.time.Instant.now() + " " + it } + "\n")
 		}
 	}
 
@@ -167,11 +168,19 @@ object CrashLogger
 	/** Keeps the newest [maxBytes] characters, cut at a record boundary ("==== ") when there is one. */
 	fun trimHistory(text: String, maxBytes: Int): String
 	{
-		if(text.length <= maxBytes)
-			return text
-		val tail = text.substring(text.length - maxBytes)
-		val boundary = tail.indexOf("==== ")
-		return if(boundary >= 0) tail.substring(boundary) else tail
+        val complete = text.trimEnd()
+        if(complete.isEmpty() || maxBytes <= 0) return ""
+        val records = complete.split(Regex("(?m)(?=^==== )")).filter { it.isNotBlank() }
+        val unique = records.asReversed().distinctBy { it.trim().substringAfter('\n', it.trim()) }.asReversed()
+        val out = ArrayDeque<String>()
+        var bytes = 0
+        for(record in unique.asReversed()) {
+            val line = record.trimEnd() + "\n"
+            val size = line.toByteArray(Charsets.UTF_8).size
+            if(bytes + size > maxBytes) break
+            out.addFirst(line); bytes += size
+        }
+        return out.joinToString("")
 	}
 
 	/** Runs of printable ASCII (like strings(1)) from a binary dump, at most [maxChars] in total. */

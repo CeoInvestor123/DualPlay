@@ -1,0 +1,19 @@
+# First Sin v59 Beta 49.12 — test candidate
+
+Baseline: verified Beta 49.11 commit 005a926503175592de09eabf754296ab0cc283bb; PR #27 stays draft and unmerged. Version 59-Beta49.12 (651). Existing app ID, signing certificate validation, registration, native protocol and authentication remain unchanged.
+
+## What's changed
+
+- Standard local Auto has a conservative internal 20,000 kbps maximum, with lower stream/link/explicit caps honored. No redundant visible Local Auto Ceiling. Valid lower learned requests remain valid, while an uninformative clean minimum-rate history can recover to the bounded normal start. Manual rates keep their selected path ceiling and validated range. Away-start/learning logic and native congestion feedback are unchanged.
+- Explicit Quality-priority Auto can make bounded 2 Mbps next-session increases only with sustained high-demand unique fresh ACK samples, low RTT/loss, no worsening FEC/recovery/decoder/render/stutter counters, and valid current-network history. Old, invalid, missing, quiet, or cross-network evidence cannot authorize a higher probe. This is a launch request, not measured delivery or a command to change the ongoing encoder.
+- Video settings: enable the existing SDR-only FSR 1.0 path, choose Display size (Auto), 2K/1440p (2560×1440), or 4K/2160p (3840×2160). Dedicated output targets apply only on a compatible active physical display; otherwise use existing display-size/direct behavior. Console stream resolution is unchanged. GL limits, HDR direct routing, and sticky direct fallback on rendering failure remain enforced; actual output buffer dimensions appear in FSR logs/timing. Story preset returns to the existing display-size FSR behavior. This does not switch HDMI display modes or guarantee native 1440p/4K panel scanout. Hardware support and latency costs must be tested.
+- PS4 model labeling: accept explicit reported PS4 Pro/standard hardware types/model numbers, remember explicit evidence on the registered LAN identity, and allow user-confirmed PS4 / Slim or PS4 Pro in Settings > Console appearance. Generic PS4 responses remain generic; nicknames, firmware and resolution are not model evidence. Unlinked synthetic primary-PS4 routes remain generic. Model labels are presentation-only, device-local; they never alter registration, capabilities, or protocol.
+
+## Device acceptance (not automated)
+
+1. Install the signed candidate as an upgrade; verify app identity, existing registration, PIN, PSN, local/away PS4/PS5, controller mapping, audio/FEC and QR log sync.
+2. On S22 Ultra, Pocket TV Pro, TV/DeX/XR: compare same console/scene 20 and 30 Mbps manual with corrected Auto; record requested/received rate, fresh ACK median/p95/p99, loss/FEC, frame gaps, audio, first frame and Home/resume. Test empty, stale high, and reset history. Ensure Auto stays <=20 Mbps on healthy local 1080p60 and lower on weak paths, absent explicit verified quality probe.
+3. Enable FSR for SDR, select Auto/1440p/2160p on supporting display modes; verify actual FSR output size in session log, not merely the setting; verify unsupported displays and HDR remain on safe existing output path. Compare frame release/decoder/pacing, FSR GPU time, stutter, thermal and PiP/resume. If 60 fps or rendering cannot be sustained, direct path must recover without losing the session. Disable FSR for latency-first comparison.
+4. Verify generic discovery is PS4; when a physical PS4 Pro is confirmed by its owner, choose PS4 Pro and verify Home/console-details after app restart, without changing registered identity. A standard PS4 should never be inferred as Pro.
+
+No merge or release deployment. CI must run native regression + all JVM tests and verify the existing signing cert, package/version, ABIs, alignment, installability and hash before delivery. Keep the previous signed APK available as the baseline; device results are not implied by CI.

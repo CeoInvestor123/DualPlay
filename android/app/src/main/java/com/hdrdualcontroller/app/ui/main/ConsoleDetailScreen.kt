@@ -278,7 +278,7 @@ private fun linkLabel(link: String) = when(link) {
 	else -> link
 }
 
-internal fun liveConsoleDetail(context: Context, name: String, online: Boolean, ps5: Boolean, lanIp: String, controllerName: String, controllerLink: String, games: List<RecentGame>): ConsoleDetailModel
+internal fun liveConsoleDetail(context: Context, name: String, online: Boolean, ps5: Boolean, lanIp: String, controllerName: String, controllerLink: String, games: List<RecentGame>, hardwareModel: String = if(ps5) "PS5" else "PS4"): ConsoleDetailModel
 {
 	val snapshot = StreamModePresets.read(context)
 	val prefs = Preferences(context)
@@ -297,7 +297,7 @@ internal fun liveConsoleDetail(context: Context, name: String, online: Boolean, 
 	return ConsoleDetailModel(
 		name = name,
 		online = online,
-		model = if(ps5) "PS5" else "PS4",
+		model = hardwareModel,
 		lanIp = lanIp.ifBlank { "LAN IP unknown" },
 		modeLine = StreamModePresets.modeLine(snapshot, bitrate, prefs.codec.value),
 		controllerName = controllerName,

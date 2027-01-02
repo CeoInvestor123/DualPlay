@@ -30,8 +30,10 @@
     <string name="regist_get_account_id_from_psn">Get Account ID from PSN</string>
     <string name="regist_account_id_filled">Account ID filled from your PSN account</string>
 
-    <string name="preferences_codec_title_h265_hdr">H265 HDR (PS5 only, HDR10 display)</string>
-    <string name="stream_hdr_unavailable">HDR is not available on this phone or display. Using H265 SDR.</string>
+    <string name="preferences_codec_title_h265_hdr">H265 HDR10 (PS5 only)</string>
+    <string name="stream_hdr_unavailable">No eligible hardware HEVC Main10 decoder reported. Using H265 SDR.</string>
+    <string name="preferences_force_hdr_title">Force HDR10</string>
+    <string name="preferences_force_hdr_summary">When H265 HDR10 is selected, attempt HDR with a hardware HEVC decoder even if Main10 is not advertised. Display reports are advisory. Applies next session; use SDR if output fails.</string>
 
     <string name="preferences_dualsense_features_key" translatable="false">dualsense_features</string>
     <string name="preferences_dualsense_features_title">DualSense adaptive triggers</string>
@@ -127,8 +129,19 @@
     <string name="settings_section_audio">Audio</string>
     <string name="settings_section_advanced">Advanced</string>
     <string name="first_sin_send_report">Send Report</string>
-    <string name="first_sin_copy_report">Copy to clipboard</string>
+    <string name="first_sin_copy_report">Copy to Clipboard</string>
+    <string name="first_sin_qr_download">QR download</string>
+    <string name="first_sin_save_to_downloads">Save to Downloads</string>
     <string name="first_sin_select_logs">Select logs</string>
+    <string name="first_sin_select_all_logs">Select all logs</string>
+    <string name="first_sin_sync_send_all">Send all diagnostics to paired device</string>
+    <string name="first_sin_sync_preparing">Preparing complete diagnostics…</string>
+    <string name="first_sin_sync_share_received">Share complete received bundle</string>
+    <string name="first_sin_sync_sent">All local diagnostics delivered to the paired device.</string>
+    <string name="first_sin_sync_pair_help">Pair both devices, keep Universal Sync open on the receiver, and enable Receive session logs.</string>
+    <string name="first_sin_sync_receive_logs">Receive session logs</string>
+    <string name="first_sin_sync_send_diagnostics">Send all diagnostics</string>
+    <string name="first_sin_sync_sending">Sending diagnostics…</string>
     <string name="first_sin_report_copied">Redacted report copied</string>
 
     <!-- Stream -->
@@ -139,6 +152,12 @@
     <string name="stream_display_stretch">Stretch</string>
     <string name="stream_controls_opacity">On-screen controls opacity</string>
     <string name="stream_end_session">End session</string>
+    <string name="stream_color_mode">Color mode</string>
+    <string name="stream_bitrate_latency">Bitrate and latency</string>
+    <string name="stream_disconnect">Disconnect</string>
+    <string name="stream_confirm_disconnect">Confirm disconnect</string>
+    <string name="stream_disconnect_message">End this Remote Play session? The console will stay on.</string>
+    <string name="preferences_bitrate_mode">Bitrate mode</string>
     <string name="stream_connecting_to">Connecting to %s…</string>
     <string name="stream_connecting_hint">This can take a few seconds. A console in standby wakes up first.</string>
     <string name="stream_pin_incorrect">Incorrect PIN. Try again.</string>
@@ -176,6 +195,9 @@
     <!-- NIXANI: stream status overlay -->
     <string name="stream_status_toggle">Status</string>
     <string name="stream_status_mini">Mini</string>
+    <string name="stream_mini_style">Mini overlay style</string>
+    <string name="stream_mini_top_bar">Top bar</string>
+    <string name="stream_mini_categorized">Categorized panel</string>
     <string name="stream_resume_existing">Resuming the active stream</string>
     <string name="stream_back_again">Press Back again to disconnect</string>
     <string name="stream_mini_fps">FPS %1$s</string>
@@ -211,3 +233,4 @@
     <string name="stream_status_audio_android_mic">Android output, microphone on</string>
     <string name="stream_status_unknown">—</string>
 </resources>
+

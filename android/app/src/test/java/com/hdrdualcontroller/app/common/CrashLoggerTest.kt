@@ -48,6 +48,12 @@ class CrashLoggerTest
 		assertEquals(text, CrashLogger.trimHistory(text, 10_000))
 	}
 
+    @Test fun trimHistoryDeduplicatesRepeatedCrashBodyAndEndsCleanly() {
+        val text = "==== first\nstack\n==== second\nstack\n==== third\nother\n"
+        val trimmed = CrashLogger.trimHistory(text, 1000)
+        assertEquals("==== second\nstack\n==== third\nother\n", trimmed)
+    }
+
 	@Test
 	fun printableStringsSkipsBinary()
 	{

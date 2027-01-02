@@ -64,6 +64,10 @@ class Preferences(context: Context)
 	private val resources = context.resources
 
 	// Analog processing ceiling, not Bluetooth/USB hardware polling rate. 0 = Auto.
+    var controllerUnbufferedDispatch: Boolean
+        get() = sharedPreferences.getBoolean("controller_unbuffered_dispatch", true)
+        set(value) { sharedPreferences.edit().putBoolean("controller_unbuffered_dispatch", value).apply() }
+
 	var controllerProcessingHz: Int
 		get() = sharedPreferences.getInt("controller_processing_hz", 0).takeIf { it in listOf(0, 125, 250, 500, 1000) } ?: 0
 		set(value) { if(value in listOf(0, 125, 250, 500, 1000)) sharedPreferences.edit().putInt("controller_processing_hz", value).apply() }
@@ -114,6 +118,17 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getBoolean("stream_status_mini", true)
 		set(value) { sharedPreferences.edit().putBoolean("stream_status_mini", value).apply() }
 
+    // Rev 10 restores the classic strip for existing Rev 9 installs as well as fresh installs.
+    // Only this presentation preference is reset; an explicit new choice persists thereafter.
+    var statusOverlayCategorized: Boolean
+        get() = sharedPreferences.getBoolean("status_overlay_categorized_rev10", false)
+        set(value) { sharedPreferences.edit().putBoolean("status_overlay_categorized_rev10", value).apply() }
+
+    /** 0=left, 1=center, 2=right; migrate the existing side choice. */
+    var streamQuickLayout: Int
+        get() = sharedPreferences.getInt("stream_quick_layout", if(streamPanelOnLeft) 0 else 2).coerceIn(0, 2)
+        set(value) { sharedPreferences.edit().putInt("stream_quick_layout", value.coerceIn(0, 2)).apply() }
+
 	/** In-stream options panel side. false = right (default), true = left. */
 	var streamPanelOnLeft
 		get() = sharedPreferences.getBoolean("stream_panel_left", false)
@@ -151,7 +166,7 @@ class Preferences(context: Context)
 		get() = sharedPreferences.getInt("stream_status_size", 1).coerceIn(0, 2)
 		set(value) { sharedPreferences.edit().putInt("stream_status_size", value.coerceIn(0, 2)).apply() }
 	var statusOverlayCorner
-		get() = sharedPreferences.getInt("stream_status_corner", 0).coerceIn(0, 3)
+		get() = sharedPreferences.getInt("stream_status_corner", com.hdrdualcontroller.app.stream.OverlayLayoutPolicy.DEFAULT_STATUS_CORNER).coerceIn(0, 3)
 		set(value) { sharedPreferences.edit().putInt("stream_status_corner", value.coerceIn(0, 3)).apply() }
 	var gearButtonCorner
 		get() = sharedPreferences.getInt("gear_button_corner", 0).coerceIn(0, 3)
@@ -176,11 +191,11 @@ class Preferences(context: Context)
 
 	// DUALPLAY: háptica HD por Bluetooth (experimental). Sin esto, el rumble se emula con la fuerza media de la háptica.
 	// NIXANI: when Bluetooth output reports can't reach the DualSense, try USB and then vibration motors.
-	// NIXANI: "rumble from haptics": low-frequency boost that follows the HD haptics envelope (on by default).
+	// NIXANI: "rumble from haptics": optional low-frequency enhancement (off by default).
 	// NIXANI (v29): now a 0..100 % amount, default 20 % (v27/v28 had an on/off switch that defaulted on and felt like constant rumbling).
 	val dualsenseHapticsBoostPercentKey get() = resources.getString(R.string.preferences_dualsense_haptics_boost_percent_key)
 	var dualsenseHapticsBoostPercent
-		get() = sharedPreferences.getInt(dualsenseHapticsBoostPercentKey, 20).coerceIn(0, 100)
+		get() = sharedPreferences.getInt(dualsenseHapticsBoostPercentKey, 0).coerceIn(0, 100)
 		set(value) { sharedPreferences.edit().putInt(dualsenseHapticsBoostPercentKey, value.coerceIn(0, 100)).apply() }
 
 	// NIXANI: adaptive trigger strength (0..200 %, L2 and R2) and "follow the PS5's Vibration / Trigger Intensity" (see TriggerTuning).
@@ -247,6 +262,9 @@ class Preferences(context: Context)
 		set(value) { sharedPreferences.edit().putBoolean("notification_permission_asked", value).apply() }
 
 	// NIXANI v37: keyframe request when a frame is lost (clears blocky artifacts faster)
+    var experimentalTakionV20
+        get() = sharedPreferences.getBoolean("experimental_takion_v20", false)
+        set(value) { sharedPreferences.edit().putBoolean("experimental_takion_v20", value).apply() }
 	var beta49Recovery
 		get() = sharedPreferences.getBoolean("beta49_recovery", false)
 		set(value) { sharedPreferences.edit().putBoolean("beta49_recovery", value).apply() }
@@ -258,11 +276,11 @@ class Preferences(context: Context)
 	var lowLatency
 		get() = sharedPreferences.getBoolean(lowLatencyKey, true)
 		set(value) { sharedPreferences.edit().putBoolean(lowLatencyKey, value).apply() }
-	// NIXANI: rumble / haptics intensity (FeedbackIntensity id: 0 low, 1 medium, 2 high, 3 max).
+	// Natural is the new default. Legacy High/Max cannot be distinguished from the old default; opt in again.
 	val dualsenseIntensityKey get() = resources.getString(R.string.preferences_dualsense_intensity_key)
 	var dualsenseIntensity
-		get() = sharedPreferences.getInt(dualsenseIntensityKey, 2).coerceIn(0, 3)
-		set(value) { sharedPreferences.edit().putInt(dualsenseIntensityKey, value.coerceIn(0, 3)).apply() }
+		get() = if(sharedPreferences.getBoolean("dualsense_natural_intensity_selected", false)) sharedPreferences.getInt(dualsenseIntensityKey, 1).coerceIn(0, 2) else if(sharedPreferences.getInt(dualsenseIntensityKey, 1) == 0) 0 else 1
+		set(value) { sharedPreferences.edit().putInt(dualsenseIntensityKey, value.coerceIn(0, 2)).putBoolean("dualsense_natural_intensity_selected", true).apply() }
 
 	val hdHapticsKey get() = resources.getString(R.string.preferences_hd_haptics_key)
 	var hdHaptics
@@ -278,7 +296,7 @@ class Preferences(context: Context)
 	// DUALPLAY: búfer interno de háptica del control (16..127). Menos = menos retraso, más riesgo de cortes.
 	val hdHapticsBufferKey get() = resources.getString(R.string.preferences_hd_haptics_buffer_key)
 	var hdHapticsBuffer
-		get() = sharedPreferences.getInt(hdHapticsBufferKey, 32).coerceIn(16, 127)
+		get() = sharedPreferences.getInt(hdHapticsBufferKey, 16).coerceIn(16, 127)
 		set(value) { sharedPreferences.edit().putInt(hdHapticsBufferKey, value.coerceIn(16, 127)).apply() }
 
 	// DUALPLAY: háptica HD con reportes 0x32 (1 bloque cada ~10,7 ms) en lugar de 0x39 (2 bloques cada ~21,3 ms).
@@ -339,9 +357,19 @@ class Preferences(context: Context)
 	val bitrateKey get() = resources.getString(R.string.preferences_bitrate_key)
 	var bitrate
 		get() = sharedPreferences.getInt(bitrateKey, 0).let { if(it == 0) null else validateBitrate(it) }
-		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).apply() }
+		set(value) { sharedPreferences.edit().putInt(bitrateKey, if(value != null) validateBitrate(value) else 0).remove("auto_tune_next_kbps").apply() }
+    // Minimum *requested* resolution for PS5 Away Adaptive, not a guarantee about console output.
+    var adaptiveAwayResolutionFloor: Int
+        get() = sharedPreferences.getInt("adaptive_away_resolution_floor", 540).takeIf { it in listOf(360, 540, 720, 1080) } ?: 540
+        set(value) {
+            if(value in listOf(360, 540, 720, 1080))
+                sharedPreferences.edit().putInt("adaptive_away_resolution_floor", value).apply()
+        }
+    var bitrateAdaptive: Boolean
+        get() = sharedPreferences.getBoolean("bitrate_adaptive", false) && bitrate != null
+        set(value) { sharedPreferences.edit().putBoolean("bitrate_adaptive", value).apply() }
 	var bitrateQualityPriority: Boolean
-		get() = sharedPreferences.getBoolean("bitrate_quality_priority", false)
+		get() = sharedPreferences.getBoolean("bitrate_quality_priority", true)
 		set(value) { sharedPreferences.edit().putBoolean("bitrate_quality_priority", value).apply() }
 	var minimumBitrateKbps: Int
 		get() = sharedPreferences.getInt("nixani_minimum_bitrate", 2000).coerceIn(2000, 50000)
@@ -352,9 +380,24 @@ class Preferences(context: Context)
 	var holdBitrate: Boolean
 		get() = sharedPreferences.getBoolean("nixani_hold_bitrate", false)
 		set(value) { sharedPreferences.edit().putBoolean("nixani_hold_bitrate", value).apply() }
+	/** Legacy caps and hold/floor only affect Auto after an explicit developer opt-in. */
+	var expertBitrateControls: Boolean
+		get() = sharedPreferences.getBoolean("expert_bitrate_controls_opt_in", false)
+		set(value) { sharedPreferences.edit().putBoolean("expert_bitrate_controls_opt_in", value).apply() }
 	var bitrateHomeCapKbps: Int
 		get() = sharedPreferences.getInt("bitrate_home_cap_kbps", 50000).coerceIn(2000, 100000)
 		set(value) { sharedPreferences.edit().putInt("bitrate_home_cap_kbps", value.coerceIn(2000, 100000)).apply() }
+	/** Local Auto ceiling. Default 20 Mbps. 30 and 40 Mbps are explicit opt-in. */
+	var localAutoCeilingKbps: Int
+		get() = when(sharedPreferences.getInt("local_auto_ceiling_kbps", 20000)) {
+			30000 -> 30000
+			40000 -> 40000
+			else -> 20000
+		}
+		set(value) {
+			val chosen = when(value) { 30000 -> 30000; 40000 -> 40000; else -> 20000 }
+			sharedPreferences.edit().putInt("local_auto_ceiling_kbps", chosen).apply()
+		}
 	var bitrateAwayCapKbps: Int
 		get() = sharedPreferences.getInt("bitrate_away_cap_kbps", 15000).coerceIn(2000, 50000)
 		set(value) { sharedPreferences.edit().putInt("bitrate_away_cap_kbps", value.coerceIn(2000, 50000)).apply() }
@@ -364,6 +407,10 @@ class Preferences(context: Context)
 	var autoTuneNextKbps: Int
 		get() = sharedPreferences.getInt("auto_tune_next_kbps", 0)
 		set(value) { sharedPreferences.edit().putInt("auto_tune_next_kbps", value.coerceAtLeast(0)).apply() }
+	var localFeedbackIntervalMs: Int
+		get() = if(sharedPreferences.getInt("local_feedback_interval_ms", 1) == 4) 4 else 1
+		set(value) { sharedPreferences.edit().putInt("local_feedback_interval_ms", if(value == 4) 4 else 1).apply() }
+
 	var controllerInputFirst: Boolean
 		get() = sharedPreferences.getBoolean("nixani_controller_input_first", true)
 		set(value) { sharedPreferences.edit().putBoolean("nixani_controller_input_first", value).apply() }
@@ -384,6 +431,9 @@ class Preferences(context: Context)
 	private val _bitrateAutoFlow by lazy { MutableStateFlow(bitrateAuto) }
 	val bitrateAutoFlow: StateFlow<Int> get() = _bitrateAutoFlow.asStateFlow()
 
+	var forceHdr: Boolean
+        get() = sharedPreferences.getBoolean("force_hdr10", false)
+        set(value) { sharedPreferences.edit().putBoolean("force_hdr10", value).apply() }
 	val codecKey get() = resources.getString(R.string.preferences_codec_key)
 	var codec
 		get() = sharedPreferences.getString(codecKey, codecDefault.value)?.let { value ->

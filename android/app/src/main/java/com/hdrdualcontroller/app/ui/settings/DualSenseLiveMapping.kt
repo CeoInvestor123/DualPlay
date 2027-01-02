@@ -43,6 +43,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -125,7 +127,8 @@ fun DualSenseLivePad(
 	onChange: (MapSource, PsButton?) -> Unit,
 	productId: Int = 0,
 	descriptor: String? = null,
-	controllerName: String? = null
+	controllerName: String? = null,
+    changeFocus: FocusRequester = remember { FocusRequester() }
 )
 {
 	val context = LocalContext.current
@@ -142,21 +145,26 @@ fun DualSenseLivePad(
 	}
 	var padView by remember(edge, productId) { mutableStateOf(PadView.FRONT) }
 	var lastTurnAt by remember { mutableStateOf(0L) }
-	var viewPrimed by remember(edge, productId) { mutableStateOf(false) }
-	LaunchedEffect(snap.pressed, selected) {
-		snap.pressed.firstOrNull { edge || !it.name.startsWith("EDGE_") }?.let { selected = it }
-		if(!viewPrimed) {
-			viewPrimed = true
-			return@LaunchedEffect
-		}
-		val next = if(snap.pressed.isNotEmpty()) PadViewPolicy.viewForPressed(snap.pressed) else PadViewPolicy.viewFor(selected)
-		if(next != PadView.FRONT || snap.pressed.isNotEmpty()) {
+	var pendingFocus by remember(edge, productId) { mutableStateOf<MapSource?>(null) }
+    var previousPressed by remember(edge, productId) { mutableStateOf(emptySet<MapSource>()) }
+	LaunchedEffect(snap.pressed, edge, productId) {
+		val source = PadViewPolicy.newPress(previousPressed, snap.pressed, edge)
+		previousPressed = snap.pressed
+		if(source != null && !pick) {
+			selected = source
+            if(tv) pendingFocus = source
+			val next = PadViewPolicy.viewFor(source)
 			padView = next
 			rear = next == PadView.REAR
 			lastTurnAt = android.os.SystemClock.uptimeMillis()
 		}
-	}
-	LaunchedEffect(lastTurnAt, padView) {
+        val pending = pendingFocus
+        if(tv && !pick && pending != null && snap.pressed.isEmpty()) {
+            pendingFocus = null
+            runCatching { changeFocus.requestFocus() }
+        }
+    }
+    LaunchedEffect(lastTurnAt, padView) {
 		if(padView == PadView.FRONT) return@LaunchedEffect
 		kotlinx.coroutines.delay(PadViewPolicy.IDLE_RETURN_MS)
 		if(android.os.SystemClock.uptimeMillis() - lastTurnAt >= PadViewPolicy.IDLE_RETURN_MS && live.value.pressed.isEmpty()) {
@@ -165,21 +173,21 @@ fun DualSenseLivePad(
 		}
 	}
 
-	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if(tv) 2.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(if(tv) 4.dp else 10.dp)) {
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			Text("DualSense Live", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-			Text(controllerName ?: if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name, color = MaterialTheme.colorScheme.onSurface)
+			Text(controllerName ?: if(edge) "DualSense Edge" else if(playstation) "DualSense" else layout.name,
+                style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
 		}
 		val pressedNow = snap.pressed.firstOrNull { edge || !it.name.startsWith("EDGE_") }
-		if(pressedNow != null)
-			Text(liveSourceLabel(pressedNow) + " → " + liveTargetLabel(profile.target(pressedNow)),
+		if(pressedNow != null || tv)
+			Text(pressedNow?.let { liveSourceLabel(it) + " → " + liveTargetLabel(profile.target(it)) } ?: "Press a button",
 				style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = padView == PadView.FRONT, onClick = { padView = PadView.FRONT; rear = false; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Front", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
             FilterChip(selected = padView == PadView.SHOULDERS, onClick = { padView = PadView.SHOULDERS; rear = false; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Shoulders", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
             FilterChip(selected = padView == PadView.REAR, onClick = { padView = PadView.REAR; rear = true; lastTurnAt = android.os.SystemClock.uptimeMillis() }, label = { Text("Rear", maxLines = 1, softWrap = false) }, modifier = Modifier.dpadTarget())
         }
-        Text(
+        if(!tv) Text(
             when(padView) {
                 PadView.FRONT -> "View: front"
                 PadView.SHOULDERS -> "View: shoulders / triggers"
@@ -214,7 +222,7 @@ fun DualSenseLivePad(
                     }
                     MappingCallout(selected, profile.target(selected), profile.target(selected) == selected.defaultTarget, pick,
                         { pick = true }, { pick = false }, { pick = false; onChange(selected, it) },
-                        { onChange(selected, selected.defaultTarget) }, Modifier.fillMaxWidth())
+                        { onChange(selected, selected.defaultTarget) }, Modifier.fillMaxWidth(), changeFocus)
                 }
             }
             if(tv) {
@@ -223,7 +231,6 @@ fun DualSenseLivePad(
                         modifier = Modifier.weight(1f),
                         onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(controllerName ?: "DualSense", style = MaterialTheme.typography.titleMedium)
                         LiveAnalogBars(snap, accent)
                         controls()
                     }
@@ -238,15 +245,14 @@ fun DualSenseLivePad(
         else if(tv)
 		{
 			Row(
-				Modifier.fillMaxWidth().heightIn(min = 280.dp),
+				Modifier.fillMaxWidth().heightIn(min = 180.dp),
 				horizontalArrangement = Arrangement.spacedBy(12.dp),
 				verticalAlignment = Alignment.CenterVertically
 			) {
 				TurningPadArt(edge = true, padView = padView, black = shell == ControllerShellStore.BLACK, snap = snap, selected = selected, tv = tv,
-					modifier = Modifier.weight(1.2f),
+					modifier = Modifier.weight(1f),
 					onSelect = { selected = it }, onSwipe = { padView = it; rear = it == PadView.REAR; lastTurnAt = android.os.SystemClock.uptimeMillis() })
-				Column(Modifier.weight(1.05f).widthIn(min = 220.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-					Text(controllerName ?: "DualSense Edge", style = MaterialTheme.typography.titleMedium)
+				Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 					LiveAnalogBars(snap, accent)
 					MappingCallout(
 						source = selected,
@@ -257,7 +263,7 @@ fun DualSenseLivePad(
 						onPickClose = { pick = false },
 						onPick = { pick = false; onChange(selected, it) },
 						onReset = { onChange(selected, selected.defaultTarget) },
-						modifier = Modifier.fillMaxWidth()
+						modifier = Modifier.fillMaxWidth(), changeFocus = changeFocus
 					)
 				}
 			}
@@ -280,8 +286,9 @@ fun DualSenseLivePad(
 				modifier = Modifier.fillMaxWidth()
 			)
 		}
-		if(tv && edge) LiveAnalogBars(snap, accent)
-		Text("Press a physical button or tap the artwork to remap.",
+		if(snap.touchPoints.isNotEmpty() || tv)
+            Text("Touchpad: " + snap.touchPoints.joinToString(" · ") { (x, y) -> "$x, $y" }.ifEmpty { "—" }, style = MaterialTheme.typography.bodySmall)
+        Text("Press a physical button or tap the artwork to remap.",
 			style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 	}
 }
@@ -296,7 +303,8 @@ private fun MappingCallout(
 	onPickClose: () -> Unit,
 	onPick: (PsButton?) -> Unit,
 	onReset: () -> Unit,
-	modifier: Modifier = Modifier
+	modifier: Modifier = Modifier,
+    changeFocus: FocusRequester? = null
 )
 {
 	val accent = MaterialTheme.colorScheme.primary
@@ -312,7 +320,7 @@ private fun MappingCallout(
 		Box {
 			Button(
 				onClick = onPickOpen,
-				modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).dpadTarget(),
+				modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if(changeFocus != null) Modifier.focusRequester(changeFocus) else Modifier).dpadTarget(),
 				contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
 			) {
 				Text("Change mapping", maxLines = 1, softWrap = false)
@@ -432,6 +440,7 @@ private fun ControllerArt(
 		Image(
 			painter = painterResource(art),
 			contentDescription = if(rear) "DualSense rear" else "DualSense front",
+            colorFilter = if(black) androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(0.67f, 0.67f, 0.67f, 1f) }) else null,
 			modifier = Modifier.fillMaxSize(),
 			contentScale = ContentScale.Fit
 		)
@@ -451,25 +460,16 @@ private fun ControllerArt(
 			}
 		}) {
 			val fitted = fittedArt(rear, size.width, size.height)
-			if(!rear)
-			{
-				val light = accent.copy(alpha = 0.85f)
-				drawRoundRect(
-					light,
-					Offset(fitted.x + fitted.w * 0.314f, fitted.y + fitted.h * 0.145f),
-					Size(fitted.w * 0.022f, fitted.h * 0.175f),
-					androidx.compose.ui.geometry.CornerRadius(8f, 8f)
-				)
-				drawRoundRect(
-					light,
-					Offset(fitted.x + fitted.w * 0.670f, fitted.y + fitted.h * 0.145f),
-					Size(fitted.w * 0.022f, fitted.h * 0.175f),
-					androidx.compose.ui.geometry.CornerRadius(8f, 8f)
-				)
-			}
 			hits(rear, fitted).forEach { hit ->
 				val pressed = hit.source in snap.pressed
 				val chosen = hit.source == selected
+                if(hit.source == MapSource.TOUCHPAD) {
+                    snap.touchPoints.forEach { (x, y) ->
+                        val px = (x / 1920f).coerceIn(0f, 1f)
+                        val py = (y / 942f).coerceIn(0f, 1f)
+                        drawCircle(accent, hit.r * 0.14f, Offset(hit.x + (px - .5f) * hit.r * 1.8f, hit.y + (py - .5f) * hit.r * .9f))
+                    }
+                }
 				val paddle = hit.source == MapSource.EDGE_LEFT_BACK || hit.source == MapSource.EDGE_RIGHT_BACK
 				val fn = hit.source == MapSource.EDGE_LEFT_FN || hit.source == MapSource.EDGE_RIGHT_FN
 				if(paddle)
@@ -490,7 +490,7 @@ private fun ControllerArt(
 				{
 					val ax = if(hit.source == MapSource.L3) snap.leftX else snap.rightX
 					val ay = if(hit.source == MapSource.L3) snap.leftY else snap.rightY
-					drawCircle(accent.copy(alpha = 0.9f), hit.r * 0.28f, Offset(hit.x + ax * hit.r * 0.7f, hit.y + ay * hit.r * 0.7f))
+					if(kotlin.math.abs(ax) > 0.08f || kotlin.math.abs(ay) > 0.08f) drawCircle(accent.copy(alpha = 0.9f), hit.r * 0.28f, Offset(hit.x + ax * hit.r * 0.7f, hit.y + ay * hit.r * 0.7f))
 					if(snap.left > 0.08f && hit.source == MapSource.L3 || snap.right > 0.08f && hit.source == MapSource.R3)
 						drawArc(accent, -40f, 80f + (if(hit.source == MapSource.L3) snap.left else snap.right) * 200f, false,
 							Offset(hit.x - hit.r, hit.y - hit.r), Size(hit.r * 2, hit.r * 2), style = Stroke(width = 4f))
@@ -637,6 +637,13 @@ private fun StandardControllerArt(rear: Boolean, black: Boolean, snap: LiveSnaps
                 val center = origin + Offset(hit.x * scale, hit.y * scale)
                 val radius = hit.radius * scale
                 val down = hit.source in snap.pressed
+                if(hit.source == MapSource.TOUCHPAD) {
+                    snap.touchPoints.forEach { (x, y) ->
+                        val px = (x / 1920f).coerceIn(0f, 1f)
+                        val py = (y / 942f).coerceIn(0f, 1f)
+                        drawCircle(accent, radius * .14f, center + Offset((px - .5f) * radius * 1.8f, (py - .5f) * radius * .9f))
+                    }
+                }
                 if(down) drawCircle(accent.copy(alpha = 0.32f), radius * 1.35f, center)
                 if(down || hit.source == selected) drawCircle(accent.copy(alpha = if(down) 1f else .55f), radius, center,
                     style = Stroke(width = (if(down) 7f else 4f) * scale))

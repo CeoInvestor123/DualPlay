@@ -109,8 +109,7 @@ fun ControllerMappingScreen(onBack: () -> Unit, onOpenKeyLearning: () -> Unit)
 		}
 	}
 	AppScaffold(title = stringResource(R.string.preferences_button_remap_title), onBack = onBack) { padding ->
-		val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
-		Column(Modifier.padding(padding).then(if(tv) Modifier else Modifier.verticalScroll(rememberScrollState())))
+		Column(Modifier.padding(padding).verticalScroll(rememberScrollState()))
 		{
 			ControllerMappingContent(prefs, live = { physical.snapshot() }, onChanged = { _, _, what -> Log.i("DualPlay", "Button mapping: " + what) },
 				onOpenKeyLearning = onOpenKeyLearning)
@@ -213,12 +212,14 @@ fun ControllerMappingContent(
 
 		if(!compact) Card(Modifier.padding(horizontal = 16.dp, vertical = if(tv) 4.dp else 6.dp)) {
 			Column(Modifier.padding(if(tv) 10.dp else 16.dp)) {
+                if(!tv) {
 				Text(stringResource(R.string.map_controller_label), style = MaterialTheme.typography.labelLarge, color = Accent)
 				Text(
 					if(connected != null && detected != null)
 						stringResource(R.string.map_controller_layout, connected?.name ?: "", stringResource(detected.titleRes()))
 					else stringResource(R.string.map_controller_none),
 					style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+                }
 				FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
 					ControllerLayout.entries.forEach { option ->
 						FilterChip(
@@ -241,6 +242,7 @@ fun ControllerMappingContent(
 		val change = { source: MapSource, target: PsButton? ->
 			update(profile.withTarget(source, target), source.name + " -> " + (target?.name ?: "Nothing"))
 		}
+		val changeFocus = remember { androidx.compose.ui.focus.FocusRequester() }
 		DualSenseLivePad(
 			layout = layout,
 			profile = profile,
@@ -249,12 +251,12 @@ fun ControllerMappingContent(
 			onChange = change,
 			productId = connected?.productId ?: 0,
 			descriptor = connected?.descriptor,
-			controllerName = connected?.name)
+			controllerName = connected?.name, changeFocus = changeFocus)
 		if(streamSheet)
 		{
 			val sources = FACE + SHOULDERS + STICKS + SYSTEM +
 				if(connected?.let { DualSenseEdge.isEdge(it.vendorId, it.productId, it.name) } == true || connected == null) EDGE else emptyList()
-			StreamMappingColumns(sources, layout, profile, snapshot, change, firstRowFocus, doneFocus)
+			StreamMappingColumns(sources, layout, profile, snapshot, change, firstRowFocus, if(tv) changeFocus else doneFocus)
 		}
 		else if(!compact)
 		{
@@ -319,30 +321,35 @@ private fun StreamMappingColumns(
 	doneFocus: androidx.compose.ui.focus.FocusRequester?
 )
 {
-	val rows = sources.chunked(2)
+	val tv = com.hdrdualcontroller.app.ui.rememberTelevision()
+    val rows = sources.chunked(2)
 	val requesters = remember(sources) { sources.associateWith { androidx.compose.ui.focus.FocusRequester() } }
 	var focused by remember { mutableStateOf(sources.firstOrNull()) }
 	var openFor by remember { mutableStateOf<MapSource?>(null) }
+    var pickerSource by remember { mutableStateOf<MapSource?>(null) }
 	var previousPressed by remember { mutableStateOf(emptySet<MapSource>()) }
 	LaunchedEffect(live.value.pressed) {
 		val nowPressed = live.value.pressed.filter { it in sources }.toSet()
-		val newly = nowPressed - previousPressed
+		val pressed = PadViewPolicy.directRemapPress(previousPressed, nowPressed, pickerSource != null || openFor != null)
 		previousPressed = nowPressed
-		val pressed = newly.firstOrNull() ?: return@LaunchedEffect
-		if(pressed == MapSource.CROSS) {
-			openFor = focused
-		} else {
-			focused = pressed
-			val index = sources.indexOf(pressed)
-			runCatching { rowRequester(index / 2, index % 2, pressed, sources.chunked(2).getOrElse(index / 2) { listOf(pressed) }, firstRowFocus, requesters).requestFocus() }
-		}
+        // Directional input is UI navigation, not a request to jump to a D-pad
+        // mapping row. Cross activates the focused row, Circle remains Back.
+        if(tv || pressed == null) return@LaunchedEffect
+        focused = pressed
+        val index = sources.indexOf(pressed)
+        if(index >= 0) {
+            runCatching { rowRequester(index / 2, index % 2, pressed, rows[index / 2], firstRowFocus, requesters).requestFocus() }
+            openFor = pressed
+        }
 	}
 	LaunchedEffect(firstRowFocus) {
 		kotlinx.coroutines.delay(40)
-		runCatching { (firstRowFocus ?: requesters[sources.first()])?.requestFocus() }
+		// The side panel starts at the live artwork. Only standalone callers
+		// with an explicit initial target should scroll down to the mapping list.
+		if(firstRowFocus != null) runCatching { firstRowFocus.requestFocus() }
 	}
 	Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-		Text("Press a controller button to select its row. Press Cross or Enter again to remap.", style = MaterialTheme.typography.bodySmall)
+		Text(if(tv) "Select a row and press OK to remap." else "Select a row and press OK to remap. Other physical buttons open their mapping directly.", style = MaterialTheme.typography.bodySmall)
 		rows.forEachIndexed { rowIndex, pair ->
 			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				pair.forEachIndexed { column, source ->
@@ -358,6 +365,7 @@ private fun StreamMappingColumns(
 							onPick = { onChange(source, it) },
 							forceOpen = openFor == source,
 							onOpened = { openFor = null },
+                            onMenuVisibility = { shown -> if(shown) pickerSource = source else if(pickerSource == source) pickerSource = null },
 							onFocused = { focused = source },
 							streamSheet = true,
 							modifier = Modifier
@@ -366,6 +374,16 @@ private fun StreamMappingColumns(
 									if(column == 0 && pair.size > 1) right = requesters.getValue(pair[1])
 									if(column == 1) left = rowRequester(rowIndex, 0, pair[0], pair, firstRowFocus, requesters)
 									if(rowIndex == 0 && doneFocus != null) up = doneFocus
+                                    if(rowIndex > 0) {
+                                        val previous = rows[rowIndex - 1]
+                                        val c = column.coerceAtMost(previous.lastIndex)
+                                        up = rowRequester(rowIndex - 1, c, previous[c], previous, firstRowFocus, requesters)
+                                    }
+                                    if(rowIndex < rows.lastIndex) {
+                                        val next = rows[rowIndex + 1]
+                                        val c = column.coerceAtMost(next.lastIndex)
+                                        down = rowRequester(rowIndex + 1, c, next[c], next, firstRowFocus, requesters)
+                                    }
 								})
 					}
 				}
@@ -421,16 +439,17 @@ private fun Modifier.liveHighlight(on: Boolean): Modifier =
 	if(on) this.background(Color(0x66E8C547), RoundedCornerShape(10.dp)).border(3.dp, Color(0xFFE8C547), RoundedCornerShape(10.dp)) else this
 
 @Composable
-private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefault: Boolean, live: State<LiveSnapshot>, source: MapSource, onPick: (PsButton?) -> Unit, forceOpen: Boolean = false, onOpened: () -> Unit = {}, onFocused: () -> Unit = {}, streamSheet: Boolean = false, modifier: Modifier = Modifier)
+private fun MappingRow(label: String, accent: Boolean, target: PsButton?, isDefault: Boolean, live: State<LiveSnapshot>, source: MapSource, onPick: (PsButton?) -> Unit, forceOpen: Boolean = false, onOpened: () -> Unit = {}, onFocused: () -> Unit = {}, streamSheet: Boolean = false, modifier: Modifier = Modifier, onMenuVisibility: (Boolean) -> Unit = {})
 {
 	var open by remember { mutableStateOf(false) }
 	LaunchedEffect(forceOpen) { if(forceOpen) { open = true; onOpened() } }
+    LaunchedEffect(open) { onMenuVisibility(open) }
 	// Read the live state here so only the rows whose pressed state changes recompose.
 	val snap = live.value
 	val pressed = source in snap.pressed
 	val analog = when(source) { MapSource.L2 -> snap.l2; MapSource.R2 -> snap.r2; else -> 0 }
 	Row(
-		modifier.fillMaxWidth().heightIn(min = 64.dp).onFocusChanged { if(it.isFocused) onFocused() }.tvActivate { open = true }.dpadTarget().padding(start = 10.dp, end = 10.dp),
+		modifier.fillMaxWidth().heightIn(min = if(streamSheet) 44.dp else 64.dp).onFocusChanged { if(it.isFocused) onFocused() }.dpadTarget().tvActivate { open = true }.padding(start = 10.dp, end = 10.dp),
 		verticalAlignment = Alignment.CenterVertically
 	) {
 		Text(

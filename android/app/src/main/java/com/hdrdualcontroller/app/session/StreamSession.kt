@@ -24,6 +24,11 @@ import com.hdrdualcontroller.app.lib.*
 import com.hdrdualcontroller.app.psn.PsnDiag
 import com.hdrdualcontroller.app.stream.BitrateAuto
 import com.hdrdualcontroller.app.stream.StreamQualityMonitor
+import com.hdrdualcontroller.app.stream.StreamThermalGuard
+import com.hdrdualcontroller.app.stream.ManualBitratePolicy
+import com.hdrdualcontroller.app.stream.ThermalLevel
+import com.hdrdualcontroller.app.stream.ThermalPolicy
+import com.hdrdualcontroller.app.stream.ThermalSnapshot
 import com.hdrdualcontroller.app.psn.NetworkProfile
 import android.net.wifi.WifiManager
 import com.hdrdualcontroller.app.psn.PsnRemote
@@ -41,15 +46,64 @@ class StreamStateLoginPinRequest(val pinIncorrect: Boolean): StreamState()
 /** NIXANI: the PSN (away-from-home) connection steps failed before the stream session started. */
 data class StreamStatePsnError(val message: String): StreamState()
 
-// NIXANI: highest packet loss reported to the console with Fast connect (see Connect: stream tuning log line)
-private const val PSN_REPORTED_LOSS_MAX = 0.10
-private const val LOCAL_REPORTED_LOSS_MAX = 0.05
 private const val TEARDOWN_RETRY_MS = 250L
 private val streamOwnership = StreamOwnership()
 
-class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logManager: LogManager, val logVerbose: Boolean, val input: StreamInput)
+class StreamSession(val context: Context, connectInfo: ConnectInfo, val logManager: LogManager, val logVerbose: Boolean, val input: StreamInput)
 {
-	// DUALPLAY: efectos de gatillo hacia el DualSense (solo si se activó en Ajustes).
+    @Volatile var connectInfo: ConnectInfo = connectInfo
+        private set
+    private val adaptivePreferences by lazy { Preferences(context) }
+    // Snapshot the Adaptive floor when opening a new Away session. Local never consults it.
+    private val adaptiveFloorAtLaunch = if(connectInfo.psnDuid != null && connectInfo.ps5 &&
+        adaptivePreferences.bitrateAdaptive) adaptivePreferences.adaptiveAwayResolutionFloor else 540
+    private val awayCeilingAtLaunch = connectInfo.videoProfile.height
+    private val awayLadder = com.hdrdualcontroller.app.stream.AwayResolutionLadder(
+        awayCeilingAtLaunch, connectInfo.videoProfile.bitrate, adaptiveFloorAtLaunch)
+    // Use existing Away PS5 Auto/Adaptive launch and teardown; never replace a live native session.
+    fun adaptiveAwayEnabled(): Boolean = autoAway && connectInfo.psnDuid != null && connectInfo.ps5 &&
+        !connectInfo.autoRegist && (adaptivePreferences.let { it.bitrate == null || it.bitrateAdaptive })
+    private val awayRetry = com.hdrdualcontroller.app.stream.AwayRetryWindow()
+    private var lastAwayRate: Double? = null
+    private var lastAwaySampleMs = 0L
+    private val retryAway = Runnable { if(awayRetry.active) resume() }
+    private fun reconnectAway(reason: String, request: com.hdrdualcontroller.app.stream.AwayResolutionLadder.Request?, begin: Boolean): Boolean {
+        if(!adaptiveAwayEnabled()) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if(begin) awayRetry.begin(now)
+        if(!awayRetry.canRetry(now)) { awayRetry.clear(); return false }
+        val line = "Away recovery: " + reason + "; " + (request?.let { "${it.height}p / ${it.kbps} kbps" } ?: "retry current profile") + "; retry budget 30 s after teardown"
+        backgroundLog(line)
+        PsnDiag.log(line)
+        _state.value = StreamStateConnecting
+        shutdown(preserveAwayRetry = true)
+        if(request != null) {
+            val old = connectInfo.videoProfile
+            connectInfo = connectInfo.copy(videoProfile = old.copy(width = request.height * 16 / 9,
+                height = request.height, bitrate = request.kbps))
+        }
+        lastAwayRate = null
+        lastAwaySampleMs = 0L
+        connectNote = "Recovering Away connection…"
+        _state.value = StreamStateConnecting
+        lifecycleHandler.postDelayed(retryAway, 250)
+        return true
+    }
+    fun considerAwayResolution(now: Long, rates: com.hdrdualcontroller.app.stream.StreamRates?, measuredLoss: Boolean, allowed: Boolean): Boolean {
+        if(!adaptiveAwayEnabled()) return false
+        lastAwayRate = rates?.bitrateKbps
+        lastAwaySampleMs = now
+        val request = awayLadder.observe(now, connectInfo.videoProfile.height, rates?.bitrateKbps,
+            rates?.lossPercent?.takeIf { measuredLoss }, rates?.rttMs, advisoryKbps,
+            allowed && _state.value === StreamStateConnected && session != null, connectInfo.videoProfile.bitrate, rates?.lostFps) ?: return false
+        val old = connectInfo.videoProfile
+        backgroundLog("Away ladder: requested " + old.height + "p -> " + request.height + "p at " + request.kbps +
+            " kbps; minimum requested=" + awayLadder.effectiveFloor + "p; " + request.reason + "; delivered=" + rates?.bitrateKbps + " kbps; RTT=" + rates?.rttMs +
+            " ms loss=" + rates?.lossPercent + "%; clean reconnect (audio stops only during reconnect)")
+        return reconnectAway(request.reason, request, begin = true)
+    }
+
+    // DUALPLAY: efectos de gatillo hacia el DualSense (solo si se activó en Ajustes).
 	private var triggerFeedback: ControllerFeedback? = null
 	private var hapticLogged = false
 	private val autoClassKey = BitrateAuto.currentClassKey
@@ -91,7 +145,90 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
     private var waitingForLargerOutput = false
 	/** After a runtime FSR fallback, stay on direct output for the rest of this session, including Home/resume. */
 	private var fsrDirectForSession = false
+    // Read once per session. The stream profile and HDR path are never changed by the output selector.
+    private val fsrPrefs = context.getSharedPreferences("fsr1", 0)
+    private val fsrEnabled = fsrPrefs.getBoolean("enabled", false)
+    private val fsrSharp = fsrPrefs.getInt("sharp", 40).coerceIn(0, 100)
+    internal val upscaleMode = UpscaleOutputMode.fromValue(fsrPrefs.getString("outputMode", null))
+
+    internal fun fixedUpscaleSize(displayW: Int, displayH: Int): Pair<Int, Int>? {
+        val profile = connectInfo.videoProfile
+        return upscaleMode.fixedSize(fsrEnabled && !fsrDirectForSession,
+            profile.codec.toString().contains("HDR", true), profile.width, profile.height, displayW, displayH)
+    }
     private external fun setPacingMode(mode: Int)
+
+    @Volatile var livePacingAvailable = false
+        private set
+    @Volatile var hapticsMuted = false
+        private set
+
+    /** The release policy is atomically read by the existing decoder worker. Codec creation flags are unchanged. */
+    fun selectLatencyProfile(profile: com.hdrdualcontroller.app.stream.LatencyProfile): Boolean {
+        context.getSharedPreferences("streamTools", 0).edit().putInt("pacing", profile.id).apply()
+        val live = _state.value === StreamStateConnected && livePacingAvailable
+        if(live) {
+            setPacingMode(profile.id)
+            backgroundLog("Frame pacing: live " + profile.title + "; decoder and audio queue unchanged")
+        } else {
+            // The legacy low-latency flag configures MediaCodec at creation; do not change it midstream.
+            Preferences(context).lowLatency = true
+            backgroundLog("Frame pacing: " + profile.title + " saved for next session")
+        }
+        return live
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        hapticsMuted = !enabled
+        triggerFeedback?.setHapticsMuted(!enabled)
+    }
+
+    fun requestConsoleSleep(): Boolean =
+        _state.value === StreamStateConnected && session?.requestConsoleSleep() == true
+
+
+    private val thermalGuard = StreamThermalGuard(context, ::onThermalChanged)
+    val thermalSnapshot: ThermalSnapshot get() = thermalGuard.snapshot
+    private val thermalDevice = StreamThermalGuard.deviceClass(context)
+
+    /** Use the existing asynchronous direct-surface recovery. Never change the saved FSR preference. */
+    private fun reduceOptionalProcessing(reason: String) {
+        if(fsrDirectForSession || !fsrEnabled) return
+        fsrDirectForSession = true
+        waitingForLargerOutput = false
+        backgroundLog("FSR disabled for this session: $reason; saved setting unchanged")
+        val old = scaler ?: return
+        val window = surface
+        val token = ++outputGeneration
+        scaler = null
+        if(decoderSurface != null) session?.setSurface(null)
+        decoderSurface = null
+        fsrTimingLine = ""
+        old.close {
+            if(token == outputGeneration && window != null && window.isValid && surface === window) {
+                decoderSurface = window
+                session?.setSurface(window)
+                requestKeyframes("direct output after processing protection")
+            }
+        }
+    }
+
+    private fun onThermalChanged(snapshot: ThermalSnapshot) {
+        backgroundLog("Thermal: current=${snapshot.label}, peak=${snapshot.peak.name.lowercase()}, Auto budget=${ThermalPolicy.capKbps(snapshot.peak, thermalDevice)} kbps")
+        if(ManualBitratePolicy.mustStop(connectInfo.videoProfile.bitrate, snapshot)) {
+            // No console sleep. Experimental high rates need a stricter fallback than normal streams.
+            val reason = if(ThermalPolicy.stopStream(snapshot.current)) "Device thermal status is critical"
+                else "High bitrate requires reliable thermal monitoring and safe thermal status"
+            backgroundLog("Thermal: $reason; stopping client stream to protect device")
+            reduceOptionalProcessing("thermal protection")
+            shutdown()
+            _state.value = StreamStatePsnError("$reason. Stream stopped; console remains on. Let the device cool before reconnecting or select a lower bitrate.")
+        } else {
+            if(ThermalPolicy.bypassFsr(snapshot.current)) reduceOptionalProcessing("Android thermal status ${snapshot.label}")
+            if(snapshot.current == ThermalLevel.SEVERE)
+                android.widget.Toast.makeText(context.applicationContext, "Device thermal throttling: optional processing reduced. Cool device before continuing.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
 
 	private fun routeWindow(window: Surface, w: Int, h: Int, retry: Boolean = false) {
 		waitingForLargerOutput = false
@@ -109,23 +246,22 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			decoderSurface = output
 			session?.setSurface(output)
 		}
-		val prefs = context.getSharedPreferences("fsr1", 0)
 		val profile = connectInfo.videoProfile
 		val hdr = profile.codec.toString().contains("HDR", true)
 		val x = profile.width.toInt()
 		val y = profile.height.toInt()
-		val sharp = prefs.getInt("sharp", 40).coerceIn(0, 100)
-		if (!FsrSessionPolicy.useFsr(prefs.getBoolean("enabled", false), fsrDirectForSession, hdr, x, y, w, h, sharp)) {
-			waitingForLargerOutput = !fsrDirectForSession && prefs.getBoolean("enabled", false) &&
+		val sharp = fsrSharp
+		if (!FsrSessionPolicy.useFsr(fsrEnabled, fsrDirectForSession, hdr, x, y, w, h, sharp)) {
+			waitingForLargerOutput = !fsrDirectForSession && fsrEnabled &&
 				x > 0 && y > 0 && !hdr && (w < x || h < y)
 			if (fsrDirectForSession)
 				backgroundLog("FSR staying on direct output for the rest of this session")
-			else if (prefs.getBoolean("enabled", false))
+			else if (fsrEnabled)
 				backgroundLog("FSR direct fallback: codec=${profile.codec} input=${x}x$y output=${w}x$h")
 			attach(window)
 			return
 		}
-		backgroundLog("FSR requested input=${x}x$y output=${w}x$h sharpening=$sharp")
+		backgroundLog("FSR requested client output=${upscaleMode.label}; input=${x}x$y actual surface=${w}x$h sharpening=$sharp")
 		val amlogic32 = FsrDevicePolicy.amlogic32(android.os.Build.SUPPORTED_64_BIT_ABIS, android.os.Build.HARDWARE, android.os.Build.BOARD, android.os.Build.MANUFACTURER)
         scaler = FsrOutput(context, window, x, y, profile.maxFPS.toInt().coerceIn(1, 120),
 			sharp, amlogic32, ::backgroundLog, { ready ->
@@ -146,7 +282,8 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					}
 				}
 			}
-		}, timing = { line -> fsrTimingLine = line }).also { it.start(w, h) }
+		}, timing = { line -> fsrTimingLine = line },
+            explicitSize = if(upscaleMode == UpscaleOutputMode.DISPLAY) null else upscaleMode.width to upscaleMode.height).also { it.start(w, h) }
 	}
 
 	// Native feedback sender already handles periodic keepalive and history packets.
@@ -156,10 +293,20 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var lastSubmittedState: ControllerState? = null
 	private var inputSubmissions = 0L
 	private var recoverySubmissionPending = false
-	private fun submitInput(state: ControllerState): Unit = synchronized(inputSubmitLock) {
+	private val lastSlowInputLogAt = java.util.concurrent.atomic.AtomicLong(0)
+    private fun submitInput(state: ControllerState) {
+        val entered = android.os.SystemClock.elapsedRealtimeNanos()
+        val sourceAge = com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.sourceAgeUs()
+        var lockWait = 0L
+        var jniUs = 0L
+        synchronized(inputSubmitLock) {
+        lockWait = (android.os.SystemClock.elapsedRealtimeNanos() - entered) / 1000
+
 		val active = session ?: return@synchronized
 		if(lastSubmittedSession !== active || lastSubmittedState != state) {
-			active.setControllerState(state)
+			val jniStart = android.os.SystemClock.elapsedRealtimeNanos()
+            active.setControllerState(state, com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.sourceAgeUs())
+            jniUs = (android.os.SystemClock.elapsedRealtimeNanos() - jniStart) / 1000
             if(lastSubmittedSession !== active) {
                 com.hdrdualcontroller.app.dualsense.ControllerSubmissionRate.reset()
                 com.hdrdualcontroller.app.dualsense.ControllerDispatchLatency.reset()
@@ -177,6 +324,16 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			lastSubmittedState = state.copy(touches = state.touches.map { it.copy() }.toTypedArray())
 		}
 	}
+
+        val elapsed = (android.os.SystemClock.elapsedRealtimeNanos() - entered) / 1000
+        val now = android.os.SystemClock.elapsedRealtime()
+        val previous = lastSlowInputLogAt.get()
+        if(jniUs > 0 && (sourceAge >= 12000 || elapsed >= 8000)) {
+            if(now - previous >= 1000 && lastSlowInputLogAt.compareAndSet(previous, now))
+                lifecycleHandler.post { session?.log(0, "Slow input: event_age_at_submit_us=" + sourceAge +
+                    " submit_lock_wait_us=" + lockWait + " jni_state_us=" + jniUs + " total_submit_us=" + elapsed) }
+        }
+    }
 
 	fun logControllerSubmissionCount() = synchronized(inputSubmitLock) {
 		session?.log(0, "Controller input: cumulative JNI submissions=" + inputSubmissions)
@@ -287,15 +444,21 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	@Volatile var connectNote: String? = null
 		private set
 
-	fun shutdown(background: Boolean = true)
+	fun shutdown(background: Boolean = true, preserveAwayRetry: Boolean = false)
 	{
 		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
+        lifecycleHandler.removeCallbacks(retryAway)
+        if(!preserveAwayRetry) awayRetry.clear()
+		lifecycleHandler.removeCallbacks(startupIdrWatchdog)
+		pictureProgress.reset()
+		idrHandler.removeCallbacksAndMessages(null)
 		if(!streamOwnership.markStopping(this)) {
-			_state.value = StreamStateIdle
+			if(!preserveAwayRetry) _state.value = StreamStateIdle
 			return
 		}
 		runCatching { qualityMonitor?.finish() } // NIXANI: Auto bitrate: summary + stored outcome, before the session goes away
 		qualityMonitor = null
+        thermalGuard.stop()
 		if(psnThread != null && !cancellingPsn)
 		{
 			cancellingPsn = true
@@ -332,6 +495,11 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 						lifecycleHandler.post {
 							teardownThread = null
 							releaseOwnershipIfStopped()
+                            if(awayRetry.active) {
+                                lifecycleHandler.removeCallbacks(retryAway)
+                                PsnDiag.log("Away recovery: previous session closed; resuming now")
+                                resume()
+                            }
 						}
 					}
 				}, "NixaniSessionTeardown")
@@ -345,7 +513,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			PsnDiag.log("stream session shut down")
 			PsnDiag.publishAsync(context)
 		}
-		_state.value = StreamStateIdle
+		if(!preserveAwayRetry) _state.value = StreamStateIdle
 		releaseOwnershipIfStopped()
 		//surfaceTexture?.release()
 	}
@@ -359,8 +527,13 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	{
 		lifecycleHandler.removeCallbacks(resumeAfterTeardown)
 		if(session != null || (psnThread != null && !cancellingPsn))
-			return
-		when(streamOwnership.acquire(this)) {
+            return
+        if(ThermalPolicy.stopStream(StreamThermalGuard.readLevel(context))) {
+            awayRetry.clear()
+            _state.value = StreamStatePsnError("Device thermal status is critical. Let it cool before connecting.")
+            return
+        }
+        when(streamOwnership.acquire(this)) {
 			StreamOwnership.Result.WAIT -> {
 				// Never discard a still-running teardown after a timeout, and never join it on UI.
 				if(_state.value !== StreamStateConnecting) {
@@ -376,16 +549,26 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			}
 			StreamOwnership.Result.ACQUIRED -> Unit
 		}
-		connectStartMs = android.os.SystemClock.elapsedRealtime()
-		connectLogged = false
+		if(adaptiveAwayEnabled() && awayRetry.active) awayRetry.markAttemptStarted(android.os.SystemClock.elapsedRealtime())
+        val thermal = thermalGuard.start()
+        if(!ManualBitratePolicy.mayStart(connectInfo.videoProfile.bitrate, thermal)) {
+            backgroundLog("Thermal: blocked launch; requested=${connectInfo.videoProfile.bitrate} kbps, status=${thermal.label}")
+            shutdown()
+            _state.value = StreamStatePsnError("Thermal protection blocked this stream. Select a lower bitrate or let the device cool and reconnect.")
+            return
+        }
+        onThermalChanged(thermal)
+        connectStartMs = android.os.SystemClock.elapsedRealtime()
+        connectLogged = false
 		PsnHolepunch.setFastConnect(Preferences(context).fastConnect)
-		PsnHolepunch.setLowLatency(Preferences(context).lowLatency)
-        val pacing = context.getSharedPreferences("streamTools", 0).getInt("pacing", 0).coerceIn(0, 2)
-        setPacingMode(pacing)
-        backgroundLog("Frame pacing: " + listOf("Balanced", "Ultra Low", "Competition")[pacing] +
-            ", low latency enabled=" + Preferences(context).lowLatency)
+		livePacingAvailable = Preferences(context).lowLatency
+        PsnHolepunch.setLowLatency(livePacingAvailable)
+        val pacing = com.hdrdualcontroller.app.stream.LatencyProfile.fromId(context.getSharedPreferences("streamTools", 0).getInt("pacing", 0))
+        setPacingMode(pacing.id)
+        backgroundLog("Frame pacing: " + pacing.title + ", low latency enabled=" + livePacingAvailable)
 		PsnHolepunch.setAudioMuted(false) // NIXANI v37: a new session never starts muted by an old auto-pause
 		PsnHolepunch.setAudioVolume(Preferences(context).gameplayVolumePercent)
+        PsnHolepunch.setAudioBufferMs(context.getSharedPreferences("first_sin_audio", 0).getInt("buffer_ms", 20))
 		// NIXANI: UPnP policy for this network (mobile data / known-absent -> skip, known router -> full wait, else short wait)
 		upnpNetwork = null
 		PsnHolepunch.setUpnpPolicy(NetworkProfile.POLICY_UNKNOWN)
@@ -411,26 +594,26 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private fun resumePsn(duid: String)
 	{
 		_state.value = StreamStateConnecting
-		connectNote = null
+		connectNote = if(awayRetry.active) "Recovering Away connection…" else null
 		val generation = ++psnGeneration
 		val main = Handler(Looper.getMainLooper())
 		val appContext = context.applicationContext
 		// NIXANI: the session log file is created first so the PSN connection steps are recorded in Settings > Session Logs
 		// even when the connection fails before the stream starts.
 		val logFile = logManager.createNewFile()
-		runCatching { logFile.file.appendText("[I] Nixani away-from-home connection to console " + duid + " (" + (if(connectInfo.ps5) "PS5" else "PS4") + ")\n") }
+		runCatching { logFile.file.appendText("[I] " + java.time.Instant.now() + " Nixani away-from-home connection to console (" + (if(connectInfo.ps5) "PS5" else "PS4") + ")\n") }
 		val fast = Preferences(context).fastConnect
 		fun timing(text: String)
 		{
 			PsnDiag.log(text)
-			runCatching { logFile.file.appendText("[I] " + text + "\n") }
+			runCatching { logFile.file.appendText("[I] " + java.time.Instant.now() + " " + com.hdrdualcontroller.app.common.LogRedactor.redactSession(text) + "\n") }
 		}
 		// NIXANI: Fast connect: STUN server lists are fetched (or taken from the cache) while the token and holepunch steps run.
 		if(fast)
 			Thread({ runCatching { PsnHolepunch.prewarm() } }, "NixaniPSNPrewarm").start()
 		psnThread = Thread({
 			PsnDiag.init(appContext)
-			PsnDiag.log("==== Play over Internet: console=" + (if(connectInfo.ps5) "PS5" else "PS4") + " duid=" + duid + " session log=" + logFile.file.name + " ====")
+			PsnDiag.log("==== Play over Internet: console=" + (if(connectInfo.ps5) "PS5" else "PS4") + " session log=" + logFile.file.name + " ====")
 			val result = runCatching {
 				var t = android.os.SystemClock.elapsedRealtime()
 				fun phase(name: String) { val n = android.os.SystemClock.elapsedRealtime(); timing("Connect: " + name + " took " + (n - t) + " ms"); t = n }
@@ -439,7 +622,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				val token = PsnRemote.validToken(appContext)
 				phase("PSN token")
 				val accountId = PsnRemote.accountIdBytes(appContext)
-				PsnDiag.log("account id=" + Base64.encodeToString(accountId, Base64.NO_WRAP) + " (" + accountId.size + " bytes), starting holepunch")
+				PsnDiag.log("PSN account credential available; starting holepunch")
 				var hp = 0L
 				var last: Exception? = null
 				for(attempt in 0..HostDownRetry.delaysMs.size)
@@ -468,7 +651,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			}
 			result.exceptionOrNull()?.let {
 				PsnDiag.logError("PSN connection failed", it)
-				runCatching { logFile.file.appendText("[E] PSN connection failed: " + (it.message ?: it.javaClass.simpleName) + "\n") }
+				runCatching { logFile.file.appendText("[E] " + java.time.Instant.now() + " PSN connection failed: " + com.hdrdualcontroller.app.common.LogRedactor.redactSession(it.message ?: it.javaClass.simpleName) + "\n") }
 			}
 			if(result.isSuccess)
 				PsnDiag.log("holepunch OK, starting the stream session")
@@ -494,6 +677,10 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 							is PsnHolepunch.ConnectError -> "PSN connection failed at '${it.stage}': ${it.errorCode}"
 							else -> it.message ?: it.javaClass.simpleName
 						}
+                        // Retry network/offer/console-join failures only in an already active recovery episode.
+                        val retryable = it is PsnHolepunch.ConnectError && listOf("4/6", "5/6", "6/6").any { stage -> it.stage.startsWith(stage) }
+                        if(retryable && reconnectAway(text, null, begin = false)) return@post
+                        awayRetry.clear()
 						releaseOwnershipIfStopped()
 						_state.value = StreamStatePsnError(text + "\n\nDetails: Download/nixani-psn-log.txt")
 					}
@@ -506,9 +693,9 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 		try
 		{
 			// Auto bitrate needs genuine congestion feedback even with Fast Connect off.
-			// Manual bitrate keeps the previous feedback policy and the Wi-Fi lock stays separate.
+			// All bitrate modes report receiver counts, independent of Wi-Fi tuning.
 			val tuning = Preferences(context).fastConnect
-			val lossMax = if(Preferences(context).bitrate == null) 1.0 else if(!tuning) 0.0 else if(connectInfo.psnDuid != null) PSN_REPORTED_LOSS_MAX else LOCAL_REPORTED_LOSS_MAX
+			val lossMax = 1.0
 			PsnHolepunch.setPacketLossMax(lossMax)
 			val keyframeOnLoss = Preferences(context).keyframeOnLoss
 			PsnHolepunch.setBeta49Recovery(Preferences(context).beta49Recovery)
@@ -518,9 +705,28 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val wifiNote = if(wifi || tuning || localAutoWifi || Preferences(context).lowLatency) acquireWifiLock() else "Wi-Fi low-latency lock off"
 			val inputFirst = com.hdrdualcontroller.app.stream.InputDscpPolicy.enabled(Preferences(context).controllerInputFirst, wifi)
 			PsnHolepunch.setInputDscp(inputFirst)
-			val session = Session(connectInfo, (logFile ?: logManager.createNewFile()).file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
+			PsnHolepunch.setLocalFeedbackInterval(Preferences(context).localFeedbackIntervalMs)
+			val useTakionV20 = connectInfo.ps5 && !connectInfo.autoRegist
+            val activeLog = logFile ?: logManager.createNewFile()
+            val traceFile = java.io.File(activeLog.file.parentFile, "hdpcm_" + activeLog.filename)
+            val session = Session(connectInfo.copy(enableTakionV20 = useTakionV20), activeLog.file.absolutePath, logVerbose, holepunchPtr, psnAccountId)
 			this.session = session // NIXANI: owned from here on, so shutdown() frees it even if a later step fails
-			for(line in BitrateAuto.pendingLog)
+            runCatching {
+                val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                val source = context.getString(com.hdrdualcontroller.app.R.string.first_sin_build_commit)
+                // A 16-character Git prefix survives the log redactor's long-secret rule.
+                session.log(0, "First Sin build: version=${packageInfo.versionName}, versionCode=${packageInfo.longVersionCode}, commit=${source.take(16)}, revision=$source")
+            }.onFailure { session.log(0, "First Sin build: identity unavailable") }
+            session.log(0, "Takion compatibility: PS5 v20 offer=${useTakionV20}; legacy PS5 v12 / PS4 v9 retained; actual version negotiated by console")
+			for(line in com.hdrdualcontroller.app.stream.HdrSupport.pendingLog) session.log(0, line)
+            com.hdrdualcontroller.app.stream.HdrSupport.pendingLog = emptyList()
+            if(adaptiveAwayEnabled()) session.log(0, "Away ladder: launch resolution=" + connectInfo.videoProfile.height +
+                "p; minimum requested=" + awayLadder.effectiveFloor + "p; configured floor=" + adaptiveFloorAtLaunch +
+                "p; ceiling=" + (if(adaptiveFloorAtLaunch > connectInfo.videoProfile.height) "limited to launch profile" else "original launch profile") +
+                "; console actual resolution is independent")
+            session.log(0, "HDR: actual launch codec=" + connectInfo.videoProfile.codec + "; HEVC HDR requests PS5 HDR10, not Dolby Vision")
+			session.log(0, "Thermal: session start current=${thermalSnapshot.label}, peak=${thermalSnapshot.peak.name.lowercase()}, monitor=${thermalSnapshot.monitored}")
+            for(line in BitrateAuto.pendingLog)
 				session.log(0, line)
 			BitrateAuto.pendingLog = emptyList()
 			if(!connectInfo.ps5) // NIXANI v40
@@ -548,10 +754,12 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					Preferences(context).hdHapticsSingleBlock,
 					Preferences(context).dualsenseFallback, Preferences(context).rumbleEnabled,
 					FeedbackIntensity.fromId(Preferences(context).dualsenseIntensity), Preferences(context).dualsenseHapticsBoostPercent / 100f,
-					{ Preferences(context).let { TriggerSettings(it.triggerStrengthPercent, it.triggerFollowPs5) } }, { session.log(0, it) }, connectInfo.enableDualSense)
+					{ Preferences(context).let { TriggerSettings(it.triggerStrengthPercent, it.triggerFollowPs5) } }, { session.log(0, it) }, connectInfo.enableDualSense,
+                    privateTraceLog = { line -> traceFile.appendText(line + "\n") })
 			}
 			else if(!connectInfo.enableDualSense)
 				session.log(0, "DualSense: adaptive triggers/haptics are off in Settings (PS5 sends classic rumble only)")
+				triggerFeedback?.setHapticsMuted(hapticsMuted)
 				LightbarController.attach(context, triggerFeedback) { session.log(0, it) }
 				triggerFeedback?.setMuteLed(micMuted)
 			val startCode = session.start()
@@ -560,7 +768,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 			val surface = decoderSurface
 			if(surface != null)
 				session.setSurface(surface)
-			input.onSessionStarted()
+			input.onSessionStarted(localImmediate = !autoAway && connectInfo.psnDuid == null)
 			sessionStartedCallback?.invoke()
 		}
 		catch(e: CreateError)
@@ -595,6 +803,12 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				val connectedSession = source
 				Handler(Looper.getMainLooper()).post {
 					if(session !== connectedSession) return@post
+                    if(awayRetry.active) {
+                        connectedSession.log(0, "Away recovery: connected successfully")
+                        PsnDiag.log("Away recovery: connected successfully")
+                        awayRetry.clear()
+                        lifecycleHandler.removeCallbacks(retryAway)
+                    }
 					_state.value = StreamStateConnected
 					if(session === connectedSession) {
 						synchronized(inputSubmitLock) { lastSubmittedState = null }
@@ -604,10 +818,18 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					if(qualityMonitor == null && session != null)
 					{
 						val monitor = StreamQualityMonitor(context, connectInfo.videoProfile.bitrate, autoClassKey, autoAway,
-							{ line -> runCatching { session?.log(0, line) } }, autoLaunchLink, { session?.getStreamStats() }, { pictureLost() })
+							{ line -> runCatching { session?.log(0, line) } }, autoLaunchLink, { session?.getStreamStats() }, { pictureLost() },
+                            { link -> session?.updateRttWifiSnapshot(link?.takeIf { it.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI }?.let { it.rssi },
+                                link?.takeIf { it.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI }?.linkMbps,
+                                link?.takeIf { it.transport == com.hdrdualcontroller.app.stream.AutoTransport.WIFI }?.freqMhz) },
+                            { thermalSnapshot }, { reduceOptionalProcessing("sustained receive and decode pressure; cause unconfirmed") })
 						qualityMonitor = monitor
 						monitor.start()
 					}
+					lifecycleHandler.removeCallbacks(startupIdrWatchdog)
+					pictureProgress.reset()
+                    priorPictureStats = null
+					lifecycleHandler.postDelayed(startupIdrWatchdog, 1000)
 				}
 
 			}
@@ -615,6 +837,15 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				val quittingSession = source
 				lifecycleHandler.post {
 					if(session === quittingSession) {
+                        val wasConnected = _state.value === StreamStateConnected
+                        if(adaptiveAwayEnabled() && (wasConnected || awayRetry.active) &&
+                            com.hdrdualcontroller.app.stream.AwayRetryWindow.transientQuit(event.reason.value, awayRetry.active)) {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            val profile = connectInfo.videoProfile
+                            val recentRate = lastAwayRate.takeIf { now - lastAwaySampleMs in 0L..2000L }
+                            val lowerRequest = if(wasConnected) awayLadder.transportFailure(profile.height, profile.bitrate, recentRate, advisoryKbps) else null
+                            if(reconnectAway("native quit ${event.reason}", lowerRequest, begin = wasConnected)) return@post
+                        }
 						shutdown()
 						_state.value = StreamStateQuit(event.reason, event.reasonString)
 					}
@@ -631,7 +862,10 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 				triggerFeedback?.onClassicRumble(event.left.toInt(), event.right.toInt())
 				_rumbleState.postValue(event)
 			}
-			is HapticFrameEvent -> triggerFeedback?.onHapticFrame(event.pcm)
+			is HapticFrameEvent -> triggerFeedback?.let {
+                it.onHapticFrame(event.pcm, event.receivedNs)
+                event.routed = true
+            }
 			is HapticRumbleEvent ->
 			{
 				if(!hapticLogged)
@@ -639,7 +873,7 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 					hapticLogged = true
 					Log.i("DualPlay", "Háptica de la PS5 recibida (primer rumble emulado, pesado ${event.left}/65535, ligero ${event.right}/65535)")
 				}
-				triggerFeedback?.onRumble(event.left shr 8, event.right shr 8)
+				triggerFeedback?.onEmulatedHapticRumble(event.left shr 8, event.right shr 8)
 			}
 			is DualSenseIntensityEvent -> triggerFeedback?.onPs5Intensity(event.trigger, event.level)
 			is LedColorEvent -> LightbarController.onGameColor((event.red shl 16) or (event.green shl 8) or event.blue)
@@ -707,6 +941,40 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	private var activeSurfaceAttachment = 0
 	private var pictureRecoveryArmed = false
 	private val idrHandler = Handler(Looper.getMainLooper())
+	private val pictureProgress = com.hdrdualcontroller.app.stream.PictureProgressWatchdog()
+    private var priorPictureStats: LongArray? = null
+    private fun pictureStallDetails(stats: LongArray?, prior: LongArray?): String {
+        fun delta(i: Int): String = if(stats != null && prior != null && i < stats.size && i < prior.size && stats[i] >= prior[i]) (stats[i] - prior[i]).toString() else "unknown"
+        return "bytes=" + delta(1) + ", assembled=" + delta(2) + ", submitted=" + delta(4) + ", decoded=" + delta(5) + ", released=" + delta(27) + ", recovery skips=" + delta(20) + ", rejects=" + delta(21) + ", release failures=" + delta(32) + ", FSR=" + (scaler != null)
+    }
+	/** Monitor ongoing picture progress, including a stall after the first released frame. */
+	private val startupIdrWatchdog = object : Runnable {
+		override fun run() {
+			if(_state.value !is StreamStateConnected) { pictureProgress.reset(); return }
+			val stats = session?.getStreamStats()
+			val target = surface?.takeIf { it.isValid }
+			val eligible = stats != null && stats.size > 27 && target != null &&
+				!surfaceLost && !pictureRecoveryArmed && surfaceWidth > 0 && surfaceHeight > 0 && decoderAttached() &&
+                !(autoAway && stats.getOrNull(36) == 1L) // native Away IDR episode owns recovery
+			val prior = priorPictureStats
+            priorPictureStats = if(eligible) stats else null
+			when(pictureProgress.sample(android.os.SystemClock.elapsedRealtime(),
+				stats?.getOrNull(27) ?: 0L, stats?.getOrNull(1) ?: 0L, eligible)) {
+				com.hdrdualcontroller.app.stream.PictureProgressWatchdog.Action.KEYFRAME ->
+					{ backgroundLog("Picture stall watchdog: " + pictureStallDetails(stats, prior)); requestKeyframes("picture release stalled", retryBurst = false) }
+				com.hdrdualcontroller.app.stream.PictureProgressWatchdog.Action.REBUILD -> {
+					backgroundLog("Picture stall rebuild: " + pictureStallDetails(stats, prior))
+                    // Reuse the normal surface recovery path. Do not reconnect or submit synthetic input.
+                    if(scaler == null) {
+					pictureRecoveryArmed = true
+					recoverPicture(target, surfaceWidth, surfaceHeight, "video ingress continued without picture release")
+                    } else requestKeyframes("picture release stalled on FSR output", retryBurst = false)
+				}
+				else -> Unit
+			}
+			lifecycleHandler.postDelayed(this, 1000)
+		}
+	}
 
 	/** The activity left the screen without PiP. The next real surface must rebuild the decoder. */
 	fun armPictureRecovery() { pictureRecoveryArmed = true }
@@ -772,21 +1040,26 @@ class StreamSession(val context: Context, val connectInfo: ConnectInfo, val logM
 	}
 
 	/** Asks the console for a keyframe, now and twice more shortly after (the first request can arrive before the new decoder is ready). */
-	private fun requestKeyframes(why: String)
+	private fun requestKeyframes(why: String, retryBurst: Boolean = true)
 	{
 		idrHandler.removeCallbacksAndMessages(null)
 		val target = session ?: return
+		val baseline = if(retryBurst) runCatching { target.getStreamStats()?.getOrNull(27) }.getOrNull() else null
 		fun send(n: Int)
 		{
-			if(session !== target || _state.value !is StreamStateConnected)
+			if(session !== target || _state.value !is StreamStateConnected || !decoderAttached())
 				return
+			if(n > 1 && !com.hdrdualcontroller.app.stream.StreamResumePolicy.shouldRetryKeyframe(
+				baseline, runCatching { target.getStreamStats()?.getOrNull(27) }.getOrNull())) return
 			val ok = runCatching { target.requestIdr() }.isSuccess
 			if(n == 1)
 				backgroundLog("keyframe requested (" + why + ")" + if(ok) "" else ", request failed")
 		}
 		send(1)
-		idrHandler.postDelayed({ send(2) }, 400)
-		idrHandler.postDelayed({ send(3) }, 1200)
+		if(retryBurst && !autoAway) {
+            idrHandler.postDelayed({ send(2) }, 400)
+            idrHandler.postDelayed({ send(3) }, 1200)
+        }
 	}
 
 	private fun applyOutputSurface(surface: Surface, width: Int, height: Int, attachment: Int = activeSurfaceAttachment)
