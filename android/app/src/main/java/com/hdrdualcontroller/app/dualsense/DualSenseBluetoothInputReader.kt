@@ -75,11 +75,11 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 				intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
 			else intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
 			val rawId = bytes.firstOrNull()?.toInt()?.and(0xFF) ?: -1
-			// Feed passive status even when a feature request is outstanding.
+			// Do not confuse solicited broadcasts (including other readers) with continuous inbound activity.
             if(source != null) {
                 val full = if(rawId == DualSenseStatusParser.REPORT_BT && bytes.size == 78) bytes
                     else if(idExtra == DualSenseStatusParser.REPORT_BT && bytes.size == 77) byteArrayOf(0x31) + bytes else null
-                if(full != null && p == null && DualSenseStatusParser.parse(full) != null) {
+                if(full != null && p == null && HidTransportGate.passiveReportAllowed() && DualSenseStatusParser.parse(full) != null) {
                     val stamp = System.nanoTime()
                     passive.set(Passive(source, full, stamp))
                     if(HidTransportGate.gameplayActive) BtInputHealth.noteRaw(stamp)
@@ -221,21 +221,23 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 	}
 
 	/** Requests one input report (default Bluetooth 0x31). Returns the report including its id, or null. */
-	fun requestInputReport(device: BluetoothDevice, reportId: Int = DualSenseStatusParser.REPORT_BT, timeoutMs: Long = 1500L, statusOnly: Boolean = false, feature: Boolean = false): ByteArray?
+	fun requestInputReport(device: BluetoothDevice, reportId: Int = DualSenseStatusParser.REPORT_BT, timeoutMs: Long = 1500L, statusOnly: Boolean = false, feature: Boolean = false, extrasOnly: Boolean = false): ByteArray?
 	{
 		lastRequestDeferred = false
         lastRequestTimedOut = false
         val p = proxy ?: return null
 		val method = getReportMethod ?: return null
 		val pend = Pending(device, reportId, CountDownLatch(1), AtomicReference(null))
-		if(!HidTransportGate.beginReportRequest(statusOnly)) { lastRequestDeferred = true; return null }
+		if(extrasOnly && (feature || statusOnly || reportId != DualSenseEdge.REPORT_BT)) return null
+        val reserved = if(extrasOnly) HidTransportGate.beginExtrasRequest() else HidTransportGate.beginReportRequest(statusOnly)
+        if(!reserved) { lastRequestDeferred = true; return null }
 		if(!pending.compareAndSet(null, pend)) {
             lastRequestDeferred = true
-			HidTransportGate.end()
+			if(!extrasOnly) HidTransportGate.end()
             HidTransportGate.finishReportRequest()
 			return null
 		}
-		var submissionLocked = true
+		var submissionLocked = !extrasOnly
 		try
 		{
 			val types = method.parameterTypes
@@ -243,7 +245,7 @@ class DualSenseBluetoothInputReader(context: Context, private val log: (String) 
 			val bufferSize = if(reportId == DualSenseStatusParser.REPORT_BT) 78 else 64
 			val accepted = method.invoke(p, device, arg(1, if(feature) 3 else REPORT_TYPE_INPUT), arg(2, reportId), bufferSize) as? Boolean ?: false
             // Do not hold the output mutex for the ~40 ms broadcast callback.
-            HidTransportGate.end()
+            if(submissionLocked) HidTransportGate.end()
             submissionLocked = false
             if(!accepted)
 			{

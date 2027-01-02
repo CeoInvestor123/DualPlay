@@ -211,7 +211,7 @@ class HdHapticsStreamer internal constructor(
                 continue
             }
             if (!active) { nextAt = maxOf(now, eligibleAt); active = true }
-            else if (now - nextAt > periodNs && synchronized(lock) { buffer.size < blockSamples * 2 }) nextAt = now
+            else if (now - nextAt > periodNs && synchronized(lock) { buffer.size <= blockSamples }) nextAt = now
             val dueAt = maxOf(nextAt, eligibleAt)
             if (now < dueAt) { LockSupport.parkNanos(dueAt - now); continue }
             if (now - checkedAt >= 500_000_000L || checkedAt == 0L) {
@@ -271,7 +271,7 @@ class HdHapticsStreamer internal constructor(
                     block.all { it == 0.toByte() } && (lastNonzeroNs == 0L || now - lastNonzeroNs >= 300_000_000L)) {
                     synchronized(lock) { inFlight = false; stats.idleSilenceSkipped += taken }
                     nextAt += periodNs
-                    eligibleAt = maxOf(nextAt, now + periodNs)
+                    eligibleAt = HapticSendCadence.nextAt(nextAt, now, now, periodNs)
                     continue
                 }
                 val report = if (singleBlock) OutputReportBuilder.hapticsBluetoothSingle(block, nextSequence(), counter, controllerBuffer)
@@ -298,7 +298,7 @@ class HdHapticsStreamer internal constructor(
                 waitingForFull = false
                 if (taken < blockSamples) active = false
                 // Keep the nominal sample clock independent from an occasional slow
-                // send. At most 0.2ms timing tolerance; never run catch-up bursts.
+                // send. Bound recovery to 1.5x nominal start cadence; writes remain sequential.
                 nextAt += periodNs
                 eligibleAt = HapticSendCadence.nextAt(nextAt, started, completed, periodNs)
             } finally { HidTransportGate.end() }

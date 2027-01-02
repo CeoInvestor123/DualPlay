@@ -17,8 +17,8 @@ import com.hdrdualcontroller.app.lib.ControllerState
 /**
  * NIXANI: reads the DualSense Edge's extra buttons (Fn, back paddles) while a stream is running.
  *
- * In gameplay, only unsolicited BT 0x31 reports are read. Standalone mapping
- * outside gameplay may still query extras; standard gameplay always uses Android events.
+ * In gameplay, prefer unsolicited BT reports; a low-rate extras-only request
+ * supports OEMs without passive reports and wired controllers. Standard input stays on Android.
  * Only reads. Nothing is sent to the controller. When the reads fail, stop or the controller goes away, the buttons are reported
  * as released so nothing stays pressed on the console.
  */
@@ -128,6 +128,10 @@ class DualSenseEdgeMonitor(
 		var timingLogAt = 0L
 		var lastTouchKey: List<Any>? = null
         var lastLiveReportAt = 0L
+        val extras = ExtrasFallbackPolicy()
+        fun extrasSource(value: String) {
+            if(gameplaySession && extras.sourceChanged(value)) log("extras: $value")
+        }
 		fun clearState() { if(stateEmitted) { stateEmitted = false; lastStateKey = null; onState?.invoke(null); onTimedState?.invoke(null, 0L, -1) } }
 		var touchEmitted = false
 		fun clearTouch() { lastTouchKey = null; if(touchEmitted) { touchEmitted = false; onTouchpad?.invoke(null) } }
@@ -136,6 +140,7 @@ class DualSenseEdgeMonitor(
 			while(current(id))
 			{
 				if(!pollingAllowed()) {
+                    extras.reset()
 					if(lastBits != 0) { lastBits = 0; onButtons(0) }
 					clearState(); clearTouch()
 					sleep(100)
@@ -144,6 +149,7 @@ class DualSenseEdgeMonitor(
 				val device = findEdge()
 				if(device == null)
 				{
+                    extras.reset()
 					liveHidResponseTiming.reset()
 					lastBatteryDescriptor?.let { ControllerBatterySnapshot.invalidate(it) }; lastBatteryDescriptor = null
                     publishStatus(DualSenseCardMonitor.State())
@@ -166,6 +172,7 @@ class DualSenseEdgeMonitor(
 				}
 				if(detectedId != device.id)
 				{
+                    extras.reset()
 					liveHidResponseTiming.reset()
 					timingTransport = ""
                     latencies.clear(); latencyLogged = false
@@ -188,6 +195,7 @@ class DualSenseEdgeMonitor(
 				val started = SystemClock.elapsedRealtime()
                 val requestStartedUptime = SystemClock.uptimeMillis()
                 var passiveReport = false
+                var extrasOnlyReport = false
 				val requestGeneration = refreshGeneration.get()
 				// Bluetooth first (the controller then also shows up as a Bluetooth HID device), USB otherwise.
 				if(reader == null)
@@ -209,14 +217,18 @@ class DualSenseEdgeMonitor(
 						priorityRequested = true
 						log(BluetoothLinkPriority.requestHigh(bt))
 					}
-					// Android delivers standard controls through InputDevice independently;
-                    // prefer passive full reports for Edge extras when the OEM exposes them.
-                    // The stream never issues active requests.
+                    extras.selectTransport(transport, started)
                     report = reader.takePassiveReport(bt)
                     passiveReport = report != null
-                    // Never issue BT GET_REPORT from gameplay. Android owns standard input;
-                    // unsolicited full reports, if exposed by the OEM, supply extras only.
-                    if(report == null && !gameplaySession) {
+                    if(passiveReport) {
+                        extras.notePassive(started)
+                        extrasSource("unsolicited")
+                    } else if(gameplaySession && extras.requestDue(started)) {
+                        extrasOnlyReport = true
+                        report = reader.requestInputReport(bt, DualSenseEdge.REPORT_BT,
+                            ExtrasFallbackPolicy.REQUEST_TIMEOUT_MS, extrasOnly = true)
+                        extrasSource("fallback request ${ExtrasFallbackPolicy.REQUEST_INTERVAL_MS} ms")
+                    } else if(!gameplaySession) {
                         report = reader.requestInputReport(bt, DualSenseEdge.REPORT_BT, 250L)
                         if(report == null && reader.lastRequestDeferred) { sleep(8); continue }
                     }
@@ -243,7 +255,15 @@ class DualSenseEdgeMonitor(
 								usbInterface = (0 until usb.interfaceCount).map { usb.getInterface(it) }.firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_HID }?.id ?: 3
 							}
 							transport = "USB"
-							report = if (!gameplaySession && !HidTransportGate.gameplayActive) usbConnection?.let { readUsb(it, usbInterface) } else null
+							extras.selectTransport(transport, started)
+                            if(gameplaySession && extras.requestDue(started) && HidTransportGate.beginExtrasRequest()) {
+                                extrasOnlyReport = true
+                                try { report = usbConnection?.let { readUsb(it, usbInterface) } }
+                                finally { HidTransportGate.finishReportRequest() }
+                                extrasSource("USB")
+                            } else if(!gameplaySession && !HidTransportGate.gameplayActive) {
+                                report = usbConnection?.let { readUsb(it, usbInterface) }
+                            }
 						}
 					}
 					else if(!reader.ready)
@@ -260,7 +280,8 @@ class DualSenseEdgeMonitor(
 						log("DualSense Edge: no Bluetooth HID device and no USB device to read the extra buttons from")
 					}
 				}
-				val took = SystemClock.elapsedRealtime() - started
+				if(transport == "none") extras.reset()
+                val took = SystemClock.elapsedRealtime() - started
 				if(!current(id)) break // a stopped poll may return after the replacement monitor starts
 				if(requestGeneration != refreshGeneration.get() || !pollingAllowed()) continue // old focus epoch or isolation
 				val forceSnapshot = deliveredGeneration != requestGeneration
@@ -271,8 +292,13 @@ class DualSenseEdgeMonitor(
                     lastBatteryDescriptor = device.descriptor
                 }
                 val expectedId = if(transport == "USB") DualSenseStatusParser.REPORT_USB else DualSenseStatusParser.REPORT_BT
-                val parsedStatus = if(passiveReport || transport == "USB") DualSenseStatusParser.parse(report, expectedId) else null
                 val previousStatus = ControllerBatterySnapshot.current(device.descriptor, transport)
+                val rawStatus = if(passiveReport || transport == "USB" || extrasOnlyReport)
+                    DualSenseStatusParser.parse(report, expectedId) else null
+                // Requested gameplay reports contribute headset state, not battery;
+                // keep Android primary and preserve any last valid passive battery.
+                val parsedStatus = if(extrasOnlyReport) ExtrasFallbackPolicy.headsetOnly(rawStatus, previousStatus)
+                    else rawStatus
                 if(parsedStatus != null) {
                     ControllerBatterySnapshot.record(device.descriptor, transport, parsedStatus)
                     if(previousStatus != parsedStatus) log("DualSense status controller=" + device.name + " transport=" + transport +
@@ -296,11 +322,11 @@ class DualSenseEdgeMonitor(
                         isEdge, transport))
                 }
 
-				val bits = DualSenseEdge.parse(report, if(transport == "USB") DualSenseEdge.REPORT_USB else DualSenseEdge.REPORT_BT)
+				val bits = ExtrasFallbackPolicy.buttons(report, expectedId)
 				if(bits == null)
 				{
                     if(gameplaySession && (transport == "Bluetooth" || transport == "USB")) {
-                        if(started - lastLiveReportAt >= 350L) {
+                        if(SystemClock.elapsedRealtime() - lastLiveReportAt >= 500L) {
                             if(lastBits != 0) { lastBits = 0; onButtons(0) }
                             clearState(); clearTouch()
                         }
@@ -324,7 +350,7 @@ class DualSenseEdgeMonitor(
 					sleep(HidPollCadence.failureDelayMs(failures, recoveringInput()))
 					continue
 				}
-				lastLiveReportAt = started
+				lastLiveReportAt = SystemClock.elapsedRealtime()
                 if(timingTransport != transport) { liveHidResponseTiming.reset(); timingTransport = transport; latencies.clear(); latencyLogged = false }
 				if(interactivePolling()) {
 					val stamp = SystemClock.elapsedRealtimeNanos()
@@ -351,7 +377,8 @@ class DualSenseEdgeMonitor(
 						log("DualSense Edge: input report read latency over " + transport + ": avg " + String.format(java.util.Locale.US, "%.1f", latencies.average()) + " ms, max " + latencies.max() + " ms (20 successful reads; report wait/parse timing over Bluetooth, not controller-to-app delay)")
 					}
 				}
-				if(onState != null || onTimedState != null)
+				if(extrasOnlyReport) clearTouch()
+                if(onState != null || onTimedState != null)
 				{
 					if(wantState() && !gameplaySession)
 					{
@@ -374,7 +401,7 @@ class DualSenseEdgeMonitor(
 						clearState()
 				}
 				if(!current(id) || requestGeneration != refreshGeneration.get()) continue
-				if(onTouchpad != null)
+				if(onTouchpad != null && !extrasOnlyReport)
 				{
 					val tp = DualSenseEdge.parseTouchpad(report, if(transport == "USB") DualSenseEdge.REPORT_USB else DualSenseEdge.REPORT_BT)
 					if(tp != null)

@@ -26,6 +26,18 @@ internal object HidTransportGate {
         if (!acquired) reportPending.set(false)
         return acquired
     }
+    // Gameplay extras use a separate reservation, never the output mutex.
+    // The Bluetooth stack still shares the physical radio; never wait on either worker.
+    fun beginExtrasRequest(): Boolean {
+        if (!gameplayActive || !reportPending.compareAndSet(false, true)) return false
+        lastExtrasRequestNs = System.nanoTime()
+        return true
+    }
+    @Volatile private var lastExtrasRequestNs = 0L
+    // The Android broadcast has no request correlation ID; a second receiver
+    // can see a solicited response after the first receiver releases its latch.
+    fun passiveReportAllowed(now: Long = System.nanoTime()) =
+        !reportPending.get() && (lastExtrasRequestNs == 0L || now - lastExtrasRequestNs >= 175_000_000L)
     fun finishReportRequest() { reportPending.set(false) }
 
     fun beginRead(): Boolean = try {
