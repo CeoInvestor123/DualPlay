@@ -18,6 +18,13 @@ static void frame_cb(uint8_t *buf, size_t size, void *user)
     else { assert(size == 1); sink->samples[sink->count++] = buf[0]; }
 }
 
+static void haptic_cb(uint8_t *buf, size_t size, void *user)
+{
+    TestSink *sink = user;
+    assert(sink->count < sizeof(sink->samples) && buf && size == 120);
+    sink->samples[sink->count++] = buf[0];
+}
+
 static void packet(ChiakiAudioReceiver *receiver, uint16_t index, uint16_t frame, bool haptic,
                   uint8_t sources, uint8_t fec, uint8_t *data)
 {
@@ -28,9 +35,10 @@ static void packet(ChiakiAudioReceiver *receiver, uint16_t index, uint16_t frame
     p.is_haptics = haptic;
     p.audio_frame_ordered = !haptic;
     p.units_in_frame_total = sources + fec;
-    p.units_in_frame_fec = (1u << 8) | ((unsigned)fec << 4) | sources;
+    unsigned unit_size = haptic ? 120u : 1u;
+    p.units_in_frame_fec = (unit_size << 8) | ((unsigned)fec << 4) | sources;
     p.data = data;
-    p.data_size = sources + fec;
+    p.data_size = unit_size * (sources + fec);
     chiaki_audio_receiver_av_packet(receiver, &p);
 }
 
@@ -63,15 +71,23 @@ int main(void)
     session.audio_sink.user = &audio;
     session.audio_sink.frame_cb = frame_cb;
     session.haptics_sink.user = &haptic;
-    session.haptics_sink.frame_cb = frame_cb;
+    session.haptics_sink.frame_cb = haptic_cb;
     assert(chiaki_packet_stats_init(&stats) == CHIAKI_ERR_SUCCESS);
     assert(chiaki_audio_receiver_init(&a, &session, &stats) == CHIAKI_ERR_SUCCESS);
     assert(chiaki_audio_receiver_init(&h, &session, NULL) == CHIAKI_ERR_SUCCESS);
     uint8_t first[] = {0,1,2};
     packet(&a, 100, 0, false, 3, 0, first);
-    uint8_t vibration[] = {42};
+    uint8_t vibration[120] = {42};
     packet(&h, 101, 0, true, 1, 0, vibration);
     assert(audio.count == 3 && haptic.count == 1 && haptic.samples[0] == 42);
+    uint8_t silent[120] = {0};
+    packet(&h, 112, 2, true, 1, 0, silent); // source silence is delivered, not trimmed
+    packet(&h, 113, 2, true, 1, 0, silent); // duplicate
+    packet(&h, 114, 1, true, 1, 0, vibration); // unseen late
+    assert(haptic.count == 2 && haptic.samples[1] == 0);
+    assert(h.haptic_stats.datagrams == 4 && h.haptic_stats.delivered == 2 &&
+           h.haptic_stats.delivered_samples == 60 && h.haptic_stats.silent == 1 &&
+           h.haptic_stats.source_duplicate == 1 && h.haptic_stats.source_late == 1);
     uint8_t fourth[] = {4};
     packet(&a, 103, 4, false, 1, 0, fourth); // real reorder: wait for 3
     assert(audio.count == 3 && audio.concealed == 0);
